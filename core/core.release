@@ -1,5 +1,5 @@
 # The GitHub release whose `libbox.aar` the app is built with (read by scripts/fetch-core.sh).
-# core.yml publishes a release for every `core-*` tag. Until this repository has its own core
-# release, the app uses the one neptuel built from the same pins and patches.
-REPO=3pino/neptuel
+# core.yml builds the core from core/core.pin and core/patches, and publishes a release for every
+# `core-*` tag. Bump TAG after publishing a new core.
+REPO=3pino/pinohub
 TAG=core-1
