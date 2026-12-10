@@ -93,11 +93,28 @@ class ConfigBuilderTest {
         val root = build(TunnelOptions(useAdguard = false, exitEnabled = false))
         val tun = root.getJSONArray("inbounds").getJSONObject(1)
         assertEquals("tun", tun.getString("type"))
-        assertEquals(ConfigBuilder.TAILNET_CIDRS.size, tun.getJSONArray("route_address").length())
+        val routes = tun.getJSONArray("route_address")
+        val list = (0 until routes.length()).map { routes.getString(it) }
+        assertEquals(ConfigBuilder.TAILNET_CIDRS + ConfigBuilder.TUN_ROUTES, list)
         assertFalse(tun.has("exclude_package"))
         val rules = root.getJSONObject("route").getJSONArray("rules")
         val actions = (0 until rules.length()).map { rules.getJSONObject(it).optString("action") }
         assertTrue("hijack-dns" in actions)
+    }
+
+    @Test
+    fun allowTunFalseOmitsTunInbound() {
+        val root = JSONObject(ConfigBuilder.build(paths, TunnelOptions(useAdguard = false, exitEnabled = false), "Pixel 9a", allowTun = false))
+        val inbounds = root.getJSONArray("inbounds")
+        assertEquals(1, inbounds.length())
+        assertEquals("mixed", inbounds.getJSONObject(0).getString("type"))
+        val rules = root.getJSONObject("route").getJSONArray("rules")
+        val sniffInbounds = (0 until rules.length())
+            .map { rules.getJSONObject(it) }
+            .single { it.optString("action") == "sniff" }
+            .getJSONArray("inbound")
+        assertEquals(1, sniffInbounds.length())
+        assertEquals(ConfigBuilder.TAG_IN, sniffInbounds.getString(0))
     }
 
     @Test

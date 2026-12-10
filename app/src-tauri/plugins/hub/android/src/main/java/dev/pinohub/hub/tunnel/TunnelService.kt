@@ -64,6 +64,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 worker.execute { stopCore(); stopSelf() }
             }
             ACTION_RESTART -> {
+                val allowVpn = intent.getBooleanExtra(EXTRA_ALLOW_VPN, true)
                 startForegroundCompat()
                 worker.execute {
                     if (state != CoreState.Stopped) {
@@ -71,14 +72,14 @@ class TunnelService : VpnService(), CommandServerHandler {
                         runCatching { stopCoreInner() }
                         setState(CoreState.Stopped, "")
                     }
-                    startCore()
+                    startCore(allowVpn)
                 }
             }
             else -> {
-                // Must always call startForeground after startForegroundService().
+                val allowVpn = intent?.getBooleanExtra(EXTRA_ALLOW_VPN, true) ?: true
                 startForegroundCompat()
                 if (state == CoreState.Stopped) {
-                    worker.execute { startCore() }
+                    worker.execute { startCore(allowVpn) }
                 }
             }
         }
@@ -92,15 +93,16 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     // --- core lifecycle (runs on the worker thread) ---------------------------------------
 
-    private fun startCore() {
+    private fun startCore(allowVpn: Boolean) {
         setState(CoreState.Starting, "")
         AppLog.i(TAG, "starting core ${coreVersion()}")
         try {
             val paths = TunnelPaths(filesDir)
             ensureLibbox(paths)
             val options = TunnelSettings(this).effectiveOptions
-            if (options.ownVpn && prepare(this) != null) error("VPN の許可がありません。アプリから起動してください")
-            val config = ConfigBuilder.build(paths, options, Build.MODEL)
+            val useTun = options.ownVpn && allowVpn
+            if (useTun && prepare(this) != null) error("VPN の許可がありません。アプリから起動してください")
+            val config = ConfigBuilder.build(paths, options, Build.MODEL, allowTun = allowVpn)
             // Keep the previous run's log for the report.
             if (paths.log.length() > 0) {
                 paths.prevLog.delete()
@@ -117,6 +119,8 @@ class TunnelService : VpnService(), CommandServerHandler {
             commandServer = cs
             cs.startOrReloadService(config, OverrideOptions())
             runningOptions = options
+            runningAllowVpn = allowVpn
+            runningVpn = useTun
             setState(CoreState.Running, "")
             AppLog.i(TAG, "core running")
             updateNotification()
@@ -150,6 +154,8 @@ class TunnelService : VpnService(), CommandServerHandler {
         runCatching { tunFd?.close() }
         tunFd = null
         runningOptions = null
+        runningAllowVpn = true
+        runningVpn = false
         DefaultNetworkMonitor.stop()
     }
 
@@ -211,7 +217,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         worker.execute {
             runCatching {
                 val cs = commandServer ?: return@execute
-                val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL)
+                val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL, allowTun = runningAllowVpn)
                 cs.startOrReloadService(config, OverrideOptions())
             }.onFailure { AppLog.e(TAG, "reload failed", it) }
         }
@@ -283,6 +289,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.pinohub.hub.STOP"
         const val ACTION_RESTART = "dev.pinohub.hub.RESTART"
+        const val EXTRA_ALLOW_VPN = "allow_vpn"
 
         @Volatile
         var state: CoreState = CoreState.Stopped
@@ -297,8 +304,19 @@ class TunnelService : VpnService(), CommandServerHandler {
         var runningOptions: TunnelOptions? = null
             private set
 
+        /** Whether the running core was allowed to open its own VPN (false during onboarding login). */
+        @Volatile
+        var runningAllowVpn: Boolean = true
+            private set
+
+        /** Whether the running core currently holds the VPN interface (ownVpn && allowVpn). */
+        @Volatile
+        var runningVpn: Boolean = false
+            private set
+
         /** Whether starting with [o] needs the user's VPN consent first (an Intent to show), or null. */
-        fun vpnConsent(context: Context, o: TunnelOptions): Intent? = if (o.ownVpn) prepare(context) else null
+        fun vpnConsent(context: Context, o: TunnelOptions, allowVpn: Boolean = true): Intent? =
+            if (o.ownVpn && allowVpn) prepare(context) else null
 
         /** `SystemClock.elapsedRealtime()` when the core last became Running. */
         @Volatile
@@ -336,14 +354,16 @@ class TunnelService : VpnService(), CommandServerHandler {
             libboxReady = true
         }
 
-        fun start(context: Context) {
-            TunnelSettings(context).wantRunning = true
-            context.startForegroundService(Intent(context, TunnelService::class.java))
+        fun start(context: Context, allowVpn: Boolean = true) {
+            TunnelSettings(context).wantRunning = allowVpn
+            context.startForegroundService(Intent(context, TunnelService::class.java).putExtra(EXTRA_ALLOW_VPN, allowVpn))
         }
 
-        fun restart(context: Context) {
-            TunnelSettings(context).wantRunning = true
-            context.startForegroundService(Intent(context, TunnelService::class.java).setAction(ACTION_RESTART))
+        fun restart(context: Context, allowVpn: Boolean = true) {
+            TunnelSettings(context).wantRunning = allowVpn
+            context.startForegroundService(
+                Intent(context, TunnelService::class.java).setAction(ACTION_RESTART).putExtra(EXTRA_ALLOW_VPN, allowVpn),
+            )
         }
 
         fun stop(context: Context) {

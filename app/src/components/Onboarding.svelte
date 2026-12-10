@@ -71,6 +71,14 @@
   let imported = $state(false);
 
   let loginUrl = $state<string | null>(null);
+  let loggedIn = $state(false);
+  let moving = $state(false);
+
+  $effect(() => {
+    if (status?.state === 'running' && status.tailscale?.state === 'Running') {
+      loggedIn = true;
+    }
+  });
 
   function isDone(id: StepId): boolean {
     switch (id) {
@@ -85,17 +93,35 @@
       case 'adguard':
         return !!adguardApp?.installed && !!backup && (!backup.needsFix || imported);
       case 'login':
-        return status?.state === 'running' && status.tailscale?.state === 'Running';
+        return loggedIn || (status?.state === 'running' && status.tailscale?.state === 'Running');
       case 'start':
-        return status?.state === 'running';
+        return status?.state === 'running' && (status.routing.adguard || status.vpnActive);
     }
   }
 
   const done = $derived(isDone(current.id));
   const last = $derived(step === STEPS.length - 1);
 
-  function go(to: number) {
-    step = Math.max(0, Math.min(STEPS.length - 1, to));
+  async function go(to: number) {
+    if (moving) return;
+    const next = Math.max(0, Math.min(STEPS.length - 1, to));
+    const s = hub.status;
+    // Login without AdGuard runs proxy-only so Android does not prompt for VPN before sign-in.
+    // Stop that temporary run before the start step so the user turns on the VPN there.
+    if (STEPS[next].id === 'start' && s?.state === 'running' && !s.routing.adguard && !s.vpnActive) {
+      moving = true;
+      busy = true;
+      try {
+        await native.stop();
+        hub.status = await native.status();
+      } catch {
+        // ServiceStatus lets the user start with VPN either way.
+      } finally {
+        busy = false;
+        moving = false;
+      }
+    }
+    step = next;
   }
 
   async function finish() {
@@ -123,7 +149,7 @@
     }
     if (d && !wasDone && current.auto) {
       setTimeout(() => {
-        if (step === s) go(s + 1);
+        if (step === s) void go(s + 1);
       }, 700);
     }
     wasDone = d;
@@ -133,7 +159,7 @@
   $effect(() => {
     if (step > 0) {
       const s = step;
-      return ui.pushLayer(() => go(s - 1));
+      return ui.pushLayer(() => void go(s - 1));
     }
     if (mode === 'again') return ui.pushLayer(onclose);
   });
@@ -268,7 +294,7 @@
   async function login() {
     busy = true;
     try {
-      if (hub.status?.state !== 'running') await native.start();
+      if (hub.status?.state !== 'running') await native.start({ allowVpn: false });
       for (let i = 0; i < 40; i++) {
         const s = await native.status();
         hub.status = s;
@@ -515,7 +541,7 @@
       {:else if current.id === 'login'}
         <Section title="tailnet">
           <SettingRow
-            name={status?.state === 'running' ? tailnetLabel(status.tailscale) || '起動中' : 'ログインしていません'}
+            name={status?.state === 'running' ? tailnetLabel(status.tailscale) || '起動中' : loggedIn ? 'ログイン済み' : 'ログインしていません'}
             description={status?.tailscale?.selfIps.length ? `${status.tailscale.selfName}  ${status.tailscale.selfIps[0]}` : undefined}
             icon={done ? CircleCheck : undefined}
             class={done ? 'check-ok' : ''}
@@ -545,16 +571,16 @@
 
   <footer class="ob-foot">
     {#if step > 0}
-      <Button onclick={() => go(step - 1)}>戻る</Button>
+      <Button disabled={moving} onclick={() => void go(step - 1)}>戻る</Button>
     {/if}
     <span class="grow"></span>
     {#if current.skippable && !done}
-      <Button onclick={() => go(step + 1)}>スキップ</Button>
+      <Button disabled={moving} onclick={() => void go(step + 1)}>スキップ</Button>
     {/if}
     {#if last}
       <Button variant="primary" disabled={!done} onclick={finish}>完了</Button>
     {:else}
-      <Button variant="primary" disabled={!done} onclick={() => go(step + 1)}>次へ</Button>
+      <Button variant="primary" disabled={!done || moving} onclick={() => void go(step + 1)}>次へ</Button>
     {/if}
   </footer>
 </section>

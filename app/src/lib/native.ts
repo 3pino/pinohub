@@ -56,6 +56,8 @@ export interface HubStatus {
   settling: boolean;
   /** The companion apps the core uses (or would use): without AdGuard, pinohub is the VPN. */
   routing: Routing;
+  /** True when the running core currently holds Android's VPN interface. */
+  vpnActive: boolean;
 }
 
 export interface Routing {
@@ -132,7 +134,7 @@ export const native = {
   getSettings: () => call<HubSettings>('get_settings'),
   /** Resolves whether the running service restarted with the new settings. */
   setSettings: (s: HubSettings) => call<{ restarted: boolean }>('set_settings', { ...s }),
-  start: () => call<void>('start'),
+  start: (opts?: { allowVpn?: boolean }) => call<void>('start', { allowVpn: opts?.allowVpn ?? true }),
   stop: () => call<void>('stop'),
   restart: () => call<void>('restart'),
   testInternet: () => call<{ viaProxy: string; direct: string }>('test_internet'),

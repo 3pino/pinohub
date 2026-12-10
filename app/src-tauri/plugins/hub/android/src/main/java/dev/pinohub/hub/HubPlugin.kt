@@ -74,6 +74,11 @@ class FlagArgs {
 }
 
 @InvokeArg
+class StartArgs {
+    var allowVpn: Boolean = true
+}
+
+@InvokeArg
 class CatalogArgs {
     /** Also look up the latest releases (network). */
     var checkLatest: Boolean = false
@@ -116,6 +121,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             val used = TunnelService.runningOptions ?: s.effectiveOptions
             val out = JSObject()
             out.put("routing", JSObject().put("adguard", used.useAdguard).put("adguardVpn", used.exitEnabled))
+            out.put("vpnActive", TunnelService.runningVpn)
             out.put("state", state.name.lowercase())
             out.put("lastError", TunnelService.lastError)
             out.put("coreVersion", TunnelService.coreVersion())
@@ -196,8 +202,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         Checks.forgetExit()
         val restart = TunnelService.state != CoreState.Stopped && s.options != before
         if (!restart) return invoke.resolve(JSObject().put("restarted", false))
-        withVpnConsent(invoke) {
-            TunnelService.restart(activity)
+        val allowVpn = TunnelService.runningAllowVpn
+        withVpnConsent(invoke, allowVpn) {
+            TunnelService.restart(activity, allowVpn)
             invoke.resolve(JSObject().put("restarted", true))
         }
     }
@@ -208,8 +215,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     private var afterConsent: (() -> Unit)? = null
 
     /** Runs [then] once Android allows pinohub's VPN (asks the user the first time). */
-    private fun withVpnConsent(invoke: Invoke, then: () -> Unit) {
-        val ask = TunnelService.vpnConsent(activity, settings.effectiveOptions)
+    private fun withVpnConsent(invoke: Invoke, allowVpn: Boolean = true, then: () -> Unit) {
+        val ask = TunnelService.vpnConsent(activity, settings.effectiveOptions, allowVpn)
         if (ask == null) return then()
         afterConsent = then
         startActivityForResult(invoke, ask, "onVpnConsent")
@@ -236,8 +243,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun start(invoke: Invoke) {
-        withVpnConsent(invoke) {
-            TunnelService.start(activity)
+        val allowVpn = runCatching { invoke.parseArgs(StartArgs::class.java).allowVpn }.getOrDefault(true)
+        withVpnConsent(invoke, allowVpn) {
+            TunnelService.start(activity, allowVpn)
             invoke.resolve()
         }
     }

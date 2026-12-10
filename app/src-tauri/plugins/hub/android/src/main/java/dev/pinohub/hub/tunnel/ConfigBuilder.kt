@@ -50,8 +50,9 @@ object ConfigBuilder {
 
     val TAILNET_CIDRS = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
-    fun build(paths: TunnelPaths, o: TunnelOptions, deviceModel: String?): String {
+    fun build(paths: TunnelPaths, o: TunnelOptions, deviceModel: String?, allowTun: Boolean = true): String {
         val root = JSONObject()
+        val hasTun = o.ownVpn && allowTun
 
         root.put(
             "log",
@@ -61,7 +62,7 @@ object ConfigBuilder {
                 .put("output", paths.log.path),
         )
 
-        root.put("dns", dns(o))
+        root.put("dns", dns(o, hasTun))
         val inbounds = JSONArray().put(
             JSONObject()
                 .put("type", "mixed")
@@ -69,7 +70,7 @@ object ConfigBuilder {
                 .put("listen", "127.0.0.1")
                 .put("listen_port", o.proxyPort),
         )
-        if (o.ownVpn) inbounds.put(tun(o))
+        if (hasTun) inbounds.put(tun(o))
         root.put("inbounds", inbounds)
         root.put("endpoints", JSONArray().put(tailscale(paths, o, deviceModel)))
 
@@ -88,7 +89,7 @@ object ConfigBuilder {
             outbounds.put(exit)
         }
         root.put("outbounds", outbounds)
-        root.put("route", route(o))
+        root.put("route", route(o, hasTun))
         return root.toString(2)
     }
 
@@ -128,8 +129,11 @@ object ConfigBuilder {
             // Everything; AdGuard VPN's own traffic must not come back into it.
             tun.put("exclude_package", JSONArray().put(ADGUARD_VPN_PACKAGE))
         } else {
+            // Include the TUN subnets so Android routes DNS queries to 172.19.0.2 / ::2
+            // into the TUN instead of dropping them outside the tailnet-only route.
             val routes = JSONArray()
             TAILNET_CIDRS.forEach { routes.put(it) }
+            TUN_ROUTES.forEach { routes.put(it) }
             tun.put("route_address", routes)
         }
         return tun
@@ -137,9 +141,10 @@ object ConfigBuilder {
 
     const val TUN_ADDRESS_4 = "172.19.0.1/30"
     const val TUN_ADDRESS_6 = "fdfe:dcba:9876::1/126"
+    val TUN_ROUTES = listOf("172.19.0.0/30", "fdfe:dcba:9876::/126")
     private const val ADGUARD_VPN_PACKAGE = "com.adguard.vpn"
 
-    private fun dns(o: TunnelOptions): JSONObject {
+    private fun dns(o: TunnelOptions, hasTun: Boolean): JSONObject {
         val servers = JSONArray()
             .put(JSONObject().put("type", "local").put("tag", "local"))
             .put(
@@ -166,7 +171,7 @@ object ConfigBuilder {
                     .put("detour", TAG_EXIT),
             )
             val inbounds = JSONArray().put(TAG_IN)
-            if (o.ownVpn) inbounds.put(TAG_TUN)
+            if (hasTun) inbounds.put(TAG_TUN)
             rules.put(
                 JSONObject()
                     .put("inbound", inbounds)
@@ -179,7 +184,7 @@ object ConfigBuilder {
             .put("final", "local")
     }
 
-    private fun route(o: TunnelOptions): JSONObject {
+    private fun route(o: TunnelOptions, hasTun: Boolean): JSONObject {
         val rules = JSONArray()
 
         // 1. Connections that arrive from the tailnet (the endpoint rewrites the destination
@@ -195,14 +200,14 @@ object ConfigBuilder {
         // 2. Learn domains from TLS/HTTP when the client (AdGuard) sends bare IPs, so that
         //    domain exclusions work.
         val local = JSONArray().put(TAG_IN)
-        if (o.ownVpn) local.put(TAG_TUN)
+        if (hasTun) local.put(TAG_TUN)
         rules.put(
             JSONObject()
                 .put("inbound", local)
                 .put("action", "sniff"),
         )
         // The VPN's DNS server (a private address) is pinohub: answer it here.
-        if (o.ownVpn) {
+        if (hasTun) {
             rules.put(
                 JSONObject()
                     .put("inbound", JSONArray().put(TAG_TUN))
