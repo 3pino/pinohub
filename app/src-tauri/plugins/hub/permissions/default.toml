@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認を許可する"
+description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認、Shizuku を使ったアプリのインストールを許可する"
 permissions = [
   "allow-status",
   "allow-get-settings",
@@ -15,4 +15,8 @@ permissions = [
   "allow-companion-apps",
   "allow-open-app",
   "allow-request-notifications",
+  "allow-shizuku-status",
+  "allow-shizuku-request",
+  "allow-catalog",
+  "allow-install-app",
 ]

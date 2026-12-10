@@ -1,0 +1,96 @@
+package dev.pinohub.hub.installer
+
+/**
+ * The apps pinohub installs and updates through Shizuku. Each one comes from the GitHub
+ * releases of one repository, and its APK must be signed with the pinned certificate
+ * (SHA-256 of the signing certificate, lower-case hex). A wrong signer is never installed,
+ * whether or not the app is installed yet.
+ */
+object Catalog {
+    data class Entry(
+        val id: String,
+        val name: String,
+        val pkg: String,
+        /** owner/name on GitHub. */
+        val repo: String,
+        /** The signing certificate's SHA-256 (lower-case hex, no separators). */
+        val certSha256: String,
+        val description: String,
+    ) {
+        /** The APK of a release, as the shared `android-apk` action names it (3pino/works). */
+        fun assetName(version: String) = "${id}_${version}_android-arm64.apk"
+
+        fun downloadUrl(tag: String) =
+            "https://github.com/$repo/releases/download/$tag/${assetName(versionOf(tag))}"
+
+        fun releasesUrl() = "https://github.com/$repo/releases"
+    }
+
+    val ENTRIES = listOf(
+        Entry(
+            "pinohub", "pinohub", "dev.pinohub.app", "3pino/pinohub",
+            "2b0856cd4386f55663dc70990758ed3e7ad82a8e59c2a1ef8b0e48983ce6ca96",
+            "このアプリ",
+        ),
+        Entry(
+            "disnans", "disnans", "dev.disnans.app", "3pino/disnans",
+            "15771734dbc0a19dd55ea5d09e16593041533a4bf7c320bfc821eeb7d68fc540",
+            "Discord の代わりの SNS",
+        ),
+        Entry(
+            "fixplor", "fixplor", "dev.fixplor.app", "3pino/fixplor",
+            "845172415d08d48f687383ff630f9fda4663090201574b378b1f66e9efbf9af6",
+            "ファイルエクスプローラー",
+        ),
+        Entry(
+            "offsave", "offsave", "dev.offsave.app", "3pino/offsave",
+            "c8320a2ab0a5f898665a9ee64f3b285338293af4bc60c641b5392c31bb1ade0a",
+            "友達どうしで、スクリーンタイムを見守る",
+        ),
+    )
+
+    fun byId(id: String): Entry? = ENTRIES.find { it.id == id }
+
+    /** `v1.2.3` -> `1.2.3`. */
+    fun versionOf(tag: String): String = tag.removePrefix("v")
+
+    /**
+     * The tag in the address GitHub redirects `/releases/latest` to
+     * (`https://github.com/<repo>/releases/tag/<tag>`); null for anything else.
+     */
+    fun tagFromLatestRedirect(repo: String, location: String?): String? {
+        if (location == null) return null
+        val prefix = "https://github.com/$repo/releases/tag/"
+        if (!location.startsWith(prefix)) return null
+        val tag = location.removePrefix(prefix).substringBefore('?').substringBefore('#')
+        return tag.takeIf { TAG.matches(it) }
+    }
+
+    private val TAG = Regex("""v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.\-]+)?""")
+
+    /**
+     * Compares dotted versions (`0.2.10` > `0.2.9`). A pre-release suffix sorts before the
+     * release. Unparsable parts count as 0.
+     */
+    fun compareVersions(a: String, b: String): Int {
+        fun split(v: String): Pair<List<Int>, String> {
+            val core = v.removePrefix("v").substringBefore('-').substringBefore('+')
+            val pre = v.substringAfter('-', "")
+            return core.split('.').map { it.toIntOrNull() ?: 0 } to pre
+        }
+        val (ca, pa) = split(a)
+        val (cb, pb) = split(b)
+        for (i in 0 until maxOf(ca.size, cb.size)) {
+            val d = (ca.getOrElse(i) { 0 }).compareTo(cb.getOrElse(i) { 0 })
+            if (d != 0) return d
+        }
+        return when {
+            pa.isEmpty() && pb.isNotEmpty() -> 1
+            pa.isNotEmpty() && pb.isEmpty() -> -1
+            else -> pa.compareTo(pb)
+        }
+    }
+
+    /** `AB:cd:...` or `abcd...` -> `abcd...`. */
+    fun normalizeCert(hex: String): String = hex.replace(":", "").lowercase()
+}

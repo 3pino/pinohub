@@ -38,6 +38,9 @@ dependencies {
     // The core (sing-box-lx's libbox, scripts/fetch-core.sh). Only compiled against here: a library
     // cannot bundle a local .aar, so the app module packages it (gen/android/app/build.gradle.kts).
     compileOnly(files("../../../libs/libbox.aar"))
+    // Installs and updates with the shell's rights (installer/)
+    implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")
+    implementation("dev.rikka.shizuku:provider:${versions.getProperty("shizuku")}")
     implementation(project(":tauri-android"))
     testImplementation("junit:junit:${versions.getProperty("junit")}")
     // Android's org.json is a stub on the JVM: use the real implementation in tests.

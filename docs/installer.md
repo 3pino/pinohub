@@ -1,0 +1,44 @@
+# アプリのインストールと更新（installer）
+
+Android の開発者の認証の制度が始まると、認証の無いアプリは、ふつうのインストーラーでは入れにくくなる。ただし adb で入れるのは対象外。pinohub は [Shizuku](https://github.com/RikkaApps/Shizuku) を使って、adb と同じ権限（shell）で `pm install` する。
+
+pinohub 自身は、最初の 1 回だけ adb で入れる（`adb install pinohub_<版>_android-arm64.apk`）。
+
+## Shizuku
+
+Shizuku の API（`moe.shizuku.privileged.api`）に応えるものなら、どれでもよい。
+
+| アプリ | メモ |
+| --- | --- |
+| [Shizuku](https://github.com/RikkaApps/Shizuku) | 本家 |
+| [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next) | 同じパッケージ名で置き換える。署名が違うので、本家は先にアンインストール |
+| [Shizuku+](https://github.com/thejaustin/ShizukuPlus) | 本体は `af.shizuku.plus.api`。本家の代わりにするなら Drop-In 版（または Compat Hub） |
+| [Porter](https://github.com/d4rken-org/porter) | 同梱の Porter Compatibility で、Shizuku として使える |
+
+root が無いと、Shizuku はデバイスを再起動するたびに止まる（ワイヤレスデバッグで開始し直す）。「アプリ」の画面が、入っていない・動いていない・許可が無い、を見分けて知らせる。
+
+## 入れる手順（`installer/Installer.kt`）
+
+1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）
+2. APK を取る: 名前は works の `android-apk` アクションの決まり（`<アプリ>_<版>_android-arm64.apk`）。取ってよいのは `github.com` と、その資産の置き場（`*.githubusercontent.com`）だけ。アプリの外部ファイルの置き場（`Android/data/dev.pinohub.app/files/apks`）に置き、入れたら消す
+3. Android 自身に APK を読ませて確かめる: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
+4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
+
+pinohub 自身の更新では、Android が pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。
+
+## カタログ（`installer/Catalog.kt`）
+
+| アプリ | パッケージ | リポジトリ |
+| --- | --- | --- |
+| pinohub | `dev.pinohub.app` | 3pino/pinohub |
+| disnans | `dev.disnans.app` | 3pino/disnans |
+| fixplor | `dev.fixplor.app` | 3pino/fixplor |
+| offsave | `dev.offsave.app` | 3pino/offsave |
+
+証明書の SHA-256 は、各アプリの公開済みの APK（`apksigner verify --print-certs`）から取った。アプリの鍵を替えたら、ここも直す。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
+
+## これから
+
+- 3pino のアプリから pinohub に更新を頼む（tauri-kit の `apk-updater` が、pinohub があれば頼み、Shizuku があれば直接、どちらも無ければ今のインストーラー）。pinohub は呼び出し元の署名を確かめる
+- Shizuku 自身と、AdGuard・AdGuard VPN の更新（Shizuku 自身を Shizuku で入れ替えられるか、AdGuard の APK の配布元）を確かめる
+- 実機で: shell が `Android/data` のファイルを読めるか、pinohub 自身の更新が終わるまで進むか

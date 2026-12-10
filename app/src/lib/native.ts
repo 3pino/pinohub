@@ -78,6 +78,29 @@ export interface CompanionApp {
   downloadUrl: string;
 }
 
+export type ShizukuState = 'not_installed' | 'not_running' | 'too_old' | 'no_permission' | 'denied' | 'ready';
+
+export interface ShizukuStatus {
+  state: ShizukuState;
+  /** The installed Shizuku app (package), if any. */
+  manager: string | null;
+}
+
+export interface CatalogApp {
+  id: string;
+  name: string;
+  pkg: string;
+  description: string;
+  releasesUrl: string;
+  /** Installed version, or null. */
+  installed: string | null;
+  /** Latest release (only when asked for), or null. */
+  latest: string | null;
+  latestError: string | null;
+}
+
+export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
+
 const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(`plugin:hub|${cmd}`, args);
 
 export const native = {
@@ -95,4 +118,9 @@ export const native = {
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,
   openApp: async (id: CompanionApp['id']) => (await call<{ opened: boolean }>('open_app', { id })).opened,
   requestNotifications: () => call<void>('request_notifications'),
+  shizukuStatus: () => call<ShizukuStatus>('shizuku_status'),
+  /** Shows Shizuku's permission dialog; resolves with the state after the answer. */
+  shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),
+  catalog: async (checkLatest: boolean) => (await call<{ apps: CatalogApp[] }>('catalog', { checkLatest })).apps,
+  installApp: (id: string) => call<InstallResult>('install_app', { id }),
 };

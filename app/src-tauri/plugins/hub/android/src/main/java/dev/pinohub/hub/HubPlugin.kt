@@ -18,6 +18,9 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.installer.Installer
+import dev.pinohub.hub.installer.ShizukuShell
 import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
 import dev.pinohub.hub.tunnel.CoreState
@@ -57,6 +60,12 @@ class ActionArgs {
 @InvokeArg
 class AppArgs {
     lateinit var id: String
+}
+
+@InvokeArg
+class CatalogArgs {
+    /** Also look up the latest releases (network). */
+    var checkLatest: Boolean = false
 }
 
 /**
@@ -278,6 +287,81 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         invoke.resolve(JSObject().put("opened", Companions.open(activity, app.pkg)))
+    }
+
+    // --- installs and updates through Shizuku (installer/) ---------------------------------
+
+    /** `{ state, manager }`: state is ShizukuShell.State's code; manager the installed Shizuku app, if any. */
+    @Command
+    fun shizukuStatus(invoke: Invoke) {
+        invoke.resolve(shizukuJson(ShizukuShell.state(activity)))
+    }
+
+    /** Asks Shizuku for the permission (its dialog). Resolves like shizukuStatus once answered. */
+    @Command
+    fun shizukuRequest(invoke: Invoke) {
+        ShizukuShell.requestPermission(activity) { invoke.resolve(shizukuJson(it)) }
+    }
+
+    private fun shizukuJson(state: ShizukuShell.State): JSObject =
+        JSObject()
+            .put("state", state.code)
+            .put("manager", ShizukuShell.installedManager(activity) ?: JSONObject.NULL)
+
+    /**
+     * The catalog with what is installed; with `checkLatest`, also the latest release of each
+     * (`latest` is null when it could not be read, `latestError` says why).
+     */
+    @Command
+    fun catalog(invoke: Invoke) {
+        val checkLatest = invoke.parseArgs(CatalogArgs::class.java).checkLatest
+        background(invoke) {
+            val list = JSArray()
+            val entries = Catalog.ENTRIES
+            val latest = if (checkLatest) {
+                entries.map { e -> worker.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e) } } }
+                    .map { it.get() }
+            } else {
+                null
+            }
+            entries.forEachIndexed { i, e ->
+                val o = JSObject()
+                    .put("id", e.id)
+                    .put("name", e.name)
+                    .put("pkg", e.pkg)
+                    .put("description", e.description)
+                    .put("releasesUrl", e.releasesUrl())
+                    .put("installed", Companions.versionName(activity, e.pkg) ?: JSONObject.NULL)
+                val r = latest?.get(i)
+                o.put("latest", r?.getOrNull()?.version ?: JSONObject.NULL)
+                o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)
+                list.put(o)
+            }
+            JSObject().put("apps", list)
+        }
+    }
+
+    /**
+     * Installs or updates a catalog app to its latest release through Shizuku. Resolves
+     * `{ ok: true, version }` or `{ ok: false, code, message }` (codes: Installer.Failure).
+     * Updating pinohub itself ends this process when Android replaces it.
+     */
+    @Command
+    fun installApp(invoke: Invoke) {
+        val entry = Catalog.byId(invoke.parseArgs(AppArgs::class.java).id)
+        if (entry == null) {
+            invoke.reject("unknown app")
+            return
+        }
+        background(invoke) {
+            try {
+                val latest = Installer.install(activity, entry)
+                JSObject().put("ok", true).put("version", latest.version)
+            } catch (f: Installer.Failure) {
+                AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
+                JSObject().put("ok", false).put("code", f.code).put("message", f.message)
+            }
+        }
     }
 
     @Command

@@ -1,6 +1,6 @@
 import { Shell } from '@3pino/app-kit-web/shell';
 
-export type Tab = 'home' | 'settings';
+export type Tab = 'home' | 'apps' | 'settings';
 /** Sub-pages inside the settings tab. */
 export type SettingsSub = 'tunnel' | 'adguard';
 

@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import House from '@lucide/svelte/icons/house';
+  import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Settings from '@lucide/svelte/icons/settings';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
   import { isBackKey, startBackNav } from '@3pino/app-kit-web/core/backNav';
@@ -11,6 +12,7 @@
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
+  import Apps from './components/Apps.svelte';
   import Home from './components/Home.svelte';
   import Settings_ from './components/Settings.svelte';
   import { checkSummary } from './lib/checks';
@@ -104,6 +106,7 @@
 
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'ホーム', icon: House, alert: homeAlert },
+    ...(isAndroid ? [{ id: 'apps', label: 'アプリ', icon: LayoutGrid }] : []),
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
 </script>
@@ -115,6 +118,8 @@
     <main class="shell-main">
       {#if ui.tab === 'home'}
         <Home />
+      {:else if ui.tab === 'apps'}
+        <Apps />
       {:else}
         <Settings_ {updater} />
       {/if}

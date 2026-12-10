@@ -12,6 +12,10 @@ const COMMANDS: &[&str] = &[
     "companion_apps",
     "open_app",
     "request_notifications",
+    "shizuku_status",
+    "shizuku_request",
+    "catalog",
+    "install_app",
 ];
 
 fn main() {

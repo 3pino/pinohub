@@ -14,9 +14,25 @@
         <package android:name="com.adguard.android" />
         <package android:name="com.adguard.vpn" />
         <package android:name="com.tailscale.ipn" />
+        <!-- Shizuku and the forks that answer its API (installs and updates through the shell) -->
+        <package android:name="moe.shizuku.privileged.api" />
+        <package android:name="af.shizuku.plus.api" />
+        <!-- The apps pinohub installs and updates (installer/Catalog.kt) -->
+        <package android:name="dev.disnans.app" />
+        <package android:name="dev.fixplor.app" />
+        <package android:name="dev.offsave.app" />
     </queries>
 
     <application>
+        <!-- Where Shizuku hands its binder to pinohub -->
+        <provider
+            android:name="rikka.shizuku.ShizukuProvider"
+            android:authorities="${applicationId}.shizuku"
+            android:enabled="true"
+            android:exported="true"
+            android:multiprocess="false"
+            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+
         <!-- The resident service: the tailnet node and the local proxy that AdGuard points at -->
         <service
             android:name="dev.pinohub.hub.tunnel.TunnelService"
