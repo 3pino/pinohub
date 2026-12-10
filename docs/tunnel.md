@@ -117,6 +117,8 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 | `integration_settings.json` | `IntegrationEnabled`（AdGuard VPN との連携） | `false` |
 | `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | `true`。パスワードを pinohub の設定に入れる。無効でも、AdGuard が作ったパスワードがあれば、それで有効にする |
 
+AdGuard の zip には、圧縮しないエントリーで、大きさをデータの後ろに書いたもの（データディスクリプタ付きの STORED）がある。Java の `ZipInputStream` はここから先を読めない（Android では、エラーにならずに読み終わったことになる）。そのため、いったんファイルに写して `ZipFile`（末尾の目次から読む）で読む。
+
 違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（ほかのエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確かめたのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
 
 ## まだ確かめていないこと

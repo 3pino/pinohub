@@ -1,6 +1,11 @@
 package dev.pinohub.hub.tunnel
 
 import org.json.JSONObject
+import java.io.ByteArrayOutputStream
+import java.io.File
+import java.util.zip.CRC32
+import java.util.zip.ZipEntry
+import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
@@ -86,6 +91,68 @@ class AdGuardBackupTest {
         assertTrue(b.items.all { it.level == Checks.Level.OK })
         val proxy = again.getValue(AdGuardBackup.PROXY)
         assertEquals(1, proxy.getInt("SelectedProxyId"))
+    }
+
+    /**
+     * A zip written the way AdGuard 4.16 writes some entries: stored (not compressed), sizes and
+     * CRC zero in the local header and given after the data. ZipInputStream cannot get past these.
+     */
+    private fun adguardLikeZip(entries: List<Pair<String, String>>): File {
+        val out = ByteArrayOutputStream()
+        val central = ByteArrayOutputStream()
+        fun ByteArrayOutputStream.u16(v: Int) = apply { write(v and 0xff); write((v shr 8) and 0xff) }
+        fun ByteArrayOutputStream.u32(v: Long) = apply { u16((v and 0xffff).toInt()); u16(((v shr 16) and 0xffff).toInt()) }
+        for ((name, text) in entries) {
+            val data = text.toByteArray()
+            val crc = CRC32().apply { update(data) }.value
+            val size = data.size.toLong()
+            val offset = out.size().toLong()
+            val n = name.toByteArray()
+            out.u32(0x04034b50).u16(20).u16(8).u16(0).u16(0).u16(0x21).u32(0).u32(0).u32(0).u16(n.size).u16(0)
+            out.write(n)
+            out.write(data)
+            out.u32(0x08074b50).u32(crc).u32(size).u32(size)
+            central.u32(0x02014b50).u16(20).u16(20).u16(8).u16(0).u16(0).u16(0x21).u32(crc).u32(size).u32(size)
+                .u16(n.size).u16(0).u16(0).u16(0).u16(0).u32(0).u32(offset)
+            central.write(n)
+        }
+        val cdOffset = out.size().toLong()
+        central.writeTo(out)
+        out.u32(0x06054b50).u16(0).u16(0).u16(entries.size).u16(entries.size).u32(central.size().toLong()).u32(cdOffset).u16(0)
+        return File.createTempFile("adguard", ".zip").apply {
+            deleteOnExit()
+            writeBytes(out.toByteArray())
+        }
+    }
+
+    @Test
+    fun readsAndCopiesEveryEntry() {
+        val src = adguardLikeZip(
+            listOf(
+                "json/automation_settings.json" to """{"AutomationEnabled":false,"AutomationPinCode":"abc1234"}""",
+                "json/conflict_case_settings.json" to "{}",
+                AdGuardBackup.INTEGRATION to """{"IntegrationEnabled":true}""",
+                "Manifest.mf" to """{"id":88,"version":"4.16.2","platform":"Android"}""",
+            ),
+        )
+        val json = AdGuardBackup.readZip(src)
+        assertEquals(setOf(AdGuardBackup.AUTOMATION, AdGuardBackup.INTEGRATION), json.keys)
+
+        val fixed = AdGuardBackup.fix(json, pkg, 1081)
+        val dest = File.createTempFile("fixed", ".zip").apply { deleteOnExit() }
+        dest.outputStream().use { AdGuardBackup.writeZip(src, it, fixed) }
+        ZipFile(dest).use { zip ->
+            val names = zip.entries().toList().map { it.name }
+            assertEquals(
+                listOf("json/automation_settings.json", "json/conflict_case_settings.json", AdGuardBackup.INTEGRATION, "Manifest.mf"),
+                names,
+            )
+            assertEquals(ZipEntry.STORED, zip.getEntry("Manifest.mf").method)
+            val text = { name: String -> zip.getInputStream(zip.getEntry(name)).use { it.readBytes().toString(Charsets.UTF_8) } }
+            assertEquals("""{"id":88,"version":"4.16.2","platform":"Android"}""", text("Manifest.mf"))
+            assertFalse(JSONObject(text(AdGuardBackup.INTEGRATION)).getBoolean("IntegrationEnabled"))
+            assertTrue(JSONObject(text(AdGuardBackup.AUTOMATION)).getBoolean("AutomationEnabled"))
+        }
     }
 
     @Test

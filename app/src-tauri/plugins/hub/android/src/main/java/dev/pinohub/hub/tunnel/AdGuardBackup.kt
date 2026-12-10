@@ -4,9 +4,10 @@ import android.content.Context
 import android.net.Uri
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.File
 import java.io.OutputStream
 import java.util.zip.ZipEntry
-import java.util.zip.ZipInputStream
+import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
@@ -34,30 +35,57 @@ object AdGuardBackup {
     class Analysis(val items: List<Checks.Item>, val needsFix: Boolean, val pin: String?)
 
     // ---- reading and writing the zip ----
+    //
+    // AdGuard stores some entries uncompressed with their sizes after the data (a "data
+    // descriptor"). ZipInputStream cannot read past those (the JVM throws, Android just stops:
+    // the rest of the zip went missing). ZipFile reads the central directory instead, so the
+    // export is copied to a file first.
 
-    fun read(ctx: Context, uri: Uri): Map<String, JSONObject> {
+    fun read(ctx: Context, uri: Uri): Map<String, JSONObject> = withCopy(ctx, uri) { readZip(it) }
+
+    /** Copies the zip at [src] to [out], with the entries in [replace] swapped for new text. */
+    fun write(ctx: Context, src: Uri, out: OutputStream, replace: Map<String, String>) =
+        withCopy(ctx, src) { writeZip(it, out, replace) }
+
+    private fun <T> withCopy(ctx: Context, uri: Uri, block: (File) -> T): T {
+        val file = File(ctx.cacheDir, "adguard_settings.zip")
+        try {
+            val input = ctx.contentResolver.openInputStream(uri) ?: error("cannot open the file")
+            input.use { i -> file.outputStream().use { i.copyTo(it) } }
+            return block(file)
+        } finally {
+            file.delete()
+        }
+    }
+
+    fun readZip(file: File): Map<String, JSONObject> {
         val out = mutableMapOf<String, JSONObject>()
-        val input = ctx.contentResolver.openInputStream(uri) ?: error("cannot open the file")
-        ZipInputStream(input.buffered()).use { zip ->
-            while (true) {
-                val e = zip.nextEntry ?: break
-                if (e.name in READ) out[e.name] = JSONObject(zip.readBytes().toString(Charsets.UTF_8))
+        ZipFile(file).use { zip ->
+            for (e in zip.entries()) {
+                if (e.name in READ) {
+                    out[e.name] = JSONObject(zip.getInputStream(e).use { it.readBytes() }.toString(Charsets.UTF_8))
+                }
             }
         }
         if (out.isEmpty()) error("AdGuard の設定ファイルではありません")
         return out
     }
 
-    /** Copies the zip at [src] to [out], with the entries in [replace] swapped for new text. */
-    fun write(ctx: Context, src: Uri, out: OutputStream, replace: Map<String, String>) {
-        val input = ctx.contentResolver.openInputStream(src) ?: error("cannot open the file")
-        ZipInputStream(input.buffered()).use { zin ->
+    /** Every entry in the same order; stored ones stay stored, the replaced ones are compressed. */
+    fun writeZip(file: File, out: OutputStream, replace: Map<String, String>) {
+        ZipFile(file).use { zin ->
             ZipOutputStream(out.buffered()).use { zout ->
-                while (true) {
-                    val e = zin.nextEntry ?: break
-                    zout.putNextEntry(ZipEntry(e.name).apply { if (e.time >= 0) time = e.time })
-                    val text = replace[e.name]
-                    if (text != null) zout.write(text.toByteArray(Charsets.UTF_8)) else zin.copyTo(zout)
+                for (e in zin.entries()) {
+                    val text = replace[e.name]?.toByteArray(Charsets.UTF_8)
+                    val entry = ZipEntry(e.name).apply { if (e.time >= 0) time = e.time }
+                    if (text == null && e.method == ZipEntry.STORED) {
+                        entry.method = ZipEntry.STORED
+                        entry.size = e.size
+                        entry.compressedSize = e.size
+                        entry.crc = e.crc
+                    }
+                    zout.putNextEntry(entry)
+                    if (text != null) zout.write(text) else zin.getInputStream(e).use { it.copyTo(zout) }
                     zout.closeEntry()
                 }
             }
