@@ -36,7 +36,7 @@ describe('appAction', () => {
 
 describe('installErrorText', () => {
   it('words the codes', () => {
-    expect(installErrorText('shizuku_not_running', '')).toContain('止まっています');
+    expect(installErrorText('shizuku_not_running', '')).toContain('停止しています');
     expect(installErrorText('bad_signature', '')).toContain('署名');
     expect(installErrorText('mystery', 'raw')).toBe('raw');
   });

@@ -51,7 +51,7 @@
 {:else}
   <Page title="設定" header={false}>
     {#if isAndroid}
-      <Section title="つなぎ方">
+      <Section title="接続">
         <SettingRow name="tailnet とプロキシ" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
         <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')}>
           {#snippet control()}

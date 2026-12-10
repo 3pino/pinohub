@@ -70,7 +70,7 @@
     installing = app.id;
     try {
       const r = await native.installApp(app.id);
-      if (r.ok) ui.toast(`${app.name} v${r.version} を入れました`);
+      if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
       else ui.toast(installErrorText(r.code, r.message), 'error');
     } catch (e) {
       ui.toast(errorText(e), 'error');
@@ -83,7 +83,7 @@
   const openUrl = (url: string) => openExternal(url);
 
   const ready = $derived(shizuku?.state === 'ready');
-  const actionLabel = { install: '入れる', update: '更新する', none: '' } as const;
+  const actionLabel = { install: 'インストール', update: '更新', none: '' } as const;
 </script>
 
 <Page title="アプリ" header={false}>
@@ -106,7 +106,7 @@
           {/each}
         {/if}
       {:else}
-        <StatusLine busy>確かめています</StatusLine>
+        <StatusLine busy>確認中</StatusLine>
       {/if}
     </Section>
 
@@ -114,7 +114,7 @@
       <div class="row">
         <span class="grow"></span>
         <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
-          {checking ? '確認しています' : '確認'}
+          {checking ? '確認中' : '確認'}
         </Button>
       </div>
       {#each apps as app (app.id)}
@@ -124,14 +124,14 @@
           description={[
             app.installed ? `v${app.installed}` : '未導入',
             app.latest && action !== 'none' ? `→ v${app.latest}` : '',
-            app.latestError ? '最新の版を読めません' : '',
+            app.latestError ? '最新バージョンを取得できません' : '',
           ]
             .filter(Boolean)
             .join('・')}
         >
           {#snippet control()}
             {#if installing === app.id}
-              <StatusLine busy>入れています</StatusLine>
+              <StatusLine busy>インストール中</StatusLine>
             {:else if action !== 'none'}
               <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => install(app)}>
                 {actionLabel[action]}

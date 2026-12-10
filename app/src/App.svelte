@@ -113,7 +113,7 @@
 </script>
 
 {#if !isTauri()}
-  <p class="only-tauri">pinohub は Tauri 版（Android・Windows・Linux）でだけ動きます。</p>
+  <p class="only-tauri">pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
 {:else}
   <div class="shell" class:shell-mobile={ui.isMobile}>
     <main class="shell-main">

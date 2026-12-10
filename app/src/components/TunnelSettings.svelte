@@ -37,8 +37,8 @@
   ];
   const POWER_HINT: Record<PowerMode, string> = {
     auto: 'モバイル回線では中継だけ',
-    relaxed: '直接の道を探る回数を減らす',
-    derp: 'いつも中継（DERP）。電池にいちばんやさしい',
+    relaxed: '直接接続の探索回数を減らす',
+    derp: '常に中継（DERP）を使用。最も省電力',
     stock: 'Tailscale のまま',
   };
 
@@ -46,8 +46,8 @@
     if (!draft) return;
     const pp = parsePort(proxyPort, 1024);
     const ep = parsePort(exitPort);
-    if (pp === null) return ui.toast('プロキシのポートは 1024〜65535 で入れてください', 'error');
-    if (ep === null) return ui.toast('出口のポートは 1〜65535 で入れてください', 'error');
+    if (pp === null) return ui.toast('プロキシのポートは 1024〜65535 で指定してください', 'error');
+    if (ep === null) return ui.toast('出口のポートは 1〜65535 で指定してください', 'error');
     await settings.save({ ...draft, proxyPort: pp, exitPort: ep });
   }
 </script>
@@ -57,7 +57,7 @@
     <Section title="tailnet">
       <label class="field">
         <span class="field-label">認証キー</span>
-        <input class="input" type="password" autocomplete="off" placeholder="空ならブラウザでログイン" bind:value={draft.authKey} />
+        <input class="input" type="password" autocomplete="off" placeholder="空欄の場合はブラウザでログイン" bind:value={draft.authKey} />
       </label>
       <label class="field">
         <span class="field-label">このデバイスの名前</span>
@@ -114,9 +114,9 @@
     </Section>
 
     <Section title="起動">
-      <SettingRow name="デバイスの起動時に始める">
+      <SettingRow name="デバイスの起動時に開始">
         {#snippet control()}
-          <Toggle label="デバイスの起動時に始める" bind:checked={draft!.startOnBoot} />
+          <Toggle label="デバイスの起動時に開始" bind:checked={draft!.startOnBoot} />
         {/snippet}
       </SettingRow>
     </Section>

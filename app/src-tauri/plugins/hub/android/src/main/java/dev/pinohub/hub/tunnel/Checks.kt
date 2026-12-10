@@ -51,21 +51,21 @@ object Checks {
         // 0. The apps the chain needs, and the one that fights for the VPN slot.
         if (!Companions.installed(ctx, Companions.ADGUARD)) {
             out += Item(
-                Level.BAD, "AdGuard が入っていません",
+                Level.BAD, "AdGuard がインストールされていません",
                 action = "adguard_download", actionLabel = "入手先を開く",
             )
         }
         if (o.exitEnabled && !Companions.installed(ctx, Companions.ADGUARD_VPN)) {
             out += Item(
-                Level.BAD, "AdGuard VPN が入っていません",
-                "使わないなら、設定で出口を切る",
+                Level.BAD, "AdGuard VPN がインストールされていません",
+                "使用しない場合は、設定で出口を無効にしてください",
                 action = "adguard_vpn_download", actionLabel = "入手先を開く",
             )
         }
         if (Companions.installed(ctx, Companions.TAILSCALE)) {
             out += Item(
-                Level.WARN, "Tailscale の公式アプリが入っています",
-                "要りません（VPN の枠を取ると、AdGuard が動けません）",
+                Level.WARN, "Tailscale 公式アプリがインストールされています",
+                "不要です（VPN 枠を使用すると、AdGuard が動作できません）",
             )
         }
 
@@ -86,8 +86,8 @@ object Checks {
         }
         if (vpns.isEmpty()) {
             out += Item(
-                Level.WARN, "AdGuard が動いていません",
-                action = "adguard_start", actionLabel = "AdGuard を始める",
+                Level.WARN, "AdGuard が動作していません",
+                action = "adguard_start", actionLabel = "AdGuard を起動",
             )
         } else {
             val routes = vpns.flatMap { cm.getLinkProperties(it)?.routes.orEmpty() }
@@ -130,7 +130,7 @@ object Checks {
         // 5. Tailscale itself (details are in the Tailscale block).
         if (!tailscaleRunning) {
             out += Item(
-                Level.BAD, "tailnet につながっていません",
+                Level.BAD, "tailnet に接続されていません",
             )
         }
 
@@ -141,7 +141,7 @@ object Checks {
         if (!always.isNullOrEmpty() && always != Companions.ADGUARD) {
             out += Item(
                 Level.WARN, "VPN の常時接続が $always です",
-                "切らないと AdGuard が始まりません",
+                "無効にしないと AdGuard が起動しません",
             )
         }
         val pm = ctx.getSystemService(PowerManager::class.java)
@@ -177,9 +177,9 @@ object Checks {
                 sock.connect(InetSocketAddress(o.exitHost, o.exitPort), 800)
             } catch (_: Throwable) {
                 return Item(
-                    Level.BAD, "AdGuard VPN（$where）が止まっています",
+                    Level.BAD, "AdGuard VPN（$where）が停止しています",
                     "VPN モードを SOCKS5 にして接続する",
-                    action = "vpn_connect", actionLabel = "つなぐ",
+                    action = "vpn_connect", actionLabel = "接続",
                 )
             }
             sock.soTimeout = 1500
@@ -194,10 +194,10 @@ object Checks {
             }
             when (greet[1].toInt() and 0xff) {
                 0xff -> return Item(
-                    Level.BAD, "AdGuard VPN のユーザー名とパスワードが要ります",
-                    action = "settings_tunnel", actionLabel = "入れる",
+                    Level.BAD, "AdGuard VPN のユーザー名とパスワードが必要です",
+                    action = "settings_tunnel", actionLabel = "設定する",
                 )
-                0 -> return Item(Level.OK, "AdGuard VPN につながります")
+                0 -> return Item(Level.OK, "AdGuard VPN に接続できます")
                 2 -> {
                     val u = o.exitUser.toByteArray()
                     val p = o.exitPassword.toByteArray()
@@ -205,18 +205,18 @@ object Checks {
                     output.flush()
                     val r = ByteArray(2)
                     return if (input.readFully(r) == 2 && r[1].toInt() == 0) {
-                        Item(Level.OK, "AdGuard VPN につながります")
+                        Item(Level.OK, "AdGuard VPN に接続できます")
                     } else {
                         Item(
                             Level.BAD, "AdGuard VPN のユーザー名かパスワードが違います",
-                            action = "settings_tunnel", actionLabel = "直す",
+                            action = "settings_tunnel", actionLabel = "設定する",
                         )
                     }
                 }
             }
             return Item(Level.WARN, "AdGuard VPN の認証方式に対応していません")
         } catch (t: Throwable) {
-            return Item(Level.WARN, "AdGuard VPN を確かめられません（${t.javaClass.simpleName}）")
+            return Item(Level.WARN, "AdGuard VPN を確認できません（${t.javaClass.simpleName}）")
         } finally {
             runCatching { sock.close() }
         }

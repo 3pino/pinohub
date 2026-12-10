@@ -30,28 +30,28 @@ export function appAction(app: CatalogApp): AppAction {
 }
 
 export const SHIZUKU_TEXT: Record<ShizukuState, string> = {
-  not_installed: 'Shizuku が入っていません',
-  not_running: 'Shizuku が止まっています',
-  too_old: 'Shizuku が古すぎます',
-  no_permission: 'まだ許可がありません',
+  not_installed: 'Shizuku がインストールされていません',
+  not_running: 'Shizuku が停止しています',
+  too_old: 'Shizuku のバージョンが古すぎます',
+  no_permission: '権限が許可されていません',
   denied: 'Shizuku で拒否されています',
-  ready: '使えます',
+  ready: '利用可能',
 };
 
 /** The screen's words for Installer.Failure's codes (Installer.kt). */
 export function installErrorText(code: string, message: string): string {
-  if (code.startsWith('shizuku_')) return SHIZUKU_TEXT[code.slice('shizuku_'.length) as ShizukuState] ?? 'Shizuku が使えません';
+  if (code.startsWith('shizuku_')) return SHIZUKU_TEXT[code.slice('shizuku_'.length) as ShizukuState] ?? 'Shizuku を利用できません';
   switch (code) {
     case 'no_release':
       return 'まだリリースがありません';
     case 'download_failed':
       return `ダウンロードできませんでした（${message}）`;
     case 'bad_package':
-      return `中身が違います（${message}）`;
+      return `パッケージの内容が不正です（${message}）`;
     case 'bad_signature':
-      return '署名が違うので、入れませんでした';
+      return '署名が異なるためインストールできませんでした';
     case 'installed_other_signer':
-      return '入っているアプリの署名が違います（先にアンインストール）';
+      return 'インストール済みアプリの署名が異なります（先にアンインストールしてください）';
     case 'install_failed':
       return `インストールに失敗しました（${message}）`;
     default:
@@ -64,5 +64,5 @@ export const SHIZUKU_SOURCES: { name: string; url: string; note: string }[] = [
   { name: 'Shizuku', url: 'https://github.com/RikkaApps/Shizuku/releases', note: '本家' },
   { name: 'Shizuku-Next', url: 'https://github.com/rushiranpise/Shizuku-Next/releases', note: '' },
   { name: 'Shizuku+', url: 'https://github.com/thejaustin/ShizukuPlus/releases', note: 'Drop-In 版' },
-  { name: 'Porter', url: 'https://github.com/d4rken-org/porter/releases', note: 'Compatibility も入れる' },
+  { name: 'Porter', url: 'https://github.com/d4rken-org/porter/releases', note: 'Compatibility もインストール' },
 ];

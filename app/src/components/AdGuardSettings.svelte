@@ -25,7 +25,7 @@
 
   async function open(app: CompanionApp) {
     try {
-      if (!(await native.openApp(app.id))) ui.toast(`${app.name} が入っていません`, 'error');
+      if (!(await native.openApp(app.id))) ui.toast(`${app.name} がインストールされていません`, 'error');
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }

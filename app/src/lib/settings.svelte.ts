@@ -22,7 +22,7 @@ class SettingsStore {
     try {
       const { restarted } = await native.setSettings(next);
       this.value = next;
-      ui.toast(restarted ? '保存しました（やり直しています）' : '保存しました');
+      ui.toast(restarted ? '保存しました（再起動中）' : '保存しました');
       void hub.refresh();
       return true;
     } catch (e) {

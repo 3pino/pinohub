@@ -17,18 +17,18 @@ export function sortChecks(items: CheckItem[]): CheckItem[] {
 }
 
 export const SERVICE_LABEL: Record<ServiceState, string> = {
-  stopped: '止まっています',
-  starting: '起動しています',
-  running: '動いています',
-  stopping: '止めています',
+  stopped: '停止中',
+  starting: '起動中',
+  running: '動作中',
+  stopping: '停止しています',
 };
 
 /** The tailnet line under the service state. */
 export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts) return '';
-  if (ts.error) return `状態を読めません（${ts.error}）`;
-  if (!ts.state) return '起動しています';
-  if (ts.state === 'Running') return ts.network ? `つながっています（${ts.network}）` : 'つながっています';
+  if (ts.error) return `状態を取得できません（${ts.error}）`;
+  if (!ts.state) return '起動中';
+  if (ts.state === 'Running') return ts.network ? `接続済み（${ts.network}）` : '接続済み';
   if (ts.state === 'NeedsLogin') return 'ログインが必要です';
   if (ts.state === 'NeedsMachineAuth') return '管理者の承認を待っています';
   return ts.stateText || ts.state;

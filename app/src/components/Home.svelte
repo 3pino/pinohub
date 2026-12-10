@@ -51,9 +51,9 @@
 
   async function stop() {
     const ok = await ui.confirm({
-      title: '常駐サービスを止めますか？',
-      body: '止めている間は、AdGuard を通した通信も止まります。',
-      okLabel: '止める',
+      title: '常駐サービスを停止しますか？',
+      body: '停止している間は、AdGuard 経由の通信も停止します。',
+      okLabel: '停止',
       danger: true,
     });
     if (ok) await run(native.stop);
@@ -84,8 +84,8 @@
     await run(async () => {
       const { ok } = await native.runAction(c.action);
       if (!ok) {
-        ui.toast('オートメーションのパスワードが要ります', 'error', {
-          label: '入れる',
+        ui.toast('オートメーションのパスワードが必要です', 'error', {
+          label: '設定する',
           run: () => ui.openSettings('adguard'),
         });
       }
@@ -105,7 +105,7 @@
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>
     {:else}
-      <StatusLine busy>読み込んでいます</StatusLine>
+      <StatusLine busy>読み込み中</StatusLine>
     {/if}
   {:else}
     <Section title="常駐サービス">
@@ -113,10 +113,10 @@
         {#snippet control()}
           <div class="row">
             {#if status.state === 'stopped'}
-              <Button variant="primary" icon={Play} disabled={busy} onclick={start}>始める</Button>
+              <Button variant="primary" icon={Play} disabled={busy} onclick={start}>開始</Button>
             {:else}
-              <Button icon={RotateCw} disabled={busy} onclick={() => run(native.restart)}>やり直す</Button>
-              <Button icon={Square} disabled={busy} onclick={stop}>止める</Button>
+              <Button icon={RotateCw} disabled={busy} onclick={() => run(native.restart)}>再起動</Button>
+              <Button icon={Square} disabled={busy} onclick={stop}>停止</Button>
             {/if}
           </div>
         {/snippet}
@@ -138,7 +138,7 @@
         {/each}
         {#if ts && ts.peers.length > 0}
           <SettingRow
-            name="ほかのデバイス"
+            name="他のデバイス"
             description={`オンライン ${ts.peers.filter((p) => p.online).length} / ${ts.peers.length}`}
             onclick={() => (showPeers = !showPeers)}
           />
@@ -156,7 +156,7 @@
         {/if}
       </Section>
 
-      <Section title="つながりの確認">
+      <Section title="接続確認">
         <StatusLine kind={summary.kind}>{summary.text}</StatusLine>
         {#each checks as c (c.what)}
           <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)}>
@@ -170,18 +170,18 @@
       </Section>
     {/if}
 
-    <Section title="調べる">
+    <Section title="診断">
       {#if running}
-        <SettingRow name="外から見えるアドレス" icon={Globe}>
+        <SettingRow name="外部 IP アドレス" icon={Globe}>
           {#snippet control()}
-            <Button disabled={testing} onclick={testInternet}>{testing ? '調べています' : '調べる'}</Button>
+            <Button disabled={testing} onclick={testInternet}>{testing ? '確認中' : '確認'}</Button>
           {/snippet}
         </SettingRow>
         {#if internet}
           <dl class="internet selectable">
-            <dt>pinohub を通す</dt>
+            <dt>pinohub 経由</dt>
             <dd class:error-text={isFailure(internet.viaProxy)}>{internet.viaProxy}</dd>
-            <dt>通さない</dt>
+            <dt>直接接続</dt>
             <dd class:error-text={isFailure(internet.direct)}>{internet.direct}</dd>
           </dl>
         {/if}

@@ -147,7 +147,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun setSettings(invoke: Invoke) {
         val a = invoke.parseArgs(SettingsArgs::class.java)
         if (a.proxyPort !in 1024..65535 || a.exitPort !in 1..65535) {
-            invoke.reject("ポートは 1024〜65535（出口は 1〜65535）で入れてください")
+            invoke.reject("ポートは 1024〜65535（出口は 1〜65535）で指定してください")
             return
         }
         if (a.proxyPort == a.exitPort && a.exitHost.trim() == "127.0.0.1") {
