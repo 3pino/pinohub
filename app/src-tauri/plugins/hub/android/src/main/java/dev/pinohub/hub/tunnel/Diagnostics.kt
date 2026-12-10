@@ -1,0 +1,153 @@
+package dev.pinohub.hub.tunnel
+
+import dev.pinohub.hub.Hub
+import io.nekohasekai.libbox.CommandClient
+import io.nekohasekai.libbox.CommandClientHandler
+import io.nekohasekai.libbox.CommandClientOptions
+import io.nekohasekai.libbox.ConnectionEvents
+import io.nekohasekai.libbox.DnsQuery
+import io.nekohasekai.libbox.LogIterator
+import io.nekohasekai.libbox.OutboundGroupItemIterator
+import io.nekohasekai.libbox.OutboundGroupIterator
+import io.nekohasekai.libbox.StatusMessage
+import io.nekohasekai.libbox.StringIterator
+import io.nekohasekai.libbox.TailscalePeer
+import java.net.HttpURLConnection
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.net.URL
+
+/** The live state of the tunnel, for the status screen and the report. All calls block. */
+object Diagnostics {
+
+    data class Peer(val name: String, val online: Boolean, val path: String, val ip: String)
+
+    data class Tailscale(
+        /** Tailscale's backend state (`Running`, `NeedsLogin`, ...); empty while starting. */
+        val state: String,
+        val stateText: String,
+        val network: String,
+        val selfName: String,
+        val selfIps: List<String>,
+        val authUrl: String,
+        val health: List<String>,
+        val peers: List<Peer>,
+        /** Set when the status could not be read. */
+        val error: String = "",
+    ) {
+        val running get() = state == "Running"
+    }
+
+    class Status(val tailscale: Tailscale, val checks: List<Checks.Item>)
+
+    private var client: CommandClient? = null
+
+    private object NoopHandler : CommandClientHandler {
+        override fun clearLogs() {}
+        override fun connected() {}
+        override fun disconnected(message: String?) {}
+        override fun initializeClashMode(modes: StringIterator?, current: String?) {}
+        override fun setDefaultLogLevel(level: Int) {}
+        override fun updateClashMode(mode: String?) {}
+        override fun writeConnectionEvents(events: ConnectionEvents?) {}
+        override fun writeDNSQuery(query: DnsQuery?) {}
+        override fun writeGroups(groups: OutboundGroupIterator?) {}
+        override fun writeLogs(logs: LogIterator?) {}
+        override fun writeOutbounds(outbounds: OutboundGroupItemIterator?) {}
+        override fun writeStatus(status: StatusMessage?) {}
+    }
+
+    @Synchronized
+    private fun ensureClient(): CommandClient {
+        client?.let { return it }
+        val c = CommandClient(NoopHandler, CommandClientOptions())
+        c.connect()
+        client = c
+        return c
+    }
+
+    @Synchronized
+    fun close() {
+        runCatching { client?.disconnect() }
+        client = null
+    }
+
+    fun tailscale(): Tailscale {
+        try {
+            val st = ensureClient().getTailscaleStatus(ConfigBuilder.TAG_TS)
+                ?: return Tailscale("", "", "", "", emptyList(), "", emptyList(), emptyList())
+            val self = st.self
+            val health = mutableListOf<String>()
+            val h = st.health()
+            while (h != null && h.hasNext()) health.add(h.next())
+
+            val all = mutableListOf<TailscalePeer>()
+            val groups = st.userGroups()
+            while (groups != null && groups.hasNext()) {
+                val peerIt = groups.next().peers()
+                while (peerIt != null && peerIt.hasNext()) all.add(peerIt.next())
+            }
+            val peers = all.filter { it.stableID != self?.stableID }
+                .sortedWith(compareByDescending<TailscalePeer> { it.online }.thenBy { it.hostName.orEmpty() })
+                .map {
+                    Peer(
+                        name = it.hostName.orEmpty(),
+                        online = it.online,
+                        path = if (it.online) it.path.orEmpty().ifEmpty { "idle" } else "offline",
+                        ip = ips(it).firstOrNull().orEmpty(),
+                    )
+                }
+            val state = st.backendState.orEmpty()
+            return Tailscale(
+                state = state,
+                stateText = st.stateText.orEmpty().ifEmpty { state },
+                network = st.networkName.orEmpty(),
+                selfName = self?.hostName.orEmpty(),
+                selfIps = self?.let { ips(it) }.orEmpty(),
+                authUrl = st.authURL.orEmpty(),
+                health = health,
+                peers = peers,
+            )
+        } catch (t: Throwable) {
+            close()
+            return Tailscale(
+                "", "", "", "", emptyList(), "", emptyList(), emptyList(),
+                error = t.message?.take(120) ?: t.javaClass.simpleName,
+            )
+        }
+    }
+
+    /** Tailscale status and the setup checks. Only meaningful while the core runs. */
+    fun status(o: TunnelOptions): Status {
+        val ts = tailscale()
+        // Tailnet addresses known to this device: the setup check probes AdGuard's routes with them.
+        val tailnetIps = ts.selfIps + ts.peers.map { it.ip }.filter { it.isNotEmpty() }
+        val checks = runCatching { Checks.run(Hub.context, o, tailnetIps, ts.running) }
+            .getOrElse { listOf(Checks.Item(Checks.Level.WARN, "確認に失敗しました: ${it.javaClass.simpleName}: ${it.message}")) }
+        return Status(ts, checks)
+    }
+
+    /** The public IP through the local proxy (proves proxy, exit and internet at once) and directly. */
+    fun testInternet(o: TunnelOptions): Pair<String, String> {
+        fun fetch(proxy: Proxy?): String = try {
+            val url = URL("https://api.ipify.org")
+            val conn = (if (proxy != null) url.openConnection(proxy) else url.openConnection()) as HttpURLConnection
+            conn.connectTimeout = 6000
+            conn.readTimeout = 6000
+            conn.inputStream.bufferedReader().use { it.readText().trim() }
+        } catch (t: Throwable) {
+            "failed (${t.javaClass.simpleName}: ${t.message?.take(60)})"
+        }
+
+        val viaProxy = fetch(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", o.proxyPort)))
+        val direct = fetch(null)
+        return viaProxy to direct
+    }
+
+    private fun ips(peer: TailscalePeer): List<String> {
+        val out = mutableListOf<String>()
+        val it = peer.tailscaleIPs() ?: return out
+        while (it.hasNext()) out.add(it.next())
+        return out.filter { !it.contains(':') } + out.filter { it.contains(':') }
+    }
+}

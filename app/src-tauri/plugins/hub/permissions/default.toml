@@ -1,0 +1,18 @@
+"$schema" = "schemas/schema.json"
+
+[default]
+description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認を許可する"
+permissions = [
+  "allow-status",
+  "allow-get-settings",
+  "allow-set-settings",
+  "allow-start",
+  "allow-stop",
+  "allow-restart",
+  "allow-test-internet",
+  "allow-copy-report",
+  "allow-run-action",
+  "allow-companion-apps",
+  "allow-open-app",
+  "allow-request-notifications",
+]

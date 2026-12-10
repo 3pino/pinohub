@@ -1,0 +1,85 @@
+# tailnet とプロキシ（tunnel）
+
+pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
+[neptuel](https://github.com/3pino/neptuel) から取り込んだ（設計の経緯は neptuel の `docs/DESIGN.md`）。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
+
+## 制約
+
+Android で動かせる `VpnService` は 1 つだけ。AdGuard は VPN として動くので、その枠を取る。ほかのものは、VPN ではなく**プロキシ**として AdGuard につなぐ。
+
+## つなぎ方（プロキシの形）
+
+```
+アプリ ──> AdGuard（ただ 1 つの VpnService。フィルタ・DNS）
+             │  外向きのプロキシ: SOCKS5 127.0.0.1:<pinohub のポート>
+             ▼
+          pinohub（フォアグラウンドサービス。VpnService は使わない。127.0.0.1 の mixed inbound）
+             ├─ tailnet のアドレス・MagicDNS の名前 ──> tailscale endpoint（tsnet、ユーザー空間）
+             ├─ 除外するドメイン                   ──> direct
+             └─ それ以外                           ──> socks 127.0.0.1:1080 = AdGuard VPN（SOCKS5 モード）
+
+tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
+```
+
+- AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
+- AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが pinohub
+- **ループを防ぐ**: pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに pinohub を入れる）。そうしないと、pinohub の通信が AdGuard → pinohub と回る
+- Tailscale の公式アプリは要らない（アカウントだけ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない
+
+## 層
+
+```
+Tauri アプリ（Svelte の画面）                        app/src
+  └─ hub プラグイン（Kotlin）                          app/src-tauri/plugins/hub
+       └─ TunnelService（フォアグラウンドサービス）
+            └─ libbox.aar = sing-box-lx + パッチ        core/
+                 ├─ tailscale endpoint（sagernet/tailscale + 電池のパッチ）
+                 └─ 出口への outbound（socks → AdGuard VPN）
+```
+
+設定（sing-box の config）は、決まった形に、利用者の設定をいくつか入れて作る（`ConfigBuilder.kt`）。
+
+## 設定の形
+
+```
+inbounds:   mixed 127.0.0.1:<port>
+endpoints:  tailscale（認証キー・名前・状態の保存先・電池の方式）
+outbounds:  exit（socks 127.0.0.1:1080）, direct
+route.rules（この順）:
+  1. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
+  2. inbound=in: sniff                                    # AdGuard が IP で渡しても、ドメインの除外が効くように
+  3. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
+  4. プライベートなアドレス                      -> direct
+  5. 除外するドメイン                            -> direct
+  route.final                                  -> exit（出口を切っていれば direct）
+```
+
+ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（出口）へ流れて、黙って失敗する。
+
+## 電池
+
+`core/patches/tailscale/0001-magicsock-power-profile.patch` が、`sagernet/tailscale` に `magicsock.PowerProfile`（ハートビート・直接の道の再試行・定期の STUN・netcheck のキャッシュ）を足す。`core/patches/sing-box-lx/0001-tailscale-power-policy.patch` が、endpoint の設定 `neptuel_power_mode`（`auto` | `stock` | `derp` | `relaxed`）を足し、既定のネットワークから方式を選ぶ（モバイル回線 → 中継（DERP）だけ）。設定の名前は neptuel で作ったときのまま。
+
+## コア（libbox.aar）
+
+- `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar` を作る。CI は `.github/workflows/core.yml`（タグ `core-*` でリリースに載せる）
+- アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar` を使う（`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
+- いまは neptuel の `core-1`（同じ pin とパッチ）を使っている。このリポジトリで `core-*` を出したら、`core/core.release` を書き換える
+
+## 実機で確かめたこと（neptuel、Pixel 9a・Android 17）
+
+うまくいかなかったことと、直し方:
+
+1. **ほかの VPN アプリが枠を取っている・常時接続になっている**: AdGuard が始まらない（ログに `UserCanceledVpnProfileCreation`）、pinohub のソケットが `Network.bindSocket` で `EPERM`。止めて、常時接続を切る（`settings get secure always_on_vpn_app`）
+2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に pinohub の uid が無いことを確かめる）
+3. **AdGuard VPN の SOCKS5 モードは、ユーザー名とパスワードが要る**（無いと `unsupported auth method: 255`）
+4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 低レベル設定 →「VPN から除外する IPv4 の範囲」から消す
+5. AdGuard には AdGuard VPN との連携（外向きのプロキシ `127.0.0.1:1080`）がある。pinohub を挟むときは、外向きのプロキシを pinohub にする
+
+画面の「つながりの確認」が、このうち確かめられるものを順に見て、直す場所を示す。レポート（ホームの「レポートをコピー」）は `/sdcard/Android/data/dev.pinohub.app/files/report.txt` にも書く（`adb pull`）。
+
+## まだ確かめていないこと
+
+- 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
+- libbox（Go）と Tauri（Rust）を同じプロセスで動かしたとき
+- AdGuard の画面の項目の名前（「つながりの確認」の案内は、neptuel の英語の案内を訳したもの。日本語の画面の言葉と合わせる）

@@ -1,0 +1,5 @@
+# The files that hold the app's version (see 3pino/works docs/release.md).
+# release.yml checks them against the tag; `release-version bump` writes them.
+app/src-tauri/tauri.conf.json
+app/package.json
+app/src-tauri/Cargo.toml

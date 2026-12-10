@@ -1,0 +1,81 @@
+package dev.pinohub.hub.tunnel
+
+import java.io.File
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class ConfigBuilderTest {
+    private val paths = TunnelPaths(File("/data/files"))
+
+    private fun build(o: TunnelOptions = TunnelOptions(), model: String? = "Pixel 9a") =
+        JSONObject(ConfigBuilder.build(paths, o, model))
+
+    @Test
+    fun firstRuleSendsTailnetInboundToLocalApps() {
+        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+        assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
+        assertEquals(ConfigBuilder.TAG_DIRECT, rule.getString("outbound"))
+    }
+
+    @Test
+    fun proxyListensOnLoopbackOnly() {
+        val inbound = build(TunnelOptions(proxyPort = 2000)).getJSONArray("inbounds").getJSONObject(0)
+        assertEquals("127.0.0.1", inbound.getString("listen"))
+        assertEquals(2000, inbound.getInt("listen_port"))
+    }
+
+    @Test
+    fun exitIsFinalWhenEnabled() {
+        val root = build(TunnelOptions(exitUser = "u", exitPassword = "p"))
+        assertEquals(ConfigBuilder.TAG_EXIT, root.getJSONObject("route").getString("final"))
+        val exit = root.getJSONArray("outbounds").getJSONObject(1)
+        assertEquals("socks", exit.getString("type"))
+        assertEquals("u", exit.getString("username"))
+    }
+
+    @Test
+    fun noExitWhenDisabled() {
+        val root = build(TunnelOptions(exitEnabled = false))
+        assertEquals(ConfigBuilder.TAG_DIRECT, root.getJSONObject("route").getString("final"))
+        assertEquals(1, root.getJSONArray("outbounds").length())
+    }
+
+    @Test
+    fun excludedDomainsBecomeOneDirectRule() {
+        val rules = build(TunnelOptions(excludedDomains = " .Example.com\n# comment\n\nexample.com\nfoo.org"))
+            .getJSONObject("route").getJSONArray("rules")
+        val last = rules.getJSONObject(rules.length() - 1)
+        val suffixes = last.getJSONArray("domain_suffix")
+        assertEquals(2, suffixes.length())
+        assertEquals("example.com", suffixes.getString(0))
+        assertEquals("foo.org", suffixes.getString(1))
+        assertEquals(ConfigBuilder.TAG_DIRECT, last.getString("outbound"))
+    }
+
+    @Test
+    fun tailscaleEndpointCarriesSettings() {
+        val ts = build(TunnelOptions(authKey = "tskey-x", powerMode = "derp")).getJSONArray("endpoints").getJSONObject(0)
+        assertEquals("tskey-x", ts.getString("auth_key"))
+        assertEquals("derp", ts.getString("neptuel_power_mode"))
+        assertEquals("pinohub-pixel-9a", ts.getString("hostname"))
+        assertEquals(File("/data/files/tunnel/tailscale").path, ts.getString("state_directory"))
+        assertFalse(ts.has("control_url"))
+    }
+
+    @Test
+    fun defaultHostnameWithoutModel() {
+        assertEquals("pinohub", ConfigBuilder.defaultHostname(null))
+        assertEquals("pinohub-sm-s921b", ConfigBuilder.defaultHostname("SM-S921B"))
+    }
+
+    @Test
+    fun maskHidesSecrets() {
+        val masked = ConfigBuilder.mask(ConfigBuilder.build(paths, TunnelOptions(authKey = "tskey-secret", exitUser = "me", exitPassword = "pw"), null))
+        assertFalse(masked.contains("tskey-secret"))
+        assertFalse(masked.contains("\"pw\""))
+        assertTrue(masked.contains("\"auth_key\": \"***\""))
+    }
+}

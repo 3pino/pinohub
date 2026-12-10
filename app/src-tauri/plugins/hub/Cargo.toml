@@ -1,0 +1,14 @@
+[package]
+name = "tauri-plugin-hub"
+version = "0.1.0"
+description = "pinohub's resident service on Android: the tailnet node and the local proxy"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+links = "tauri-plugin-hub"
+
+[dependencies]
+tauri = { version = "2", features = [] }
+
+[build-dependencies]
+tauri-plugin = { version = "2", features = ["build"] }

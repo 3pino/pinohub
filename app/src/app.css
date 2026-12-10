@@ -1,0 +1,228 @@
+/* 本体のスタイルの入り口。デザインは共有パッケージ @3pino/design-system（DESIGN.md）。
+   このファイルには、pinohub 本体だけのグローバルなスタイルを置く */
+@import '@3pino/design-system';
+
+/* アプリの色味（アイコン app/scripts/make-icons.mjs の HUE と同じ値にする） */
+:root {
+  --hue: 32;
+}
+
+/* UI の文字は、長押し・ドラッグで選択させない（入力欄の中身と、`.selectable` を付けたものだけ選べる） */
+body {
+  -webkit-user-select: none;
+  user-select: none;
+  -webkit-touch-callout: none;
+}
+input,
+textarea,
+[contenteditable='true'],
+.selectable {
+  -webkit-user-select: text;
+  user-select: text;
+}
+
+/* ---- 画面の枠（広い画面は左にナビ、モバイルは下にナビ） ---- */
+.shell {
+  height: 100%;
+  display: grid;
+  grid-template-columns: var(--nav-side-w) minmax(0, 1fr);
+}
+.shell.shell-mobile {
+  display: flex;
+  flex-direction: column;
+}
+.shell:not(.shell-mobile) > .app-nav-bar {
+  order: -1;
+}
+.shell-main {
+  min-width: 0;
+  min-height: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+}
+/* 画面の下に出すので、ナビゲーションバー（Android の edge-to-edge など）の分を空ける（左に出すときは要らない） */
+.nav-bar.app-nav-bar:not(.nav-bar-side) {
+  padding-bottom: max(env(safe-area-inset-bottom), var(--space-6));
+}
+
+/* ---- ページ ---- */
+.page {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+.page-title {
+  margin: 0;
+  font-size: var(--fs-lg);
+  font-weight: var(--fw-bold);
+}
+.page-body {
+  flex: 1;
+  min-height: 0;
+}
+/* 見出しの行が無い画面: ノッチ・ステータスバーの下に隙間を空ける */
+.page-headless {
+  padding-top: max(env(safe-area-inset-top), var(--space-4));
+}
+.page-inner {
+  max-width: 720px;
+  margin: 0 auto;
+  padding: var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-7);
+}
+
+/* ---- 面 ---- */
+.card {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: var(--space-6) var(--space-7);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-4);
+}
+.card-warn {
+  border-color: var(--warning);
+}
+.card-title {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+  font-weight: var(--fw-semibold);
+}
+.card-title > .grow {
+  flex: 1;
+  min-width: 0;
+}
+.grow {
+  flex: 1;
+  min-width: 0;
+}
+.row {
+  display: flex;
+  align-items: center;
+  gap: var(--space-4);
+}
+.row-wrap {
+  flex-wrap: wrap;
+}
+.small {
+  font-size: var(--fs-sm);
+}
+.block-title {
+  margin: 0;
+  font-size: var(--fs-sm);
+  font-weight: var(--fw-bold);
+  letter-spacing: 0.06em;
+  color: var(--text-muted);
+}
+.empty {
+  margin: 0;
+  color: var(--text-muted);
+  font-size: var(--fs-base);
+}
+.pill {
+  display: inline-flex;
+  align-items: center;
+  height: 20px;
+  padding: 0 var(--space-4);
+  border-radius: var(--radius-pill);
+  border: 1px solid currentColor;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.pill-ok {
+  color: var(--success);
+}
+.pill-bad {
+  color: var(--danger);
+}
+.pill-warn {
+  color: var(--warning);
+}
+.pill-muted {
+  color: var(--text-muted);
+}
+.bar {
+  height: 6px;
+  border-radius: var(--radius-pill);
+  background: var(--border);
+  overflow: hidden;
+}
+.bar > div {
+  height: 100%;
+  background: var(--accent);
+}
+.bar-full > div {
+  background: var(--danger);
+}
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+.chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+.chip {
+  height: 30px;
+  padding: 0 var(--space-5);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text-muted);
+  font-size: var(--fs-sm);
+}
+.chip-on {
+  background: var(--accent-soft);
+  border-color: var(--accent);
+  color: var(--accent);
+}
+.error-text {
+  margin: 0;
+  color: var(--danger);
+  font-size: var(--fs-base);
+}
+
+/* ---- 設定の行（ui-kit-web の SettingRow の配置。disnans と同じ） ----
+   アイコン・名前（と説明）・操作は、行の中で縦に中央にそろえる。
+   横に並ぶ幅（名前の実幅 + 操作の実幅 + 間隔）があるときは、名前と操作を同じ段に置く。足りないときだけ操作を次の段へ回す。 */
+.setting-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  column-gap: var(--space-6);
+  row-gap: var(--space-3);
+}
+/* タッチのデバイスでは、押した行が、前の画面へ戻ったあとも :hover の明るい色のまま残る。押している間（:active）だけ色をつける */
+@media (hover: none) {
+  .setting-row-button:hover:not(:active):not(:focus-visible) {
+    background: transparent;
+  }
+}
+.setting-row > .setting-row-icon {
+  flex: none;
+}
+.setting-row-info {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+.setting-row-description {
+  margin-top: var(--space-1);
+  width: 0;
+  min-width: 100%;
+}
+.setting-row-control {
+  position: relative;
+  flex: none;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  margin-left: auto;
+}

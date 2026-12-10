@@ -1,0 +1,8 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="pinohub_channel_service">常駐サービス</string>
+    <string name="pinohub_channel_core">tailnet からのお知らせ</string>
+    <string name="pinohub_service_starting">起動しています</string>
+    <string name="pinohub_service_running">tailnet とプロキシ 127.0.0.1:%1$d</string>
+    <string name="pinohub_stop">止める</string>
+</resources>

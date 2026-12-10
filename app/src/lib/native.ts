@@ -1,0 +1,98 @@
+// The Android hub plugin (app/src-tauri/plugins/hub). Every command goes straight to Kotlin (HubPlugin.kt).
+import { invoke } from '@tauri-apps/api/core';
+import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
+
+export const isAndroid = detectAndroid();
+
+export type ServiceState = 'stopped' | 'starting' | 'running' | 'stopping';
+export type CheckLevel = 'ok' | 'warn' | 'bad';
+
+export interface CheckItem {
+  level: CheckLevel;
+  what: string;
+  fix: string;
+  /** A button the plugin can run (runAction); empty when there is none. */
+  action: string;
+  actionLabel: string;
+}
+
+export interface Peer {
+  name: string;
+  online: boolean;
+  path: string;
+  ip: string;
+}
+
+export interface TailscaleStatus {
+  /** Tailscale's backend state (`Running`, `NeedsLogin`, ...); empty while starting. */
+  state: string;
+  stateText: string;
+  network: string;
+  selfName: string;
+  selfIps: string[];
+  authUrl: string;
+  health: string[];
+  peers: Peer[];
+  /** Set when the status could not be read. */
+  error: string;
+}
+
+export interface HubStatus {
+  state: ServiceState;
+  lastError: string;
+  coreVersion: string;
+  version: string;
+  proxyPort: number;
+  notifications: boolean;
+  batteryUnrestricted: boolean;
+  /** Only while the service runs. */
+  tailscale: TailscaleStatus | null;
+  checks: CheckItem[];
+}
+
+export interface HubSettings {
+  authKey: string;
+  hostname: string;
+  controlUrl: string;
+  proxyPort: number;
+  exitEnabled: boolean;
+  exitHost: string;
+  exitPort: number;
+  exitUser: string;
+  exitPassword: string;
+  powerMode: PowerMode;
+  excludedDomains: string;
+  adguardPassword: string;
+  adguardVpnPassword: string;
+  startOnBoot: boolean;
+}
+
+export type PowerMode = 'auto' | 'stock' | 'derp' | 'relaxed';
+
+export interface CompanionApp {
+  id: 'adguard' | 'adguardVpn';
+  name: string;
+  pkg: string;
+  installed: boolean;
+  version: string | null;
+  downloadUrl: string;
+}
+
+const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(`plugin:hub|${cmd}`, args);
+
+export const native = {
+  status: () => call<HubStatus>('status'),
+  getSettings: () => call<HubSettings>('get_settings'),
+  /** Resolves whether the running service restarted with the new settings. */
+  setSettings: (s: HubSettings) => call<{ restarted: boolean }>('set_settings', { ...s }),
+  start: () => call<void>('start'),
+  stop: () => call<void>('stop'),
+  restart: () => call<void>('restart'),
+  testInternet: () => call<{ viaProxy: string; direct: string }>('test_internet'),
+  copyReport: () => call<{ path: string | null; length: number }>('copy_report'),
+  /** `ok` is false when the app's Automation password is missing. */
+  runAction: (action: string) => call<{ ok: boolean }>('run_action', { action }),
+  companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,
+  openApp: async (id: CompanionApp['id']) => (await call<{ opened: boolean }>('open_app', { id })).opened,
+  requestNotifications: () => call<void>('request_notifications'),
+};

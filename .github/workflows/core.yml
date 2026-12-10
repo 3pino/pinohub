@@ -1,0 +1,70 @@
+# Builds sing-box-lx's libbox.aar with the patches in core/patches/** (core/build.sh).
+# The AAR is uploaded as an artifact; a tag `core-*` also publishes it as a release, which
+# core/core.release can then name for the app builds.
+name: Core (libbox.aar)
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - "core/build.sh"
+      - "core/core.pin"
+      - "core/patches/**"
+      - ".github/workflows/core.yml"
+    tags:
+      - "core-*"
+  pull_request:
+    paths:
+      - "core/build.sh"
+      - "core/core.pin"
+      - "core/patches/**"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  aar:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      # The Go version is pinned by sing-box-lx (go.version at the pinned tag).
+      - name: Resolve Go version
+        id: go_pin
+        run: |
+          . core/core.pin
+          v=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${SING_BOX_LX_TAG}/go.version" | tr -d '[:space:]' | sed 's/^go//')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go_pin.outputs.version }}
+
+      - name: Setup Android NDK
+        id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17
+
+      - name: Build libbox.aar
+        run: core/build.sh
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libbox-aar
+          path: core/out/libbox.aar
+          if-no-files-found: error
+
+      - name: Publish the core release
+        if: startsWith(github.ref, 'refs/tags/core-')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" core/out/libbox.aar --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --notes "Core: libbox.aar built from core/core.pin and core/patches at this tag."

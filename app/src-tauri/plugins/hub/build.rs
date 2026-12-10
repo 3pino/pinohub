@@ -1,0 +1,21 @@
+// The commands live in Kotlin (android/). This only generates the permissions.
+const COMMANDS: &[&str] = &[
+    "status",
+    "get_settings",
+    "set_settings",
+    "start",
+    "stop",
+    "restart",
+    "test_internet",
+    "copy_report",
+    "run_action",
+    "companion_apps",
+    "open_app",
+    "request_notifications",
+];
+
+fn main() {
+    tauri_plugin::Builder::new(COMMANDS)
+        .android_path("android")
+        .build();
+}

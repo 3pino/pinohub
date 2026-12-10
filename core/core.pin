@@ -1,0 +1,11 @@
+# Upstream pins for the pinohub core (libbox.aar). Sourced by core/build.sh.
+#
+# sing-box-lx (Leadaxe fork of sing-box): the tag whose libbox LxBox ships.
+SING_BOX_LX_REPO=https://github.com/Leadaxe/sing-box-lx.git
+SING_BOX_LX_TAG=v1.14.7-lx.49
+
+# sagernet/tailscale: must be the exact commit named in sing-box-lx's go.mod at
+# the tag above (module github.com/sagernet/tailscale, pseudo-version suffix).
+# Bump together with SING_BOX_LX_TAG.
+SAGERNET_TS_REPO=https://github.com/SagerNet/tailscale.git
+SAGERNET_TS_COMMIT=79c1732442a9

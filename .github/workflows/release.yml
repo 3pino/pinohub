@@ -1,0 +1,116 @@
+# タグ（v0.2.0 など）を push すると、全プラットフォームをビルドして GitHub Releases に公開する。
+# タグのバージョンは scripts/version-files.txt の各ファイルの version と一致させること（`release-version bump` で揃える。CONTRIBUTING.md）。
+# リリースの共通の手順（版の照合・下書き・APK・latest.json・公開）は 3pino/works の docs/release.md。
+#
+# 署名（GitHub の Secrets）:
+#   TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PASSWORD … デスクトップの自動更新の署名（アプリに公開鍵が入っている）
+#   ANDROID_KEYSTORE_BASE64 / ANDROID_KEYSTORE_PASSWORD … Android の APK の署名（同じ鍵でないと、アップデートとして入らない）
+# 鍵は手元の ~/.config/pinohub-keys/ にある。失うと、自動更新と APK の更新ができなくなる（入れ直しになる）。
+name: Release
+
+# 手で動かしたとき（workflow_dispatch）は、ビルドだけ（リリースは作らず、何も添付しない）。
+on:
+  workflow_dispatch:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  create-release:
+    runs-on: ubuntu-26.04
+    outputs:
+      release_id: ${{ steps.create.outputs.release-id }}
+      version: ${{ steps.create.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+      - id: create
+        uses: 3pino/works/.github/actions/release-create@v0.12.0
+        with:
+          app: pinohub
+
+  desktop:
+    needs: create-release
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: release-desktop
+      - name: Linux の依存ライブラリ
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+      - run: npm ci
+        working-directory: app
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
+        with:
+          projectPath: app
+          releaseId: ${{ needs.create-release.outputs.release_id }}
+          updaterJsonPreferNsis: true
+          # latest.json は各ジョブでは書かず、publish でまとめて作る（並列にできる）
+          uploadUpdaterJson: false
+
+  android:
+    needs: create-release
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: aarch64-linux-android
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: app/src-tauri -> target
+          shared-key: release-android
+      - name: コア（libbox.aar）を取る
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh
+      - run: npm ci
+        working-directory: app
+      # NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の android-apk）
+      - uses: 3pino/works/.github/actions/android-apk@v0.12.0
+        with:
+          app: pinohub
+          version: ${{ needs.create-release.outputs.version }}
+          project-path: app
+          sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
+          keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+
+  publish:
+    needs: [create-release, desktop, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: 3pino/works/.github/actions/release-publish@v0.12.0
+        with:
+          app: pinohub
+          version: ${{ needs.create-release.outputs.version }}

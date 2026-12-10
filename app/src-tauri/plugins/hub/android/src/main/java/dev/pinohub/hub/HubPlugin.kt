@@ -1,0 +1,338 @@
+package dev.pinohub.hub
+
+import android.Manifest
+import android.app.Activity
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Intent
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import android.provider.Settings
+import androidx.core.app.ActivityCompat
+import app.tauri.annotation.Command
+import app.tauri.annotation.InvokeArg
+import app.tauri.annotation.TauriPlugin
+import app.tauri.plugin.Invoke
+import app.tauri.plugin.JSArray
+import app.tauri.plugin.JSObject
+import app.tauri.plugin.Plugin
+import dev.pinohub.hub.tunnel.Automation
+import dev.pinohub.hub.tunnel.Checks
+import dev.pinohub.hub.tunnel.CoreState
+import dev.pinohub.hub.tunnel.Diagnostics
+import dev.pinohub.hub.tunnel.Report
+import dev.pinohub.hub.tunnel.TunnelOptions
+import dev.pinohub.hub.tunnel.TunnelService
+import dev.pinohub.hub.tunnel.TunnelSettings
+import java.io.File
+import java.util.concurrent.Executors
+import org.json.JSONObject
+
+// Command arguments. Tauri builds them from JSON.
+@InvokeArg
+class SettingsArgs {
+    var authKey: String = ""
+    var hostname: String = ""
+    var controlUrl: String = ""
+    var proxyPort: Int = 1081
+    var exitEnabled: Boolean = true
+    var exitHost: String = "127.0.0.1"
+    var exitPort: Int = 1080
+    var exitUser: String = ""
+    var exitPassword: String = ""
+    var powerMode: String = "auto"
+    var excludedDomains: String = ""
+    var adguardPassword: String = ""
+    var adguardVpnPassword: String = ""
+    var startOnBoot: Boolean = false
+}
+
+@InvokeArg
+class ActionArgs {
+    lateinit var action: String
+}
+
+@InvokeArg
+class AppArgs {
+    lateinit var id: String
+}
+
+/**
+ * The entry from the WebView (Svelte) to the resident service. The command names and
+ * permissions match build.rs and permissions/default.toml.
+ */
+@TauriPlugin
+class HubPlugin(private val activity: Activity) : Plugin(activity) {
+
+    init {
+        Hub.init(activity)
+    }
+
+    private val settings get() = TunnelSettings(activity)
+
+    /** Blocking work (status, probes, report) never runs on the UI thread. */
+    private val worker = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-hub").apply { isDaemon = true } }
+
+    private fun background(invoke: Invoke, block: () -> JSObject) {
+        worker.execute {
+            try {
+                invoke.resolve(block())
+            } catch (t: Throwable) {
+                AppLog.e(TAG, "command failed", t)
+                invoke.reject(t.message ?: t.javaClass.simpleName)
+            }
+        }
+    }
+
+    @Command
+    fun status(invoke: Invoke) {
+        background(invoke) {
+            val o = settings.options
+            val state = TunnelService.state
+            val out = JSObject()
+            out.put("state", state.name.lowercase())
+            out.put("lastError", TunnelService.lastError)
+            out.put("coreVersion", TunnelService.coreVersion())
+            out.put("version", Hub.versionName())
+            out.put("proxyPort", o.proxyPort)
+            out.put("notifications", notificationsAllowed())
+            out.put("batteryUnrestricted", batteryUnrestricted())
+            if (state == CoreState.Running) {
+                val s = Diagnostics.status(o)
+                out.put("tailscale", tailscaleJson(s.tailscale))
+                out.put("checks", checksJson(s.checks))
+            } else {
+                out.put("tailscale", JSONObject.NULL)
+                out.put("checks", JSArray())
+            }
+            out
+        }
+    }
+
+    @Command
+    fun getSettings(invoke: Invoke) {
+        val s = settings
+        val o = s.options
+        val out = JSObject()
+        out.put("authKey", o.authKey)
+        out.put("hostname", o.hostname)
+        out.put("controlUrl", o.controlUrl)
+        out.put("proxyPort", o.proxyPort)
+        out.put("exitEnabled", o.exitEnabled)
+        out.put("exitHost", o.exitHost)
+        out.put("exitPort", o.exitPort)
+        out.put("exitUser", o.exitUser)
+        out.put("exitPassword", o.exitPassword)
+        out.put("powerMode", o.powerMode)
+        out.put("excludedDomains", o.excludedDomains)
+        out.put("adguardPassword", s.adguardPassword)
+        out.put("adguardVpnPassword", s.adguardVpnPassword)
+        out.put("startOnBoot", s.startOnBoot)
+        invoke.resolve(out)
+    }
+
+    /** Saves the settings; a running service restarts when the tunnel options changed. Resolves `{ restarted }`. */
+    @Command
+    fun setSettings(invoke: Invoke) {
+        val a = invoke.parseArgs(SettingsArgs::class.java)
+        if (a.proxyPort !in 1024..65535 || a.exitPort !in 1..65535) {
+            invoke.reject("ポートは 1024〜65535（出口は 1〜65535）で入れてください")
+            return
+        }
+        if (a.proxyPort == a.exitPort && a.exitHost.trim() == "127.0.0.1") {
+            invoke.reject("プロキシと出口に、同じポートは使えません")
+            return
+        }
+        val s = settings
+        val before = s.options
+        s.options = TunnelOptions(
+            authKey = a.authKey,
+            hostname = a.hostname,
+            controlUrl = a.controlUrl,
+            proxyPort = a.proxyPort,
+            exitEnabled = a.exitEnabled,
+            exitHost = a.exitHost,
+            exitPort = a.exitPort,
+            exitUser = a.exitUser,
+            exitPassword = a.exitPassword,
+            powerMode = a.powerMode,
+            excludedDomains = a.excludedDomains,
+        )
+        s.adguardPassword = a.adguardPassword
+        s.adguardVpnPassword = a.adguardVpnPassword
+        s.startOnBoot = a.startOnBoot
+        Checks.forgetExit()
+        val restart = TunnelService.state != CoreState.Stopped && s.options != before
+        if (restart) TunnelService.restart(activity)
+        invoke.resolve(JSObject().put("restarted", restart))
+    }
+
+    @Command
+    fun start(invoke: Invoke) {
+        TunnelService.start(activity)
+        invoke.resolve()
+    }
+
+    @Command
+    fun stop(invoke: Invoke) {
+        runCatching { TunnelService.stop(activity) }
+            .onSuccess { invoke.resolve() }
+            .onFailure { invoke.reject(it.message ?: "stop failed") }
+    }
+
+    @Command
+    fun restart(invoke: Invoke) {
+        TunnelService.restart(activity)
+        invoke.resolve()
+    }
+
+    @Command
+    fun testInternet(invoke: Invoke) {
+        background(invoke) {
+            val (via, direct) = Diagnostics.testInternet(settings.options)
+            JSObject().put("viaProxy", via).put("direct", direct)
+        }
+    }
+
+    /**
+     * Builds the report, copies it to the clipboard and also writes it to the app's external
+     * files dir (`adb pull /sdcard/Android/data/dev.pinohub.app/files/report.txt`).
+     */
+    @Command
+    fun copyReport(invoke: Invoke) {
+        background(invoke) {
+            val text = Report.build(activity, withInternetTest = true)
+            val file = activity.getExternalFilesDir(null)?.let { dir ->
+                runCatching { File(dir, "report.txt").apply { writeText(text) } }.getOrNull()
+            }
+            activity.runOnUiThread {
+                val cm = activity.getSystemService(ClipboardManager::class.java)
+                cm.setPrimaryClip(ClipData.newPlainText("pinohub report", text))
+            }
+            JSObject().put("path", file?.path ?: JSONObject.NULL).put("length", text.length)
+        }
+    }
+
+    /**
+     * The buttons of the setup check. Resolves `{ ok }`; `ok` is false when the app's Automation
+     * password is not set yet (the screen then asks for it).
+     */
+    @Command
+    fun runAction(invoke: Invoke) {
+        val action = invoke.parseArgs(ActionArgs::class.java).action
+        val s = settings
+        val ok = when (action) {
+            "adguard_start" -> Automation.adguard(activity, s, "start")
+            "adguard_proxy" -> Automation.adguardUsePinohub(activity, s, quiet = false)
+            "vpn_connect" -> Automation.adguardVpn(activity, s, "connect")
+            "battery" -> {
+                activity.startActivity(
+                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
+                        .setData(Uri.parse("package:${activity.packageName}")),
+                )
+                true
+            }
+            "adguard_download" -> openDownload("adguard")
+            "adguard_vpn_download" -> openDownload("adguardVpn")
+            else -> {
+                invoke.reject("unknown action: $action")
+                return
+            }
+        }
+        invoke.resolve(JSObject().put("ok", ok))
+    }
+
+    private fun openDownload(id: String): Boolean {
+        val app = Companions.byId(id) ?: return false
+        Companions.openUrl(activity, app.downloadUrl)
+        return true
+    }
+
+    /** AdGuard and AdGuard VPN: installed or not, and their versions. */
+    @Command
+    fun companionApps(invoke: Invoke) {
+        val list = JSArray()
+        for (app in Companions.APPS) {
+            val version = Companions.versionName(activity, app.pkg)
+            list.put(
+                JSObject()
+                    .put("id", app.id)
+                    .put("name", app.name)
+                    .put("pkg", app.pkg)
+                    .put("installed", version != null)
+                    .put("version", version ?: JSONObject.NULL)
+                    .put("downloadUrl", app.downloadUrl),
+            )
+        }
+        invoke.resolve(JSObject().put("apps", list))
+    }
+
+    /** Opens AdGuard / AdGuard VPN (their settings live there). Resolves `{ opened }`. */
+    @Command
+    fun openApp(invoke: Invoke) {
+        val app = Companions.byId(invoke.parseArgs(AppArgs::class.java).id)
+        if (app == null) {
+            invoke.reject("unknown app")
+            return
+        }
+        invoke.resolve(JSObject().put("opened", Companions.open(activity, app.pkg)))
+    }
+
+    @Command
+    fun requestNotifications(invoke: Invoke) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            ActivityCompat.requestPermissions(activity, arrayOf(Manifest.permission.POST_NOTIFICATIONS), REQUEST_NOTIFICATIONS)
+        }
+        invoke.resolve()
+    }
+
+    private fun notificationsAllowed(): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun batteryUnrestricted(): Boolean =
+        activity.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(activity.packageName) == true
+
+    private fun tailscaleJson(t: Diagnostics.Tailscale): JSObject {
+        val peers = JSArray()
+        t.peers.forEach {
+            peers.put(JSObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip))
+        }
+        val health = JSArray()
+        t.health.forEach { health.put(it) }
+        val ips = JSArray()
+        t.selfIps.forEach { ips.put(it) }
+        return JSObject()
+            .put("state", t.state)
+            .put("stateText", t.stateText)
+            .put("network", t.network)
+            .put("selfName", t.selfName)
+            .put("selfIps", ips)
+            .put("authUrl", t.authUrl)
+            .put("health", health)
+            .put("peers", peers)
+            .put("error", t.error)
+    }
+
+    private fun checksJson(items: List<Checks.Item>): JSArray {
+        val out = JSArray()
+        items.forEach {
+            out.put(
+                JSObject()
+                    .put("level", it.level.code)
+                    .put("what", it.what)
+                    .put("fix", it.fix)
+                    .put("action", it.action)
+                    .put("actionLabel", it.actionLabel),
+            )
+        }
+        return out
+    }
+
+    companion object {
+        private const val TAG = "HubPlugin"
+        private const val REQUEST_NOTIFICATIONS = 7201
+    }
+}

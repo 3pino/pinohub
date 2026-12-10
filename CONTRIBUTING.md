@@ -1,0 +1,61 @@
+# 開発の手引き
+
+pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [docs/tunnel.md](docs/tunnel.md) にあります。
+
+## 構成
+
+- `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（disnans・offsave と同じ）。色相は 32（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg` から `npm run icons`。
+- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。いまは `tunnel`（tailnet とプロキシ。neptuel から）。通知の配達・デバイスどうしのやり取りも、同じサービスに足していく（フォアグラウンドサービスを 1 つにするため）。
+- `core`: コア（`libbox.aar`）のビルド。[docs/tunnel.md](docs/tunnel.md#コアlibboxaar)。
+- 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（offsave と同じ）。
+- Android のアプリ更新（APK を取ってインストーラーを開く）は、共通の [3pino/tauri-kit](https://github.com/3pino/tauri-kit) の `apk-updater`。
+
+## テスト
+
+```sh
+npx --yes -p github:3pino/works#v0.12.0 check-docs
+npx --yes -p github:3pino/works#v0.12.0 check-typos
+cd app && npm install && npm run check && npm test          # 画面の型検査・試験
+cd app/src-tauri/gen/android && ./gradlew :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
+```
+
+## ビルド
+
+Android（実機の arm64。コアを先に取る）:
+
+```sh
+scripts/fetch-core.sh                                        # core/core.release のリリースから libbox.aar を取る（gh が要る）
+cd app
+export ANDROID_HOME=$HOME/Android/Sdk NDK_HOME=$ANDROID_HOME/ndk/<版> JAVA_HOME=/usr/lib/jvm/java-25-openjdk-amd64
+npx tauri android build --debug --target aarch64 --apk
+```
+
+コアだけを作り直すとき（Go・JDK 17・NDK が要る。ふだんは CI の `core.yml` に任せる）: `core/build.sh`。
+
+デスクトップ: `cd app && npx tauri build --no-bundle`（いまは画面と更新だけ。デバイスどうしのやり取りは、これから）。
+
+## 更新の仕組み
+
+- **Android**: 「設定」の「バージョン」が、GitHub の最新リリースを見て、APK を取ってインストーラーを開く。APK はリリースの鍵で署名してあり、Android のインストーラーが「入っているアプリと同じ鍵」でないと入れない。
+- **Windows / Linux**: Tauri のアップデーター。`latest.json` を見て、署名（minisign）を確かめてから入れる。
+
+## リリースの作り方
+
+```sh
+npx --yes -p github:3pino/works#v0.12.0 release-version bump 0.2.0   # 版をそろえる（scripts/version-files.txt の全ファイルと Cargo.lock）
+git commit -am "v0.2.0" && git push
+git tag -a v0.2.0 -m "..." && git push origin v0.2.0   # Actions がビルドし、署名して、Release を公開する
+```
+
+署名の鍵（手元の `~/.config/pinohub-keys/`、GitHub の Secrets にも同じもの）:
+
+| 鍵 | 用途 | Secrets | 失うと |
+|---|---|---|---|
+| `android.jks`（`android.password`、別名 `pinohub`） | APK の署名 | `ANDROID_KEYSTORE_BASE64`・`ANDROID_KEYSTORE_PASSWORD` | 既存のアプリを更新できない（入れ直し） |
+| `updater.key`（`updater.password`） | デスクトップの自動更新の署名 | `TAURI_SIGNING_PRIVATE_KEY`・`TAURI_SIGNING_PRIVATE_KEY_PASSWORD` | 既存のデスクトップ版が自動更新できない（入れ直し） |
+
+**鍵は必ずバックアップすること**（リポジトリには入れない）。手元でビルドするときも、同じ鍵を `~/.config/pinohub-keys/` から読む（デバッグ版もリリースと同じ鍵で署名するので、入れ替えてもアンインストールは要らない）。
+
+## ライセンス
+
+GPL-3.0（中核の `libbox` が GPL-3.0 のため）。3pino の MIT のパッケージを使うのは問題ない。

@@ -1,0 +1,244 @@
+diff --git a/option/tailscale.go b/option/tailscale.go
+index b761c10..781a1dc 100644
+--- a/option/tailscale.go
++++ b/option/tailscale.go
+@@ -38,6 +38,10 @@ type TailscaleEndpointOptions struct {
+ 	// SPEC 149: the node neither receives nor sends Taildrop files.
+ 	DisableTaildrop bool `json:"disable_taildrop,omitempty"`
+ 	// lx:end tailscale-taildrop
++	// neptuel: battery policy for the node's network probing. One of
++	// "auto" (default: DERP only on cellular, relaxed probing elsewhere),
++	// "stock" (upstream behaviour), "derp" or "relaxed" (forced on every network).
++	NeptuelPowerMode string `json:"neptuel_power_mode,omitempty"`
+ }
+ 
+ type _TailscaleSSHServerOptions struct {
+diff --git a/protocol/tailscale/endpoint.go b/protocol/tailscale/endpoint.go
+index b84f7e5..ee9bd52 100644
+--- a/protocol/tailscale/endpoint.go
++++ b/protocol/tailscale/endpoint.go
+@@ -137,6 +137,8 @@ type Endpoint struct {
+ 	// SPEC 149: disable_taildrop; checks in taildrop.go and taildrop_send.go.
+ 	taildropDisabled bool
+ 	// lx:end tailscale-taildrop
++	// neptuel: power policy, see power_neptuel.go.
++	power *neptuelPower
+ }
+ 
+ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextLogger, tag string, options option.TailscaleEndpointOptions) (adapter.Endpoint, error) {
+@@ -256,6 +258,7 @@ func NewEndpoint(ctx context.Context, router adapter.Router, logger log.ContextL
+ 		systemInterfaceMTU:         options.SystemInterfaceMTU,
+ 		keyAuth:                    options.AuthKey != "",
+ 		taildropDisabled:           options.DisableTaildrop, // lx: SPEC 149
++		power:                      newNeptuelPower(options.NeptuelPowerMode),
+ 	}, nil
+ }
+ 
+@@ -295,6 +298,12 @@ func (t *Endpoint) start(scope *adapter.Scope) error {
+ 			return err
+ 		}
+ 	}
++	// neptuel: pick the power profile before the node starts probing.
++	t.applyPowerPolicy()
++	scope.Add(func() error {
++		t.resetPowerPolicy()
++		return nil
++	})
+ 	if interfaceMonitor := t.network.InterfaceMonitor(); interfaceMonitor != nil {
+ 		interfaceFinder := t.network.InterfaceFinder()
+ 		netmon.RegisterInterfaceGetter(func() ([]netmon.Interface, error) {
+@@ -465,6 +474,7 @@ func (t *Endpoint) postStart(scope *adapter.Scope) error {
+ 			lastInterfaces = interfaces
+ 			interfacesAccess.Unlock()
+ 			if changed {
++				t.applyPowerPolicy() // neptuel: before netmon triggers the rebind
+ 				netMon.Poll()
+ 			}
+ 		})
+@@ -803,6 +813,7 @@ func (t *Endpoint) InterfaceUpdated(ctx context.Context) {
+ 	if !t.started.Load() {
+ 		return
+ 	}
++	t.applyPowerPolicy() // neptuel: before netmon triggers the rebind
+ 	netMon, loaded := t.server.Sys().NetMon.GetOK()
+ 	if loaded && netMon != nil {
+ 		netMon.InjectEvent()
+diff --git a/protocol/tailscale/power_neptuel.go b/protocol/tailscale/power_neptuel.go
+new file mode 100644
+index 0000000..aae0697
+--- /dev/null
++++ b/protocol/tailscale/power_neptuel.go
+@@ -0,0 +1,173 @@
++//go:build with_gvisor
++
++package tailscale
++
++import (
++	"strings"
++	"sync"
++	"time"
++
++	"github.com/sagernet/tailscale/envknob"
++	"github.com/sagernet/tailscale/wgengine/magicsock"
++)
++
++// neptuel: battery policy for the tailscale node.
++//
++// Upstream keeps every peer under a 3s disco heartbeat for 45s after any traffic
++// and re-runs STUN/netcheck every ~23s while a session is active, so a phone
++// that background apps use all day never lets the radio idle. The
++// magicsock.PowerProfile hook (core/patches/tailscale) stretches those timers;
++// this file chooses the profile from the default network.
++//
++// neptuel_power_mode:
++//
++//	auto     (default) cellular: DERP relay only; otherwise: relaxed probing
++//	stock    upstream behaviour
++//	derp     DERP only on every network
++//	relaxed  relaxed probing on every network
++
++type neptuelPolicy struct {
++	derpOnly bool
++	profile  magicsock.PowerProfile
++}
++
++var (
++	neptuelPolicyStock = neptuelPolicy{}
++
++	// No UDP socket exists in DERP-only mode, so there is nothing to keep alive or
++	// discover. Keep the home DERP chosen at the first netcheck: re-measuring over
++	// HTTPS costs ~1MB per run.
++	neptuelPolicyDERP = neptuelPolicy{
++		derpOnly: true,
++		profile: magicsock.PowerProfile{
++			PeriodicSTUNInterval: -1,
++			NetcheckMinInterval:  12 * time.Hour,
++		},
++	}
++
++	// Home/office NATs keep UDP mappings for >=30s; a 20s heartbeat keeps the path
++	// warm with 3.5s of trust slack.
++	neptuelPolicyRelaxed = neptuelPolicy{
++		profile: magicsock.PowerProfile{
++			HeartbeatInterval:     20 * time.Second,
++			UpgradeDirectInterval: 5 * time.Minute,
++			PeriodicSTUNInterval:  5 * time.Minute,
++		},
++	}
++)
++
++type neptuelPower struct {
++	mode string
++
++	access  sync.Mutex
++	current neptuelPolicy
++	set     bool
++}
++
++func newNeptuelPower(mode string) *neptuelPower {
++	mode = strings.ToLower(strings.TrimSpace(mode))
++	switch mode {
++	case "stock", "derp", "relaxed":
++	default:
++		mode = "auto"
++	}
++	return &neptuelPower{mode: mode}
++}
++
++// isCellularInterface guesses from the Android interface name whether the
++// default network is a mobile one. The names used by Qualcomm, Exynos/Tensor and
++// MediaTek modems are stable.
++func isCellularInterface(name string) bool {
++	name = strings.TrimPrefix(name, "v4-") // CLAT wraps the real interface
++	for _, prefix := range []string{"rmnet", "ccmni", "pdp", "ppp", "wwan", "seth", "r_rmnet", "usb_rmnet", "dummy_rmnet"} {
++		if strings.HasPrefix(name, prefix) {
++			return true
++		}
++	}
++	return false
++}
++
++func chooseNeptuelPolicy(mode string, cellular bool) neptuelPolicy {
++	switch mode {
++	case "stock":
++		return neptuelPolicyStock
++	case "derp":
++		return neptuelPolicyDERP
++	case "relaxed":
++		return neptuelPolicyRelaxed
++	}
++	if cellular {
++		return neptuelPolicyDERP
++	}
++	return neptuelPolicyRelaxed
++}
++
++func (t *Endpoint) defaultInterfaceName() string {
++	monitor := t.network.InterfaceMonitor()
++	if monitor == nil {
++		return ""
++	}
++	defaultInterface := monitor.DefaultInterface()
++	if defaultInterface == nil {
++		return ""
++	}
++	return defaultInterface.Name
++}
++
++// applyPowerPolicy installs the policy that matches the current default network.
++// It must run before the network change reaches netmon, so that the rebind that
++// follows already sees the new DERP-only setting.
++func (t *Endpoint) applyPowerPolicy() {
++	power := t.power
++	if power == nil {
++		return
++	}
++	name := t.defaultInterfaceName()
++	if name == "" {
++		return // offline: keep whatever is active
++	}
++	cellular := isCellularInterface(name)
++	policy := chooseNeptuelPolicy(power.mode, cellular)
++
++	power.access.Lock()
++	changed := !power.set || policy != power.current
++	derpChanged := !power.set || policy.derpOnly != power.current.derpOnly
++	power.current, power.set = policy, true
++	power.access.Unlock()
++	if !changed {
++		return
++	}
++	t.logger.Info("power: mode=", power.mode, " interface=", name, " cellular=", cellular, " derpOnly=", policy.derpOnly)
++
++	magicsock.SetPowerProfile(policy.profile)
++	setAlwaysDERP(policy.derpOnly)
++	// A DERP-only flip on an unchanged interface produces no netmon rebind, so
++	// force one once the node runs.
++	if derpChanged && t.started.Load() {
++		backend := t.server.ExportLocalBackend()
++		go func() {
++			_ = backend.DebugRebind()
++			_ = backend.DebugReSTUN()
++		}()
++	}
++}
++
++func (t *Endpoint) resetPowerPolicy() {
++	power := t.power
++	if power == nil {
++		return
++	}
++	power.access.Lock()
++	power.current, power.set = neptuelPolicy{}, false
++	power.access.Unlock()
++	magicsock.SetPowerProfile(magicsock.PowerProfile{})
++	setAlwaysDERP(false)
++}
++
++func setAlwaysDERP(on bool) {
++	if on {
++		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "1")
++	} else {
++		envknob.Setenv("TS_DEBUG_ALWAYS_USE_DERP", "")
++	}
++}
