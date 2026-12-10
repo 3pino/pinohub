@@ -1,4 +1,11 @@
-/** 例外 → 画面に出す文章 */
+/** 例外 → 画面に出す文章。Tauri のプラグインの reject は `{ message }` の形で来る */
 export function errorText(e: unknown): string {
-  return e instanceof Error ? e.message : String(e);
+  if (e instanceof Error) return e.message;
+  if (typeof e === 'string') return e;
+  if (e && typeof e === 'object' && 'message' in e && typeof e.message === 'string') return e.message;
+  try {
+    return JSON.stringify(e);
+  } catch {
+    return String(e);
+  }
 }

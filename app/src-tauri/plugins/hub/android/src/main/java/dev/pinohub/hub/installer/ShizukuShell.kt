@@ -5,6 +5,7 @@ import android.content.pm.PackageManager
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import rikka.shizuku.Shizuku
+import rikka.shizuku.ShizukuRemoteProcess
 import java.util.concurrent.TimeUnit
 
 /**
@@ -95,25 +96,27 @@ object ShizukuShell {
             "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
         )
         m.isAccessible = true
-        val process = m.invoke(null, args.toTypedArray(), null, null) as Process
+        val process = m.invoke(null, args.toTypedArray(), null, null) as ShizukuRemoteProcess
         val output = StringBuilder()
         val reader = Thread {
-            runCatching { process.inputStream.bufferedReader().forEachLine { output.appendLine(it) } }
+            runCatching { process.inputStream.bufferedReader().forEachLine { synchronized(output) { output.appendLine(it) } } }
         }.apply { start() }
         val errReader = Thread {
-            runCatching { process.errorStream.bufferedReader().forEachLine { output.appendLine(it) } }
+            runCatching { process.errorStream.bufferedReader().forEachLine { synchronized(output) { output.appendLine(it) } } }
         }.apply { start() }
         try {
             if (stdin != null) process.outputStream.use { stdin(it) } else process.outputStream.close()
         } catch (t: Throwable) {
             AppLog.w(TAG, "writing to ${args.firstOrNull()} failed", t)
         }
-        if (!process.waitFor(timeoutSeconds, TimeUnit.SECONDS)) {
+        // Not Process.waitFor(timeout): it polls exitValue(), which Shizuku answers with an
+        // IllegalArgumentException (not IllegalThreadStateException) while the process runs.
+        if (!process.waitForTimeout(timeoutSeconds, TimeUnit.SECONDS)) {
             process.destroy()
             return Result(-1, "timed out")
         }
         reader.join(2000)
         errReader.join(2000)
-        return Result(process.exitValue(), output.toString().trim())
+        return Result(process.exitValue(), synchronized(output) { output.toString().trim() })
     }
 }
