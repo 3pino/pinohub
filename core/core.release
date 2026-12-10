@@ -2,4 +2,4 @@
 # core.yml builds the core from core/core.pin and core/patches, and publishes a release for every
 # `core-*` tag. Bump TAG after publishing a new core.
 REPO=3pino/pinohub
-TAG=core-1
+TAG=core-2

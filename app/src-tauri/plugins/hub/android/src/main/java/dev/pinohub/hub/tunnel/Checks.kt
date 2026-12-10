@@ -230,7 +230,7 @@ object Checks {
         return value
     }
 
-    private fun appLabel(ctx: Context, pkg: String): String = runCatching {
+    fun appLabel(ctx: Context, pkg: String): String = runCatching {
         val pm = ctx.packageManager
         @Suppress("DEPRECATION")
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()

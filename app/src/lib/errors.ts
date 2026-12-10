@@ -9,3 +9,8 @@ export function errorText(e: unknown): string {
     return String(e);
   }
 }
+
+/** pinohub could not become the VPN (HubPlugin's messages start with 「VPN の」). */
+export function isVpnProblem(text: string): boolean {
+  return text.startsWith('VPN の');
+}

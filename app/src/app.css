@@ -230,9 +230,9 @@ textarea,
 .service-warn > .setting-row-icon {
   color: var(--warning);
 }
-/* The service state with nothing to fix: the check mark in the color of the text. */
+/* The service state with nothing to fix: the check mark in the ok color (as .pill-ok). */
 .service-ok > .setting-row-icon {
-  color: var(--text);
+  color: var(--success);
 }
 .setting-row-control {
   position: relative;

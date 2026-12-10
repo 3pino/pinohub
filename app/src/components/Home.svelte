@@ -13,8 +13,9 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { routeLabel, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from '../lib/checks';
-  import { errorText } from '../lib/errors';
+  import { routeGroups, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from '../lib/checks';
+  import { errorText, isVpnProblem } from '../lib/errors';
+  import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type CheckItem, type CheckLevel } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
@@ -39,7 +40,7 @@
       await task();
       if (done) ui.toast(done);
     } catch (e) {
-      ui.toast(errorText(e), 'error');
+      showError(e);
     } finally {
       busy = false;
       void hub.refresh();
@@ -117,13 +118,16 @@
     <Section title="常駐サービス">
       <SettingRow
         name={serviceLabel(status)}
-        description={running ? routeLabel(status.routing) : status.lastError}
+        description={running ? undefined : status.lastError}
         icon={level ? levelIcon(level) : undefined}
         class={level ? `service-${level}` : ''}
       >
         {#snippet control()}
           <div class="row">
             {#if status.state === 'stopped'}
+              {#if isVpnProblem(status.lastError)}
+                <Button disabled={busy} onclick={() => runNative('vpn_settings')}>VPN の設定</Button>
+              {/if}
               <Button variant="primary" icon={Play} disabled={busy} onclick={start}>起動</Button>
             {:else}
               <Button icon={RotateCw} disabled={busy} onclick={() => run(native.restart)}>再起動</Button>
@@ -141,6 +145,20 @@
           {/snippet}
         </SettingRow>
       {/each}
+      {#if running}
+        <dl class="route">
+          {#each routeGroups(status.routing) as g (g.name)}
+            <dt>{g.name}</dt>
+            <dd>
+              <ol>
+                {#each g.steps as s (s)}
+                  <li>{s}</li>
+                {/each}
+              </ol>
+            </dd>
+          {/each}
+        </dl>
+      {/if}
     </Section>
 
     {#if running}
@@ -229,6 +247,26 @@
     grid-template-columns: auto 1fr;
     gap: var(--space-2) var(--space-5);
     font-size: var(--fs-sm);
+  }
+  .route {
+    margin: 0;
+    display: grid;
+    grid-template-columns: auto 1fr;
+    gap: var(--space-4) var(--space-5);
+    font-size: var(--fs-sm);
+  }
+  .route dt {
+    color: var(--text-muted);
+  }
+  .route dd {
+    margin: 0;
+  }
+  .route ol {
+    margin: 0;
+    padding-left: 1.4em;
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-1);
   }
   .internet dd {
     margin: 0;

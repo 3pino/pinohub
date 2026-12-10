@@ -37,10 +37,18 @@ export function serviceLevel(s: Pick<HubStatus, 'state' | 'settling' | 'checks'>
 }
 
 /** The way the traffic takes, under the service state. */
-export function routeLabel(r: Routing): string {
-  if (!r.adguard && !r.adguardVpn) return 'pinohub（tailnet のみ）';
-  const head = r.adguard ? 'AdGuard → pinohub' : 'pinohub（VPN）';
-  return r.adguardVpn ? `${head} → AdGuard VPN` : head;
+export interface RouteGroup {
+  name: string;
+  steps: string[];
+}
+
+export function routeGroups(r: Routing): RouteGroup[] {
+  const head = r.adguard ? ['AdGuard', 'pinohub'] : ['pinohub（VPN）'];
+  const all = r.adguardVpn ? [...head, 'AdGuard VPN'] : r.adguard ? head : ['直接'];
+  return [
+    { name: '全体', steps: all },
+    { name: 'tailnet', steps: head },
+  ];
 }
 
 /** The tailnet line under the service state. */

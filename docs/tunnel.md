@@ -18,6 +18,8 @@ AdGuard と AdGuard VPN は、どちらも任意。インストールされて�
 
 AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に pinohub（`hijack-dns`）なので、tailnet の名前も引ける。pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。ほかのアプリが VPN を始めると、pinohub は停止する（`onRevoke`）。
 
+ほかのアプリ（AdGuard など）が常時接続になっていると、Android は許可の画面をすぐ閉じる。一度も許可していないアプリは、Android の VPN の設定の一覧にも出ない。そのときは「VPN の常時接続が AdGuard になっているため、起動できません」と出し、VPN の設定を開くボタンを付ける。
+
 ## つなぎ方（プロキシの形）
 
 ```
@@ -98,7 +100,7 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを pinohub にする
 6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（オートメーションには切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、ほかのアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」にチェックを付け、問題があればその下に並べる。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
+画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、ほかのアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
 
 AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」だけを出す（ほかの項目は、その結果でしかないので隠す）。
 

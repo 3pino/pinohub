@@ -215,8 +215,16 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         afterConsent = null
         if (result.resultCode == Activity.RESULT_OK && then != null) {
             then()
-        } else {
-            invoke.reject("VPN の許可が必要です")
+            return
+        }
+        // Android closes the consent dialog at once while another app is the always-on VPN
+        // (and pinohub then is not listed in the VPN settings either). Say so.
+        worker.execute {
+            val always = runCatching { Checks.alwaysOnVpn(activity) }.getOrNull()?.takeIf { it != activity.packageName }
+            invoke.reject(
+                if (always != null) "VPN の常時接続が ${Checks.appLabel(activity, always)} になっているため、起動できません"
+                else "VPN の許可が必要です",
+            )
         }
     }
 

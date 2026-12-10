@@ -2,6 +2,7 @@
 import { errorText } from './errors';
 import { hub } from './hub.svelte';
 import { native, type HubSettings } from './native';
+import { showError } from './showError';
 import { ui } from './ui.svelte';
 
 class SettingsStore {
@@ -26,7 +27,7 @@ class SettingsStore {
       void hub.refresh();
       return true;
     } catch (e) {
-      ui.toast(errorText(e), 'error');
+      showError(e);
       return false;
     } finally {
       this.saving = false;

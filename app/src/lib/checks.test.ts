@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSummary, parsePort, routeLabel, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from './checks';
+import { checkSummary, parsePort, routeGroups, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from './checks';
 import type { CheckItem, TailscaleStatus } from './native';
 
 const item = (level: CheckItem['level'], what: string = level): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
@@ -35,12 +35,25 @@ describe('serviceLevel', () => {
   });
 });
 
-describe('routeLabel', () => {
-  it('names the apps on the way', () => {
-    expect(routeLabel({ adguard: true, adguardVpn: true })).toBe('AdGuard → pinohub → AdGuard VPN');
-    expect(routeLabel({ adguard: false, adguardVpn: true })).toBe('pinohub（VPN） → AdGuard VPN');
-    expect(routeLabel({ adguard: true, adguardVpn: false })).toBe('AdGuard → pinohub');
-    expect(routeLabel({ adguard: false, adguardVpn: false })).toBe('pinohub（tailnet のみ）');
+describe('routeGroups', () => {
+  const steps = (adguard: boolean, adguardVpn: boolean) => routeGroups({ adguard, adguardVpn }).map((g) => [g.name, g.steps]);
+  it('lists the apps on the way, for all traffic and for the tailnet', () => {
+    expect(steps(true, true)).toEqual([
+      ['全体', ['AdGuard', 'pinohub', 'AdGuard VPN']],
+      ['tailnet', ['AdGuard', 'pinohub']],
+    ]);
+    expect(steps(false, true)).toEqual([
+      ['全体', ['pinohub（VPN）', 'AdGuard VPN']],
+      ['tailnet', ['pinohub（VPN）']],
+    ]);
+    expect(steps(true, false)).toEqual([
+      ['全体', ['AdGuard', 'pinohub']],
+      ['tailnet', ['AdGuard', 'pinohub']],
+    ]);
+    expect(steps(false, false)).toEqual([
+      ['全体', ['直接']],
+      ['tailnet', ['pinohub（VPN）']],
+    ]);
   });
 });
 
