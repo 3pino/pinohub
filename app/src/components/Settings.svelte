@@ -63,7 +63,7 @@
       <Section title="はじめに">
         <SettingRow name="初期設定" icon={ListChecks}>
           {#snippet control()}
-            <Button onclick={() => (ui.onboarding = 'again')}>開く</Button>
+            <Button onclick={() => ui.openOnboarding()}>開く</Button>
           {/snippet}
         </SettingRow>
       </Section>

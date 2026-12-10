@@ -62,7 +62,7 @@
     await run(async () => {
       const { ok } = await native.runAction(action);
       if (!ok) {
-        ui.toast('オートメーションのパスワードが必要です', 'error', {
+        ui.toast('自動化のパスワードが必要です', 'error', {
           label: '設定する',
           run: () => ui.openSettings('adguard'),
         });

@@ -1,7 +1,28 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
+import { BRAND_ICONS } from '@3pino/ui-kit-web/brandIcons';
 import type { CatalogApp, ShizukuState } from './native';
 
 export type AppAction = 'install' | 'update' | 'none';
+
+/** A 3pino Works app's icon: the `--hue` of its make-app-icons and its line art (inside the 24-unit `<svg>`). */
+export interface WorksLogo {
+  hue: number;
+  art: string;
+}
+
+/** The logos of the catalog apps (ui-kit-web's brand icons where it has them, else each app's icon.svg). */
+export const WORKS_LOGOS: Record<string, WorksLogo> = {
+  pinohub: {
+    hue: 170,
+    art: '<circle cx="8" cy="7" r="4"/><circle cx="4" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="20" cy="19" r="2"/><path d="M4 7v10"/><path d="M10.53 14.59 11.37 17.1"/><path d="M16 7a4 4 0 0 1 4 4v6"/>',
+  },
+  disnans: { hue: 248, art: BRAND_ICONS['disnans-logo'].body },
+  fixplor: { hue: 104, art: BRAND_ICONS['fixplor-logo'].body },
+  offsave: {
+    hue: 144,
+    art: '<path d="M12 18h.01"/><path d="M18 18v2a2 2 0 01-2 2H8a2 2 0 01-2-2V6"/><path d="m2 2 20 20"/><path d="M7.682 2.025A2 2 0 018 2h8a2 2 0 012 2v8.343"/>',
+  },
+};
 
 /** Compares dotted versions (`0.2.10` > `0.2.9`); a pre-release sorts before its release. Same as Catalog.kt. */
 export function compareVersions(a: string, b: string): number {
@@ -47,6 +68,11 @@ export function keepLatest(next: CatalogApp[], prev: CatalogApp[]): CatalogApp[]
     const old = prev.find((p) => p.id === a.id);
     return a.latest || a.latestError || !old ? a : { ...a, latest: old.latest, latestError: old.latestError };
   });
+}
+
+/** AdGuard's copy button for the 自動化 password copies `password: <it>`: keep only the password. */
+export function cleanPassword(s: string): string {
+  return s.trim().replace(/^password\s*[:：]\s*/i, '');
 }
 
 /** The screen's words for Installer.Failure's codes (Installer.kt). */

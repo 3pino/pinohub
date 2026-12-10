@@ -1,18 +1,13 @@
 package dev.pinohub.hub.tunnel
 
-import android.app.NotificationChannel
 import android.app.NotificationManager
-import android.app.PendingIntent
 import android.content.Context
-import android.content.Intent
 import android.net.NetworkCapabilities
-import android.net.Uri
 import android.os.ParcelFileDescriptor
 import android.os.Process
 import android.system.OsConstants
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
-import dev.pinohub.hub.R
 import io.nekohasekai.libbox.BridgeOptions
 import io.nekohasekai.libbox.BridgeSession
 import io.nekohasekai.libbox.ConnectionOwner
@@ -181,39 +176,19 @@ class TunnelPlatform(
     override fun createBridge(options: BridgeOptions): BridgeSession =
         throw UnsupportedOperationException("platform bridge not used")
 
-    /** The core asks the user to do something, typically "open this link to sign in to Tailscale". */
+    /**
+     * The core asks the user to do something, typically "open this link to sign in to Tailscale".
+     * Not shown: the screen reads the login link from the status and leads the user there.
+     */
     override fun sendNotification(notification: Notification) {
-        runCatching {
-            val nm = context.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(
-                    CHANNEL_CORE,
-                    context.getString(R.string.pinohub_channel_core),
-                    NotificationManager.IMPORTANCE_HIGH,
-                ),
-            )
-            val builder = android.app.Notification.Builder(context, CHANNEL_CORE)
-                .setSmallIcon(R.drawable.pinohub_ic_stat)
-                .setContentTitle(notification.title)
-                .setContentText(notification.body.ifBlank { notification.subtitle })
-                .setAutoCancel(true)
-            if (notification.openURL.isNotBlank()) {
-                val intent = Intent(Intent.ACTION_VIEW, Uri.parse(notification.openURL))
-                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                builder.setContentIntent(
-                    PendingIntent.getActivity(context, 0, intent, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
-                )
-            }
-            nm.notify(NOTIFICATION_BASE + notification.typeID, builder.build())
-        }.onSuccess {
-            AppLog.i(TAG, "core notification: ${notification.title} / ${notification.body} / url=${notification.openURL}")
-        }.onFailure { AppLog.e(TAG, "sendNotification failed", it) }
+        AppLog.i(TAG, "core notification (not shown): ${notification.title} / ${notification.body} / url=${notification.openURL}")
     }
 
-    override fun cancelNotification(identifier: String, typeID: Int) {
-        runCatching {
-            context.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_BASE + typeID)
-        }
+    override fun cancelNotification(identifier: String, typeID: Int) {}
+
+    init {
+        // Earlier versions showed those in their own channel: remove it (and what is still shown).
+        runCatching { context.getSystemService(NotificationManager::class.java).deleteNotificationChannel(OLD_CHANNEL_CORE) }
     }
 
     private class StringArray(private val iter: Iterator<String>) : StringIterator {
@@ -226,10 +201,7 @@ class TunnelPlatform(
 
     companion object {
         private const val TAG = "HubPlatform"
-        private const val CHANNEL_CORE = "pinohub-core"
-
-        /** Keeps the core's notification ids apart from the service's own. */
-        private const val NOTIFICATION_BASE = 1000
+        private const val OLD_CHANNEL_CORE = "pinohub-core"
     }
 }
 

@@ -18,14 +18,14 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { installErrorText, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
-  import { parsePort, tailnetLabel } from '../lib/checks';
+  import { ADGUARD_ARRIVES, adguardWorking, parsePort, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native, type CheckItem, type CompanionApp, type ShizukuStatus } from '../lib/native';
   import { openExternal } from '../lib/open';
   import { settings } from '../lib/settings.svelte';
   import { showError } from '../lib/showError';
-  import { ui } from '../lib/ui.svelte';
+  import { ui, type OnboardingStep } from '../lib/ui.svelte';
   import AppIcon from './AppIcon.svelte';
   import LoginDialog from './LoginDialog.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
@@ -33,9 +33,13 @@
 
   // The first-run setup, one step per screen. Steps whose result can be read move on by
   // themselves once done; the others are confirmed by the user. AdGuard VPN and AdGuard can be skipped.
-  let { mode, onclose }: { mode: 'first' | 'again'; onclose: () => void } = $props();
+  let {
+    mode,
+    startAt = null,
+    onclose,
+  }: { mode: 'first' | 'again'; startAt?: OnboardingStep | null; onclose: () => void } = $props();
 
-  type StepId = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 'adguard' | 'login' | 'start';
+  type StepId = OnboardingStep;
   const STEPS: { id: StepId; title: string; skippable?: boolean; auto?: boolean }[] = [
     { id: 'welcome', title: 'pinohub' },
     { id: 'android', title: 'Android の設定', auto: true },
@@ -46,7 +50,9 @@
     { id: 'start', title: '起動' },
   ];
 
-  let step = $state(0);
+  // Opened at one step (from the apps screen): back from there closes.
+  const firstStep = Math.max(0, STEPS.findIndex((s) => s.id === startAt));
+  let step = $state(firstStep);
   const current = $derived(STEPS[step]);
   const status = $derived(hub.status);
 
@@ -91,7 +97,7 @@
       case 'adguardVpn':
         return !!vpnApp?.installed && exit?.level === 'ok';
       case 'adguard':
-        return !!adguardApp?.installed && !!backup && (!backup.needsFix || imported);
+        return !!adguardApp?.installed && ((!!backup && (!backup.needsFix || imported)) || adguardWorking(status));
       case 'login':
         return loggedIn || (status?.state === 'running' && status.tailscale?.state === 'Running');
       case 'start':
@@ -135,15 +141,37 @@
     onclose();
   }
 
-  // A step that becomes done while it is shown moves on by itself (not one that was done already,
-  // so going back stays possible).
+  /** Whether the step's state has been read since it was shown (before that, "not done" means "unknown"). */
+  function isLoaded(id: StepId): boolean {
+    switch (id) {
+      case 'android':
+        return !!status && !!settings.value;
+      case 'shizuku':
+        return !!shizuku;
+      case 'adguardVpn':
+        return hub.apps.length > 0 && (!vpnApp?.installed || exit !== null);
+      case 'login':
+        return !!status;
+      default:
+        return true;
+    }
+  }
+  const loaded = $derived(isLoaded(current.id));
+
+  // A step that becomes done while it is shown moves on by itself. One that was done already when
+  // its state was first read does not (set up before, or going back): the user presses 次へ.
   let seenStep = -1;
-  let wasDone = true;
+  let wasDone: boolean | null = null;
   $effect(() => {
     const d = done;
     const s = step;
+    const l = loaded;
     if (s !== seenStep) {
       seenStep = s;
+      wasDone = null;
+    }
+    if (!l) return;
+    if (wasDone === null) {
       wasDone = d;
       return;
     }
@@ -155,9 +183,9 @@
     wasDone = d;
   });
 
-  // Back: the previous step (from the first one, close when it was opened again from the settings).
+  // Back: the previous step (from the first one, close when it was opened again).
   $effect(() => {
-    if (step > 0) {
+    if (step > firstStep) {
       const s = step;
       return ui.pushLayer(() => void go(s - 1));
     }
@@ -204,8 +232,18 @@
     return () => clearInterval(timer);
   });
 
+  // Read AdGuard VPN afresh each time its step is shown (an old result would look "done already").
+  let probedStep = -1;
   $effect(() => {
-    if (current.id === 'adguardVpn' && vpnApp?.installed) void probeExit();
+    if (current.id !== 'adguardVpn') {
+      probedStep = -1;
+      return;
+    }
+    if (vpnApp?.installed && probedStep !== step) {
+      probedStep = step;
+      exit = null;
+      void probeExit();
+    }
   });
 
   // ---- actions ----
@@ -482,7 +520,7 @@
             </label>
             <label class="field">
               <span class="field-label">パスワード</span>
-              <input class="input" type="password" autocomplete="off" bind:value={exitPassword} />
+              <input class="input" type="text" autocomplete="off" spellcheck="false" bind:value={exitPassword} />
             </label>
             <div class="row">
               <span class="grow"></span>
@@ -499,6 +537,9 @@
           {@render appRow(adguardApp, 'adguard')}
           {#if !shizukuReady && !adguardApp?.installed}
             <StatusLine kind="warn">Shizuku が必要です</StatusLine>
+          {/if}
+          {#if adguardApp?.installed && adguardWorking(status)}
+            <SettingRow name={ADGUARD_ARRIVES} icon={CircleCheck} class="check-ok" />
           {/if}
           {#if adguardApp?.installed}
             {@render openRow(`${agNo('export')}. 設定をエクスポート`, 'AdGuard → 設定 → ︙ → 設定のエクスポート', adguardApp, 'adguard')}

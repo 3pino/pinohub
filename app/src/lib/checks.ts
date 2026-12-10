@@ -51,6 +51,19 @@ export function routeGroups(r: Routing): RouteGroup[] {
   ];
 }
 
+/** Checks.kt's item when AdGuard's traffic arrives at pinohub. */
+export const ADGUARD_ARRIVES = 'AdGuard の通信が pinohub を経由しています';
+
+/**
+ * AdGuard is set up and working with pinohub: its traffic arrives and nothing about AdGuard
+ * itself is wrong (AdGuard VPN's own problems do not count).
+ */
+export function adguardWorking(s: Pick<HubStatus, 'state' | 'routing' | 'checks'> | null): boolean {
+  if (!s || s.state !== 'running' || !s.routing.adguard) return false;
+  const bad = s.checks.some((c) => c.level === 'bad' && !c.what.startsWith('AdGuard VPN'));
+  return !bad && s.checks.some((c) => c.level === 'ok' && c.what === ADGUARD_ARRIVES);
+}
+
 /** The tailnet line under the service state. */
 export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts) return '';

@@ -41,6 +41,7 @@ RULES=(
   '鎖|通信 / 経路'
   '起動時に開始|自動起動'
   'いまできること|使いはじめ|機能 / インストールと初期設定'
+  'オートメーション|自動化'
 )
 # The reasons and more wording: .pi/skills/pinohub-wording/SKILL.md
 

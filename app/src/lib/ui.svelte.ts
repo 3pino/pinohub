@@ -3,6 +3,8 @@ import { Shell } from '@3pino/app-kit-web/shell';
 export type Tab = 'home' | 'apps' | 'settings';
 /** Sub-pages inside the settings tab. */
 export type SettingsSub = 'tunnel' | 'adguard';
+/** The steps of the first-run setup (Onboarding.svelte). */
+export type OnboardingStep = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 'adguard' | 'login' | 'start';
 
 /** The width breakpoint (@3pino/design-system: 767px and below is mobile). */
 const MOBILE_QUERY = '(max-width: 767px)';
@@ -15,6 +17,8 @@ class Ui {
   settingsSub = $state<SettingsSub | null>(null);
   /** The first-run setup, when it is shown: on its own the first time, or opened again from the settings. */
   onboarding = $state<'first' | 'again' | null>(null);
+  /** The step it opens at (null: the first). */
+  onboardingStep = $state<OnboardingStep | null>(null);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;
   // Not reactive: pushing a layer from inside an $effect must not re-run that effect.
@@ -39,6 +43,12 @@ class Ui {
     this.tab = tab;
     if (tab !== 'settings') this.settingsSub = null;
     for (const l of [...this.layers].reverse()) l.close();
+  }
+
+  /** Opens the first-run setup again, at [step] or from the start. */
+  openOnboarding(step: OnboardingStep | null = null) {
+    this.onboardingStep = step;
+    this.onboarding = 'again';
   }
 
   openSettings(sub: SettingsSub) {

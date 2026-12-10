@@ -119,7 +119,7 @@
         </label>
         <label class="field">
           <span class="field-label">パスワード</span>
-          <input class="input" type="password" autocomplete="off" bind:value={draft.exitPassword} />
+          <input class="input" type="text" autocomplete="off" spellcheck="false" bind:value={draft.exitPassword} />
         </label>
         <label class="field">
           <span class="field-label">AdGuard VPN を経由しないドメイン</span>
@@ -149,16 +149,6 @@
 <style>
   .port {
     width: 8em;
-  }
-  /* The info button must not make its label taller than the others in the row. */
-  .label-info {
-    display: inline-flex;
-    align-items: center;
-    gap: var(--space-1);
-    max-height: 1lh;
-  }
-  .label-info :global(.icon-btn) {
-    margin-block: -8px;
   }
   .fields-bottom {
     align-items: flex-end;

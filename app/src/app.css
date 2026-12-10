@@ -234,6 +234,16 @@ textarea,
 .service-ok > .setting-row-icon {
   color: var(--success);
 }
+/* A field label with an info button: the button must not make it taller than the others. */
+.label-info {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+  max-height: 1lh;
+}
+.label-info .icon-btn {
+  margin-block: -8px;
+}
 .setting-row-control {
   position: relative;
   flex: none;

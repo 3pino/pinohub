@@ -149,14 +149,14 @@ object AdGuardBackup {
         val automation = json[AUTOMATION]
         val pin = (automation?.value("AutomationPinCode") as? String)?.takeIf { it.isNotEmpty() }
         when {
-            automation == null -> unknown("オートメーション")
-            automation.value("AutomationEnabled") == true -> ok("オートメーションは有効です")
+            automation == null -> unknown("自動化")
+            automation.value("AutomationEnabled") == true -> ok("自動化は有効です")
             // AdGuard makes up a password: the fixed file turns Automation on with it.
-            pin != null -> bad("オートメーションが無効です")
+            pin != null -> bad("自動化が無効です")
             // No password to use: only the user can choose one.
             else -> items += Checks.Item(
-                Checks.Level.WARN, "オートメーションが無効です",
-                "AdGuard → 設定 → 一般設定 → 詳細設定 → オートメーション",
+                Checks.Level.WARN, "自動化が無効です",
+                "AdGuard → 設定 → 一般設定 → 詳細設定 → 自動化",
             )
         }
         return Analysis(items, needsFix, pin)

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest';
-import { checkSummary, parsePort, routeGroups, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from './checks';
+import {
+  ADGUARD_ARRIVES,
+  adguardWorking,
+  checkSummary,
+  parsePort,
+  routeGroups,
+  serviceLabel,
+  serviceLevel,
+  sortChecks,
+  tailnetLabel,
+} from './checks';
 import type { CheckItem, TailscaleStatus } from './native';
 
 const item = (level: CheckItem['level'], what: string = level): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
@@ -61,6 +71,27 @@ describe('sortChecks', () => {
   it('puts problems first and keeps the order within a level', () => {
     const sorted = sortChecks([item('ok', 'a'), item('bad', 'b'), item('warn', 'c'), item('bad', 'd')]);
     expect(sorted.map((i) => i.what)).toEqual(['b', 'd', 'c', 'a']);
+  });
+});
+
+describe('adguardWorking', () => {
+  const item = (level: CheckItem['level'], what: string): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
+  const status = (checks: CheckItem[], adguard = true) => ({
+    state: 'running' as const,
+    routing: { adguard, adguardVpn: true },
+    checks,
+  });
+  it('needs AdGuard traffic at pinohub', () => {
+    expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES)]))).toBe(true);
+    expect(adguardWorking(status([]))).toBe(false);
+    expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES)], false))).toBe(false);
+    expect(adguardWorking(null)).toBe(false);
+  });
+  it('ignores AdGuard VPN problems only', () => {
+    const vpn = item('bad', 'AdGuard VPN の SOCKS5（127.0.0.1:1080）が開いていません');
+    expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), vpn]))).toBe(true);
+    const own = item('bad', 'pinohub の通信が VPN を経由しています');
+    expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), own]))).toBe(false);
   });
 });
 

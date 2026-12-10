@@ -37,6 +37,9 @@ Keep the text short. End with a noun or 「〜しています」. No explanatory
 | 直接の道 | 直接接続 |
 | 出口 (heading) | AdGuard VPN |
 | AdGuard VPN を通す | AdGuard VPN を経由 |
+| オートメーション | 自動化 (AdGuard's own name for it) |
+
+Use the other apps' own Japanese names for their features. Passwords that the other app shows in plain text are not hidden in pinohub either.
 
 Order choices from the least battery use: 省電力 → 推奨 → バランス → Tailscale 準拠.
 

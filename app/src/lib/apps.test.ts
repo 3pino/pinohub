@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appAction, compareVersions, installErrorText, keepLatest } from './apps';
+import { appAction, cleanPassword, compareVersions, installErrorText, keepLatest } from './apps';
 import type { CatalogApp } from './native';
 
 const app = (installed: string | null, latest: string | null): CatalogApp => ({
@@ -41,6 +41,17 @@ describe('keepLatest', () => {
     expect(kept.latest).toBe('1.0.1');
     const [fresh] = keepLatest([app('1.0.1', '1.0.2')], [app('1.0.0', '1.0.1')]);
     expect(fresh.latest).toBe('1.0.2');
+  });
+});
+
+describe('cleanPassword', () => {
+  it('drops the prefix of the copy button', () => {
+    expect(cleanPassword('password: jXsD6c8')).toBe('jXsD6c8');
+    expect(cleanPassword(' Password:jXsD6c8\n')).toBe('jXsD6c8');
+  });
+  it('keeps a plain password', () => {
+    expect(cleanPassword('jXsD6c8')).toBe('jXsD6c8');
+    expect(cleanPassword('mypassword: x')).toBe('mypassword: x');
   });
 });
 

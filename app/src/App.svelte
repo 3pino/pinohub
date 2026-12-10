@@ -105,7 +105,10 @@
     const s = hub.status;
     if (!s || s.onboarded || ui.onboardingOpened) return;
     ui.onboardingOpened = true;
-    untrack(() => (ui.onboarding = 'first'));
+    untrack(() => {
+      ui.onboardingStep = null;
+      ui.onboarding = 'first';
+    });
   });
 
   const homeAlert = $derived.by(() => {
@@ -124,7 +127,9 @@
 {#if !isTauri()}
   <p class="only-tauri">pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
 {:else if ui.onboarding}
-  <Onboarding mode={ui.onboarding} onclose={() => (ui.onboarding = null)} />
+  {#key ui.onboardingStep}
+    <Onboarding mode={ui.onboarding} startAt={ui.onboardingStep} onclose={() => (ui.onboarding = null)} />
+  {/key}
 {:else}
   <div class="shell" class:shell-mobile={ui.isMobile}>
     <main class="shell-main">

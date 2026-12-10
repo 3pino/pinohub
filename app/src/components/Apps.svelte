@@ -7,7 +7,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { appAction, installErrorText, keepLatest, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
+  import { appAction, installErrorText, keepLatest, SHIZUKU_SOURCES, SHIZUKU_TEXT, WORKS_LOGOS } from '../lib/apps';
   import AppIcon from './AppIcon.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
   import { errorText } from '../lib/errors';
@@ -112,19 +112,8 @@
 
   const openUrl = (url: string) => openExternal(url);
 
-  async function installCompanion(app: CompanionApp) {
-    installing = app.id;
-    try {
-      const r = await native.installCompanion(app.id);
-      if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
-      else ui.toast(installErrorText(r.code, r.message), 'error');
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      installing = null;
-      void hub.refresh();
-    }
-  }
+  // AdGuard and AdGuard VPN need setting up after the install: the setup's step does both.
+  const setUpCompanion = (app: CompanionApp) => ui.openOnboarding(app.id);
 
   async function openCompanion(app: CompanionApp) {
     try {
@@ -190,10 +179,8 @@
           <div class="setting-row-control">
             {#if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
-            {:else if installing === app.id}
-              <StatusLine busy>インストール中</StatusLine>
             {:else}
-              <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => installCompanion(app)}>
+              <Button variant="primary" icon={Download} disabled={installing !== null} onclick={() => setUpCompanion(app)}>
                 インストール
               </Button>
             {/if}
@@ -212,7 +199,7 @@
       {#each apps as app (app.id)}
         {@const action = appAction(app)}
         <div class="setting-row">
-          <AppIcon icon={app.icon} />
+          <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
           <div class="setting-row-info">
             <div class="setting-row-name">{app.name}</div>
             <div class="setting-row-description">{describe(app, action)}</div>
