@@ -33,6 +33,22 @@ class CatalogTest {
         assertTrue(Catalog.compareVersions("1.0", "1.0.0") == 0)
         assertTrue(Catalog.compareVersions("1.0.0-beta", "1.0.0") < 0)
         assertTrue(Catalog.compareVersions("0.3.0", "0.10.0") < 0)
+        assertTrue(Catalog.compareVersions("0.2.0-beta.10", "0.2.0-beta.9") > 0)
+        assertTrue(Catalog.compareVersions("0.2.0-beta.1", "0.2.0-beta") > 0)
+        assertTrue(Catalog.compareVersions("0.2.0-alpha.1", "0.2.0-beta.1") < 0)
+        assertTrue(Catalog.compareVersions("0.2.0-1", "0.2.0-beta") < 0)
+        assertTrue(Catalog.compareVersions("0.2.0-beta.1", "0.1.9") > 0)
+    }
+
+    @Test
+    fun tagsFromAtom() {
+        val atom = """
+            <feed><entry><link rel="alternate" type="text/html" href="https://github.com/3pino/pinohub/releases/tag/v0.2.0-beta.1"/></entry>
+            <entry><link rel="alternate" type="text/html" href="https://github.com/3pino/pinohub/releases/tag/v0.1.11"/></entry>
+            <entry><link rel="alternate" type="text/html" href="https://github.com/3pino/pinohub/releases/tag/core-2"/></entry>
+            <entry><link rel="alternate" type="text/html" href="https://github.com/other/repo/releases/tag/v9.0.0"/></entry></feed>
+        """.trimIndent()
+        assertEquals(listOf("v0.2.0-beta.1", "v0.1.11"), Catalog.tagsFromAtom("3pino/pinohub", atom))
     }
 
     @Test

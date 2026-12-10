@@ -19,7 +19,7 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 
 ## 入れる手順（`installer/Installer.kt`）
 
-1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）
+1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）
 2. APK を取る: 名前は works の `android-apk` アクションの決まり（`<アプリ>_<版>_android-arm64.apk`）。取ってよいのは `github.com` と、その資産の置き場（`*.githubusercontent.com`）だけ。アプリの外部ファイルの置き場（`Android/data/dev.pinohub.app/files/apks`）に置き、入れたら消す
 3. Android 自身に APK を読ませて確かめる: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
 4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）

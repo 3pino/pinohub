@@ -79,5 +79,10 @@ class TunnelSettings(private val context: Context) {
         }
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
 
+    /** The apps screen offers pre-releases (beta versions) of the 3pino Works apps too. */
+    var beta: Boolean
+        get() = prefs.getBoolean("beta", false)
+        set(v) = prefs.edit().putBoolean("beta", v).apply()
+
     private fun str(key: String, def: String = ""): String = prefs.getString(key, def) ?: def
 }

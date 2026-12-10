@@ -22,8 +22,39 @@ object Installer {
 
     data class Latest(val tag: String, val version: String)
 
+    /**
+     * The release to install: the latest one, or with [beta] the newest of the latest and the
+     * pre-releases. Null: no release yet.
+     */
+    fun latest(entry: Catalog.Entry, beta: Boolean): Latest? {
+        val stable = stable(entry)
+        if (!beta) return stable
+        val pre = runCatching { newestInAtom(entry) }
+            .onFailure { AppLog.w(TAG, "releases.atom of ${entry.repo}: ${it.message}") }
+            .getOrNull()
+        return listOfNotNull(stable, pre).maxWithOrNull { a, b -> Catalog.compareVersions(a.version, b.version) }
+    }
+
+    /** The newest release in `releases.atom` (pre-releases included). */
+    private fun newestInAtom(entry: Catalog.Entry): Latest? {
+        val conn = URL("https://github.com/${entry.repo}/releases.atom").openConnection() as HttpURLConnection
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        try {
+            val code = conn.responseCode
+            if (code == 404) return null
+            if (code != 200) throw IOException("HTTP $code from ${entry.repo}")
+            val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
+            val tag = Catalog.tagsFromAtom(entry.repo, text)
+                .maxWithOrNull { a, b -> Catalog.compareVersions(a, b) } ?: return null
+            return Latest(tag, Catalog.versionOf(tag))
+        } finally {
+            conn.disconnect()
+        }
+    }
+
     /** The latest release, read from GitHub's redirect (no API, so no rate limit). Null: no release yet. */
-    fun latest(entry: Catalog.Entry): Latest? {
+    private fun stable(entry: Catalog.Entry): Latest? {
         val conn = URL("https://github.com/${entry.repo}/releases/latest").openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10_000
@@ -42,11 +73,11 @@ object Installer {
 
     /** One install at a time (they share the download dir). */
     @Synchronized
-    fun install(ctx: Context, entry: Catalog.Entry): Latest {
+    fun install(ctx: Context, entry: Catalog.Entry, beta: Boolean): Latest {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
-        val latest = latest(entry) ?: throw Failure("no_release", "no release in ${entry.repo}")
+        val latest = latest(entry, beta) ?: throw Failure("no_release", "no release in ${entry.repo}")
         val dir = File(ctx.getExternalFilesDir(null), "apks").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, entry.assetName(latest.version))

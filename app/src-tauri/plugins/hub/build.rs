@@ -22,6 +22,7 @@ const COMMANDS: &[&str] = &[
     "adguard_save_fixed",
     "install_companion",
     "set_onboarded",
+    "set_beta",
     "probe_exit",
 ];
 

@@ -7,7 +7,16 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { appAction, installErrorText, keepLatest, SHIZUKU_SOURCES, SHIZUKU_TEXT, WORKS_LOGOS } from '../lib/apps';
+  import {
+    appAction,
+    installErrorText,
+    isPrerelease,
+    keepLatest,
+    SHIZUKU_SOURCES,
+    SHIZUKU_TEXT,
+    WORKS_LOGOS,
+  } from '../lib/apps';
+  import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import AppIcon from './AppIcon.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
   import { errorText } from '../lib/errors';
@@ -19,6 +28,8 @@
 
   let shizuku = $state<ShizukuStatus | null>(null);
   let apps = $state<CatalogApp[]>([]);
+  /** Pre-releases count as the latest too. */
+  let beta = $state(false);
   let checking = $state(false);
   /** The app being installed (one at a time). */
   let installing = $state<string | null>(null);
@@ -34,8 +45,9 @@
   async function loadApps(checkLatest: boolean) {
     if (checkLatest) checking = true;
     try {
-      const next = await native.catalog(checkLatest);
-      apps = checkLatest ? next : keepLatest(next, apps);
+      const r = await native.catalog(checkLatest);
+      beta = r.beta;
+      apps = checkLatest ? r.apps : keepLatest(r.apps, apps);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -111,6 +123,15 @@
   }
 
   const openUrl = (url: string) => openExternal(url);
+
+  async function setBeta(on: boolean) {
+    try {
+      await native.setBeta(on);
+      await loadApps(true);
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
+  }
 
   // AdGuard and AdGuard VPN need setting up after the install: the setup's step does both.
   const setUpCompanion = (app: CompanionApp) => ui.openOnboarding(app.id);
@@ -190,6 +211,11 @@
     </Section>
 
     <Section title="3pino Works">
+      <SettingRow name="ベータ版">
+        {#snippet control()}
+          <Toggle label="ベータ版" checked={beta} disabled={checking || installing !== null} onchange={setBeta} />
+        {/snippet}
+      </SettingRow>
       <div class="row">
         <span class="grow"></span>
         <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
@@ -201,7 +227,10 @@
         <div class="setting-row">
           <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
           <div class="setting-row-info">
-            <div class="setting-row-name">{app.name}</div>
+            <div class="setting-row-name">
+              {app.name}
+              {#if isPrerelease(app.installed)}<span class="pill pill-accent">ベータ版</span>{/if}
+            </div>
             <div class="setting-row-description">{describe(app, action)}</div>
           </div>
           <div class="setting-row-control">

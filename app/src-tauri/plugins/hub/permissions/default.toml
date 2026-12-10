@@ -25,5 +25,6 @@ permissions = [
   "allow-adguard-save-fixed",
   "allow-install-companion",
   "allow-set-onboarded",
+  "allow-set-beta",
   "allow-probe-exit",
 ]

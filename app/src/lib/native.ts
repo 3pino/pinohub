@@ -147,7 +147,9 @@ export const native = {
   shizukuStatus: () => call<ShizukuStatus>('shizuku_status'),
   /** Shows Shizuku's permission dialog; resolves with the state after the answer. */
   shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),
-  catalog: async (checkLatest: boolean) => (await call<{ apps: CatalogApp[] }>('catalog', { checkLatest })).apps,
+  /** The 3pino Works apps; `beta`: pre-releases count as the latest too. */
+  catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
+  setBeta: (value: boolean) => call<void>('set_beta', { value }),
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
   installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),

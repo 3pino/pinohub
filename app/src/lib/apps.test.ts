@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appAction, cleanPassword, compareVersions, installErrorText, keepLatest } from './apps';
+import { appAction, cleanPassword, compareVersions, installErrorText, isPrerelease, keepLatest } from './apps';
 import type { CatalogApp } from './native';
 
 const app = (installed: string | null, latest: string | null): CatalogApp => ({
@@ -21,6 +21,18 @@ describe('compareVersions', () => {
     expect(compareVersions('1.0', '1.0.0')).toBe(0);
     expect(compareVersions('1.0.0-beta', '1.0.0')).toBe(-1);
     expect(compareVersions('0.3.0', '0.10.0')).toBe(-1);
+  });
+  it('orders pre-releases like semver', () => {
+    expect(compareVersions('0.2.0-beta.10', '0.2.0-beta.9')).toBe(1);
+    expect(compareVersions('0.2.0-beta.1', '0.2.0-beta')).toBe(1);
+    expect(compareVersions('0.2.0-alpha.1', '0.2.0-beta.1')).toBe(-1);
+    expect(compareVersions('0.2.0-1', '0.2.0-beta')).toBe(-1);
+    expect(compareVersions('0.2.0-beta.1', '0.1.9')).toBe(1);
+  });
+  it('tells a pre-release', () => {
+    expect(isPrerelease('0.2.0-beta.1')).toBe(true);
+    expect(isPrerelease('v0.2.0')).toBe(false);
+    expect(isPrerelease(null)).toBe(false);
   });
 });
 

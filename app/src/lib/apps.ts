@@ -24,12 +24,15 @@ export const WORKS_LOGOS: Record<string, WorksLogo> = {
   },
 };
 
-/** Compares dotted versions (`0.2.10` > `0.2.9`); a pre-release sorts before its release. Same as Catalog.kt. */
+/**
+ * Compares dotted versions (`0.2.10` > `0.2.9`); a pre-release sorts before its release, and
+ * pre-releases compare part by part as semver does (`beta.10` > `beta.9`). Same as Catalog.kt.
+ */
 export function compareVersions(a: string, b: string): number {
   const split = (v: string) => {
-    const s = v.replace(/^v/, '');
-    const core = s.split(/[-+]/, 1)[0];
+    const s = v.replace(/^v/, '').split('+', 1)[0];
     const dash = s.indexOf('-');
+    const core = dash >= 0 ? s.slice(0, dash) : s;
     return { nums: core.split('.').map((x) => Number.parseInt(x, 10) || 0), pre: dash >= 0 ? s.slice(dash + 1) : '' };
   };
   const x = split(a);
@@ -40,8 +43,21 @@ export function compareVersions(a: string, b: string): number {
   }
   if (!x.pre && y.pre) return 1;
   if (x.pre && !y.pre) return -1;
-  return x.pre < y.pre ? -1 : x.pre > y.pre ? 1 : 0;
+  const px = x.pre.split('.');
+  const py = y.pre.split('.');
+  for (let i = 0; i < Math.max(px.length, py.length); i++) {
+    if (px[i] === undefined) return -1;
+    if (py[i] === undefined) return 1;
+    const nx = /^\d+$/.test(px[i]);
+    const ny = /^\d+$/.test(py[i]);
+    const d = nx && ny ? Number(px[i]) - Number(py[i]) : nx ? -1 : ny ? 1 : px[i] < py[i] ? -1 : px[i] > py[i] ? 1 : 0;
+    if (d !== 0) return Math.sign(d);
+  }
+  return 0;
 }
+
+/** A pre-release (`0.2.0-beta.1`): shown as a beta. */
+export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.replace(/^v/, '').split('+', 1)[0].includes('-');
 
 /** What the button of an app does: install it, update it, or nothing (up to date or unknown). */
 export function appAction(app: CatalogApp): AppAction {

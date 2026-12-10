@@ -70,12 +70,14 @@ object Catalog {
 
     /**
      * Compares dotted versions (`0.2.10` > `0.2.9`). A pre-release suffix sorts before the
-     * release. Unparsable parts count as 0.
+     * release, and pre-releases compare part by part as semver does (`beta.10` > `beta.9`).
+     * Unparsable parts count as 0. Same as compareVersions in the screen's lib/apps.ts.
      */
     fun compareVersions(a: String, b: String): Int {
         fun split(v: String): Pair<List<Int>, String> {
-            val core = v.removePrefix("v").substringBefore('-').substringBefore('+')
-            val pre = v.substringAfter('-', "")
+            val s = v.removePrefix("v").substringBefore('+')
+            val core = s.substringBefore('-')
+            val pre = s.substringAfter('-', "")
             return core.split('.').map { it.toIntOrNull() ?: 0 } to pre
         }
         val (ca, pa) = split(a)
@@ -84,11 +86,37 @@ object Catalog {
             val d = (ca.getOrElse(i) { 0 }).compareTo(cb.getOrElse(i) { 0 })
             if (d != 0) return d
         }
-        return when {
-            pa.isEmpty() && pb.isNotEmpty() -> 1
-            pa.isNotEmpty() && pb.isEmpty() -> -1
-            else -> pa.compareTo(pb)
+        if (pa.isEmpty() && pb.isNotEmpty()) return 1
+        if (pa.isNotEmpty() && pb.isEmpty()) return -1
+        val xa = pa.split('.')
+        val xb = pb.split('.')
+        for (i in 0 until maxOf(xa.size, xb.size)) {
+            val p = xa.getOrNull(i) ?: return -1
+            val q = xb.getOrNull(i) ?: return 1
+            val np = p.toLongOrNull()
+            val nq = q.toLongOrNull()
+            val d = when {
+                np != null && nq != null -> np.compareTo(nq)
+                np != null -> -1
+                nq != null -> 1
+                else -> p.compareTo(q)
+            }
+            if (d != 0) return d
         }
+        return 0
+    }
+
+    /**
+     * The tags in a repository's `releases.atom` (the newest releases, pre-releases included;
+     * no API, so no rate limit). Only tags that look like versions.
+     */
+    fun tagsFromAtom(repo: String, atom: String): List<String> {
+        val prefix = Regex.escape("https://github.com/$repo/releases/tag/")
+        return Regex("""<link[^>]*href="$prefix([^"?#]+)"""").findAll(atom)
+            .map { java.net.URLDecoder.decode(it.groupValues[1], "UTF-8") }
+            .filter { TAG.matches(it) }
+            .distinct()
+            .toList()
     }
 
     /** `AB:cd:...` or `abcd...` -> `abcd...`. */

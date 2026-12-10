@@ -265,6 +265,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** Offer pre-releases of the 3pino Works apps (the apps screen). */
+    @Command
+    fun setBeta(invoke: Invoke) {
+        settings.beta = invoke.parseArgs(FlagArgs::class.java).value
+        invoke.resolve()
+    }
+
     /** The first-run setup is done (or shown again: false). */
     @Command
     fun setOnboarded(invoke: Invoke) {
@@ -517,8 +524,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         background(invoke) {
             val list = JSArray()
             val entries = Catalog.ENTRIES
+            val beta = settings.beta
             val latest = if (checkLatest) {
-                entries.map { e -> worker.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e) } } }
+                entries.map { e -> worker.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e, beta) } } }
                     .map { it.get() }
             } else {
                 null
@@ -537,7 +545,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
                 o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)
                 list.put(o)
             }
-            JSObject().put("apps", list)
+            JSObject().put("apps", list).put("beta", beta)
         }
     }
 
@@ -555,7 +563,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
         background(invoke) {
             try {
-                val latest = Installer.install(activity, entry)
+                val latest = Installer.install(activity, entry, settings.beta)
                 JSObject().put("ok", true).put("version", latest.version)
             } catch (f: Installer.Failure) {
                 AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
