@@ -3,7 +3,11 @@
   import BatteryCharging from '@lucide/svelte/icons/battery-charging';
   import Bell from '@lucide/svelte/icons/bell';
   import Network from '@lucide/svelte/icons/network';
+  import Power from '@lucide/svelte/icons/power';
   import Shield from '@lucide/svelte/icons/shield';
+  import ShieldCheck from '@lucide/svelte/icons/shield-check';
+  import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
+  import { settings } from '../lib/settings.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -21,7 +25,12 @@
 
   onMount(() => {
     void updater.loadVersion();
+    if (isAndroid && !settings.value) void settings.load();
   });
+
+  async function setStartOnBoot(on: boolean) {
+    if (settings.value) await settings.save({ ...settings.value, startOnBoot: on }, { quiet: true });
+  }
 
   // A sub-page closes with the back action.
   $effect(() => {
@@ -31,7 +40,6 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
-  const missingApps = $derived(hub.apps.filter((a) => !a.installed).length);
 
   async function act(task: () => Promise<unknown>) {
     try {
@@ -53,15 +61,29 @@
     {#if isAndroid}
       <Section title="接続">
         <SettingRow name="tailnet とプロキシ" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
-        <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')}>
-          {#snippet control()}
-            {#if missingApps > 0}<span class="pill pill-bad">未導入 {missingApps}</span>{/if}
-          {/snippet}
-        </SettingRow>
+        <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')} />
       </Section>
 
       {#if status}
         <Section title="Android の設定">
+          {#if settings.value}
+            {@const value = settings.value}
+            <SettingRow name="自動起動" icon={Power}>
+              {#snippet control()}
+                <Toggle
+                  label="自動起動"
+                  checked={value.startOnBoot}
+                  disabled={settings.saving}
+                  onchange={setStartOnBoot}
+                />
+              {/snippet}
+            </SettingRow>
+          {/if}
+          <SettingRow name="VPN" icon={ShieldCheck}>
+            {#snippet control()}
+              <Button onclick={() => act(() => native.runAction('vpn_settings'))}>開く</Button>
+            {/snippet}
+          </SettingRow>
           <SettingRow name="通知" icon={Bell}>
             {#snippet control()}
               {#if status.notifications}

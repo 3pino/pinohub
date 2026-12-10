@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Check user-facing Japanese wording in UI and Android plugin sources.
+# Check user-facing Japanese wording in UI and Android plugin sources, and README.md.
 #
 #   scripts/check-wording.sh           # check all tracked target files
 #   scripts/check-wording.sh --staged  # check staged target files (for pre-commit)
@@ -37,6 +37,10 @@ RULES=(
   '届いて|届く|届きます|経由しています'
   '中継|DERP|Tailscale のサーバー経由'
   '電池の使い方|通信'
+  '3pino のアプリ|3pino Works'
+  '鎖|通信 / 経路'
+  '起動時に開始|自動起動'
+  'いまできること|使いはじめ|機能 / インストールと初期設定'
 )
 # The reasons and more wording: .pi/skills/pinohub-wording/SKILL.md
 
@@ -44,6 +48,7 @@ is_target_file() {
   case "$1" in
     app/src/*.test.ts|app/src/*.spec.ts) return 1 ;;
     app/src/*.svelte|app/src/*.ts) return 0 ;;
+    README.md) return 0 ;;
     app/src-tauri/plugins/*/android/src/main/*.kt|app/src-tauri/plugins/*/android/src/main/*.xml) return 0 ;;
     *) return 1 ;;
   esac

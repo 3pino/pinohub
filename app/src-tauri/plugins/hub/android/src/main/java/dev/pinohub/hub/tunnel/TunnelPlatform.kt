@@ -34,11 +34,14 @@ import java.net.NetworkInterface
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 
 /**
- * What the core needs from Android. pinohub never opens a TUN (it holds no VPN slot), so
- * everything tunnel-related is a stub. Callbacks run on Go threads: nothing here may throw
- * except where the Java signature declares it (an escaping exception aborts the process).
+ * What the core needs from Android. The TUN exists only without AdGuard ([openTun] is the
+ * service's). Callbacks run on Go threads: nothing here may throw except where the Java
+ * signature declares it (an escaping exception aborts the process).
  */
-class TunnelPlatform(private val context: Context) : PlatformInterface {
+class TunnelPlatform(
+    private val context: Context,
+    private val tun: (TunOptions) -> Int,
+) : PlatformInterface {
 
     override fun localDNSTransport(): LocalDNSTransport = LocalResolver
 
@@ -77,7 +80,7 @@ class TunnelPlatform(private val context: Context) : PlatformInterface {
     @Volatile
     private var bindDenied = false
 
-    override fun openTun(options: TunOptions): Int = error("pinohub has no TUN")
+    override fun openTun(options: TunOptions): Int = tun(options)
 
     override fun findConnectionOwner(
         ipProtocol: Int,

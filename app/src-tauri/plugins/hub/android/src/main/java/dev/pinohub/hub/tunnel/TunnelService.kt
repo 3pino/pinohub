@@ -4,13 +4,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
-import android.app.Service
 import android.content.Context
 import android.content.Intent
+import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
+import android.net.VpnService
 import android.os.Build
-import android.os.IBinder
+import android.os.ParcelFileDescriptor
 import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
@@ -19,27 +20,42 @@ import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
 import io.nekohasekai.libbox.OverrideOptions
+import io.nekohasekai.libbox.RoutePrefixIterator
 import io.nekohasekai.libbox.SetupOptions
+import io.nekohasekai.libbox.StringIterator
 import io.nekohasekai.libbox.SystemProxyStatus
+import io.nekohasekai.libbox.TunOptions
 import java.util.concurrent.Executors
 
 enum class CoreState { Stopped, Starting, Running, Stopping }
 
 /**
  * Foreground service that hosts the core: a local proxy on 127.0.0.1 and the tailnet node.
- * It holds no VPN slot, so it coexists with AdGuard (which is the VPN).
+ * With AdGuard it holds no VPN slot and coexists with AdGuard (which is the VPN). Without
+ * AdGuard it is the VPN itself (a VpnService: the core asks for the interface in [openTun]).
+ * The system also starts it as the always-on VPN (onBind is VpnService's).
  */
-class TunnelService : Service(), CommandServerHandler {
+class TunnelService : VpnService(), CommandServerHandler {
 
     private val worker = Executors.newSingleThreadExecutor()
     private var commandServer: CommandServer? = null
+    private var tunFd: ParcelFileDescriptor? = null
 
     override fun onCreate() {
         super.onCreate()
         Hub.init(this)
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    /** Another app took the VPN (or the user turned pinohub's off in Android's settings). */
+    override fun onRevoke() {
+        AppLog.w(TAG, "VPN revoked")
+        TunnelSettings(this).wantRunning = false
+        worker.execute {
+            stopCore()
+            lastError = "ほかのアプリが VPN を開始したため、停止しました"
+            stopSelf()
+        }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         when (intent?.action) {
@@ -82,7 +98,8 @@ class TunnelService : Service(), CommandServerHandler {
         try {
             val paths = TunnelPaths(filesDir)
             ensureLibbox(paths)
-            val options = TunnelSettings(this).options
+            val options = TunnelSettings(this).effectiveOptions
+            if (options.ownVpn && prepare(this) != null) error("VPN の許可がありません。アプリから起動してください")
             val config = ConfigBuilder.build(paths, options, Build.MODEL)
             // Keep the previous run's log for the report.
             if (paths.log.length() > 0) {
@@ -95,10 +112,11 @@ class TunnelService : Service(), CommandServerHandler {
                 runCatching { commandServer?.resetNetwork() }
             }
 
-            val cs = CommandServer(this, TunnelPlatform(applicationContext))
+            val cs = CommandServer(this, TunnelPlatform(applicationContext) { openTun(it) })
             cs.start()
             commandServer = cs
             cs.startOrReloadService(config, OverrideOptions())
+            runningOptions = options
             setState(CoreState.Running, "")
             AppLog.i(TAG, "core running")
             updateNotification()
@@ -129,7 +147,58 @@ class TunnelService : Service(), CommandServerHandler {
             runCatching { cs.close() }
             runCatching { cs.closeService() }
         }
+        runCatching { tunFd?.close() }
+        tunFd = null
+        runningOptions = null
         DefaultNetworkMonitor.stop()
+    }
+
+    // --- the VPN interface (only without AdGuard) -------------------------------------------
+
+    /** Called by the core (a Go thread) for the tun inbound; returns the interface's fd. */
+    private fun openTun(options: TunOptions): Int {
+        if (prepare(this) != null) error("VPN permission missing")
+        val builder = Builder()
+            .setSession("pinohub")
+            .setMtu(options.mtu)
+        if (Build.VERSION.SDK_INT >= 29) builder.setMetered(false)
+        options.inet4Address.forEach { builder.addAddress(it.address(), it.prefix()) }
+        options.inet6Address.forEach { builder.addAddress(it.address(), it.prefix()) }
+        if (options.autoRoute) {
+            options.dnsServerAddress.forEach { builder.addDnsServer(it) }
+            // The ranges already have the excluded ones taken out (they work on every API level).
+            var v4 = 0
+            options.inet4RouteRange.forEach { builder.addRoute(it.address(), it.prefix()); v4++ }
+            if (v4 == 0) builder.addRoute("0.0.0.0", 0)
+            var v6 = 0
+            options.inet6RouteRange.forEach { builder.addRoute(it.address(), it.prefix()); v6++ }
+            if (v6 == 0) builder.addRoute("::", 0)
+            options.excludePackage.forEach { pkg ->
+                try {
+                    builder.addDisallowedApplication(pkg)
+                } catch (_: PackageManager.NameNotFoundException) {
+                    // Not installed: nothing to leave out.
+                }
+            }
+        }
+        // pinohub's own sockets (Tailscale, the hop to AdGuard VPN) go to the physical network.
+        builder.addDisallowedApplication(packageName)
+        Hub.launchIntent()?.let { launch ->
+            builder.setConfigureIntent(PendingIntent.getActivity(this, 2, launch, PendingIntent.FLAG_IMMUTABLE))
+        }
+        val pfd = builder.establish() ?: error("VPN permission missing or revoked")
+        runCatching { tunFd?.close() }
+        tunFd = pfd
+        AppLog.i(TAG, "VPN interface up")
+        return pfd.fd
+    }
+
+    private inline fun RoutePrefixIterator.forEach(f: (io.nekohasekai.libbox.RoutePrefix) -> Unit) {
+        while (hasNext()) f(next())
+    }
+
+    private inline fun StringIterator.forEach(f: (String) -> Unit) {
+        while (hasNext()) f(next())
     }
 
     // --- CommandServerHandler -------------------------------------------------------------
@@ -142,7 +211,7 @@ class TunnelService : Service(), CommandServerHandler {
         worker.execute {
             runCatching {
                 val cs = commandServer ?: return@execute
-                val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).options, Build.MODEL)
+                val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL)
                 cs.startOrReloadService(config, OverrideOptions())
             }.onFailure { AppLog.e(TAG, "reload failed", it) }
         }
@@ -222,6 +291,14 @@ class TunnelService : Service(), CommandServerHandler {
         @Volatile
         var lastError: String = ""
             private set
+
+        /** The options the running core was started with (companion apps that are missing left out). */
+        @Volatile
+        var runningOptions: TunnelOptions? = null
+            private set
+
+        /** Whether starting with [o] needs the user's VPN consent first (an Intent to show), or null. */
+        fun vpnConsent(context: Context, o: TunnelOptions): Intent? = if (o.ownVpn) prepare(context) else null
 
         /** `SystemClock.elapsedRealtime()` when the core last became Running. */
         @Volatile

@@ -66,6 +66,38 @@ class ConfigBuilderTest {
     }
 
     @Test
+    fun noTunWithAdguard() {
+        assertEquals(1, build().getJSONArray("inbounds").length())
+    }
+
+    @Test
+    fun ownVpnWithoutExitCarriesOnlyTheTailnet() {
+        val root = build(TunnelOptions(useAdguard = false, exitEnabled = false))
+        val tun = root.getJSONArray("inbounds").getJSONObject(1)
+        assertEquals("tun", tun.getString("type"))
+        assertEquals(ConfigBuilder.TAILNET_CIDRS.size, tun.getJSONArray("route_address").length())
+        assertFalse(tun.has("exclude_package"))
+        val rules = root.getJSONObject("route").getJSONArray("rules")
+        val actions = (0 until rules.length()).map { rules.getJSONObject(it).optString("action") }
+        assertTrue("hijack-dns" in actions)
+    }
+
+    @Test
+    fun ownVpnWithExitCarriesEverythingButAdguardVpn() {
+        val tun = build(TunnelOptions(useAdguard = false)).getJSONArray("inbounds").getJSONObject(1)
+        assertFalse(tun.has("route_address"))
+        assertEquals("com.adguard.vpn", tun.getJSONArray("exclude_package").getString(0))
+    }
+
+    @Test
+    fun effectiveLeavesOutMissingApps() {
+        val o = TunnelOptions().effective(adguardInstalled = false, adguardVpnInstalled = true)
+        assertTrue(o.ownVpn)
+        assertTrue(o.exitEnabled)
+        assertFalse(TunnelOptions(exitEnabled = true).effective(true, false).exitEnabled)
+    }
+
+    @Test
     fun defaultHostnameWithoutModel() {
         assertEquals("pinohub", ConfigBuilder.defaultHostname(null))
         assertEquals("pinohub-sm-s921b", ConfigBuilder.defaultHostname("SM-S921B"))

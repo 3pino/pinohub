@@ -147,6 +147,9 @@ textarea,
 .pill-muted {
   color: var(--text-muted);
 }
+.pill-accent {
+  color: var(--accent);
+}
 .bar {
   height: 6px;
   border-radius: var(--radius-pill);
@@ -219,11 +222,17 @@ textarea,
   min-width: 100%;
 }
 /* Check items (Home, AdGuard's settings file): the icon in the level's color. */
-.check-bad > .setting-row-icon {
+.check-bad > .setting-row-icon,
+.service-bad > .setting-row-icon {
   color: var(--danger);
 }
-.check-warn > .setting-row-icon {
+.check-warn > .setting-row-icon,
+.service-warn > .setting-row-icon {
   color: var(--warning);
+}
+/* The service state with nothing to fix: the check mark in the color of the text. */
+.service-ok > .setting-row-icon {
+  color: var(--text);
 }
 .setting-row-control {
   position: relative;

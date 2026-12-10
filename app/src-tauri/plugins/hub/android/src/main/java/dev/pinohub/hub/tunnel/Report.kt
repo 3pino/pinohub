@@ -21,7 +21,7 @@ object Report {
 
     fun build(context: Context, withInternetTest: Boolean): String {
         val settings = TunnelSettings(context)
-        val o = settings.options
+        val o = TunnelService.runningOptions ?: settings.effectiveOptions
         val paths = TunnelPaths(context.filesDir)
         val sb = StringBuilder()
 
@@ -52,6 +52,7 @@ object Report {
         sb.append("auth key: ${if (o.authKey.isEmpty()) "(empty)" else "set, ${o.authKey.length} chars"}\n")
         sb.append("hostname: ${o.hostname.ifEmpty { "(default)" }}\n")
         sb.append("control url: ${o.controlUrl.ifEmpty { "(default)" }}\n")
+        sb.append("routing: ${if (o.ownVpn) "pinohub VPN" else "AdGuard"} (use AdGuard: ${settings.options.useAdguard}, AdGuard VPN: ${settings.options.exitEnabled})\n")
         sb.append("proxy port: ${o.proxyPort}\n")
         sb.append("exit: ${if (o.exitEnabled) "${o.exitHost}:${o.exitPort}, auth ${if (o.exitUser.isEmpty()) "none" else "user set"}" else "off"}\n")
         sb.append("power mode: ${o.powerMode}\n")

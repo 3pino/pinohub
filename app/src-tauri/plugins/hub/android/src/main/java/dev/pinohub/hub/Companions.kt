@@ -8,7 +8,8 @@ import android.os.Build
 
 /**
  * The apps pinohub works with but does not replace: AdGuard (the VPN that filters and points
- * at pinohub's proxy) and AdGuard VPN (the exit). Their settings stay in their own apps, so
+ * at pinohub's proxy) and AdGuard VPN (the exit). Both are optional (TunnelOptions.effective).
+ * Their settings stay in their own apps, so
  * pinohub only tells whether they are there and opens them.
  */
 object Companions {

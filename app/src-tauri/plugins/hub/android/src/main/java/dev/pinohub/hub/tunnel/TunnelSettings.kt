@@ -2,9 +2,10 @@ package dev.pinohub.hub.tunnel
 
 import android.content.Context
 import android.content.SharedPreferences
+import dev.pinohub.hub.Companions
 
 /** Stored settings of the tunnel, plus the hub's own switches. Plain SharedPreferences. */
-class TunnelSettings(context: Context) {
+class TunnelSettings(private val context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences("pinohub-tunnel", Context.MODE_PRIVATE)
 
@@ -13,6 +14,7 @@ class TunnelSettings(context: Context) {
             authKey = str("auth_key"),
             hostname = str("hostname"),
             controlUrl = str("control_url"),
+            useAdguard = prefs.getBoolean("use_adguard", true),
             proxyPort = prefs.getInt("proxy_port", 1081),
             exitEnabled = prefs.getBoolean("exit_enabled", true),
             exitHost = str("exit_host", "127.0.0.1"),
@@ -27,6 +29,7 @@ class TunnelSettings(context: Context) {
                 .putString("auth_key", o.authKey.trim())
                 .putString("hostname", o.hostname.trim())
                 .putString("control_url", o.controlUrl.trim())
+                .putBoolean("use_adguard", o.useAdguard)
                 .putInt("proxy_port", o.proxyPort)
                 .putBoolean("exit_enabled", o.exitEnabled)
                 .putString("exit_host", o.exitHost.trim().ifEmpty { "127.0.0.1" })
@@ -37,6 +40,13 @@ class TunnelSettings(context: Context) {
                 .putString("excluded_domains", o.excludedDomains)
                 .apply()
         }
+
+    /** [options] with the companion apps that are not installed left out (what the core runs with). */
+    val effectiveOptions: TunnelOptions
+        get() = options.effective(
+            Companions.installed(context, Companions.ADGUARD),
+            Companions.installed(context, Companions.ADGUARD_VPN),
+        )
 
     /** Password of AdGuard's Automation (Settings > Automation). Used by the fix buttons only. */
     var adguardPassword: String

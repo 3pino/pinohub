@@ -20,6 +20,7 @@ import java.util.Locale
  * "What is wrong and where do I fix it": one item per link of the chain
  *
  *   app -> AdGuard (VPN) -> outbound proxy 127.0.0.1:<port> (pinohub) -> tailnet / AdGuard VPN SOCKS5
+ *   app -> pinohub (VPN, without AdGuard) -> tailnet / AdGuard VPN SOCKS5 / direct
  *
  * Only what any app may look at, plus the always-on VPN setting through Shizuku when it is
  * available. AdGuard's own settings (its proxy, HTTPS filtering) cannot be read: the proxy is
@@ -40,7 +41,7 @@ object Checks {
     )
 
     /** Right after a start, problems are expected for a while (tailnet login, the first traffic). */
-    const val SETTLE_MS = 45_000L
+    const val SETTLE_MS = 15_000L
 
     // The exit probe talks to AdGuard VPN: do not repeat it on every refresh.
     @Volatile
@@ -53,46 +54,90 @@ object Checks {
      * @param tailnetIps the tailnet addresses this device knows (self and peers); may be empty.
      * @param tailscaleRunning whether the Tailscale endpoint reports `Running`.
      * @param uptimeMs how long the service has been running.
+     * @param o the options the core runs with (AdGuard / AdGuard VPN left out when not installed).
      */
     fun run(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, tailscaleRunning: Boolean, uptimeMs: Long): List<Item> {
         val out = mutableListOf<Item>()
-        val cm = Hub.connectivity
 
-        // 0. The apps the chain needs, and the one that fights for the VPN slot.
-        if (!Companions.installed(ctx, Companions.ADGUARD)) {
-            out += Item(
-                Level.BAD, "AdGuard がインストールされていません",
-                action = "adguard_download", actionLabel = "入手",
-            )
-        }
-        if (o.exitEnabled && !Companions.installed(ctx, Companions.ADGUARD_VPN)) {
-            out += Item(
-                Level.BAD, "AdGuard VPN がインストールされていません",
-                "使用しない場合は、設定で AdGuard VPN の経由を無効にしてください",
-                action = "adguard_vpn_download", actionLabel = "入手",
-            )
-        }
+        // 0. The app that fights for the VPN slot.
         if (Companions.installed(ctx, Companions.TAILSCALE)) {
             out += Item(
                 Level.WARN, "Tailscale 公式アプリがインストールされています",
-                "不要です（VPN 枠を使用すると、AdGuard が起動できません）",
+                "不要です（VPN を使用すると、pinohub と AdGuard が起動できません）",
             )
         }
+        out += if (o.ownVpn) ownVpn(ctx, o, tailnetIps, uptimeMs) else viaAdguard(ctx, o, tailnetIps, uptimeMs)
+
+        // Tailscale itself (details and the login button are in the tailnet block).
+        if (!tailscaleRunning) out += Item(Level.BAD, "tailnet に接続されていません")
+
+        // Things that silently break a background service.
+        val pm = ctx.getSystemService(PowerManager::class.java)
+        if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
+            out += Item(
+                Level.WARN, "電池の最適化がオンです",
+                action = "battery", actionLabel = "許可する",
+            )
+        }
+        return out
+    }
+
+    private fun vpnNetworks(): List<android.net.Network> {
+        val cm = Hub.connectivity
+        @Suppress("DEPRECATION")
+        return cm.allNetworks.filter {
+            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+    }
+
+    /** The tailnet addresses (IPv4) that no VPN route covers. */
+    private fun tailnetMissed(vpns: List<android.net.Network>, tailnetIps: List<String>): List<String> {
+        val routes = vpns.flatMap { Hub.connectivity.getLinkProperties(it)?.routes.orEmpty() }
+        val probe = tailnetIps.filter { !it.contains(':') }.ifEmpty { listOf("100.100.100.100", "100.64.0.1") }
+        return probe.filter { ip ->
+            val addr = runCatching { InetAddress.getByName(ip) }.getOrNull()
+            addr != null && routes.none { it.matches(addr) }
+        }
+    }
+
+    /** pinohub is the VPN (no AdGuard): its own routes, and the exit. */
+    private fun ownVpn(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, uptimeMs: Long): List<Item> {
+        val out = mutableListOf<Item>()
+        val vpns = vpnNetworks()
+        val always = alwaysOnVpn(ctx)?.takeIf { it != ctx.packageName }
+        if (vpns.isEmpty()) {
+            out += Item(
+                Level.BAD, "pinohub の VPN が停止しています",
+                if (always != null) "VPN の常時接続が ${appLabel(ctx, always)} になっています" else "",
+                action = "vpn_settings", actionLabel = "VPN の設定",
+            )
+        } else if (tailnetMissed(vpns, tailnetIps).isEmpty()) {
+            out += Item(Level.OK, "tailnet への通信が pinohub を経由しています")
+        } else if (uptimeMs >= SETTLE_MS) {
+            out += Item(Level.BAD, "tailnet への通信が pinohub を経由していません", action = "vpn_settings", actionLabel = "VPN の設定")
+        }
+        if (always != null && vpns.isNotEmpty()) {
+            out += Item(
+                Level.WARN, "VPN の常時接続が ${appLabel(ctx, always)} になっています",
+                "再起動のあと、pinohub が起動できません",
+                action = "vpn_settings", actionLabel = "VPN の設定",
+            )
+        }
+        if (o.exitEnabled) out += exit(o)
+        return out
+    }
+
+    /** AdGuard is the VPN and sends everything to pinohub's proxy. */
+    private fun viaAdguard(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, uptimeMs: Long): List<Item> {
+        val out = mutableListOf<Item>()
+        val cm = Hub.connectivity
 
         // What can be seen of the chain; the items follow.
         // Is pinohub's own traffic inside a VPN? Then Tailscale/DERP traffic would loop into AdGuard.
         val ownInVpn = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
             ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        @Suppress("DEPRECATION")
-        val vpns = cm.allNetworks.filter {
-            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-        val routes = vpns.flatMap { cm.getLinkProperties(it)?.routes.orEmpty() }
-        val probe = tailnetIps.filter { !it.contains(':') }.ifEmpty { listOf("100.100.100.100", "100.64.0.1") }
-        val missed = probe.filter { ip ->
-            val addr = runCatching { InetAddress.getByName(ip) }.getOrNull()
-            addr != null && routes.none { it.matches(addr) }
-        }
+        val vpns = vpnNetworks()
+        val missed = tailnetMissed(vpns, tailnetIps)
         // Anything from AdGuard at the local proxy? (AdGuard's proxy setting itself cannot be read.)
         val (recent, total) = trafficFromOthers(ctx) // total: since the service started
         val arrives = recent > 0 || total > 0
@@ -102,7 +147,6 @@ object Checks {
         // AdGuard VPN in VPN mode: it is AdGuard's outbound proxy itself (or holds the VPN), its
         // SOCKS5 is closed and nothing comes to pinohub. The other items would only be noise then.
         val vpnMode = exitItem != null && exitItem.action == "vpn_connect" && vpns.isNotEmpty() && !arrives &&
-            Companions.installed(ctx, Companions.ADGUARD_VPN) &&
             (uptimeMs >= SETTLE_MS || ownInVpn || missed.isNotEmpty())
         if (vpnMode) {
             out += Item(
@@ -116,7 +160,7 @@ object Checks {
         if (ownInVpn && !vpnMode) {
             out += Item(
                 Level.BAD, "pinohub の通信が VPN を経由しています",
-                "AdGuard → アプリ管理 → pinohub で、AdGuard を経由しない設定にする",
+                "AdGuard → アプリの管理 → pinohub をオフにする",
                 action = "adguard_open", actionLabel = "開く",
             )
         }
@@ -166,18 +210,6 @@ object Checks {
 
         // 4. The exit (AdGuard VPN's SOCKS5 mode).
         if (exitItem != null && !vpnMode) out += exitItem
-
-        // 5. Tailscale itself (details and the login button are in the tailnet block).
-        if (!tailscaleRunning) out += Item(Level.BAD, "tailnet に接続されていません")
-
-        // 6. Things that silently break a background service.
-        val pm = ctx.getSystemService(PowerManager::class.java)
-        if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
-            out += Item(
-                Level.WARN, "電池の最適化がオンです",
-                action = "battery", actionLabel = "許可する",
-            )
-        }
         return out
     }
 

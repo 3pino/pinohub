@@ -12,7 +12,8 @@
   import OpenAppButton from './OpenAppButton.svelte';
   import { errorText } from '../lib/errors';
   import { openExternal } from '../lib/open';
-  import { isAndroid, native, type CatalogApp, type ShizukuStatus } from '../lib/native';
+  import { hub } from '../lib/hub.svelte';
+  import { isAndroid, native, type CatalogApp, type CompanionApp, type ShizukuStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
 
@@ -45,6 +46,7 @@
   onMount(() => {
     void loadShizuku();
     void loadApps(true);
+    void hub.refresh();
     // Shizuku stops and starts outside pinohub (reboots, its own app): read it again now and then.
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void loadShizuku();
@@ -110,6 +112,14 @@
 
   const openUrl = (url: string) => openExternal(url);
 
+  async function openCompanion(app: CompanionApp) {
+    try {
+      await native.runAction(app.id === 'adguard' ? 'adguard_open' : 'adguard_vpn_open');
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
+  }
+
   const ready = $derived(shizuku?.state === 'ready');
   const actionLabel = { install: 'インストール', update: '更新', none: '' } as const;
 
@@ -123,20 +133,36 @@
       .join('・');
 </script>
 
+{#snippet appIcon(icon: string | null)}
+  <span class="app-icon" aria-hidden="true">
+    {#if icon}
+      <img src={`data:image/png;base64,${icon}`} alt="" width="36" height="36" />
+    {:else}
+      <Package size={22} />
+    {/if}
+  </span>
+{/snippet}
+
 <Page title="アプリ" header={false}>
   {#if !isAndroid}
     <p class="empty">アプリの管理は Android だけです。</p>
   {:else}
-    <Section title="Shizuku">
+    <Section title="依存関係">
       {#if shizuku}
-        <div class="row">
-          <span class="grow"><StatusLine kind={ready ? 'ok' : 'warn'}>{SHIZUKU_TEXT[shizuku.state]}</StatusLine></span>
-          {#if shizuku.state === 'no_permission'}
-            <Button variant="primary" onclick={requestShizuku}>許可を求める</Button>
-          {/if}
-          {#if shizuku.manager}
-            <OpenAppButton icon={shizuku.icon} name="Shizuku" onclick={openShizuku} />
-          {/if}
+        <div class="setting-row">
+          {@render appIcon(shizuku.icon)}
+          <div class="setting-row-info">
+            <div class="setting-row-name">Shizuku <span class="pill pill-accent">必須</span></div>
+            <div class="setting-row-description" class:warn-text={!ready}>{SHIZUKU_TEXT[shizuku.state]}</div>
+          </div>
+          <div class="setting-row-control row">
+            {#if shizuku.state === 'no_permission'}
+              <Button variant="primary" onclick={requestShizuku}>許可を求める</Button>
+            {/if}
+            {#if shizuku.manager}
+              <OpenAppButton icon={shizuku.icon} name="Shizuku" onclick={openShizuku} />
+            {/if}
+          </div>
         </div>
         {#if shizuku.state === 'not_installed' || shizuku.state === 'too_old'}
           {#each SHIZUKU_SOURCES as s (s.name)}
@@ -150,9 +176,25 @@
       {:else}
         <StatusLine busy>確認中</StatusLine>
       {/if}
+      {#each hub.apps as app (app.id)}
+        <div class="setting-row">
+          {@render appIcon(app.icon)}
+          <div class="setting-row-info">
+            <div class="setting-row-name">{app.name} <span class="pill pill-muted">任意</span></div>
+            <div class="setting-row-description">{app.installed ? `v${app.version}` : '未導入'}</div>
+          </div>
+          <div class="setting-row-control">
+            {#if app.installed}
+              <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
+            {:else}
+              <Button icon={Download} onclick={() => openUrl(app.downloadUrl)}>入手</Button>
+            {/if}
+          </div>
+        </div>
+      {/each}
     </Section>
 
-    <Section title="3pino のアプリ">
+    <Section title="3pino Works">
       <div class="row">
         <span class="grow"></span>
         <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
@@ -162,13 +204,7 @@
       {#each apps as app (app.id)}
         {@const action = appAction(app)}
         <div class="setting-row">
-          <span class="app-icon" aria-hidden="true">
-            {#if app.icon}
-              <img src={`data:image/png;base64,${app.icon}`} alt="" width="36" height="36" />
-            {:else}
-              <Package size={22} />
-            {/if}
-          </span>
+          {@render appIcon(app.icon)}
           <div class="setting-row-info">
             <div class="setting-row-name">{app.name}</div>
             <div class="setting-row-description">{describe(app, action)}</div>
@@ -204,6 +240,13 @@
     overflow: hidden;
     color: var(--text-muted);
     background: var(--surface-2, var(--bg));
+  }
+  .warn-text {
+    color: var(--warning);
+  }
+  .setting-row-name .pill {
+    margin-left: var(--space-2);
+    vertical-align: middle;
   }
   .app-icon img {
     width: 100%;

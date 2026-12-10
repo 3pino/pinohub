@@ -52,12 +52,21 @@ export interface HubStatus {
   checks: CheckItem[];
   /** Just started and not everything is fine yet: show "starting", not the problems. */
   settling: boolean;
+  /** The companion apps the core uses (or would use): without AdGuard, pinohub is the VPN. */
+  routing: Routing;
+}
+
+export interface Routing {
+  adguard: boolean;
+  adguardVpn: boolean;
 }
 
 export interface HubSettings {
   authKey: string;
   hostname: string;
   controlUrl: string;
+  /** Use AdGuard when it is installed (otherwise pinohub is the VPN). */
+  useAdguard: boolean;
   proxyPort: number;
   exitEnabled: boolean;
   exitHost: string;

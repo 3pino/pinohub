@@ -8,7 +8,8 @@
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { parsePort } from '../lib/checks';
-  import type { HubSettings, PowerMode } from '../lib/native';
+  import { hub } from '../lib/hub.svelte';
+  import type { CompanionApp, HubSettings, PowerMode } from '../lib/native';
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
   import InfoDialog from './InfoDialog.svelte';
@@ -48,6 +49,9 @@
     stock: 'Tailscale 公式アプリと同じ動作です',
   };
 
+  // A companion app that is not installed is not used, whatever the switch says.
+  const missing = (id: CompanionApp['id']) => (hub.apps.find((a) => a.id === id)?.installed === false ? '未導入' : undefined);
+
   async function save() {
     if (!draft) return;
     const pp = parsePort(proxyPort, 1024);
@@ -72,18 +76,25 @@
       </div>
     </Section>
 
-    <Section title="プロキシ">
-      <div class="field">
-        <span class="field-label label-info">
-          <label for="proxy-port">ポート（127.0.0.1）</label>
-          <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = 'proxy')} />
-        </span>
-        <input id="proxy-port" class="input port" type="text" inputmode="numeric" bind:value={proxyPort} />
-      </div>
+    <Section title="AdGuard">
+      <SettingRow name="AdGuard を経由" description={missing('adguard')}>
+        {#snippet control()}
+          <Toggle label="AdGuard を経由" bind:checked={draft!.useAdguard} />
+        {/snippet}
+      </SettingRow>
+      {#if draft.useAdguard}
+        <div class="field">
+          <span class="field-label label-info">
+            <label for="proxy-port">プロキシのポート（127.0.0.1）</label>
+            <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = 'proxy')} />
+          </span>
+          <input id="proxy-port" class="input port" type="text" inputmode="numeric" bind:value={proxyPort} />
+        </div>
+      {/if}
     </Section>
 
     <Section title="AdGuard VPN">
-      <SettingRow name="AdGuard VPN を経由">
+      <SettingRow name="AdGuard VPN を経由" description={missing('adguardVpn')}>
         {#snippet control()}
           <Toggle label="AdGuard VPN を経由" bind:checked={draft!.exitEnabled} />
         {/snippet}
@@ -117,14 +128,6 @@
       {/if}
     </Section>
 
-    <Section title="起動">
-      <SettingRow name="デバイスの起動時に開始">
-        {#snippet control()}
-          <Toggle label="デバイスの起動時に開始" bind:checked={draft!.startOnBoot} />
-        {/snippet}
-      </SettingRow>
-    </Section>
-
     <div class="row">
       <span class="grow"></span>
       <Button variant="primary" disabled={settings.saving} onclick={save}>保存</Button>
@@ -135,7 +138,7 @@
 {#if info === 'proxy'}
   <InfoDialog title="プロキシのポート" app="adguard" onclose={() => (info = null)}>
     <p>pinohub が AdGuard からの通信を受け取るポートです。ほかのアプリと重ならなければ、そのままで構いません。</p>
-    <p>AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー に、SOCKS5・127.0.0.1・このポートを追加します（「接続確認」の［設定する］でも追加できます）。</p>
+    <p>AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー に、SOCKS5・127.0.0.1・このポートを追加します（ホームの［設定する］でも追加できます）。</p>
   </InfoDialog>
 {:else if info === 'vpn'}
   <InfoDialog title="AdGuard VPN の SOCKS5" app="adguardVpn" onclose={() => (info = null)}>

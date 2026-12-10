@@ -5,7 +5,6 @@
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
-  import OpenAppButton from './OpenAppButton.svelte';
   import Play from '@lucide/svelte/icons/play';
   import Power from '@lucide/svelte/icons/power';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
@@ -14,25 +13,25 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { checkSummary, serviceLabel, sortChecks, tailnetLabel } from '../lib/checks';
+  import { routeLabel, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type CheckItem } from '../lib/native';
+  import { isAndroid, native, type CheckItem, type CheckLevel } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
 
   const status = $derived(hub.status);
   const running = $derived(status?.state === 'running');
   const ts = $derived(status?.tailscale ?? null);
-  const checks = $derived(sortChecks(status?.checks ?? []));
-  const summary = $derived(checkSummary(status?.checks ?? []));
+  // Only the problems are listed (under the service state); when there are none, the state has a check mark.
+  const problems = $derived(sortChecks(status?.checks ?? []).filter((c) => c.level !== 'ok'));
+  const level = $derived(status ? serviceLevel(status) : null);
 
   let busy = $state(false);
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let testing = $state(false);
   let showPeers = $state(false);
   let loginUrl = $state<string | null>(null);
-  const settling = $derived(status?.settling ?? false);
 
   async function run(task: () => Promise<unknown>, done?: string) {
     busy = true;
@@ -55,7 +54,7 @@
   async function stop() {
     const ok = await ui.confirm({
       title: '常駐サービスを停止しますか？',
-      body: '停止している間は、AdGuard 経由の通信も停止します。',
+      body: status?.routing.adguard ? '停止している間は、AdGuard 経由の通信も停止します。' : '停止している間は、tailnet に接続できません。',
       okLabel: '停止',
       danger: true,
     });
@@ -99,7 +98,7 @@
     });
   }
 
-  const levelIcon = (c: CheckItem) => (c.level === 'ok' ? CircleCheck : c.level === 'warn' ? CircleAlert : CircleX);
+  const levelIcon = (l: CheckLevel) => (l === 'ok' ? CircleCheck : l === 'warn' ? CircleAlert : CircleX);
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
@@ -116,7 +115,12 @@
     {/if}
   {:else}
     <Section title="常駐サービス">
-      <SettingRow name={serviceLabel(status)} description={running ? `プロキシ 127.0.0.1:${status.proxyPort}` : status.lastError}>
+      <SettingRow
+        name={serviceLabel(status)}
+        description={running ? routeLabel(status.routing) : status.lastError}
+        icon={level ? levelIcon(level) : undefined}
+        class={level ? `service-${level}` : ''}
+      >
         {#snippet control()}
           <div class="row">
             {#if status.state === 'stopped'}
@@ -128,6 +132,15 @@
           </div>
         {/snippet}
       </SettingRow>
+      {#each level ? problems : [] as c (c.what)}
+        <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c.level)} class={`check-${c.level}`}>
+          {#snippet control()}
+            {#if c.action}
+              <Button variant="primary" disabled={busy} onclick={() => runAction(c)}>{c.actionLabel}</Button>
+            {/if}
+          {/snippet}
+        </SettingRow>
+      {/each}
     </Section>
 
     {#if running}
@@ -162,39 +175,7 @@
           {/if}
         {/if}
       </Section>
-
-      <Section title="接続確認">
-        {#if settling}
-          <StatusLine busy>確認中</StatusLine>
-        {:else}
-          <StatusLine kind={summary.kind}>{summary.text}</StatusLine>
-        {/if}
-        {#each settling ? [] : checks as c (c.what)}
-          <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)} class={`check-${c.level}`}>
-            {#snippet control()}
-              {#if c.action}
-                <Button variant={c.level === 'ok' ? 'default' : 'primary'} disabled={busy} onclick={() => runAction(c)}>{c.actionLabel}</Button>
-              {/if}
-            {/snippet}
-          </SettingRow>
-        {/each}
-      </Section>
     {/if}
-
-    <Section title="開く">
-      <SettingRow name="Android の VPN 設定">
-        {#snippet control()}
-          <Button onclick={() => runNative('vpn_settings')}>開く</Button>
-        {/snippet}
-      </SettingRow>
-      {#each hub.apps as app (app.id)}
-        <SettingRow name={app.name}>
-          {#snippet control()}
-            <OpenAppButton icon={app.icon} name={app.name} onclick={() => runNative(app.id === 'adguard' ? 'adguard_open' : 'adguard_vpn_open')} />
-          {/snippet}
-        </SettingRow>
-      {/each}
-    </Section>
 
     <Section title="診断">
       {#if running}

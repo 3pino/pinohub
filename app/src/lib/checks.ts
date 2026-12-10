@@ -1,5 +1,5 @@
 // Small pure helpers for the status screen (tested in checks.test.ts).
-import type { CheckItem, HubStatus, ServiceState, TailscaleStatus } from './native';
+import type { CheckItem, CheckLevel, HubStatus, Routing, ServiceState, TailscaleStatus } from './native';
 
 /** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
@@ -26,6 +26,21 @@ export const SERVICE_LABEL: Record<ServiceState, string> = {
 /** The service line: still "starting" while the setup settles after a start. */
 export function serviceLabel(s: Pick<HubStatus, 'state' | 'settling'>): string {
   return s.state === 'running' && s.settling ? SERVICE_LABEL.starting : SERVICE_LABEL[s.state];
+}
+
+/** The worst level of the checks while the service runs (the icon left of its state); null while starting. */
+export function serviceLevel(s: Pick<HubStatus, 'state' | 'settling' | 'checks'>): CheckLevel | null {
+  if (s.state !== 'running' || s.settling) return null;
+  if (s.checks.some((c) => c.level === 'bad')) return 'bad';
+  if (s.checks.some((c) => c.level === 'warn')) return 'warn';
+  return 'ok';
+}
+
+/** The way the traffic takes, under the service state. */
+export function routeLabel(r: Routing): string {
+  if (!r.adguard && !r.adguardVpn) return 'pinohub（tailnet のみ）';
+  const head = r.adguard ? 'AdGuard → pinohub' : 'pinohub（VPN）';
+  return r.adguardVpn ? `${head} → AdGuard VPN` : head;
 }
 
 /** The tailnet line under the service state. */

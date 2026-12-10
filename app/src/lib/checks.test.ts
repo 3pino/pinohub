@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSummary, parsePort, serviceLabel, sortChecks, tailnetLabel } from './checks';
+import { checkSummary, parsePort, routeLabel, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from './checks';
 import type { CheckItem, TailscaleStatus } from './native';
 
 const item = (level: CheckItem['level'], what: string = level): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
@@ -23,6 +23,24 @@ describe('checkSummary', () => {
     expect(checkSummary([item('warn'), item('ok')])).toEqual({ kind: 'warn', text: '注意 1 件' });
     expect(checkSummary([item('ok')]).kind).toBe('ok');
     expect(checkSummary([]).kind).toBe('ok');
+  });
+});
+
+describe('serviceLevel', () => {
+  it('is the worst level, and nothing while starting', () => {
+    expect(serviceLevel({ state: 'running', settling: false, checks: [item('ok'), item('warn')] })).toBe('warn');
+    expect(serviceLevel({ state: 'running', settling: false, checks: [item('ok')] })).toBe('ok');
+    expect(serviceLevel({ state: 'running', settling: true, checks: [item('bad')] })).toBeNull();
+    expect(serviceLevel({ state: 'stopped', settling: false, checks: [] })).toBeNull();
+  });
+});
+
+describe('routeLabel', () => {
+  it('names the apps on the way', () => {
+    expect(routeLabel({ adguard: true, adguardVpn: true })).toBe('AdGuard → pinohub → AdGuard VPN');
+    expect(routeLabel({ adguard: false, adguardVpn: true })).toBe('pinohub（VPN） → AdGuard VPN');
+    expect(routeLabel({ adguard: true, adguardVpn: false })).toBe('AdGuard → pinohub');
+    expect(routeLabel({ adguard: false, adguardVpn: false })).toBe('pinohub（tailnet のみ）');
   });
 });
 

@@ -3,7 +3,6 @@
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import CircleX from '@lucide/svelte/icons/circle-x';
-  import Download from '@lucide/svelte/icons/download';
   import FileArchive from '@lucide/svelte/icons/file-archive';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
@@ -11,9 +10,8 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { errorText } from '../lib/errors';
-  import { openExternal } from '../lib/open';
   import { hub } from '../lib/hub.svelte';
-  import { native, type CheckItem, type CompanionApp, type HubSettings } from '../lib/native';
+  import { native, type CheckItem, type HubSettings } from '../lib/native';
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
@@ -28,15 +26,6 @@
     if (settings.value) draft = { ...settings.value };
   });
 
-  async function open(app: CompanionApp) {
-    try {
-      if (!(await native.openApp(app.id))) ui.toast(`${app.name} がインストールされていません`, 'error');
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    }
-  }
-
-  const download = (app: CompanionApp) => openExternal(app.downloadUrl);
 
   // AdGuard's settings export: checked here, and a fixed copy for AdGuard to import.
   let backup = $state<{ items: CheckItem[]; needsFix: boolean } | null>(null);
@@ -82,20 +71,6 @@
 </script>
 
 <Page title="AdGuard と AdGuard VPN" {onback}>
-  <Section title="アプリ">
-    {#each hub.apps as app (app.id)}
-      <SettingRow name={app.name} description={app.installed ? `v${app.version}` : '未導入'}>
-        {#snippet control()}
-          {#if app.installed}
-            <OpenAppButton icon={app.icon} name={app.name} onclick={() => open(app)} />
-          {:else}
-            <Button variant="primary" icon={Download} onclick={() => download(app)}>入手</Button>
-          {/if}
-        {/snippet}
-      </SettingRow>
-    {/each}
-  </Section>
-
   <Section title="AdGuard 側で必要な設定">
     <SettingRow name="設定ファイルで確認" description="AdGuard でエクスポートした zip" icon={FileArchive}>
       {#snippet control()}
@@ -120,7 +95,7 @@
         </div>
       {/if}
     {:else}
-      <SettingRow name="pinohub を対象外にする" description="アプリ管理 → pinohub" />
+      <SettingRow name="pinohub を対象外にする" description="アプリの管理 → pinohub をオフ" />
       <SettingRow
         name="プロキシサーバー"
         description={`設定 → フィルタリング → ネットワーク → プロキシ: SOCKS5 127.0.0.1:${draft?.proxyPort ?? hub.status?.proxyPort ?? 1081}`}

@@ -32,6 +32,9 @@ import dev.pinohub.hub.tunnel.Report
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -41,6 +44,7 @@ class SettingsArgs {
     var authKey: String = ""
     var hostname: String = ""
     var controlUrl: String = ""
+    var useAdguard: Boolean = true
     var proxyPort: Int = 1081
     var exitEnabled: Boolean = true
     var exitHost: String = "127.0.0.1"
@@ -100,9 +104,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun status(invoke: Invoke) {
         background(invoke) {
-            val o = settings.options
+            val s = settings
+            val o = s.options
             val state = TunnelService.state
+            // What the core runs with (or would start with): the companion apps it uses.
+            val used = TunnelService.runningOptions ?: s.effectiveOptions
             val out = JSObject()
+            out.put("routing", JSObject().put("adguard", used.useAdguard).put("adguardVpn", used.exitEnabled))
             out.put("state", state.name.lowercase())
             out.put("lastError", TunnelService.lastError)
             out.put("coreVersion", TunnelService.coreVersion())
@@ -112,10 +120,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("batteryUnrestricted", batteryUnrestricted())
             out.put("hostname", o.hostname)
             if (state == CoreState.Running) {
-                val s = Diagnostics.status(o)
-                out.put("tailscale", tailscaleJson(s.tailscale))
-                out.put("checks", checksJson(s.checks))
-                out.put("settling", s.settling)
+                val d = Diagnostics.status(used)
+                out.put("tailscale", tailscaleJson(d.tailscale))
+                out.put("checks", checksJson(d.checks))
+                out.put("settling", d.settling)
             } else {
                 out.put("tailscale", JSONObject.NULL)
                 out.put("checks", JSArray())
@@ -133,6 +141,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         out.put("authKey", o.authKey)
         out.put("hostname", o.hostname)
         out.put("controlUrl", o.controlUrl)
+        out.put("useAdguard", o.useAdguard)
         out.put("proxyPort", o.proxyPort)
         out.put("exitEnabled", o.exitEnabled)
         out.put("exitHost", o.exitHost)
@@ -165,6 +174,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             authKey = a.authKey,
             hostname = a.hostname,
             controlUrl = a.controlUrl,
+            useAdguard = a.useAdguard,
             proxyPort = a.proxyPort,
             exitEnabled = a.exitEnabled,
             exitHost = a.exitHost,
@@ -179,14 +189,43 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         s.startOnBoot = a.startOnBoot
         Checks.forgetExit()
         val restart = TunnelService.state != CoreState.Stopped && s.options != before
-        if (restart) TunnelService.restart(activity)
-        invoke.resolve(JSObject().put("restarted", restart))
+        if (!restart) return invoke.resolve(JSObject().put("restarted", false))
+        withVpnConsent(invoke) {
+            TunnelService.restart(activity)
+            invoke.resolve(JSObject().put("restarted", true))
+        }
+    }
+
+    // ---- VPN consent (only without AdGuard, where pinohub is the VPN) ----
+
+    @Volatile
+    private var afterConsent: (() -> Unit)? = null
+
+    /** Runs [then] once Android allows pinohub's VPN (asks the user the first time). */
+    private fun withVpnConsent(invoke: Invoke, then: () -> Unit) {
+        val ask = TunnelService.vpnConsent(activity, settings.effectiveOptions)
+        if (ask == null) return then()
+        afterConsent = then
+        startActivityForResult(invoke, ask, "onVpnConsent")
+    }
+
+    @ActivityCallback
+    private fun onVpnConsent(invoke: Invoke, result: ActivityResult) {
+        val then = afterConsent
+        afterConsent = null
+        if (result.resultCode == Activity.RESULT_OK && then != null) {
+            then()
+        } else {
+            invoke.reject("VPN の許可が必要です")
+        }
     }
 
     @Command
     fun start(invoke: Invoke) {
-        TunnelService.start(activity)
-        invoke.resolve()
+        withVpnConsent(invoke) {
+            TunnelService.start(activity)
+            invoke.resolve()
+        }
     }
 
     @Command
@@ -198,8 +237,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun restart(invoke: Invoke) {
-        TunnelService.restart(activity)
-        invoke.resolve()
+        withVpnConsent(invoke) {
+            TunnelService.restart(activity)
+            invoke.resolve()
+        }
     }
 
     @Command
@@ -211,15 +252,16 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
-     * Builds the report, copies it to the clipboard and also writes it to the app's external
-     * files dir (`adb pull /sdcard/Android/data/dev.pinohub.app/files/report.txt`).
+     * Builds the report, copies it to the clipboard and also writes it to Download/pinohub as
+     * `report_<date>_<time>.txt`.
      */
     @Command
     fun copyReport(invoke: Invoke) {
         background(invoke) {
             val text = Report.build(activity, withInternetTest = true)
             val saved = runCatching {
-                Downloads.save(activity, "report.txt", "text/plain") { it.write(text.toByteArray()) }
+                val name = "report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.txt"
+                Downloads.save(activity, name, "text/plain") { it.write(text.toByteArray()) }
             }.onFailure { AppLog.w(TAG, "report not saved", it) }.getOrNull()
             if (saved != null) lastSaved = saved to "text/plain"
             activity.runOnUiThread {

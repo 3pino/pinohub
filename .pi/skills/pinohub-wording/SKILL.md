@@ -1,54 +1,66 @@
 ---
 name: pinohub-wording
-description: pinohub の画面の日本語（ボタン・状態・確認の項目・設定の説明）を書くとき、直すときに使う。良い言い方と悪い言い方の一覧。
+description: Use when writing or fixing Japanese text that users see in pinohub (buttons, states, check items, settings, README). Lists good and bad wording.
 ---
 
-# pinohub の画面の言葉
+# Wording of pinohub's screens and README
 
-画面の文字は短く、名詞か「〜しています」で終える。説明の段落・行ごとの説明文は置かない。確認の項目は「何が違うか」と、短い直し方かボタンだけ。
+Keep the text short. End with a noun or 「〜しています」. No explanatory paragraphs, no description under every row. A check item says only what is wrong, plus a short fix or a button.
 
-`scripts/check-wording.sh`（pre-commit と CI）が、下の表の一部を機械で止める。誤検出しない語だけを入れる。意図して使う行には `check-wording:ignore` を付ける。
+`scripts/check-wording.sh` (pre-commit and CI) blocks part of the tables below in the UI sources and README.md. Add only words that never give false hits. Put `check-wording:ignore` on a line that uses one on purpose.
 
-## 状態とボタン
+## States and buttons
 
-| 悪い | 良い |
+| Bad | Good |
 | --- | --- |
 | 止まっています | 停止中 |
-| 動いています | 動作中・正常に動作中 |
-| 停止しています（処理の途中） | 停止処理中 |
-| 始める（ボタン） | 起動 |
+| 動いています | 動作中 |
+| 停止しています (while stopping) | 停止処理中 |
+| 始める (button) | 起動 |
 | やり直す | 再起動 |
-| 止める | 停止（アイコンは lucide の power） |
-| つなぐ・つながっています | 接続する・接続済み。場面によって「開始」「切断」 |
-| 使えます（Shizuku など） | 接続済み |
-| 入れる・入っています | インストール・インストールされています |
+| 止める | 停止 (icon: lucide `power`) |
+| つなぐ・つながっています | 接続・接続済み. Where it fits: 開始・切断 |
+| 使えます (Shizuku etc.) | 接続済み |
+| 入れる・入っています | インストール・インストールされています. For a value: 指定 |
 | 確かめる・調べる | 確認 |
 | 端末 | デバイス |
+| デバイスの起動時に開始 | 自動起動 |
 
-## 設定
+## Settings
 
-| 悪い | 良い |
+| Bad | Good |
 | --- | --- |
 | 電池の使い方 | 通信 |
 | 自動 | 推奨 |
-| Tailscale のまま（「まま」は子どもっぽい） | Tailscale 準拠 |
-| 中継・DERP | Tailscale のサーバー経由（用語を知らなくても通じる言い方） |
+| Tailscale のまま (「まま」 sounds childish) | Tailscale 準拠 |
+| 中継・DERP | Tailscale のサーバー経由 (no jargon) |
 | 直接の道 | 直接接続 |
-| 出口（見出し） | AdGuard VPN |
+| 出口 (heading) | AdGuard VPN |
 | AdGuard VPN を通す | AdGuard VPN を経由 |
 
-選択肢は、電池の消費の少ない順に並べる（省電力 → 推奨 → バランス → Tailscale 準拠）。
+Order choices from the least battery use: 省電力 → 推奨 → バランス → Tailscale 準拠.
 
-## 確認の項目
+Settings go where the user expects them: things about Android itself (notifications, battery, 自動起動, VPN) belong under 「Android の設定」.
 
-- 「プロキシに届いています（12 件）」のような、仕組みの言葉と件数は出さない。「AdGuard の通信が pinohub を経由しています」
-- アドレスやアカウント名を、見出しの後ろに付けない（「接続済み（user@example.com）」ではなく「接続済み」）
-- 直す場所は、相手のアプリの日本語の画面の名前で、矢印でつなぐ: 「AdGuard → 設定 → 一般設定 → 詳細設定 → ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から 100.64.0.0/10 を削除」
-- 起動の直後（設定を変えた直後も）は、問題を出さず「起動中」「確認中」にする。ユーザーに「まだ問題がある」と思わせない
-- アプリを開くボタンは、そのアプリのアイコンと「開く」だけ（OpenAppButton）
-- ポップアップのボタンは、その場面で要るものだけ（AdGuard の設定の説明には［AdGuard を開く］だけ）
+## Check items and the home screen
 
-## 使わない表示
+- No mechanism words or counts: not 「プロキシに届いています（12 件）」 but 「AdGuard の通信が pinohub を経由しています」
+- Do not append addresses or account names to a state (「接続済み」, not 「接続済み（user@example.com）」)
+- Name the place to fix with the other app's Japanese screen names, joined by arrows: 「AdGuard → アプリの管理 → pinohub をオフにする」
+- Right after a start (also after a settings change) show 「起動中」, never the problems. Do not make the user think something is still wrong
+- When nothing is wrong, no heading and no 「すべて問題ありません」: a check mark left of 「動作中」, in the color of that text. Problems go right under 「動作中」
+- A button that opens an app is that app's icon plus 「開く」 (`OpenAppButton`)
+- A dialog has only the buttons for that scene (a note about AdGuard settings has only ［AdGuard を開く］)
+- Companion apps are optional: never call them missing as an error. In lists use the badges 「必須」 and 「任意」
 
-- 内部の情報（Shizuku の adb 権限・アプリとコアの版など）は、ユーザーが判断に使わないなら出さない
-- 見ることのない先へのボタン（GitHub のリリースなど）は置かない
+## README
+
+- Headings: 「機能」 (not 「いまできること」), 「インストールと初期設定」 (not 「使いはじめ」)
+- No history or internals in parentheses (「neptuel の後継」, 「libbox が GPL-3.0 のため」, 「作りはじめ」)
+- 「鎖」 → 「通信」. 「3pino のアプリ」 → 「3pino Works」 (link it at the first mention)
+- Steps start with a link to what to install: 「最新のリリース（link）からアプリをインストール」
+
+## Things not to show
+
+- Internal details the user does not decide on (Shizuku's adb rights, app and core versions)
+- Buttons to places the user never looks at (GitHub releases)

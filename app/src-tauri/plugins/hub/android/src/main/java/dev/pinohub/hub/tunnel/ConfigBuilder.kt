@@ -20,14 +20,20 @@ class TunnelPaths(filesDir: File) {
  * Builds the sing-box config from [TunnelOptions]. The shape is fixed (docs/tunnel.md):
  *
  *   mixed inbound 127.0.0.1:<port>   ->  AdGuard's outbound proxy points here
+ *   tun inbound (no AdGuard only)    ->  pinohub is the VPN itself
  *   tailscale endpoint "ts"          ->  userspace tailnet node
  *   exit outbound (SOCKS5)           ->  AdGuard VPN in SOCKS5 mode
+ *
+ * Without AdGuard the VPN carries everything when there is an exit (AdGuard VPN must stay
+ * outside it), and only the tailnet otherwise (like Tailscale's app). Its DNS is always
+ * pinohub's, so tailnet names resolve.
  *
  * Rule order matters; the first one is what makes services that peers connect to (KDE Connect,
  * pinohub's own link later) reachable.
  */
 object ConfigBuilder {
     const val TAG_IN = "in"
+    const val TAG_TUN = "tun"
     const val TAG_TS = "ts"
     const val TAG_TS_DNS = "ts-dns"
     const val TAG_DIRECT = "direct"
@@ -47,16 +53,15 @@ object ConfigBuilder {
         )
 
         root.put("dns", dns())
-        root.put(
-            "inbounds",
-            JSONArray().put(
-                JSONObject()
-                    .put("type", "mixed")
-                    .put("tag", TAG_IN)
-                    .put("listen", "127.0.0.1")
-                    .put("listen_port", o.proxyPort),
-            ),
+        val inbounds = JSONArray().put(
+            JSONObject()
+                .put("type", "mixed")
+                .put("tag", TAG_IN)
+                .put("listen", "127.0.0.1")
+                .put("listen_port", o.proxyPort),
         )
+        if (o.ownVpn) inbounds.put(tun(o))
+        root.put("inbounds", inbounds)
         root.put("endpoints", JSONArray().put(tailscale(paths, o, deviceModel)))
 
         val outbounds = JSONArray()
@@ -103,6 +108,28 @@ object ConfigBuilder {
         return ts
     }
 
+    /** pinohub's own VPN. The app itself is left out of it in TunnelService.openTun. */
+    private fun tun(o: TunnelOptions): JSONObject {
+        val tun = JSONObject()
+            .put("type", "tun")
+            .put("tag", TAG_TUN)
+            .put("address", JSONArray().put(TUN_ADDRESS_4).put(TUN_ADDRESS_6))
+            .put("auto_route", true)
+        if (o.exitEnabled) {
+            // Everything; AdGuard VPN's own traffic must not come back into it.
+            tun.put("exclude_package", JSONArray().put(ADGUARD_VPN_PACKAGE))
+        } else {
+            val routes = JSONArray()
+            TAILNET_CIDRS.forEach { routes.put(it) }
+            tun.put("route_address", routes)
+        }
+        return tun
+    }
+
+    const val TUN_ADDRESS_4 = "172.19.0.1/30"
+    const val TUN_ADDRESS_6 = "fdfe:dcba:9876::1/126"
+    private const val ADGUARD_VPN_PACKAGE = "com.adguard.vpn"
+
     private fun dns(): JSONObject {
         val servers = JSONArray()
             .put(JSONObject().put("type", "local").put("tag", "local"))
@@ -139,11 +166,21 @@ object ConfigBuilder {
 
         // 2. Learn domains from TLS/HTTP when the client (AdGuard) sends bare IPs, so that
         //    domain exclusions work.
+        val local = JSONArray().put(TAG_IN)
+        if (o.ownVpn) local.put(TAG_TUN)
         rules.put(
             JSONObject()
-                .put("inbound", JSONArray().put(TAG_IN))
+                .put("inbound", local)
                 .put("action", "sniff"),
         )
+        // The VPN's DNS server is pinohub: answer it here (tailnet names, then the local resolver).
+        if (o.ownVpn) {
+            rules.put(
+                JSONObject()
+                    .put("protocol", "dns")
+                    .put("action", "hijack-dns"),
+            )
+        }
 
         // 3. Tailnet: names and addresses the node claims (machines, subnets).
         rules.put(

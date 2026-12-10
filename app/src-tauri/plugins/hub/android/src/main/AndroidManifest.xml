@@ -33,15 +33,20 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
-        <!-- The resident service: the tailnet node and the local proxy that AdGuard points at -->
+        <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
+             Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
         <service
             android:name="dev.pinohub.hub.tunnel.TunnelService"
             android:exported="false"
+            android:permission="android.permission.BIND_VPN_SERVICE"
             android:stopWithTask="false"
             android:foregroundServiceType="specialUse">
+            <intent-filter>
+                <action android:name="android.net.VpnService" />
+            </intent-filter>
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="local proxy and tailnet node" />
+                android:value="local proxy, VPN and tailnet node" />
         </service>
 
         <receiver
