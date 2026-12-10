@@ -5,6 +5,7 @@
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
+  import { openExternal } from '../lib/open';
   import Play from '@lucide/svelte/icons/play';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import Square from '@lucide/svelte/icons/square';
@@ -76,10 +77,7 @@
     });
   }
 
-  async function signIn(url: string) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-  }
+  const signIn = (url: string) => openExternal(url);
 
   async function runAction(c: CheckItem) {
     await run(async () => {

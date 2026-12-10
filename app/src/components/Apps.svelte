@@ -9,6 +9,7 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { appAction, installErrorText, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
   import { errorText } from '../lib/errors';
+  import { openExternal } from '../lib/open';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type CatalogApp, type ShizukuStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
@@ -80,10 +81,7 @@
     }
   }
 
-  async function openUrl(url: string) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(url);
-  }
+  const openUrl = (url: string) => openExternal(url);
 
   const ready = $derived(shizuku?.state === 'ready');
   const actionLabel = { install: '入れる', update: '更新する', none: '' } as const;

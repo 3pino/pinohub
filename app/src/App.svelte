@@ -18,6 +18,7 @@
   import { checkSummary } from './lib/checks';
   import { hub } from './lib/hub.svelte';
   import { isAndroid } from './lib/native';
+  import { openExternal } from './lib/open';
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
 
@@ -50,7 +51,7 @@
       const href = externalLinkHref(e, location.origin);
       if (!href) return;
       e.preventDefault();
-      void import('@tauri-apps/plugin-opener').then((m) => m.openUrl(href));
+      void openExternal(href);
     };
     document.addEventListener('click', onClick);
     return () => document.removeEventListener('click', onClick);

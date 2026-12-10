@@ -6,6 +6,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { errorText } from '../lib/errors';
+  import { openExternal } from '../lib/open';
   import { hub } from '../lib/hub.svelte';
   import { native, type CompanionApp, type HubSettings } from '../lib/native';
   import { settings } from '../lib/settings.svelte';
@@ -35,10 +36,7 @@
     }
   }
 
-  async function download(app: CompanionApp) {
-    const { openUrl } = await import('@tauri-apps/plugin-opener');
-    await openUrl(app.downloadUrl);
-  }
+  const download = (app: CompanionApp) => openExternal(app.downloadUrl);
 
   async function save() {
     if (draft) await settings.save(draft);
