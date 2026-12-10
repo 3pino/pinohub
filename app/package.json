@@ -8,7 +8,7 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "icons": "npx --yes -p github:3pino/works#v0.12.0 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
+    "icons": "npx --yes -p github:3pino/works#v0.13.2 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev"
   },
