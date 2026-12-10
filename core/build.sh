@@ -51,6 +51,22 @@ done
 # Point the sagernet/tailscale module at our patched checkout.
 (cd "$sb" && go mod edit -replace "github.com/sagernet/tailscale=$ts")
 
+# --- sagernet/sing (the version sing-box-lx requires) + our patches ----------
+# Taken from the module cache, so the version always follows sing-box-lx's go.mod.
+sing="$work/sing"
+sing_dir="$(cd "$sb" && go mod download -json github.com/sagernet/sing | sed -n 's/^\s*"Dir": "\(.*\)",$/\1/p')"
+[ -n "$sing_dir" ] || { echo "sing: module not found" >&2; exit 1; }
+chmod -R u+w "$sing" 2>/dev/null || true
+rm -rf "$sing"
+cp -r "$sing_dir" "$sing"
+chmod -R u+w "$sing"
+for p in "$here"/patches/sing/*.patch; do
+  [ -e "$p" ] || continue
+  echo "sing: applying $(basename "$p")"
+  (cd "$sing" && git apply "$p")
+done
+(cd "$sb" && go mod edit -replace "github.com/sagernet/sing=$sing")
+
 # build_libbox stamps Libbox.version() from `git describe`; keep the upstream tag
 # and mark the build as ours.
 git -C "$sb" -c user.name=pinohub -c user.email=pinohub@localhost \

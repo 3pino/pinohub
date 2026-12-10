@@ -28,6 +28,10 @@ class TunnelPaths(filesDir: File) {
  * outside it), and only the tailnet otherwise (like Tailscale's app). Its DNS is always
  * pinohub's, so tailnet names resolve.
  *
+ * DNS that passes through pinohub (AdGuard's upstream queries, plain UDP) is answered by
+ * pinohub: tailnet names by the tailnet, the rest by DNS over HTTPS through AdGuard VPN.
+ * AdGuard VPN's SOCKS5 loses many UDP replies, and each lost one costs AdGuard 5 s.
+ *
  * Rule order matters; the first one is what makes services that peers connect to (KDE Connect,
  * pinohub's own link later) reachable.
  */
@@ -38,6 +42,11 @@ object ConfigBuilder {
     const val TAG_TS_DNS = "ts-dns"
     const val TAG_DIRECT = "direct"
     const val TAG_EXIT = "exit"
+    const val TAG_REMOTE_DNS = "remote"
+
+    /** AdGuard DNS without filtering (what AdGuard itself uses behind a proxy); AdGuard filters locally. */
+    private const val REMOTE_DNS_IP = "94.140.14.140"
+    private const val REMOTE_DNS_NAME = "unfiltered.adguard-dns.com"
 
     val TAILNET_CIDRS = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
@@ -52,7 +61,7 @@ object ConfigBuilder {
                 .put("output", paths.log.path),
         )
 
-        root.put("dns", dns())
+        root.put("dns", dns(o))
         val inbounds = JSONArray().put(
             JSONObject()
                 .put("type", "mixed")
@@ -130,7 +139,7 @@ object ConfigBuilder {
     const val TUN_ADDRESS_6 = "fdfe:dcba:9876::1/126"
     private const val ADGUARD_VPN_PACKAGE = "com.adguard.vpn"
 
-    private fun dns(): JSONObject {
+    private fun dns(o: TunnelOptions): JSONObject {
         val servers = JSONArray()
             .put(JSONObject().put("type", "local").put("tag", "local"))
             .put(
@@ -145,6 +154,25 @@ object ConfigBuilder {
                     .put("preferred_by", JSONArray().put(TAG_TS_DNS))
                     .put("server", TAG_TS_DNS),
             )
+        // Queries of the apps (hijacked from AdGuard or the VPN) leave through AdGuard VPN, over TCP.
+        // pinohub's own lookups (Tailscale's servers) keep the local resolver.
+        if (o.exitEnabled) {
+            servers.put(
+                JSONObject()
+                    .put("type", "https")
+                    .put("tag", TAG_REMOTE_DNS)
+                    .put("server", REMOTE_DNS_IP)
+                    .put("tls", JSONObject().put("enabled", true).put("server_name", REMOTE_DNS_NAME))
+                    .put("detour", TAG_EXIT),
+            )
+            val inbounds = JSONArray().put(TAG_IN)
+            if (o.ownVpn) inbounds.put(TAG_TUN)
+            rules.put(
+                JSONObject()
+                    .put("inbound", inbounds)
+                    .put("server", TAG_REMOTE_DNS),
+            )
+        }
         return JSONObject()
             .put("servers", servers)
             .put("rules", rules)
@@ -173,10 +201,11 @@ object ConfigBuilder {
                 .put("inbound", local)
                 .put("action", "sniff"),
         )
-        // The VPN's DNS server is pinohub: answer it here (tailnet names, then the local resolver).
+        // The VPN's DNS server (a private address) is pinohub: answer it here.
         if (o.ownVpn) {
             rules.put(
                 JSONObject()
+                    .put("inbound", JSONArray().put(TAG_TUN))
                     .put("protocol", "dns")
                     .put("action", "hijack-dns"),
             )
@@ -204,7 +233,7 @@ object ConfigBuilder {
                 .put("outbound", TAG_TS),
         )
 
-        // 4. LAN and loopback stay local.
+        // 4. LAN and loopback stay local (a DNS server on the LAN too: local names).
         rules.put(
             JSONObject()
                 .put("ip_is_private", true)
@@ -212,7 +241,14 @@ object ConfigBuilder {
                 .put("outbound", TAG_DIRECT),
         )
 
-        // 5. User exclusions.
+        // 5. Public DNS servers (AdGuard's upstream): answered by pinohub (see the class comment).
+        rules.put(
+            JSONObject()
+                .put("protocol", "dns")
+                .put("action", "hijack-dns"),
+        )
+
+        // 6. User exclusions.
         val excluded = o.excludedDomainList()
         if (excluded.isNotEmpty()) {
             val suffixes = JSONArray()

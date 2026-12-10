@@ -56,17 +56,26 @@ Tauri アプリ（Svelte の画面）                        app/src
 inbounds:   mixed 127.0.0.1:<port>、tun（AdGuard がないときだけ）
 endpoints:  tailscale（認証キー・名前・状態の保存先・電池の方式）
 outbounds:  exit（socks 127.0.0.1:1080）, direct
+dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。出口があるときだけ）
+dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以外 -> local
 route.rules（この順）:
   1. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
   2. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
-     protocol=dns: hijack-dns（tun のときだけ）
+     inbound=tun, protocol=dns: hijack-dns
   3. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
   4. プライベートなアドレス                      -> direct
-  5. 除外するドメイン                            -> direct
+  5. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
+  6. 除外するドメイン                            -> direct
   route.final                                  -> exit（出口を切っていれば direct）
 ```
 
 ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（出口）へ流れて、黙って失敗する。
+
+ルール 5: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
+
+## SOCKS5 の UDP（パッチ）
+
+AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケットから送る。sing の実装は、返事を最後に送ってきたソケットにしか返さない。そのため、ほかのソケットへの返事がなくなり、ページを開くたびに 5 秒単位で待たされていた。`core/patches/sing/0001-socks5-udp-reply-per-source.patch` が、送り元ごとに接続を分け、返事をその送り元へ返す。`core/build.sh` は、`sing-box-lx` の `go.mod` が求める版の `sagernet/sing` をモジュールのキャッシュから写し、パッチを当てて `replace` する。
 
 ## 電池
 

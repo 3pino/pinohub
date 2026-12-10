@@ -66,6 +66,24 @@ class ConfigBuilderTest {
     }
 
     @Test
+    fun appDnsLeavesThroughTheExitOverHttps() {
+        val dns = build().getJSONObject("dns")
+        val servers = dns.getJSONArray("servers")
+        val remote = (0 until servers.length()).map { servers.getJSONObject(it) }.single { it.getString("tag") == ConfigBuilder.TAG_REMOTE_DNS }
+        assertEquals("https", remote.getString("type"))
+        assertEquals(ConfigBuilder.TAG_EXIT, remote.getString("detour"))
+        val rules = build().getJSONObject("route").getJSONArray("rules")
+        val actions = (0 until rules.length()).map { rules.getJSONObject(it).optString("action") }
+        assertTrue(actions.indexOf("hijack-dns") > actions.indexOf("route"))
+    }
+
+    @Test
+    fun noRemoteDnsWithoutExit() {
+        val servers = build(TunnelOptions(exitEnabled = false)).getJSONObject("dns").getJSONArray("servers")
+        assertEquals(2, servers.length())
+    }
+
+    @Test
     fun noTunWithAdguard() {
         assertEquals(1, build().getJSONArray("inbounds").length())
     }
