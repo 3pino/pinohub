@@ -1,66 +1,30 @@
 <script lang="ts">
-  import CircleAlert from '@lucide/svelte/icons/circle-alert';
-  import CircleCheck from '@lucide/svelte/icons/circle-check';
-  import CircleX from '@lucide/svelte/icons/circle-x';
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
-  import Play from '@lucide/svelte/icons/play';
-  import Power from '@lucide/svelte/icons/power';
-  import RotateCw from '@lucide/svelte/icons/rotate-cw';
   import LoginDialog from './LoginDialog.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { routeGroups, serviceLabel, serviceLevel, sortChecks, tailnetLabel } from '../lib/checks';
-  import { errorText, isVpnProblem } from '../lib/errors';
+  import { tailnetLabel } from '../lib/checks';
+  import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type CheckItem, type CheckLevel } from '../lib/native';
+  import { isAndroid, native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
+  import ServiceStatus from './ServiceStatus.svelte';
 
   const status = $derived(hub.status);
   const running = $derived(status?.state === 'running');
   const ts = $derived(status?.tailscale ?? null);
-  // Only the problems are listed (under the service state); when there are none, the state has a check mark.
-  const problems = $derived(sortChecks(status?.checks ?? []).filter((c) => c.level !== 'ok'));
-  const level = $derived(status ? serviceLevel(status) : null);
 
   let busy = $state(false);
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let testing = $state(false);
   let showPeers = $state(false);
   let loginUrl = $state<string | null>(null);
-
-  async function run(task: () => Promise<unknown>, done?: string) {
-    busy = true;
-    try {
-      await task();
-      if (done) ui.toast(done);
-    } catch (e) {
-      showError(e);
-    } finally {
-      busy = false;
-      void hub.refresh();
-    }
-  }
-
-  async function start() {
-    if (status && !status.notifications) await native.requestNotifications().catch(() => {});
-    await run(native.start);
-  }
-
-  async function stop() {
-    const ok = await ui.confirm({
-      title: '常駐サービスを停止しますか？',
-      body: status?.routing.adguard ? '停止している間は、AdGuard 経由の通信も停止します。' : '停止している間は、tailnet に接続できません。',
-      okLabel: '停止',
-      danger: true,
-    });
-    if (ok) await run(native.stop);
-  }
 
   async function testInternet() {
     testing = true;
@@ -74,32 +38,18 @@
   }
 
   async function copyReport() {
-    await run(async () => {
+    busy = true;
+    try {
       const r = await native.copyReport();
       if (r.path) ui.toast(`コピーしました（${r.path} にも保存）`, 'info', { label: '開く', run: () => void native.openSaved() });
       else ui.toast('コピーしました');
-    });
+    } catch (e) {
+      showError(e);
+    } finally {
+      busy = false;
+    }
   }
 
-  async function runAction(c: CheckItem) {
-    if (c.action === 'settings_tunnel') return ui.openSettings('tunnel');
-    await runNative(c.action);
-  }
-
-  /** A HubPlugin action; those that drive AdGuard need its Automation password. */
-  async function runNative(action: string) {
-    await run(async () => {
-      const { ok } = await native.runAction(action);
-      if (!ok) {
-        ui.toast('オートメーションのパスワードが必要です', 'error', {
-          label: '設定する',
-          run: () => ui.openSettings('adguard'),
-        });
-      }
-    });
-  }
-
-  const levelIcon = (l: CheckLevel) => (l === 'ok' ? CircleCheck : l === 'warn' ? CircleAlert : CircleX);
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
@@ -116,49 +66,7 @@
     {/if}
   {:else}
     <Section title="常駐サービス">
-      <SettingRow
-        name={serviceLabel(status)}
-        description={running ? undefined : status.lastError}
-        icon={level ? levelIcon(level) : undefined}
-        class={level ? `service-${level}` : ''}
-      >
-        {#snippet control()}
-          <div class="row">
-            {#if status.state === 'stopped'}
-              {#if isVpnProblem(status.lastError)}
-                <Button disabled={busy} onclick={() => runNative('vpn_settings')}>VPN の設定</Button>
-              {/if}
-              <Button variant="primary" icon={Play} disabled={busy} onclick={start}>起動</Button>
-            {:else}
-              <Button icon={RotateCw} disabled={busy} onclick={() => run(native.restart)}>再起動</Button>
-              <Button icon={Power} disabled={busy} onclick={stop}>停止</Button>
-            {/if}
-          </div>
-        {/snippet}
-      </SettingRow>
-      {#each level ? problems : [] as c (c.what)}
-        <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c.level)} class={`check-${c.level}`}>
-          {#snippet control()}
-            {#if c.action}
-              <Button variant="primary" disabled={busy} onclick={() => runAction(c)}>{c.actionLabel}</Button>
-            {/if}
-          {/snippet}
-        </SettingRow>
-      {/each}
-      {#if running}
-        <dl class="route">
-          {#each routeGroups(status.routing) as g (g.name)}
-            <dt>{g.name}</dt>
-            <dd>
-              <ol>
-                {#each g.steps as s (s)}
-                  <li>{s}</li>
-                {/each}
-              </ol>
-            </dd>
-          {/each}
-        </dl>
-      {/if}
+      <ServiceStatus {status} />
     </Section>
 
     {#if running}
@@ -247,26 +155,6 @@
     grid-template-columns: auto 1fr;
     gap: var(--space-2) var(--space-5);
     font-size: var(--fs-sm);
-  }
-  .route {
-    margin: 0;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: var(--space-4) var(--space-5);
-    font-size: var(--fs-sm);
-  }
-  .route dt {
-    color: var(--text-muted);
-  }
-  .route dd {
-    margin: 0;
-  }
-  .route ol {
-    margin: 0;
-    padding-left: 1.4em;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-1);
   }
   .internet dd {
     margin: 0;

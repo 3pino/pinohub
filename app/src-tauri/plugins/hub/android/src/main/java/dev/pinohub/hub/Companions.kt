@@ -19,11 +19,32 @@ object Companions {
     /** Not needed any more (pinohub is the tailnet node); a check warns when it is installed. */
     const val TAILSCALE = "com.tailscale.ipn"
 
-    data class App(val id: String, val pkg: String, val name: String, val downloadUrl: String)
+    /**
+     * [apkUrl]: the official APK (the links on adguard.com / adguard-vpn.com), installed through
+     * Shizuku. It redirects to [apkHosts]; the APK must be signed with [certSha256]. The apps
+     * update themselves afterwards.
+     */
+    data class App(
+        val id: String,
+        val pkg: String,
+        val name: String,
+        val downloadUrl: String,
+        val apkUrl: String,
+        val apkHosts: Set<String>,
+        val certSha256: String,
+    )
 
     val APPS = listOf(
-        App("adguard", ADGUARD, "AdGuard", "https://adguard.com/adguard-android/overview.html"),
-        App("adguardVpn", ADGUARD_VPN, "AdGuard VPN", "https://adguard-vpn.com/android/overview.html"),
+        App(
+            "adguard", ADGUARD, "AdGuard", "https://adguard.com/adguard-android/overview.html",
+            "https://agrd.io/apk", setOf("agrd.io", "static.adtidy.org"),
+            "bdcc3c69c26d4627773ae6d7e7e5b2c89e94ed8dc02261525ff80ac4c9412db7",
+        ),
+        App(
+            "adguardVpn", ADGUARD_VPN, "AdGuard VPN", "https://adguard-vpn.com/android/overview.html",
+            "https://agrd.io/android_vpn_apk", setOf("agrd.io", "static.adtidy.net"),
+            "d2a1529cdff93bef67e50259326f248f82f0e0bc8443e714eedb87a05aca2415",
+        ),
     )
 
     fun byId(id: String): App? = APPS.find { it.id == id }

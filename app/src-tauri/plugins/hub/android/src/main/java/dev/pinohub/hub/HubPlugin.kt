@@ -69,6 +69,11 @@ class AppArgs {
 }
 
 @InvokeArg
+class FlagArgs {
+    var value: Boolean = false
+}
+
+@InvokeArg
 class CatalogArgs {
     /** Also look up the latest releases (network). */
     var checkLatest: Boolean = false
@@ -119,6 +124,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("notifications", notificationsAllowed())
             out.put("batteryUnrestricted", batteryUnrestricted())
             out.put("hostname", o.hostname)
+            out.put("onboarded", s.onboarded)
             if (state == CoreState.Running) {
                 val d = Diagnostics.status(used)
                 out.put("tailscale", tailscaleJson(d.tailscale))
@@ -248,6 +254,27 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         withVpnConsent(invoke) {
             TunnelService.restart(activity)
             invoke.resolve()
+        }
+    }
+
+    /** The first-run setup is done (or shown again: false). */
+    @Command
+    fun setOnboarded(invoke: Invoke) {
+        settings.onboarded = invoke.parseArgs(FlagArgs::class.java).value
+        invoke.resolve()
+    }
+
+    /** AdGuard VPN's SOCKS5 with the saved settings, checked now. Resolves a check item. */
+    @Command
+    fun probeExit(invoke: Invoke) {
+        background(invoke) {
+            val item = Checks.probeExit(settings.options)
+            JSObject()
+                .put("level", item.level.code)
+                .put("what", item.what)
+                .put("fix", item.fix)
+                .put("action", item.action)
+                .put("actionLabel", item.actionLabel)
         }
     }
 
@@ -405,6 +432,29 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             )
         }
         invoke.resolve(JSObject().put("apps", list))
+    }
+
+    /**
+     * Installs AdGuard / AdGuard VPN from its official APK through Shizuku. Resolves like
+     * installApp: `{ ok: true, version }` or `{ ok: false, code, message }`.
+     */
+    @Command
+    fun installCompanion(invoke: Invoke) {
+        val app = Companions.byId(invoke.parseArgs(AppArgs::class.java).id)
+        if (app == null) {
+            invoke.reject("unknown app")
+            return
+        }
+        background(invoke) {
+            try {
+                val version = Installer.installCompanion(activity, app)
+                Checks.forgetExit()
+                JSObject().put("ok", true).put("version", version)
+            } catch (f: Installer.Failure) {
+                AppLog.w(TAG, "install ${app.id} failed: ${f.code}: ${f.message}")
+                JSObject().put("ok", false).put("code", f.code).put("message", f.message)
+            }
+        }
     }
 
     /** Opens AdGuard / AdGuard VPN (their settings live there). Resolves `{ opened }`. */

@@ -254,7 +254,8 @@ object Checks {
 
     private const val SOCKS_PATH = "AdGuard VPN → 設定 → 詳細設定 → 動作モード → SOCKS5"
 
-    private fun probeExit(o: TunnelOptions): Item {
+    /** AdGuard VPN's SOCKS5 as [o] reaches it, now (the setup screen; no cache). */
+    fun probeExit(o: TunnelOptions): Item {
         val where = "${o.exitHost}:${o.exitPort}"
         val sock = Socket()
         try {

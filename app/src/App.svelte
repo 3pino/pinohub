@@ -14,6 +14,7 @@
   import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import Apps from './components/Apps.svelte';
   import Home from './components/Home.svelte';
+  import Onboarding from './components/Onboarding.svelte';
   import Settings_ from './components/Settings.svelte';
   import { checkSummary } from './lib/checks';
   import { hub } from './lib/hub.svelte';
@@ -99,6 +100,14 @@
     return () => nav.stop();
   });
 
+  // The first-run setup opens by itself once, while it has not been finished.
+  $effect(() => {
+    const s = hub.status;
+    if (!s || s.onboarded || ui.onboardingOpened) return;
+    ui.onboardingOpened = true;
+    untrack(() => (ui.onboarding = 'first'));
+  });
+
   const homeAlert = $derived.by(() => {
     const s = hub.status;
     if (!s || s.state !== 'running' || s.settling) return null;
@@ -114,6 +123,8 @@
 
 {#if !isTauri()}
   <p class="only-tauri">pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
+{:else if ui.onboarding}
+  <Onboarding mode={ui.onboarding} onclose={() => (ui.onboarding = null)} />
 {:else}
   <div class="shell" class:shell-mobile={ui.isMobile}>
     <main class="shell-main">

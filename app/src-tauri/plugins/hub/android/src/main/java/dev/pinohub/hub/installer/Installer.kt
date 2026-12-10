@@ -51,10 +51,11 @@ object Installer {
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, entry.assetName(latest.version))
         AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
-        download(entry.downloadUrl(latest.tag), apk)
+        // Only GitHub's release downloads (the redirect goes to its asset host).
+        download(entry.downloadUrl(latest.tag), apk) { it == "github.com" || it.endsWith(".githubusercontent.com") }
 
         try {
-            verify(ctx, entry, apk, latest.version)
+            verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
             AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
             pmInstall(ctx, apk)
             AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
@@ -64,7 +65,32 @@ object Installer {
         }
     }
 
-    private fun download(url: String, dest: File) {
+    /**
+     * Installs AdGuard or AdGuard VPN from its official APK (no version to compare: whatever the
+     * link serves, if the package and the signer are right). Returns the installed version.
+     */
+    @Synchronized
+    fun installCompanion(ctx: Context, app: Companions.App): String {
+        val state = ShizukuShell.state(ctx)
+        if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
+
+        val dir = File(ctx.getExternalFilesDir(null), "apks").apply { mkdirs() }
+        dir.listFiles()?.forEach { it.delete() }
+        val apk = File(dir, "${app.id}.apk")
+        AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
+        download(app.apkUrl, apk) { it in app.apkHosts }
+        try {
+            val version = verify(ctx, app.pkg, app.certSha256, apk, null)
+            AppLog.i(TAG, "installing ${app.id} $version")
+            pmInstall(ctx, apk)
+            AppLog.i(TAG, "installed ${app.id} $version")
+            return version
+        } finally {
+            apk.delete()
+        }
+    }
+
+    private fun download(url: String, dest: File, allowedHost: (String) -> Boolean) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000
@@ -73,9 +99,8 @@ object Installer {
             if (code != 200) throw Failure("download_failed", "HTTP $code for $url")
             val length = conn.contentLengthLong
             if (length > MAX_APK_BYTES) throw Failure("download_failed", "too large: $length bytes")
-            // Only GitHub's release downloads (the redirect goes to its asset host).
             val host = conn.url.host
-            if (host != "github.com" && !host.endsWith(".githubusercontent.com")) {
+            if (!allowedHost(host)) {
                 throw Failure("download_failed", "unexpected host $host")
             }
             var total = 0L
@@ -100,18 +125,20 @@ object Installer {
         }
     }
 
-    private fun verify(ctx: Context, entry: Catalog.Entry, apk: File, version: String) {
+    /** Checks package, version (when given) and signer; returns the APK's version. */
+    private fun verify(ctx: Context, pkg: String, certSha256: String, apk: File, version: String?): String {
         val info = ApkCheck.read(ctx, apk) ?: throw Failure("bad_package", "not an APK")
-        if (info.pkg != entry.pkg) throw Failure("bad_package", "package ${info.pkg}, expected ${entry.pkg}")
-        if (Catalog.compareVersions(info.versionName, version) != 0) {
+        if (info.pkg != pkg) throw Failure("bad_package", "package ${info.pkg}, expected $pkg")
+        if (version != null && Catalog.compareVersions(info.versionName, version) != 0) {
             throw Failure("bad_package", "version ${info.versionName}, expected $version")
         }
-        val pinned = Catalog.normalizeCert(entry.certSha256)
+        val pinned = Catalog.normalizeCert(certSha256)
         if (pinned !in info.certs) throw Failure("bad_signature", "signer ${info.certs} is not the pinned one")
         // Android refuses an update with another signer anyway; say why before trying.
-        if (Companions.installed(ctx, entry.pkg) && pinned !in ApkCheck.installedCerts(ctx, entry.pkg)) {
-            throw Failure("installed_other_signer", "the installed ${entry.pkg} has another signer")
+        if (Companions.installed(ctx, pkg) && pinned !in ApkCheck.installedCerts(ctx, pkg)) {
+            throw Failure("installed_other_signer", "the installed $pkg has another signer")
         }
+        return info.versionName
     }
 
     /**

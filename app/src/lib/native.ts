@@ -47,6 +47,8 @@ export interface HubStatus {
   batteryUnrestricted: boolean;
   /** The device name for the tailnet (empty: pinohub-<model>). */
   hostname: string;
+  /** The first-run setup was finished (or the device was set up before it existed). */
+  onboarded: boolean;
   /** Only while the service runs. */
   tailscale: TailscaleStatus | null;
   checks: CheckItem[];
@@ -145,6 +147,11 @@ export const native = {
   shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),
   catalog: async (checkLatest: boolean) => (await call<{ apps: CatalogApp[] }>('catalog', { checkLatest })).apps,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
+  /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
+  installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),
+  setOnboarded: (value: boolean) => call<void>('set_onboarded', { value }),
+  /** AdGuard VPN's SOCKS5 with the saved settings, checked now. */
+  probeExit: () => call<CheckItem>('probe_exit'),
   openCatalogApp: async (id: string) => (await call<{ opened: boolean }>('open_catalog_app', { id })).opened,
   /** Opens Download/pinohub (where the report and AdGuard's fixed settings are saved). */
   openSaved: async () => (await call<{ opened: boolean }>('open_saved')).opened,

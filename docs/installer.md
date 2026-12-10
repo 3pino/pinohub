@@ -37,8 +37,19 @@ pinohub 自身の更新では、Android が pinohub を入れ替えるときに�
 
 証明書の SHA-256 は、各アプリの公開済みの APK（`apksigner verify --print-certs`）から取った。アプリの鍵を替えたら、ここも直す。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
 
+## AdGuard と AdGuard VPN（`Companions.kt`、`Installer.installCompanion`）
+
+公式サイトのダウンロードボタンと同じリンクから APK を取り、Shizuku で入れる（初期設定と「アプリ」の画面。入っていないときだけ）。版は比べない。リンクが返したものを、パッケージ名と署名が合えば入れる。入れたあとの更新は、それぞれのアプリが自分で行う。
+
+| アプリ | リンク | リダイレクト先 | 証明書の SHA-256 |
+| --- | --- | --- | --- |
+| AdGuard | `https://agrd.io/apk` | `static.adtidy.org` | `bdcc3c69c26d4627773ae6d7e7e5b2c89e94ed8dc02261525ff80ac4c9412db7` |
+| AdGuard VPN | `https://agrd.io/android_vpn_apk` | `static.adtidy.net` | `d2a1529cdff93bef67e50259326f248f82f0e0bc8443e714eedb87a05aca2415` |
+
+Play ストアの AdGuard VPN は、署名が違うことがある（Play の署名）。そのときは上書きできないので、先にアンインストールする。
+
 ## これから
 
 - 3pino のアプリから pinohub に更新を頼む（tauri-kit の `apk-updater` が、pinohub があれば頼み、Shizuku があれば直接、どちらも無ければ今のインストーラー）。pinohub は呼び出し元の署名を確かめる
-- Shizuku 自身と、AdGuard・AdGuard VPN の更新（Shizuku 自身を Shizuku で入れ替えられるか、AdGuard の APK の配布元）を確かめる
+- Shizuku 自身の更新（Shizuku 自身を Shizuku で入れ替えられるか）を確認する
 - 実機で: shell が `Android/data` のファイルを読めるか、pinohub 自身の更新が終わるまで進むか

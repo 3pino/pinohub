@@ -7,7 +7,7 @@
 - **tailnet に接続**: Tailscale の公式アプリなしで、tailnet のデバイスに接続します
 - **AdGuard・AdGuard VPN と同時に使う**（どちらも任意）: AdGuard があれば AdGuard が VPN を持ち、pinohub はローカルのプロキシとして tailnet と AdGuard VPN へ振り分けます。AdGuard がなければ、pinohub が VPN になります
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
-- Shizuku を使った、3pino Works の各アプリのインストールと更新
+- Shizuku を使った、3pino Works の各アプリのインストールと更新（AdGuard と AdGuard VPN も、公式サイトの APK からインストール）
 
 これから:
 
@@ -17,9 +17,16 @@
 
 ## インストールと初期設定
 
-1. [最新のリリース](https://github.com/3pino/pinohub/releases/latest) からアプリをインストール
-2. 任意: [AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) をインストール。AdGuard VPN を使うときは、動作モードを SOCKS5 にし、そのユーザー名とパスワードを pinohub の「設定」→「tailnet とプロキシ」→「AdGuard VPN」で指定
-3. ホームで「起動」し、tailnet に「ログイン」。「動作中」の下に出る項目を、上から直す（AdGuard 側で必要な設定は「設定」→「AdGuard と AdGuard VPN」に一覧があります。AdGuard でエクスポートした設定ファイルを選ぶと確認し、直したファイルを作ります）
+[最新のリリース](https://github.com/3pino/pinohub/releases/latest) からアプリをインストールして開くと、初期設定の画面が開きます。あとから「設定」→「初期設定」で、何度でも開けます。
+
+1. **Android の設定**: 通知を許可し、電池の最適化から除外し、自動起動をオンにする
+2. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、pinohub を許可する
+3. **AdGuard VPN**（任意）: pinohub からインストール。動作モードを SOCKS5 にして接続し、そのポート・ユーザー名・パスワードを pinohub で指定する
+4. **AdGuard**（任意）: pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを pinohub で選ぶ。直すところがあれば、pinohub が直したファイルを AdGuard でインポートする
+5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
+6. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か pinohub）を、Android の「VPN の常時接続」にする
+
+AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします（署名も確認します）。インストールしたあとの更新は、それぞれのアプリが行います。
 
 仕組みと、実機でつまずいたところは [docs/tunnel.md](docs/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
 

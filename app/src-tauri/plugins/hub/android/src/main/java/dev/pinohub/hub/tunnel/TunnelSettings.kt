@@ -67,5 +67,17 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getBoolean("want_running", false)
         set(v) = prefs.edit().putBoolean("want_running", v).apply()
 
+    /**
+     * The first-run setup (onboarding) was finished or left. Before it existed, a device that had
+     * already joined the tailnet (Tailscale's state saved) counts as set up.
+     */
+    var onboarded: Boolean
+        get() = if (prefs.contains("onboarded")) {
+            prefs.getBoolean("onboarded", false)
+        } else {
+            TunnelPaths(context.filesDir).tailscaleState.listFiles()?.isNotEmpty() == true
+        }
+        set(v) = prefs.edit().putBoolean("onboarded", v).apply()
+
     private fun str(key: String, def: String = ""): String = prefs.getString(key, def) ?: def
 }

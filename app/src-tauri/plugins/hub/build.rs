@@ -20,6 +20,9 @@ const COMMANDS: &[&str] = &[
     "open_saved",
     "adguard_read_backup",
     "adguard_save_fixed",
+    "install_companion",
+    "set_onboarded",
+    "probe_exit",
 ];
 
 fn main() {

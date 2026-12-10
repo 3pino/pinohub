@@ -2,13 +2,13 @@
   import { onMount } from 'svelte';
   import Download from '@lucide/svelte/icons/download';
   import ExternalLink from '@lucide/svelte/icons/external-link';
-  import Package from '@lucide/svelte/icons/package';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { appAction, installErrorText, keepLatest, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
+  import AppIcon from './AppIcon.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
   import { errorText } from '../lib/errors';
   import { openExternal } from '../lib/open';
@@ -112,6 +112,20 @@
 
   const openUrl = (url: string) => openExternal(url);
 
+  async function installCompanion(app: CompanionApp) {
+    installing = app.id;
+    try {
+      const r = await native.installCompanion(app.id);
+      if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
+      else ui.toast(installErrorText(r.code, r.message), 'error');
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      installing = null;
+      void hub.refresh();
+    }
+  }
+
   async function openCompanion(app: CompanionApp) {
     try {
       await native.runAction(app.id === 'adguard' ? 'adguard_open' : 'adguard_vpn_open');
@@ -133,16 +147,6 @@
       .join('・');
 </script>
 
-{#snippet appIcon(icon: string | null)}
-  <span class="app-icon" aria-hidden="true">
-    {#if icon}
-      <img src={`data:image/png;base64,${icon}`} alt="" width="36" height="36" />
-    {:else}
-      <Package size={22} />
-    {/if}
-  </span>
-{/snippet}
-
 <Page title="アプリ" header={false}>
   {#if !isAndroid}
     <p class="empty">アプリの管理は Android だけです。</p>
@@ -150,7 +154,7 @@
     <Section title="依存関係">
       {#if shizuku}
         <div class="setting-row">
-          {@render appIcon(shizuku.icon)}
+          <AppIcon icon={shizuku.icon} />
           <div class="setting-row-info">
             <div class="setting-row-name">Shizuku <span class="pill pill-accent">必須</span></div>
             <div class="setting-row-description" class:warn-text={!ready}>{SHIZUKU_TEXT[shizuku.state]}</div>
@@ -178,7 +182,7 @@
       {/if}
       {#each hub.apps as app (app.id)}
         <div class="setting-row">
-          {@render appIcon(app.icon)}
+          <AppIcon icon={app.icon} />
           <div class="setting-row-info">
             <div class="setting-row-name">{app.name} <span class="pill pill-muted">任意</span></div>
             <div class="setting-row-description">{app.installed ? `v${app.version}` : '未導入'}</div>
@@ -186,8 +190,12 @@
           <div class="setting-row-control">
             {#if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
+            {:else if installing === app.id}
+              <StatusLine busy>インストール中</StatusLine>
             {:else}
-              <Button icon={Download} onclick={() => openUrl(app.downloadUrl)}>入手</Button>
+              <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => installCompanion(app)}>
+                インストール
+              </Button>
             {/if}
           </div>
         </div>
@@ -204,7 +212,7 @@
       {#each apps as app (app.id)}
         {@const action = appAction(app)}
         <div class="setting-row">
-          {@render appIcon(app.icon)}
+          <AppIcon icon={app.icon} />
           <div class="setting-row-info">
             <div class="setting-row-name">{app.name}</div>
             <div class="setting-row-description">{describe(app, action)}</div>
@@ -229,28 +237,11 @@
 </Page>
 
 <style>
-  .app-icon {
-    flex: none;
-    width: 36px;
-    height: 36px;
-    display: inline-flex;
-    align-items: center;
-    justify-content: center;
-    border-radius: 22%;
-    overflow: hidden;
-    color: var(--text-muted);
-    background: var(--surface-2, var(--bg));
-  }
   .warn-text {
     color: var(--warning);
   }
   .setting-row-name .pill {
     margin-left: var(--space-2);
     vertical-align: middle;
-  }
-  .app-icon img {
-    width: 100%;
-    height: 100%;
-    display: block;
   }
 </style>

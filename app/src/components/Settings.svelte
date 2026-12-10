@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import BatteryCharging from '@lucide/svelte/icons/battery-charging';
   import Bell from '@lucide/svelte/icons/bell';
+  import ListChecks from '@lucide/svelte/icons/list-checks';
   import Network from '@lucide/svelte/icons/network';
   import Power from '@lucide/svelte/icons/power';
   import Shield from '@lucide/svelte/icons/shield';
@@ -59,6 +60,14 @@
 {:else}
   <Page title="設定" header={false}>
     {#if isAndroid}
+      <Section title="はじめに">
+        <SettingRow name="初期設定" icon={ListChecks}>
+          {#snippet control()}
+            <Button onclick={() => (ui.onboarding = 'again')}>開く</Button>
+          {/snippet}
+        </SettingRow>
+      </Section>
+
       <Section title="接続">
         <SettingRow name="tailnet とプロキシ" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
         <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')} />

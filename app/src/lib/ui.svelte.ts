@@ -13,6 +13,10 @@ class Ui {
   tab = $state<Tab>('home');
   isMobile = $state(typeof matchMedia === 'function' ? matchMedia(MOBILE_QUERY).matches : false);
   settingsSub = $state<SettingsSub | null>(null);
+  /** The first-run setup, when it is shown: on its own the first time, or opened again from the settings. */
+  onboarding = $state<'first' | 'again' | null>(null);
+  /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
+  onboardingOpened = false;
   // Not reactive: pushing a layer from inside an $effect must not re-run that effect.
   private layers: { close: () => void }[] = [];
   /** Bumped when layers change, so depth() readers (Android back history) update. */
