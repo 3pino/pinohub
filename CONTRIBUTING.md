@@ -13,8 +13,10 @@ pinohub の開発・リリースの手順です。利用の説明は [README.md]
 ## テスト
 
 ```sh
+git config core.hooksPath .githooks                         # コミット時の言葉遣いチェックを有効にする
 npx --yes -p github:3pino/works#v0.12.0 check-docs
 npx --yes -p github:3pino/works#v0.12.0 check-typos
+./scripts/check-wording.sh                                   # 画面・Android 文言の表現チェック
 cd app && npm install && npm run check && npm test          # 画面の型検査・試験
 cd app/src-tauri/gen/android && ./gradlew :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
 ```
