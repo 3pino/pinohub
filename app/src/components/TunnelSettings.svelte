@@ -36,10 +36,10 @@
     { value: 'stock', label: '標準' },
   ];
   const POWER_HINT: Record<PowerMode, string> = {
-    auto: 'モバイル回線では中継だけ、Wi-Fi では控えめに探ります（おすすめ）',
-    relaxed: '直接つなぐ道を探る回数を減らします',
-    derp: 'いつも Tailscale の中継（DERP）を通します。電池にいちばんやさしい',
-    stock: 'Tailscale の標準のまま',
+    auto: 'モバイル回線では中継だけ',
+    relaxed: '直接の道を探る回数を減らす',
+    derp: 'いつも中継（DERP）。電池にいちばんやさしい',
+    stock: 'Tailscale のまま',
   };
 
   async function save() {
@@ -57,16 +57,15 @@
     <Section title="tailnet">
       <label class="field">
         <span class="field-label">認証キー</span>
-        <input class="input" type="password" autocomplete="off" placeholder="tskey-auth-…（空なら、ブラウザでログイン）" bind:value={draft.authKey} />
-        <span class="small muted">Tailscale の管理画面 → Settings → Keys で作ります。公式アプリは要りません。</span>
+        <input class="input" type="password" autocomplete="off" placeholder="空ならブラウザでログイン" bind:value={draft.authKey} />
       </label>
       <label class="field">
         <span class="field-label">このデバイスの名前</span>
-        <input class="input" type="text" autocomplete="off" placeholder="空なら pinohub-（機種名）" bind:value={draft.hostname} />
+        <input class="input" type="text" autocomplete="off" placeholder="pinohub-（機種名）" bind:value={draft.hostname} />
       </label>
       <label class="field">
         <span class="field-label">コントロールサーバー</span>
-        <input class="input" type="url" autocomplete="off" placeholder="空なら Tailscale（Headscale を使うときだけ）" bind:value={draft.controlUrl} />
+        <input class="input" type="url" autocomplete="off" placeholder="Tailscale" bind:value={draft.controlUrl} />
       </label>
       <div class="field">
         <span class="field-label">電池の使い方</span>
@@ -79,12 +78,11 @@
       <label class="field">
         <span class="field-label">ポート（127.0.0.1）</span>
         <input class="input port" type="text" inputmode="numeric" bind:value={proxyPort} />
-        <span class="small muted">AdGuard の「プロキシ」に、SOCKS5 127.0.0.1:このポート を設定します。</span>
       </label>
     </Section>
 
-    <Section title="出口（tailnet 以外の通信）">
-      <SettingRow name="AdGuard VPN を通す" description="切ると、tailnet 以外はそのままインターネットへ出ます">
+    <Section title="出口">
+      <SettingRow name="AdGuard VPN を通す">
         {#snippet control()}
           <Toggle label="AdGuard VPN を通す" bind:checked={draft!.exitEnabled} />
         {/snippet}
@@ -107,17 +105,16 @@
         <label class="field">
           <span class="field-label">パスワード</span>
           <input class="input" type="password" autocomplete="off" bind:value={draft.exitPassword} />
-          <span class="small muted">AdGuard VPN → 設定 → 高度な設定 → VPN モード（SOCKS5）に出ているものです。</span>
         </label>
         <label class="field">
           <span class="field-label">出口を通さないドメイン</span>
-          <textarea class="textarea" rows="4" placeholder={'example.com\n# 1 行に 1 つ。サブドメインも含みます'} bind:value={draft.excludedDomains}></textarea>
+          <textarea class="textarea" rows="4" placeholder="1 行に 1 つ" bind:value={draft.excludedDomains}></textarea>
         </label>
       {/if}
     </Section>
 
     <Section title="起動">
-      <SettingRow name="デバイスの起動時に始める" description="止めていなければ、再起動のあとに自動で始めます">
+      <SettingRow name="デバイスの起動時に始める">
         {#snippet control()}
           <Toggle label="デバイスの起動時に始める" bind:checked={draft!.startOnBoot} />
         {/snippet}

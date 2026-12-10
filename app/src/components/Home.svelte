@@ -52,7 +52,7 @@
   async function stop() {
     const ok = await ui.confirm({
       title: '常駐サービスを止めますか？',
-      body: 'tailnet とプロキシが止まります。AdGuard がプロキシに pinohub を使っていると、その間は通信できません。',
+      body: '止めている間は、AdGuard を通した通信も止まります。',
       okLabel: '止める',
       danger: true,
     });
@@ -73,17 +73,18 @@
   async function copyReport() {
     await run(async () => {
       const r = await native.copyReport();
-      ui.toast(r.path ? 'レポートをコピーしました（ファイルにも保存しました）' : 'レポートをコピーしました');
+      ui.toast(r.path ? 'コピーしました（ファイルにも保存）' : 'コピーしました');
     });
   }
 
   const signIn = (url: string) => openExternal(url);
 
   async function runAction(c: CheckItem) {
+    if (c.action === 'settings_tunnel') return ui.openSettings('tunnel');
     await run(async () => {
       const { ok } = await native.runAction(c.action);
       if (!ok) {
-        ui.toast('AdGuard の「オートメーション」のパスワードが要ります', 'error', {
+        ui.toast('オートメーションのパスワードが要ります', 'error', {
           label: '入れる',
           run: () => ui.openSettings('adguard'),
         });
@@ -98,9 +99,7 @@
 <Page title="ホーム" header={false}>
   {#if !isAndroid}
     <Section title="pinohub">
-      <p class="empty">
-        デスクトップ版は準備中です。いまの pinohub は、Android で tailnet と AdGuard・AdGuard VPN を同時に使うためのアプリです。
-      </p>
+      <p class="empty">デスクトップ版は準備中です。</p>
     </Section>
   {:else if !status}
     {#if hub.error}
@@ -130,7 +129,7 @@
           {#snippet control()}
             {#if ts?.authUrl}
               {@const url = ts.authUrl}
-              <Button variant="primary" icon={LogIn} onclick={() => signIn(url)}>ログインのリンクを開く</Button>
+              <Button variant="primary" icon={LogIn} onclick={() => signIn(url)}>ログイン</Button>
             {/if}
           {/snippet}
         </SettingRow>
@@ -140,7 +139,7 @@
         {#if ts && ts.peers.length > 0}
           <SettingRow
             name="ほかのデバイス"
-            description={`${ts.peers.filter((p) => p.online).length} / ${ts.peers.length} 台がオンライン`}
+            description={`オンライン ${ts.peers.filter((p) => p.online).length} / ${ts.peers.length}`}
             onclick={() => (showPeers = !showPeers)}
           />
           {#if showPeers}
@@ -173,9 +172,9 @@
 
     <Section title="調べる">
       {#if running}
-        <SettingRow name="インターネットの確認" description="pinohub を通したときと、通さないときの、外から見えるアドレス" icon={Globe}>
+        <SettingRow name="外から見えるアドレス" icon={Globe}>
           {#snippet control()}
-            <Button disabled={testing} onclick={testInternet}>{testing ? '確認しています' : '確かめる'}</Button>
+            <Button disabled={testing} onclick={testInternet}>{testing ? '調べています' : '調べる'}</Button>
           {/snippet}
         </SettingRow>
         {#if internet}
@@ -187,7 +186,7 @@
           </dl>
         {/if}
       {/if}
-      <SettingRow name="レポートをコピー" description="状態・設定（秘密は伏せる）・ログをまとめて、クリップボードへ" icon={ClipboardCopy}>
+      <SettingRow name="レポート" icon={ClipboardCopy}>
         {#snippet control()}
           <Button disabled={busy} onclick={copyReport}>コピー</Button>
         {/snippet}

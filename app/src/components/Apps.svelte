@@ -10,7 +10,6 @@
   import { appAction, installErrorText, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
   import { errorText } from '../lib/errors';
   import { openExternal } from '../lib/open';
-  import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type CatalogApp, type ShizukuStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
@@ -63,7 +62,7 @@
     if (app.id === 'pinohub') {
       const ok = await ui.confirm({
         title: 'pinohub を更新しますか？',
-        body: '更新のあいだ、アプリが一度閉じます。常駐サービスは、更新のあとに自動で始まります。',
+        body: 'アプリが一度閉じます。',
         okLabel: '更新する',
       });
       if (!ok) return;
@@ -92,18 +91,14 @@
     <p class="empty">アプリの管理は Android だけです。</p>
   {:else}
     <Section title="Shizuku">
-      <p class="small muted">
-        Shizuku があると、pinohub は adb と同じ権限で、アプリを入れたり更新したりできます（開発者の認証が要らない入れ方）。
-      </p>
       {#if shizuku}
         <StatusLine kind={ready ? 'ok' : 'warn'}>{SHIZUKU_TEXT[shizuku.state]}</StatusLine>
         {#if shizuku.state === 'no_permission'}
           <div class="row"><Button variant="primary" onclick={requestShizuku}>許可を求める</Button></div>
         {/if}
         {#if shizuku.state === 'not_installed' || shizuku.state === 'too_old'}
-          <p class="small muted">次のどれか 1 つを入れます（どれも Shizuku として使えます）。</p>
           {#each SHIZUKU_SOURCES as s (s.name)}
-            <SettingRow name={s.name} description={s.note}>
+            <SettingRow name={s.name} description={s.note || undefined}>
               {#snippet control()}
                 <Button icon={ExternalLink} onclick={() => openUrl(s.url)}>GitHub</Button>
               {/snippet}
@@ -117,7 +112,7 @@
 
     <Section title="3pino のアプリ">
       <div class="row">
-        <span class="grow small muted">GitHub のリリースから取り、決まった鍵で署名されているものだけを入れます。</span>
+        <span class="grow"></span>
         <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
           {checking ? '確認しています' : '確認'}
         </Button>
@@ -127,7 +122,6 @@
         <SettingRow
           name={app.name}
           description={[
-            app.description,
             app.installed ? `v${app.installed}` : '未導入',
             app.latest && action !== 'none' ? `→ v${app.latest}` : '',
             app.latestError ? '最新の版を読めません' : '',
@@ -149,13 +143,6 @@
             {/if}
           {/snippet}
         </SettingRow>
-      {/each}
-    </Section>
-
-    <Section title="AdGuard と AdGuard VPN">
-      <p class="small muted">いまは、入っているかと版だけを見ます（「設定」→「AdGuard と AdGuard VPN」）。</p>
-      {#each hub.apps as a (a.id)}
-        <SettingRow name={a.name} description={a.installed ? `v${a.version}` : '未導入'} />
       {/each}
     </Section>
   {/if}

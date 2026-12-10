@@ -52,8 +52,8 @@
   <Page title="設定" header={false}>
     {#if isAndroid}
       <Section title="つなぎ方">
-        <SettingRow name="tailnet とプロキシ" description="認証キー・ポート・出口・除外するドメイン" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
-        <SettingRow name="AdGuard と AdGuard VPN" description="アプリを開く・オートメーションのパスワード" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')}>
+        <SettingRow name="tailnet とプロキシ" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
+        <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')}>
           {#snippet control()}
             {#if missingApps > 0}<span class="pill pill-bad">未導入 {missingApps}</span>{/if}
           {/snippet}
@@ -62,7 +62,7 @@
 
       {#if status}
         <Section title="Android の設定">
-          <SettingRow name="通知" description="常駐サービスと、tailnet のログインの知らせに使います" icon={Bell}>
+          <SettingRow name="通知" icon={Bell}>
             {#snippet control()}
               {#if status.notifications}
                 <span class="pill pill-ok">許可済み</span>
@@ -71,7 +71,7 @@
               {/if}
             {/snippet}
           </SettingRow>
-          <SettingRow name="電池の最適化から除外" description="画面を消している間も、tailnet を保ちます" icon={BatteryCharging}>
+          <SettingRow name="電池の最適化から除外" icon={BatteryCharging}>
             {#snippet control()}
               {#if status.batteryUnrestricted}
                 <span class="pill pill-ok">除外済み</span>

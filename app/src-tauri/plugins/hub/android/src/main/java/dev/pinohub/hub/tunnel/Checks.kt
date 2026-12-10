@@ -52,21 +52,20 @@ object Checks {
         if (!Companions.installed(ctx, Companions.ADGUARD)) {
             out += Item(
                 Level.BAD, "AdGuard が入っていません",
-                "AdGuard（広告ブロック）の VPN から、pinohub のプロキシにつなぎます",
                 action = "adguard_download", actionLabel = "入手先を開く",
             )
         }
         if (o.exitEnabled && !Companions.installed(ctx, Companions.ADGUARD_VPN)) {
             out += Item(
                 Level.BAD, "AdGuard VPN が入っていません",
-                "tailnet 以外の通信の出口に使います。使わないなら、設定で「出口」を切ってください",
+                "使わないなら、設定で出口を切る",
                 action = "adguard_vpn_download", actionLabel = "入手先を開く",
             )
         }
         if (Companions.installed(ctx, Companions.TAILSCALE)) {
             out += Item(
                 Level.WARN, "Tailscale の公式アプリが入っています",
-                "pinohub が tailnet につなぐので、公式アプリは要りません。公式アプリが VPN の枠を取ると、AdGuard が動けません",
+                "要りません（VPN の枠を取ると、AdGuard が動けません）",
             )
         }
 
@@ -75,8 +74,8 @@ object Checks {
         val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
         if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
             out += Item(
-                Level.BAD, "pinohub 自身の通信が VPN を通っています（除外されていません）",
-                "AdGuard → 設定 → フィルタリング → ネットワーク → アプリ: pinohub を除外する",
+                Level.BAD, "pinohub が AdGuard から除外されていません",
+                "AdGuard → フィルタリング → ネットワーク → アプリ",
             )
         }
 
@@ -87,8 +86,7 @@ object Checks {
         }
         if (vpns.isEmpty()) {
             out += Item(
-                Level.WARN, "VPN が動いていないので、ほかのアプリの通信は pinohub に届きません",
-                "AdGuard の保護をオンにする。始まらないときは、ほかの VPN アプリが枠を取っているか、「常時接続」になっています",
+                Level.WARN, "AdGuard が動いていません",
                 action = "adguard_start", actionLabel = "AdGuard を始める",
             )
         } else {
@@ -99,30 +97,30 @@ object Checks {
                 addr != null && routes.none { it.matches(addr) }
             }
             if (missed.isEmpty()) {
-                out += Item(Level.OK, "AdGuard の VPN が tailnet（100.64.0.0/10）を通しています")
+                out += Item(Level.OK, "AdGuard が tailnet を通しています")
             } else {
                 val list = missed.take(3).joinToString() + if (missed.size > 3) "…" else ""
                 out += Item(
-                    Level.BAD, "VPN が tailnet のアドレスを通していません（$list）",
-                    "AdGuard → 設定 → 高度な設定 → 低レベル設定 →「VPN から除外する IPv4 の範囲」から 100.64.0.0/10 を消し、保護を入れ直す",
+                    Level.BAD, "AdGuard が tailnet を通していません（$list）",
+                    "AdGuard → 低レベル設定 →「VPN から除外する IPv4 の範囲」から 100.64.0.0/10 を消す",
                 )
             }
         }
 
         // 3. Does anything from AdGuard actually arrive at the local proxy?
-        val (recent, total) = trafficFromOthers(ctx)
+        val (recent, total) = trafficFromOthers(ctx) // total: since the service started
         if (recent > 0) {
-            out += Item(Level.OK, "AdGuard からの通信が届いています（直近 5 分で $recent 件）")
+            out += Item(Level.OK, "プロキシに届いています（5 分で $recent 件）")
         } else if (vpns.isNotEmpty()) {
             out += Item(
                 if (total > 0) Level.WARN else Level.BAD,
                 if (total > 0) {
-                    "直近 5 分は、プロキシに通信が届いていません（それ以前に $total 件。使っていないだけかもしれません）"
+                    "5 分間、プロキシに何も届いていません"
                 } else {
-                    "AdGuard は動いていますが、プロキシ 127.0.0.1:${o.proxyPort} に何も届いていません"
+                    "プロキシに何も届いていません"
                 },
-                "AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ: SOCKS5 127.0.0.1:${o.proxyPort} を足して既定にし、プロキシをオンにする",
-                action = "adguard_proxy", actionLabel = "AdGuard のプロキシを pinohub にする",
+                "AdGuard のプロキシ: SOCKS5 127.0.0.1:${o.proxyPort}",
+                action = "adguard_proxy", actionLabel = "設定する",
             )
         }
 
@@ -133,7 +131,6 @@ object Checks {
         if (!tailscaleRunning) {
             out += Item(
                 Level.BAD, "tailnet につながっていません",
-                "認証キー（設定）を確かめるか、「ログインのリンクを開く」が出ていれば開く。詳しくはレポートに",
             )
         }
 
@@ -143,16 +140,15 @@ object Checks {
         }.getOrNull()
         if (!always.isNullOrEmpty() && always != Companions.ADGUARD) {
             out += Item(
-                Level.WARN, "「VPN の常時接続」が $always になっています（AdGuard ではない）",
-                "Android の設定 → ネットワーク → VPN: そのアプリの常時接続を切る。そうしないと AdGuard が始まりません",
+                Level.WARN, "VPN の常時接続が $always です",
+                "切らないと AdGuard が始まりません",
             )
         }
         val pm = ctx.getSystemService(PowerManager::class.java)
         if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
             out += Item(
-                Level.WARN, "pinohub の電池の最適化がオンです（画面を消している間に tailnet が切れることがあります）",
-                "Android の設定 → アプリ → pinohub → 電池 →「制限なし」",
-                action = "battery", actionLabel = "裏での動作を許可する",
+                Level.WARN, "電池の最適化がオンです",
+                action = "battery", actionLabel = "許可する",
             )
         }
         return out
@@ -181,9 +177,9 @@ object Checks {
                 sock.connect(InetSocketAddress(o.exitHost, o.exitPort), 800)
             } catch (_: Throwable) {
                 return Item(
-                    Level.BAD, "AdGuard VPN の SOCKS5（$where）が待ち受けていません",
-                    "AdGuard VPN → 設定 → 高度な設定 → VPN モード: SOCKS5 にして、接続する",
-                    action = "vpn_connect", actionLabel = "AdGuard VPN をつなぐ",
+                    Level.BAD, "AdGuard VPN（$where）が止まっています",
+                    "VPN モードを SOCKS5 にして接続する",
+                    action = "vpn_connect", actionLabel = "つなぐ",
                 )
             }
             sock.soTimeout = 1500
@@ -194,14 +190,14 @@ object Checks {
             output.flush()
             val greet = ByteArray(2)
             if (input.readFully(greet) < 2 || greet[0].toInt() != 5) {
-                return Item(Level.BAD, "$where が SOCKS5 として応えません", "ほかのアプリがこのポートを使っていませんか")
+                return Item(Level.BAD, "$where が SOCKS5 ではありません", "ポートがほかのアプリと重なっていませんか")
             }
             when (greet[1].toInt() and 0xff) {
                 0xff -> return Item(
-                    Level.BAD, "AdGuard VPN の SOCKS5（$where）が、ユーザー名とパスワードを求めています",
-                    "AdGuard VPN の SOCKS5 の設定にあるものを、pinohub の設定（出口のユーザー名・パスワード）に入れる",
+                    Level.BAD, "AdGuard VPN のユーザー名とパスワードが要ります",
+                    action = "settings_tunnel", actionLabel = "入れる",
                 )
-                0 -> return Item(Level.OK, "AdGuard VPN の SOCKS5（$where）が動いています")
+                0 -> return Item(Level.OK, "AdGuard VPN につながります")
                 2 -> {
                     val u = o.exitUser.toByteArray()
                     val p = o.exitPassword.toByteArray()
@@ -209,18 +205,18 @@ object Checks {
                     output.flush()
                     val r = ByteArray(2)
                     return if (input.readFully(r) == 2 && r[1].toInt() == 0) {
-                        Item(Level.OK, "AdGuard VPN の SOCKS5（$where）が動いています（ログインできました）")
+                        Item(Level.OK, "AdGuard VPN につながります")
                     } else {
                         Item(
-                            Level.BAD, "AdGuard VPN の SOCKS5（$where）が、ユーザー名・パスワードを受け付けません",
-                            "AdGuard VPN に出ているとおりに、入れ直す",
+                            Level.BAD, "AdGuard VPN のユーザー名かパスワードが違います",
+                            action = "settings_tunnel", actionLabel = "直す",
                         )
                     }
                 }
             }
-            return Item(Level.WARN, "AdGuard VPN の SOCKS5（$where）が、対応していない認証の方式を求めています")
+            return Item(Level.WARN, "AdGuard VPN の認証方式に対応していません")
         } catch (t: Throwable) {
-            return Item(Level.WARN, "AdGuard VPN の SOCKS5（$where）を確かめられませんでした（${t.javaClass.simpleName}）")
+            return Item(Level.WARN, "AdGuard VPN を確かめられません（${t.javaClass.simpleName}）")
         } finally {
             runCatching { sock.close() }
         }

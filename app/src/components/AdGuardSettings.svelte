@@ -23,11 +23,6 @@
     if (settings.value) draft = { ...settings.value };
   });
 
-  const DESCRIPTION: Record<CompanionApp['id'], string> = {
-    adguard: '広告ブロック。ただ 1 つの VPN になり、通信を pinohub のプロキシへ渡します',
-    adguardVpn: 'tailnet 以外の通信の出口（SOCKS5 モードで使います）',
-  };
-
   async function open(app: CompanionApp) {
     try {
       if (!(await native.openApp(app.id))) ui.toast(`${app.name} が入っていません`, 'error');
@@ -45,14 +40,13 @@
 
 <Page title="AdGuard と AdGuard VPN" {onback}>
   <Section title="アプリ">
-    <p class="small muted">それぞれの設定は、そのアプリの中で変えます。</p>
     {#each hub.apps as app (app.id)}
-      <SettingRow name={app.name} description={app.installed ? `${DESCRIPTION[app.id]}（v${app.version}）` : DESCRIPTION[app.id]}>
+      <SettingRow name={app.name} description={app.installed ? `v${app.version}` : '未導入'}>
         {#snippet control()}
           {#if app.installed}
             <Button icon={ExternalLink} onclick={() => open(app)}>開く</Button>
           {:else}
-            <Button variant="primary" icon={Download} onclick={() => download(app)}>入手先を開く</Button>
+            <Button variant="primary" icon={Download} onclick={() => download(app)}>入手</Button>
           {/if}
         {/snippet}
       </SettingRow>
@@ -61,10 +55,6 @@
 
   {#if draft}
     <Section title="オートメーションのパスワード">
-      <p class="small muted">
-        「つながりの確認」のボタン（AdGuard を始める・プロキシを pinohub にする・AdGuard VPN をつなぐ）に使います。
-        それぞれのアプリの設定で「オートメーション」をオンにすると、パスワードが出ます。
-      </p>
       <label class="field">
         <span class="field-label">AdGuard</span>
         <input class="input" type="password" autocomplete="off" bind:value={draft.adguardPassword} />
