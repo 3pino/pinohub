@@ -10,18 +10,12 @@ export interface WorksLogo {
   art: string;
 }
 
-/** The logos of the catalog apps (ui-kit-web's brand icons where it has them, else each app's icon.svg). */
+/** The logos of the catalog apps (ui-kit-web's brand icons, the same line art as each app's icon.svg). */
 export const WORKS_LOGOS: Record<string, WorksLogo> = {
-  pinohub: {
-    hue: 170,
-    art: '<circle cx="8" cy="7" r="4"/><circle cx="4" cy="19" r="2"/><circle cx="12" cy="19" r="2"/><circle cx="20" cy="19" r="2"/><path d="M4 7v10"/><path d="M10.53 14.59 11.37 17.1"/><path d="M16 7a4 4 0 0 1 4 4v6"/>',
-  },
+  pinohub: { hue: 170, art: BRAND_ICONS['pinohub-logo'].body },
   disnans: { hue: 248, art: BRAND_ICONS['disnans-logo'].body },
   fixplor: { hue: 104, art: BRAND_ICONS['fixplor-logo'].body },
-  offsave: {
-    hue: 144,
-    art: '<path d="M12 18h.01"/><path d="M18 18v2a2 2 0 01-2 2H8a2 2 0 01-2-2V6"/><path d="m2 2 20 20"/><path d="M7.682 2.025A2 2 0 018 2h8a2 2 0 012 2v8.343"/>',
-  },
+  offsave: { hue: 144, art: BRAND_ICONS['offsave-logo'].body },
 };
 
 /**

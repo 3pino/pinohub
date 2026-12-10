@@ -25,7 +25,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
 # 共通の定型（単一インスタンス・更新の登録・デバイスの事実・開発者ツール）。https://github.com/3pino/tauri-kit
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.3.0" }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.4.0" }
 
 # アプリ自身の更新（デスクトップ）。登録は tauri-kit の with_updater だが、権限を見つけるために直接の依存にも置く
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
@@ -34,4 +34,4 @@ tauri-plugin-process = "2"
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-hub = { path = "plugins/hub" }
-tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.3.0" }
+tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.4.0" }
