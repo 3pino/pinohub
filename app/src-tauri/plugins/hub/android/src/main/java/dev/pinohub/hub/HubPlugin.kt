@@ -23,6 +23,9 @@ import app.tauri.plugin.Plugin
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ShizukuShell
+import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.push.PushProtocol
+import okhttp3.RequestBody.Companion.toRequestBody
 import dev.pinohub.hub.tunnel.AdGuardBackup
 import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
@@ -56,6 +59,7 @@ class SettingsArgs {
     var adguardPassword: String = ""
     var adguardVpnPassword: String = ""
     var startOnBoot: Boolean = false
+    var serverUrl: String = ""
 }
 
 @InvokeArg
@@ -131,6 +135,14 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("batteryUnrestricted", batteryUnrestricted())
             out.put("hostname", o.hostname)
             out.put("onboarded", s.onboarded)
+            out.put(
+                "server",
+                JSObject()
+                    .put("url", s.serverUrl)
+                    .put("state", PushClient.state.name.lowercase())
+                    .put("login", PushClient.login)
+                    .put("error", PushClient.error),
+            )
             if (state == CoreState.Running) {
                 val d = Diagnostics.status(used)
                 out.put("tailscale", tailscaleJson(d.tailscale))
@@ -165,6 +177,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         out.put("adguardPassword", s.adguardPassword)
         out.put("adguardVpnPassword", s.adguardVpnPassword)
         out.put("startOnBoot", s.startOnBoot)
+        out.put("serverUrl", s.serverUrl)
         invoke.resolve(out)
     }
 
@@ -180,8 +193,19 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.reject("プロキシと AdGuard VPN に、同じポートは使えません")
             return
         }
+        val serverUrl = PushProtocol.normalizeServer(a.serverUrl)
+        if (serverUrl == null) {
+            invoke.reject("サーバーのアドレスは http://ホスト名:ポート の形で指定してください")
+            return
+        }
         val s = settings
         val before = s.options
+        val serverChanged = serverUrl != s.serverUrl
+        if (serverChanged) {
+            s.serverUrl = serverUrl
+            // Another server numbers its messages anew
+            s.lastSeq = 0
+        }
         s.options = TunnelOptions(
             authKey = a.authKey,
             hostname = a.hostname,
@@ -201,7 +225,12 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         s.startOnBoot = a.startOnBoot
         Checks.forgetExit()
         val restart = TunnelService.state != CoreState.Stopped && s.options != before
-        if (!restart) return invoke.resolve(JSObject().put("restarted", false))
+        if (!restart) {
+            if (serverChanged && TunnelService.state == CoreState.Running) {
+                PushClient.start(activity, s.options.proxyPort)
+            }
+            return invoke.resolve(JSObject().put("restarted", false))
+        }
         val allowVpn = TunnelService.runningAllowVpn
         withVpnConsent(invoke, allowVpn) {
             TunnelService.restart(activity, allowVpn)
@@ -262,6 +291,22 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         withVpnConsent(invoke) {
             TunnelService.restart(activity)
             invoke.resolve()
+        }
+    }
+
+    /** Asks the server for a test message to this user's devices (it comes back as a notification). */
+    @Command
+    fun serverTest(invoke: Invoke) {
+        background(invoke) {
+            val (client, server) = PushClient.http() ?: error("サーバーに接続していません")
+            val request = okhttp3.Request.Builder()
+                .url(PushProtocol.apiUrl(server, "test"))
+                .post(ByteArray(0).toRequestBody())
+                .build()
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) error("サーバーがエラーを返しました（HTTP ${res.code}）")
+            }
+            JSObject()
         }
     }
 

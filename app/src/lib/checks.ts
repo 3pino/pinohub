@@ -1,5 +1,5 @@
 // Small pure helpers for the status screen (tested in checks.test.ts).
-import type { CheckItem, CheckLevel, HubStatus, Routing, ServiceState, TailscaleStatus } from './native';
+import type { CheckItem, CheckLevel, HubStatus, Routing, ServerStatus, ServiceState, TailscaleStatus } from './native';
 
 /** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
@@ -62,6 +62,13 @@ export function adguardWorking(s: Pick<HubStatus, 'state' | 'routing' | 'checks'
   if (!s || s.state !== 'running' || !s.routing.adguard) return false;
   const bad = s.checks.some((c) => c.level === 'bad' && !c.what.startsWith('AdGuard VPN'));
   return !bad && s.checks.some((c) => c.level === 'ok' && c.what === ADGUARD_ARRIVES);
+}
+
+/** The state of the connection to 3Pino Works Server. */
+export function serverLabel(s: Pick<ServerStatus, 'state' | 'error'>, serviceRunning: boolean): string {
+  if (s.state === 'connected') return '接続済み';
+  if (s.state === 'connecting') return s.error ? '再接続中' : '接続中';
+  return serviceRunning ? '未接続' : 'pinohub が停止中です';
 }
 
 /** The tailnet line under the service state. */

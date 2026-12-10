@@ -1,0 +1,123 @@
+package dev.pinohub.hub.push
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.content.Context
+import android.content.Intent
+import dev.pinohub.hub.Hub
+import dev.pinohub.hub.R
+import dev.pinohub.hub.tunnel.TunnelSettings
+import org.json.JSONObject
+
+/**
+ * pinohub's own messages from the server: a clip someone sent (a notification with ［コピー］ or
+ * ［保存］), a clip taken back, and the test message.
+ */
+object Messages {
+    private const val CHANNEL = "pinohub-clips"
+
+    fun handle(ctx: Context, m: PushProtocol.Incoming.Msg): String = when (m.data.optString("type")) {
+        "test" -> {
+            notify(ctx, "test".hashCode(), ctx.getString(R.string.pinohub_test_title), ctx.getString(R.string.pinohub_test_text))
+            "test shown"
+        }
+        "clip" -> clip(ctx, m.data.optJSONObject("clip") ?: JSONObject())
+        "clip_deleted" -> {
+            cancel(ctx, m.data.optString("id"))
+            "clip removed"
+        }
+        else -> "ignored"
+    }
+
+    private fun clip(ctx: Context, c: JSONObject): String {
+        val clip = Clip.of(c) ?: return "bad clip"
+        // Sent from this device: nothing to tell
+        if (clip.fromDevice == TunnelSettings(ctx).deviceId) return "own clip"
+        val title = if (clip.from == PushClient.login) {
+            ctx.getString(R.string.pinohub_clip_from_self)
+        } else {
+            ctx.getString(R.string.pinohub_clip_from, clip.fromName)
+        }
+        val text = when {
+            clip.kind == "text" -> clip.text?.take(500) ?: ctx.getString(R.string.pinohub_clip_text)
+            clip.name.isNotEmpty() -> clip.name
+            clip.kind == "image" -> ctx.getString(R.string.pinohub_clip_image)
+            else -> ctx.getString(R.string.pinohub_clip_file)
+        }
+        val action = if (clip.kind == "text") ClipActions.ACTION_COPY else ClipActions.ACTION_SAVE
+        val label = if (clip.kind == "text") R.string.pinohub_clip_copy else R.string.pinohub_clip_save
+        val pending = PendingIntent.getBroadcast(
+            ctx,
+            clip.id.hashCode(),
+            Intent(ctx, ClipActions::class.java).setAction(action).putExtra(ClipActions.EXTRA_CLIP, c.toString()),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        val n = builder(ctx, title, text)
+            .setStyle(Notification.BigTextStyle().bigText(text))
+            .addAction(Notification.Action.Builder(null, ctx.getString(label), pending).build())
+            .build()
+        manager(ctx).notify(notificationId(clip.id), n)
+        return "clip shown"
+    }
+
+    fun notificationId(clipId: String): Int = 2000 + (clipId.hashCode() and 0x7ffffff)
+
+    fun cancel(ctx: Context, clipId: String) {
+        if (clipId.isNotEmpty()) manager(ctx).cancel(notificationId(clipId))
+    }
+
+    /** A plain notification in the clips' channel (tapping opens pinohub). */
+    fun notify(ctx: Context, id: Int, title: String, text: String) {
+        manager(ctx).notify(id, builder(ctx, title, text).build())
+    }
+
+    fun builder(ctx: Context, title: String, text: String): Notification.Builder {
+        val nm = manager(ctx)
+        nm.createNotificationChannel(
+            NotificationChannel(CHANNEL, ctx.getString(R.string.pinohub_channel_clips), NotificationManager.IMPORTANCE_DEFAULT),
+        )
+        val b = Notification.Builder(ctx, CHANNEL)
+            .setSmallIcon(R.drawable.pinohub_ic_stat)
+            .setContentTitle(title)
+            .setContentText(text)
+            .setAutoCancel(true)
+        Hub.launchIntent()?.let {
+            b.setContentIntent(PendingIntent.getActivity(ctx, 0, it, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT))
+        }
+        return b
+    }
+
+    private fun manager(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
+}
+
+/** A clip as the server describes it (crates/pinohub/src/clips.rs). */
+data class Clip(
+    val id: String,
+    val from: String,
+    val fromName: String,
+    val fromDevice: String?,
+    val kind: String,
+    val mime: String,
+    val name: String,
+    val size: Long,
+    val text: String?,
+) {
+    companion object {
+        fun of(o: JSONObject): Clip? {
+            val id = o.optString("id").takeIf { it.isNotEmpty() } ?: return null
+            return Clip(
+                id = id,
+                from = o.optString("from"),
+                fromName = o.optString("fromName").ifEmpty { o.optString("from") },
+                fromDevice = o.optString("fromDevice").takeIf { it.isNotEmpty() && !o.isNull("fromDevice") },
+                kind = o.optString("kind"),
+                mime = o.optString("mime").ifEmpty { "application/octet-stream" },
+                name = o.optString("name"),
+                size = o.optLong("size"),
+                text = if (o.has("text") && !o.isNull("text")) o.optString("text") else null,
+            )
+        }
+    }
+}

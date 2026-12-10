@@ -5,6 +5,7 @@ import {
   checkSummary,
   parsePort,
   routeGroups,
+  serverLabel,
   serviceLabel,
   serviceLevel,
   sortChecks,
@@ -92,6 +93,15 @@ describe('adguardWorking', () => {
     expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), vpn]))).toBe(true);
     const own = item('bad', 'pinohub の通信が VPN を経由しています');
     expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), own]))).toBe(false);
+  });
+});
+
+describe('serverLabel', () => {
+  it('names the connection', () => {
+    expect(serverLabel({ state: 'connected', error: '' }, true)).toBe('接続済み');
+    expect(serverLabel({ state: 'connecting', error: '' }, true)).toBe('接続中');
+    expect(serverLabel({ state: 'connecting', error: 'x' }, true)).toBe('再接続中');
+    expect(serverLabel({ state: 'off', error: '' }, false)).toBe('pinohub が停止中です');
   });
 });
 

@@ -1,0 +1,158 @@
+package dev.pinohub.hub.push
+
+import android.content.Context
+import android.os.Build
+import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.tunnel.TunnelSettings
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.Response
+import okhttp3.WebSocket
+import okhttp3.WebSocketListener
+import java.net.InetSocketAddress
+import java.net.Proxy
+import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledFuture
+import java.util.concurrent.TimeUnit
+
+/**
+ * The one WebSocket to 3Pino Works Server, while the service runs. It goes through pinohub's own
+ * local proxy, so the server's tailnet name and address work in every mode (with or without
+ * AdGuard). Messages are handed on by [Delivery], then confirmed (ack). Connects again by itself,
+ * waiting longer after each failure (up to a minute).
+ */
+object PushClient {
+    private const val TAG = "PushClient"
+    private const val MIN_BACKOFF_MS = 2_000L
+    private const val MAX_BACKOFF_MS = 60_000L
+
+    enum class State { OFF, CONNECTING, CONNECTED }
+
+    @Volatile var state = State.OFF
+        private set
+    @Volatile var error = ""
+        private set
+    /** The server's name for this user, once connected. */
+    @Volatile var login = ""
+        private set
+
+    private val scheduler = Executors.newSingleThreadScheduledExecutor()
+    private var context: Context? = null
+    private var client: OkHttpClient? = null
+    private var server = ""
+    private var socket: WebSocket? = null
+    private var retry: ScheduledFuture<*>? = null
+    private var generation = 0
+    private var backoffMs = MIN_BACKOFF_MS
+
+    /** Starts (or restarts) with the saved server, through the proxy at 127.0.0.1:[proxyPort]. */
+    @Synchronized
+    fun start(ctx: Context, proxyPort: Int) {
+        stop()
+        val url = TunnelSettings(ctx).serverUrl
+        if (url.isEmpty()) return
+        context = ctx.applicationContext
+        server = url
+        client = OkHttpClient.Builder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
+            .connectTimeout(15, TimeUnit.SECONDS)
+            .readTimeout(0, TimeUnit.MILLISECONDS)
+            .pingInterval(45, TimeUnit.SECONDS)
+            .build()
+        backoffMs = MIN_BACKOFF_MS
+        connect(generation)
+    }
+
+    @Synchronized
+    fun stop() {
+        generation++
+        retry?.cancel(false)
+        retry = null
+        socket?.close(1000, null)
+        socket = null
+        client = null
+        state = State.OFF
+        error = ""
+        login = ""
+    }
+
+    /** The client for the server's HTTP API (same proxy), while running. */
+    fun http(): Pair<OkHttpClient, String>? = synchronized(this) { client?.let { it to server } }
+
+    @Synchronized
+    private fun connect(gen: Int) {
+        if (gen != generation) return
+        val c = client ?: return
+        state = State.CONNECTING
+        val request = runCatching { Request.Builder().url(PushProtocol.wsUrl(server)).build() }.getOrElse {
+            error = "サーバーのアドレスが不正です"
+            state = State.OFF
+            return
+        }
+        socket = c.newWebSocket(request, Listener(gen))
+    }
+
+    @Synchronized
+    private fun lost(gen: Int, why: String) {
+        if (gen != generation) return
+        socket = null
+        state = State.CONNECTING
+        if (why.isNotEmpty()) error = why
+        val wait = backoffMs
+        backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
+        retry = scheduler.schedule({ connect(gen) }, wait, TimeUnit.MILLISECONDS)
+    }
+
+    private class Listener(private val gen: Int) : WebSocketListener() {
+        override fun onOpen(webSocket: WebSocket, response: Response) {
+            val ctx = context ?: return
+            webSocket.send(PushProtocol.hello(TunnelSettings(ctx).deviceId, Build.MODEL ?: "Android"))
+        }
+
+        override fun onMessage(webSocket: WebSocket, text: String) {
+            if (gen != generation) return
+            val ctx = context ?: return
+            when (val m = PushProtocol.parse(text)) {
+                is PushProtocol.Incoming.Ready -> {
+                    synchronized(PushClient) {
+                        state = State.CONNECTED
+                        error = ""
+                        login = m.login
+                        backoffMs = MIN_BACKOFF_MS
+                    }
+                    AppLog.i(TAG, "connected as ${m.login}")
+                }
+                is PushProtocol.Incoming.Msg -> {
+                    val settings = TunnelSettings(ctx)
+                    if (m.seq > settings.lastSeq) {
+                        val result = runCatching { Delivery.deliver(ctx, m) }
+                            .getOrElse { "failed: ${it.message}" }
+                        AppLog.i(TAG, "message ${m.seq} for ${m.app}: $result")
+                        settings.lastSeq = m.seq
+                    }
+                    webSocket.send(PushProtocol.ack(m.seq))
+                }
+                is PushProtocol.Incoming.Error -> {
+                    AppLog.w(TAG, "server: ${m.message}")
+                    error = m.message
+                }
+                PushProtocol.Incoming.Unknown -> {}
+            }
+        }
+
+        override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
+            lost(gen, if (state == State.CONNECTED) "" else error.ifEmpty { "サーバーが接続を閉じました" })
+        }
+
+        override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
+            val why = when {
+                response?.code == 401 -> "サーバーがこのデバイスを tailnet の利用者として確認できません"
+                response?.code == 404 -> "サーバーに pinohub の機能がありません（サーバーの更新が必要です）"
+                response != null -> "サーバーに接続できません（HTTP ${response.code}）"
+                else -> "サーバーに接続できません（${t.message ?: t.javaClass.simpleName}）"
+            }
+            AppLog.w(TAG, "connection lost: $why")
+            lost(gen, why)
+        }
+    }
+}

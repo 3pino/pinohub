@@ -5,6 +5,7 @@
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import Network from '@lucide/svelte/icons/network';
   import Power from '@lucide/svelte/icons/power';
+  import Server from '@lucide/svelte/icons/server';
   import Shield from '@lucide/svelte/icons/shield';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
@@ -20,6 +21,7 @@
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import Page from './Page.svelte';
+  import ServerSettings from './ServerSettings.svelte';
   import TunnelSettings from './TunnelSettings.svelte';
 
   let { updater }: { updater: Updater } = $props();
@@ -57,6 +59,8 @@
   <TunnelSettings onback={closeSub} />
 {:else if ui.settingsSub === 'adguard'}
   <AdGuardSettings onback={closeSub} />
+{:else if ui.settingsSub === 'server'}
+  <ServerSettings onback={closeSub} />
 {:else}
   <Page title="設定" header={false}>
     {#if isAndroid}
@@ -71,6 +75,7 @@
       <Section title="接続">
         <SettingRow name="tailnet とプロキシ" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
         <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')} />
+        <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
 
       {#if status}

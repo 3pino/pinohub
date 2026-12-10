@@ -9,6 +9,13 @@
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Only pinohub may hand messages from the server to the 3pino Works apps: their receivers
+         require this permission, and only an app signed like pinohub can hold it (push/Delivery.kt). -->
+    <permission
+        android:name="dev.pinohub.permission.DELIVER"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="dev.pinohub.permission.DELIVER" />
+
     <!-- AdGuard and AdGuard VPN: whether they are installed, and the buttons that open them -->
     <queries>
         <package android:name="com.adguard.android" />
@@ -48,6 +55,11 @@
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
                 android:value="local proxy, VPN and tailnet node" />
         </service>
+
+        <!-- The buttons of a received clip's notification (copy, save) -->
+        <receiver
+            android:name="dev.pinohub.hub.push.ClipActions"
+            android:exported="false" />
 
         <receiver
             android:name="dev.pinohub.hub.BootReceiver"

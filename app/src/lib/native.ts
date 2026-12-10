@@ -58,6 +58,19 @@ export interface HubStatus {
   routing: Routing;
   /** True when the running core currently holds Android's VPN interface. */
   vpnActive: boolean;
+  /** The connection to 3Pino Works Server (messages and clips). */
+  server: ServerStatus;
+}
+
+export interface ServerStatus {
+  /** Empty: no server set. */
+  url: string;
+  /** `off` while the service is stopped (or no server). */
+  state: 'off' | 'connecting' | 'connected';
+  /** The user's login name on the server, once connected. */
+  login: string;
+  /** Why the last try failed. */
+  error: string;
 }
 
 export interface Routing {
@@ -82,6 +95,8 @@ export interface HubSettings {
   adguardPassword: string;
   adguardVpnPassword: string;
   startOnBoot: boolean;
+  /** 3Pino Works Server (`http://host:8100`); empty: none. */
+  serverUrl: string;
 }
 
 export type PowerMode = 'auto' | 'stock' | 'derp' | 'relaxed';
@@ -150,6 +165,8 @@ export const native = {
   /** The 3pino Works apps; `beta`: pre-releases count as the latest too. */
   catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
+  /** Asks the server for a test message; it comes back as a notification. */
+  serverTest: () => call<void>('server_test'),
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
   installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),

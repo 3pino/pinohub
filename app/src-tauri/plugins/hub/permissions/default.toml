@@ -26,5 +26,6 @@ permissions = [
   "allow-install-companion",
   "allow-set-onboarded",
   "allow-set-beta",
+  "allow-server-test",
   "allow-probe-exit",
 ]

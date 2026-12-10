@@ -16,6 +16,7 @@ import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
+import dev.pinohub.hub.push.PushClient
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
@@ -124,6 +125,8 @@ class TunnelService : VpnService(), CommandServerHandler {
             setState(CoreState.Running, "")
             AppLog.i(TAG, "core running")
             updateNotification()
+            // Messages and clips from 3Pino Works Server, through the proxy that just opened
+            PushClient.start(applicationContext, options.proxyPort)
         } catch (t: Throwable) {
             AppLog.e(TAG, "start failed", t)
             runCatching { stopCoreInner() }
@@ -143,6 +146,7 @@ class TunnelService : VpnService(), CommandServerHandler {
     }
 
     private fun stopCoreInner() {
+        runCatching { PushClient.stop() }
         runCatching { Diagnostics.close() }
         val cs = commandServer
         commandServer = null

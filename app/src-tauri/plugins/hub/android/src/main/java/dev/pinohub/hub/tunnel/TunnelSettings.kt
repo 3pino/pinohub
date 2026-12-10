@@ -79,6 +79,22 @@ class TunnelSettings(private val context: Context) {
         }
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
 
+    /** 3Pino Works Server (`http://host:8100`), where pinohub gets its messages and clips. Empty: none. */
+    var serverUrl: String
+        get() = str("server_url")
+        set(v) = prefs.edit().putString("server_url", v.trim()).apply()
+
+    /** This install's id on the server (made once, random). */
+    val deviceId: String
+        @Synchronized get() = str("device_id").ifEmpty {
+            dev.pinohub.hub.push.PushProtocol.newDeviceId().also { prefs.edit().putString("device_id", it).apply() }
+        }
+
+    /** The last message from the server passed on (a message seen again after a reconnect is skipped). */
+    var lastSeq: Long
+        get() = prefs.getLong("push_last_seq", 0)
+        set(v) = prefs.edit().putLong("push_last_seq", v).apply()
+
     /** The apps screen offers pre-releases (beta versions) of the 3pino Works apps too. */
     var beta: Boolean
         get() = prefs.getBoolean("beta", false)
