@@ -101,7 +101,7 @@
 
   const homeAlert = $derived.by(() => {
     const s = hub.status;
-    if (!s || s.state !== 'running') return null;
+    if (!s || s.state !== 'running' || s.settling) return null;
     return checkSummary(s.checks).kind === 'error' ? '要対応' : null;
   });
 

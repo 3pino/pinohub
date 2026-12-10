@@ -38,7 +38,8 @@ object Diagnostics {
         val running get() = state == "Running"
     }
 
-    class Status(val tailscale: Tailscale, val checks: List<Checks.Item>)
+    /** [settling]: just started and not everything is fine yet; the screen shows "starting", not the problems. */
+    class Status(val tailscale: Tailscale, val checks: List<Checks.Item>, val settling: Boolean)
 
     private var client: CommandClient? = null
 
@@ -122,9 +123,11 @@ object Diagnostics {
         val ts = tailscale()
         // Tailnet addresses known to this device: the setup check probes AdGuard's routes with them.
         val tailnetIps = ts.selfIps + ts.peers.map { it.ip }.filter { it.isNotEmpty() }
-        val checks = runCatching { Checks.run(Hub.context, o, tailnetIps, ts.running) }
+        val uptime = TunnelService.uptimeMs()
+        val checks = runCatching { Checks.run(Hub.context, o, tailnetIps, ts.running, uptime) }
             .getOrElse { listOf(Checks.Item(Checks.Level.WARN, "確認に失敗しました: ${it.javaClass.simpleName}: ${it.message}")) }
-        return Status(ts, checks)
+        val settling = uptime < Checks.SETTLE_MS && checks.any { it.level != Checks.Level.OK }
+        return Status(ts, checks, settling)
     }
 
     /** The public IP through the local proxy (proves proxy, exit and internet at once) and directly. */

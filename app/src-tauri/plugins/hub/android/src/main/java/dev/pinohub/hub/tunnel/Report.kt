@@ -1,6 +1,7 @@
 package dev.pinohub.hub.tunnel
 
 import android.content.Context
+import android.net.NetworkCapabilities
 import android.os.Build
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
@@ -44,6 +45,8 @@ object Report {
             sb.append("${app.name}: ${Companions.versionName(context, app.pkg) ?: "not installed"}\n")
         }
         sb.append("Tailscale app: ${Companions.versionName(context, Companions.TAILSCALE) ?: "not installed"}\n")
+        sb.append("always-on VPN: ${runCatching { Checks.alwaysOnVpn(context) }.getOrNull() ?: "none or unknown"}\n")
+        sb.append(vpnNetworks())
 
         section("settings")
         sb.append("auth key: ${if (o.authKey.isEmpty()) "(empty)" else "set, ${o.authKey.length} chars"}\n")
@@ -89,6 +92,25 @@ object Report {
         if (paths.prevLog.length() > 0) {
             section("core log: previous run")
             sb.append(tail(paths.prevLog, 16_000)).append('\n')
+        }
+        return sb.toString()
+    }
+
+    /** The VPN networks this app can see (interface, routes) and whether its own traffic is in one. */
+    private fun vpnNetworks(): String {
+        val cm = Hub.connectivity
+        val sb = StringBuilder()
+        val own = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+        sb.append("own network: ${if (own?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) "VPN" else "not VPN"}\n")
+        @Suppress("DEPRECATION")
+        val vpns = cm.allNetworks.filter { cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true }
+        if (vpns.isEmpty()) sb.append("VPN networks: none\n")
+        for (n in vpns) {
+            val lp = cm.getLinkProperties(n)
+            val routes = lp?.routes.orEmpty().map { it.destination.toString() }
+            sb.append("VPN network: ${lp?.interfaceName ?: "?"}, ${routes.size} routes: ${routes.take(12).joinToString(" ")}")
+            if (routes.size > 12) sb.append(" …")
+            sb.append('\n')
         }
         return sb.toString()
     }

@@ -1,5 +1,5 @@
 // Small pure helpers for the status screen (tested in checks.test.ts).
-import type { CheckItem, ServiceState, TailscaleStatus } from './native';
+import type { CheckItem, HubStatus, ServiceState, TailscaleStatus } from './native';
 
 /** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
@@ -20,17 +20,22 @@ export const SERVICE_LABEL: Record<ServiceState, string> = {
   stopped: '停止中',
   starting: '起動中',
   running: '動作中',
-  stopping: '停止しています',
+  stopping: '停止処理中',
 };
+
+/** The service line: still "starting" while the setup settles after a start. */
+export function serviceLabel(s: Pick<HubStatus, 'state' | 'settling'>): string {
+  return s.state === 'running' && s.settling ? SERVICE_LABEL.starting : SERVICE_LABEL[s.state];
+}
 
 /** The tailnet line under the service state. */
 export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts) return '';
   if (ts.error) return `状態を取得できません（${ts.error}）`;
   if (!ts.state) return '起動中';
-  if (ts.state === 'Running') return ts.network ? `接続済み（${ts.network}）` : '接続済み';
+  if (ts.state === 'Running') return '接続済み';
   if (ts.state === 'NeedsLogin') return 'ログインが必要です';
-  if (ts.state === 'NeedsMachineAuth') return '管理者の承認を待っています';
+  if (ts.state === 'NeedsMachineAuth') return '管理者の承認待ち';
   return ts.stateText || ts.state;
 }
 

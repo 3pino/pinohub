@@ -73,13 +73,15 @@ route.rules（この順）:
 1. **ほかの VPN アプリが枠を取っている・常時接続になっている**: AdGuard が始まらない（ログに `UserCanceledVpnProfileCreation`）、pinohub のソケットが `Network.bindSocket` で `EPERM`。止めて、常時接続を切る（`settings get secure always_on_vpn_app`）
 2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に pinohub の uid が無いことを確かめる）
 3. **AdGuard VPN の SOCKS5 モードは、ユーザー名とパスワードが要る**（無いと `unsupported auth method: 255`）
-4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 低レベル設定 →「VPN から除外する IPv4 の範囲」から消す
-5. AdGuard には AdGuard VPN との連携（外向きのプロキシ `127.0.0.1:1080`）がある。pinohub を挟むときは、外向きのプロキシを pinohub にする
+4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 設定 → 一般設定 → 詳細設定 → ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から消す
+5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを pinohub にする
+6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（オートメーションには切り替えが無く、状態も読めないので、画面の一覧で知らせるだけ）
 
-画面の「つながりの確認」が、このうち確かめられるものを順に見て、直す場所を示す。レポート（ホームの「レポートをコピー」）は `/sdcard/Android/data/dev.pinohub.app/files/report.txt` にも書く（`adb pull`）。
+画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、ほかのアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（45 秒）は、問題があっても「確認中」とだけ出す。レポート（ホームの「レポート」）は `/sdcard/Android/data/dev.pinohub.app/files/report.txt` にも書く（`adb pull`）。
 
 ## まだ確かめていないこと
 
 - 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
 - libbox（Go）と Tauri（Rust）を同じプロセスで動かしたとき
-- AdGuard の画面の項目の名前（「つながりの確認」の案内は、neptuel の英語の案内を訳したもの。日本語の画面の言葉と合わせる）
+- AdGuard の画面の項目の名前（アプリ管理・プロキシサーバーの道すじは、まだ日本語の画面と照らし合わせていない）
+- AdGuard VPN を VPN モード（連携）にしたときの「接続確認」。VPN をどのアプリが持っているかは、いまは見ていない

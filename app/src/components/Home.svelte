@@ -5,15 +5,17 @@
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
-  import { openExternal } from '../lib/open';
+  import ExternalLink from '@lucide/svelte/icons/external-link';
+  import Settings2 from '@lucide/svelte/icons/settings-2';
   import Play from '@lucide/svelte/icons/play';
+  import Power from '@lucide/svelte/icons/power';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
-  import Square from '@lucide/svelte/icons/square';
+  import LoginDialog from './LoginDialog.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { checkSummary, SERVICE_LABEL, sortChecks, tailnetLabel } from '../lib/checks';
+  import { checkSummary, serviceLabel, sortChecks, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type CheckItem } from '../lib/native';
@@ -30,6 +32,8 @@
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let testing = $state(false);
   let showPeers = $state(false);
+  let loginUrl = $state<string | null>(null);
+  const settling = $derived(status?.settling ?? false);
 
   async function run(task: () => Promise<unknown>, done?: string) {
     busy = true;
@@ -77,12 +81,15 @@
     });
   }
 
-  const signIn = (url: string) => openExternal(url);
-
   async function runAction(c: CheckItem) {
     if (c.action === 'settings_tunnel') return ui.openSettings('tunnel');
+    await runNative(c.action);
+  }
+
+  /** A HubPlugin action; those that drive AdGuard need its Automation password. */
+  async function runNative(action: string) {
     await run(async () => {
-      const { ok } = await native.runAction(c.action);
+      const { ok } = await native.runAction(action);
       if (!ok) {
         ui.toast('オートメーションのパスワードが必要です', 'error', {
           label: '設定する',
@@ -109,14 +116,14 @@
     {/if}
   {:else}
     <Section title="常駐サービス">
-      <SettingRow name={SERVICE_LABEL[status.state]} description={running ? `プロキシ 127.0.0.1:${status.proxyPort}` : status.lastError}>
+      <SettingRow name={serviceLabel(status)} description={running ? `プロキシ 127.0.0.1:${status.proxyPort}` : status.lastError}>
         {#snippet control()}
           <div class="row">
             {#if status.state === 'stopped'}
-              <Button variant="primary" icon={Play} disabled={busy} onclick={start}>開始</Button>
+              <Button variant="primary" icon={Play} disabled={busy} onclick={start}>起動</Button>
             {:else}
               <Button icon={RotateCw} disabled={busy} onclick={() => run(native.restart)}>再起動</Button>
-              <Button icon={Square} disabled={busy} onclick={stop}>停止</Button>
+              <Button icon={Power} disabled={busy} onclick={stop}>停止</Button>
             {/if}
           </div>
         {/snippet}
@@ -129,7 +136,7 @@
           {#snippet control()}
             {#if ts?.authUrl}
               {@const url = ts.authUrl}
-              <Button variant="primary" icon={LogIn} onclick={() => signIn(url)}>ログイン</Button>
+              <Button variant="primary" icon={LogIn} onclick={() => (loginUrl = url)}>ログイン</Button>
             {/if}
           {/snippet}
         </SettingRow>
@@ -157,8 +164,12 @@
       </Section>
 
       <Section title="接続確認">
-        <StatusLine kind={summary.kind}>{summary.text}</StatusLine>
-        {#each checks as c (c.what)}
+        {#if settling}
+          <StatusLine busy>確認中</StatusLine>
+        {:else}
+          <StatusLine kind={summary.kind}>{summary.text}</StatusLine>
+        {/if}
+        {#each settling ? [] : checks as c (c.what)}
           <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)}>
             {#snippet control()}
               {#if c.action}
@@ -169,6 +180,14 @@
         {/each}
       </Section>
     {/if}
+
+    <Section title="開く">
+      <div class="row-wrap">
+        <Button icon={Settings2} onclick={() => runNative('vpn_settings')}>Android の VPN 設定</Button>
+        <Button icon={ExternalLink} onclick={() => runNative('adguard_open')}>AdGuard</Button>
+        <Button icon={ExternalLink} onclick={() => runNative('adguard_vpn_open')}>AdGuard VPN</Button>
+      </div>
+    </Section>
 
     <Section title="診断">
       {#if running}
@@ -195,6 +214,10 @@
     </Section>
   {/if}
 </Page>
+
+{#if loginUrl && status}
+  <LoginDialog authUrl={loginUrl} hostname={status.hostname} onclose={() => (loginUrl = null)} />
+{/if}
 
 <style>
   .peers {

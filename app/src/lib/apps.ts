@@ -1,5 +1,5 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
-import type { CatalogApp, ShizukuState } from './native';
+import type { CatalogApp, ShizukuState, ShizukuStatus } from './native';
 
 export type AppAction = 'install' | 'update' | 'none';
 
@@ -35,8 +35,15 @@ export const SHIZUKU_TEXT: Record<ShizukuState, string> = {
   too_old: 'Shizuku のバージョンが古すぎます',
   no_permission: '権限が許可されていません',
   denied: 'Shizuku で拒否されています',
-  ready: '利用可能',
+  ready: '接続済み',
 };
+
+/** The Shizuku line: when connected, also what the server runs as (it reads the server, not the app). */
+export function shizukuLabel(s: ShizukuStatus): string {
+  const text = SHIZUKU_TEXT[s.state];
+  if (s.state !== 'ready' || !s.runsAs) return text;
+  return `${text}（${s.runsAs === 'adb' || s.runsAs === 'root' ? `${s.runsAs} 権限` : s.runsAs}）`;
+}
 
 /** The screen's words for Installer.Failure's codes (Installer.kt). */
 export function installErrorText(code: string, message: string): string {

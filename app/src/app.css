@@ -4,7 +4,7 @@
 
 /* アプリの色味（アイコン app/scripts/make-icons.mjs の HUE と同じ値にする） */
 :root {
-  --hue: 32;
+  --hue: 170;
 }
 
 /* UI の文字は、長押し・ドラッグで選択させない（入力欄の中身と、`.selectable` を付けたものだけ選べる） */

@@ -11,6 +11,7 @@ import android.content.pm.ServiceInfo
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.IBinder
+import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
@@ -222,7 +223,16 @@ class TunnelService : Service(), CommandServerHandler {
         var lastError: String = ""
             private set
 
+        /** `SystemClock.elapsedRealtime()` when the core last became Running. */
+        @Volatile
+        var runningSince: Long = 0
+            private set
+
+        /** How long the core has been running (0 when it is not). */
+        fun uptimeMs(): Long = if (state == CoreState.Running) SystemClock.elapsedRealtime() - runningSince else 0
+
         private fun setState(s: CoreState, error: String) {
+            if (s == CoreState.Running && state != CoreState.Running) runningSince = SystemClock.elapsedRealtime()
             state = s
             lastError = error
         }

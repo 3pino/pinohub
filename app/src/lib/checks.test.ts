@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { checkSummary, parsePort, sortChecks, tailnetLabel } from './checks';
+import { checkSummary, parsePort, serviceLabel, sortChecks, tailnetLabel } from './checks';
 import type { CheckItem, TailscaleStatus } from './native';
 
 const item = (level: CheckItem['level'], what: string = level): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
@@ -36,10 +36,18 @@ describe('sortChecks', () => {
 describe('tailnetLabel', () => {
   it('describes the states', () => {
     expect(tailnetLabel(null)).toBe('');
-    expect(tailnetLabel(ts({ network: 'example.ts.net' }))).toBe('接続済み（example.ts.net）');
+    expect(tailnetLabel(ts({ network: 'example.ts.net' }))).toBe('接続済み');
     expect(tailnetLabel(ts({ state: 'NeedsLogin' }))).toBe('ログインが必要です');
     expect(tailnetLabel(ts({ state: '' }))).toBe('起動中');
     expect(tailnetLabel(ts({ error: 'boom' }))).toBe('状態を取得できません（boom）');
+  });
+});
+
+describe('serviceLabel', () => {
+  it('says starting until the setup settles', () => {
+    expect(serviceLabel({ state: 'running', settling: true })).toBe('起動中');
+    expect(serviceLabel({ state: 'running', settling: false })).toBe('動作中');
+    expect(serviceLabel({ state: 'stopped', settling: false })).toBe('停止中');
   });
 });
 

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appAction, compareVersions, installErrorText } from './apps';
+import { appAction, compareVersions, installErrorText, shizukuLabel } from './apps';
 import type { CatalogApp } from './native';
 
 const app = (installed: string | null, latest: string | null): CatalogApp => ({
@@ -11,6 +11,7 @@ const app = (installed: string | null, latest: string | null): CatalogApp => ({
   installed,
   latest,
   latestError: null,
+  icon: null,
 });
 
 describe('compareVersions', () => {
@@ -31,6 +32,14 @@ describe('appAction', () => {
     expect(appAction(app('1.0.1', '1.0.1'))).toBe('none');
     expect(appAction(app('1.0.2', '1.0.1'))).toBe('none');
     expect(appAction(app('1.0.0', null))).toBe('none');
+  });
+});
+
+describe('shizukuLabel', () => {
+  it('tells what the server runs as when connected', () => {
+    expect(shizukuLabel({ state: 'ready', manager: null, runsAs: 'adb' })).toBe('接続済み（adb 権限）');
+    expect(shizukuLabel({ state: 'ready', manager: null, runsAs: null })).toBe('接続済み');
+    expect(shizukuLabel({ state: 'not_running', manager: null, runsAs: null })).toBe('Shizuku が停止しています');
   });
 });
 

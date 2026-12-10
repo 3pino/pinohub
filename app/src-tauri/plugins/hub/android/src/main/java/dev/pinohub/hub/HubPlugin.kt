@@ -108,13 +108,16 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             out.put("proxyPort", o.proxyPort)
             out.put("notifications", notificationsAllowed())
             out.put("batteryUnrestricted", batteryUnrestricted())
+            out.put("hostname", o.hostname)
             if (state == CoreState.Running) {
                 val s = Diagnostics.status(o)
                 out.put("tailscale", tailscaleJson(s.tailscale))
                 out.put("checks", checksJson(s.checks))
+                out.put("settling", s.settling)
             } else {
                 out.put("tailscale", JSONObject.NULL)
                 out.put("checks", JSArray())
+                out.put("settling", false)
             }
             out
         }
@@ -147,11 +150,11 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun setSettings(invoke: Invoke) {
         val a = invoke.parseArgs(SettingsArgs::class.java)
         if (a.proxyPort !in 1024..65535 || a.exitPort !in 1..65535) {
-            invoke.reject("ポートは 1024〜65535（出口は 1〜65535）で指定してください")
+            invoke.reject("ポートは 1024〜65535（AdGuard VPN は 1〜65535）で指定してください")
             return
         }
         if (a.proxyPort == a.exitPort && a.exitHost.trim() == "127.0.0.1") {
-            invoke.reject("プロキシと出口に、同じポートは使えません")
+            invoke.reject("プロキシと AdGuard VPN に、同じポートは使えません")
             return
         }
         val s = settings
@@ -245,6 +248,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             }
             "adguard_download" -> openDownload("adguard")
             "adguard_vpn_download" -> openDownload("adguardVpn")
+            "adguard_open" -> Companions.open(activity, Companions.ADGUARD) || openDownload("adguard")
+            "adguard_vpn_open" -> Companions.open(activity, Companions.ADGUARD_VPN) || openDownload("adguardVpn")
+            "shizuku_open" -> ShizukuShell.installedManager(activity)?.let { Companions.open(activity, it) } ?: false
+            "vpn_settings" -> {
+                activity.startActivity(Intent(Settings.ACTION_VPN_SETTINGS))
+                true
+            }
             else -> {
                 invoke.reject("unknown action: $action")
                 return
@@ -307,6 +317,18 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         JSObject()
             .put("state", state.code)
             .put("manager", ShizukuShell.installedManager(activity) ?: JSONObject.NULL)
+            .put("runsAs", ShizukuShell.runsAs() ?: JSONObject.NULL)
+
+    /** Opens an installed catalog app. Resolves `{ opened }`. */
+    @Command
+    fun openCatalogApp(invoke: Invoke) {
+        val entry = Catalog.byId(invoke.parseArgs(AppArgs::class.java).id)
+        if (entry == null) {
+            invoke.reject("unknown app")
+            return
+        }
+        invoke.resolve(JSObject().put("opened", Companions.open(activity, entry.pkg)))
+    }
 
     /**
      * The catalog with what is installed; with `checkLatest`, also the latest release of each
@@ -332,6 +354,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
                     .put("description", e.description)
                     .put("releasesUrl", e.releasesUrl())
                     .put("installed", Companions.versionName(activity, e.pkg) ?: JSONObject.NULL)
+                    .put("icon", Icons.pngBase64(activity, e.pkg) ?: JSONObject.NULL)
                 val r = latest?.get(i)
                 o.put("latest", r?.getOrNull()?.version ?: JSONObject.NULL)
                 o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)

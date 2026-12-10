@@ -1,6 +1,8 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Info from '@lucide/svelte/icons/info';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -9,14 +11,17 @@
   import type { HubSettings, PowerMode } from '../lib/native';
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
+  import InfoDialog from './InfoDialog.svelte';
   import Page from './Page.svelte';
 
   let { onback }: { onback: () => void } = $props();
 
   // The form edits a copy; ports are edited as text and checked on save.
+  // The device name is asked at login (LoginDialog); no auth key: the login is always in the browser.
   let draft = $state<HubSettings | null>(null);
   let proxyPort = $state('');
   let exitPort = $state('');
+  let info = $state<'proxy' | 'vpn' | null>(null);
 
   function fill(s: HubSettings) {
     draft = { ...s };
@@ -29,17 +34,18 @@
     if (settings.value) fill(settings.value);
   });
 
+  // From the least battery use to the most.
   const POWER: { value: PowerMode; label: string }[] = [
-    { value: 'auto', label: '自動' },
-    { value: 'relaxed', label: '控えめ' },
-    { value: 'derp', label: '中継だけ' },
-    { value: 'stock', label: '標準' },
+    { value: 'derp', label: '省電力' },
+    { value: 'auto', label: '推奨' },
+    { value: 'relaxed', label: 'バランス' },
+    { value: 'stock', label: 'Tailscale 準拠' },
   ];
   const POWER_HINT: Record<PowerMode, string> = {
-    auto: 'モバイル回線では中継だけ',
-    relaxed: '直接接続の探索回数を減らす',
-    derp: '常に中継（DERP）を使用。最も省電力',
-    stock: 'Tailscale のまま',
+    derp: 'デバイス間の通信を、常に Tailscale のサーバー経由にします（速度は遅め）',
+    auto: 'モバイル回線では省電力、Wi-Fi ではバランス',
+    relaxed: 'デバイス間の直接接続を探す回数を減らします',
+    stock: 'Tailscale 公式アプリと同じ動作です',
   };
 
   async function save() {
@@ -47,7 +53,7 @@
     const pp = parsePort(proxyPort, 1024);
     const ep = parsePort(exitPort);
     if (pp === null) return ui.toast('プロキシのポートは 1024〜65535 で指定してください', 'error');
-    if (ep === null) return ui.toast('出口のポートは 1〜65535 で指定してください', 'error');
+    if (ep === null) return ui.toast('AdGuard VPN のポートは 1〜65535 で指定してください', 'error');
     await settings.save({ ...draft, proxyPort: pp, exitPort: ep });
   }
 </script>
@@ -56,43 +62,41 @@
   {#if draft}
     <Section title="tailnet">
       <label class="field">
-        <span class="field-label">認証キー</span>
-        <input class="input" type="password" autocomplete="off" placeholder="空欄の場合はブラウザでログイン" bind:value={draft.authKey} />
-      </label>
-      <label class="field">
-        <span class="field-label">このデバイスの名前</span>
-        <input class="input" type="text" autocomplete="off" placeholder="pinohub-（機種名）" bind:value={draft.hostname} />
-      </label>
-      <label class="field">
         <span class="field-label">コントロールサーバー</span>
         <input class="input" type="url" autocomplete="off" placeholder="Tailscale" bind:value={draft.controlUrl} />
       </label>
       <div class="field">
-        <span class="field-label">電池の使い方</span>
-        <SegmentedButton label="電池の使い方" options={POWER} bind:value={draft.powerMode} />
+        <span class="field-label">通信</span>
+        <SegmentedButton label="通信" options={POWER} bind:value={draft.powerMode} />
         <span class="small muted">{POWER_HINT[draft.powerMode]}</span>
       </div>
     </Section>
 
     <Section title="プロキシ">
-      <label class="field">
-        <span class="field-label">ポート（127.0.0.1）</span>
-        <input class="input port" type="text" inputmode="numeric" bind:value={proxyPort} />
-      </label>
+      <div class="field">
+        <span class="field-label label-info">
+          <label for="proxy-port">ポート（127.0.0.1）</label>
+          <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = 'proxy')} />
+        </span>
+        <input id="proxy-port" class="input port" type="text" inputmode="numeric" bind:value={proxyPort} />
+      </div>
     </Section>
 
-    <Section title="出口">
-      <SettingRow name="AdGuard VPN を通す">
+    <Section title="AdGuard VPN">
+      <SettingRow name="AdGuard VPN を経由">
         {#snippet control()}
-          <Toggle label="AdGuard VPN を通す" bind:checked={draft!.exitEnabled} />
+          <Toggle label="AdGuard VPN を経由" bind:checked={draft!.exitEnabled} />
         {/snippet}
       </SettingRow>
       {#if draft.exitEnabled}
         <div class="row row-wrap">
-          <label class="field grow">
-            <span class="field-label">SOCKS5 のアドレス</span>
-            <input class="input" type="text" autocomplete="off" bind:value={draft.exitHost} />
-          </label>
+          <div class="field grow">
+            <span class="field-label label-info">
+              <label for="exit-host">SOCKS5 のホスト</label>
+              <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = 'vpn')} />
+            </span>
+            <input id="exit-host" class="input" type="text" autocomplete="off" bind:value={draft.exitHost} />
+          </div>
           <label class="field">
             <span class="field-label">ポート</span>
             <input class="input port" type="text" inputmode="numeric" bind:value={exitPort} />
@@ -107,7 +111,7 @@
           <input class="input" type="password" autocomplete="off" bind:value={draft.exitPassword} />
         </label>
         <label class="field">
-          <span class="field-label">出口を通さないドメイン</span>
+          <span class="field-label">AdGuard VPN を経由しないドメイン</span>
           <textarea class="textarea" rows="4" placeholder="1 行に 1 つ" bind:value={draft.excludedDomains}></textarea>
         </label>
       {/if}
@@ -128,8 +132,24 @@
   {/if}
 </Page>
 
+{#if info === 'proxy'}
+  <InfoDialog title="プロキシのポート" onclose={() => (info = null)}>
+    <p>pinohub が AdGuard からの通信を受け取るポートです。ほかのアプリと重ならなければ、そのままで構いません。</p>
+    <p>AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー に、SOCKS5・127.0.0.1・このポートを追加します（「接続確認」の［設定する］でも追加できます）。</p>
+  </InfoDialog>
+{:else if info === 'vpn'}
+  <InfoDialog title="AdGuard VPN の SOCKS5" onclose={() => (info = null)}>
+    <p>AdGuard VPN → 設定 → 詳細設定 → 動作モード で SOCKS5 を選び、さらに SOCKS5 を開くと、ホスト・ポート・ユーザー名・パスワードが表示されます。</p>
+  </InfoDialog>
+{/if}
+
 <style>
   .port {
     width: 8em;
+  }
+  .label-info {
+    display: inline-flex;
+    align-items: center;
+    gap: var(--space-1);
   }
 </style>

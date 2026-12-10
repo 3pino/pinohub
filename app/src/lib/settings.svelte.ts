@@ -17,12 +17,12 @@ class SettingsStore {
   }
 
   /** Saves `next`; a running service restarts with it. Returns whether it was saved. */
-  async save(next: HubSettings): Promise<boolean> {
+  async save(next: HubSettings, opts: { quiet?: boolean } = {}): Promise<boolean> {
     this.saving = true;
     try {
       const { restarted } = await native.setSettings(next);
       this.value = next;
-      ui.toast(restarted ? '保存しました（再起動中）' : '保存しました');
+      if (!opts.quiet) ui.toast(restarted ? '保存しました（再起動中）' : '保存しました');
       void hub.refresh();
       return true;
     } catch (e) {

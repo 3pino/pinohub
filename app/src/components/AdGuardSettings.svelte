@@ -53,6 +53,17 @@
     {/each}
   </Section>
 
+  <Section title="AdGuard 側で必要な設定">
+    <SettingRow name="pinohub を対象外にする" description="アプリ管理 → pinohub" />
+    <SettingRow
+      name="プロキシサーバー"
+      description={`設定 → フィルタリング → ネットワーク → プロキシ: SOCKS5 127.0.0.1:${draft?.proxyPort ?? hub.status?.proxyPort ?? 1081}`}
+    />
+    <SettingRow name="tailnet を対象外にしない" description="ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から 100.64.0.0/10 を削除" />
+    <SettingRow name="HTTPS フィルタリングをオフ" description="オンだと、多くの通信が失敗します" />
+    <SettingRow name="AdGuard VPN の動作モードを SOCKS5" description="AdGuard VPN → 設定 → 詳細設定 → 動作モード" />
+  </Section>
+
   {#if draft}
     <Section title="オートメーションのパスワード">
       <label class="field">

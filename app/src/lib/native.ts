@@ -45,9 +45,13 @@ export interface HubStatus {
   proxyPort: number;
   notifications: boolean;
   batteryUnrestricted: boolean;
+  /** The device name for the tailnet (empty: pinohub-<model>). */
+  hostname: string;
   /** Only while the service runs. */
   tailscale: TailscaleStatus | null;
   checks: CheckItem[];
+  /** Just started and not everything is fine yet: show "starting", not the problems. */
+  settling: boolean;
 }
 
 export interface HubSettings {
@@ -84,6 +88,8 @@ export interface ShizukuStatus {
   state: ShizukuState;
   /** The installed Shizuku app (package), if any. */
   manager: string | null;
+  /** What the running server runs as (`adb`, `root`); null when it is not running. */
+  runsAs: string | null;
 }
 
 export interface CatalogApp {
@@ -97,6 +103,8 @@ export interface CatalogApp {
   /** Latest release (only when asked for), or null. */
   latest: string | null;
   latestError: string | null;
+  /** The launcher icon (PNG, base64) when installed. */
+  icon: string | null;
 }
 
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
@@ -123,4 +131,5 @@ export const native = {
   shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),
   catalog: async (checkLatest: boolean) => (await call<{ apps: CatalogApp[] }>('catalog', { checkLatest })).apps,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
+  openCatalogApp: async (id: string) => (await call<{ opened: boolean }>('open_catalog_app', { id })).opened,
 };

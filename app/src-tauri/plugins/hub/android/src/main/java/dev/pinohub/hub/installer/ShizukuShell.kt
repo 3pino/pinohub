@@ -67,6 +67,21 @@ object ShizukuShell {
         }
     }
 
+    /** What the running server runs as: "root" (uid 0), "adb" (uid 2000, the shell), or the uid; null when not running. */
+    fun runsAs(): String? = try {
+        if (!Shizuku.pingBinder()) {
+            null
+        } else {
+            when (val uid = Shizuku.getUid()) {
+                0 -> "root"
+                2000 -> "adb"
+                else -> "uid $uid"
+            }
+        }
+    } catch (_: Throwable) {
+        null
+    }
+
     /** Asks for the permission (Shizuku shows its dialog). `done` gets the new state, on any thread. */
     fun requestPermission(ctx: Context, done: (State) -> Unit) {
         val now = state(ctx)
