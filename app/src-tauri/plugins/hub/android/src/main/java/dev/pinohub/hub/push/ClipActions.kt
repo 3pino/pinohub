@@ -45,7 +45,8 @@ class ClipActions : BroadcastReceiver() {
         val name = clip.name.ifEmpty { clip.id }
         val saved = client.newCall(request).execute().use { res ->
             if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
-            Downloads.save(ctx, name, clip.mime) { out -> res.body.byteStream().copyTo(out) }
+            val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
+            Downloads.save(ctx, name, clip.mime) { out -> body.byteStream().copyTo(out) }
         }
         Messages.notify(ctx, Messages.notificationId(clip.id), ctx.getString(R.string.pinohub_clip_saved), saved.path)
     }
@@ -55,7 +56,7 @@ class ClipActions : BroadcastReceiver() {
         val request = Request.Builder().url(PushProtocol.apiUrl(server, "clips/${clip.id}/data")).build()
         return client.newCall(request).execute().use { res ->
             if (!res.isSuccessful) error("HTTP ${res.code}")
-            res.body.bytes()
+            res.body?.bytes() ?: error("empty")
         }
     }
 
