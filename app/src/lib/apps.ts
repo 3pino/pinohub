@@ -1,5 +1,5 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
-import type { CatalogApp, ShizukuState, ShizukuStatus } from './native';
+import type { CatalogApp, ShizukuState } from './native';
 
 export type AppAction = 'install' | 'update' | 'none';
 
@@ -38,11 +38,15 @@ export const SHIZUKU_TEXT: Record<ShizukuState, string> = {
   ready: '接続済み',
 };
 
-/** The Shizuku line: when connected, also what the server runs as (it reads the server, not the app). */
-export function shizukuLabel(s: ShizukuStatus): string {
-  const text = SHIZUKU_TEXT[s.state];
-  if (s.state !== 'ready' || !s.runsAs) return text;
-  return `${text}（${s.runsAs === 'adb' || s.runsAs === 'root' ? `${s.runsAs} 権限` : s.runsAs}）`;
+/**
+ * A catalog read without the network has no latest versions: keep the ones read before, so the
+ * buttons do not flicker while the screen comes back.
+ */
+export function keepLatest(next: CatalogApp[], prev: CatalogApp[]): CatalogApp[] {
+  return next.map((a) => {
+    const old = prev.find((p) => p.id === a.id);
+    return a.latest || a.latestError || !old ? a : { ...a, latest: old.latest, latestError: old.latestError };
+  });
 }
 
 /** The screen's words for Installer.Failure's codes (Installer.kt). */

@@ -79,10 +79,41 @@ object Checks {
             )
         }
 
-        // 1. Is pinohub's own traffic inside a VPN? Then Tailscale/DERP traffic would loop into AdGuard.
-        val active = cm.activeNetwork
-        val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
-        if (activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true) {
+        // What can be seen of the chain; the items follow.
+        // Is pinohub's own traffic inside a VPN? Then Tailscale/DERP traffic would loop into AdGuard.
+        val ownInVpn = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
+            ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        @Suppress("DEPRECATION")
+        val vpns = cm.allNetworks.filter {
+            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
+        }
+        val routes = vpns.flatMap { cm.getLinkProperties(it)?.routes.orEmpty() }
+        val probe = tailnetIps.filter { !it.contains(':') }.ifEmpty { listOf("100.100.100.100", "100.64.0.1") }
+        val missed = probe.filter { ip ->
+            val addr = runCatching { InetAddress.getByName(ip) }.getOrNull()
+            addr != null && routes.none { it.matches(addr) }
+        }
+        // Anything from AdGuard at the local proxy? (AdGuard's proxy setting itself cannot be read.)
+        val (recent, total) = trafficFromOthers(ctx) // total: since the service started
+        val arrives = recent > 0 || total > 0
+        val exitItem = if (o.exitEnabled) exit(o) else null
+        val always = alwaysOnVpn(ctx)?.takeIf { it != Companions.ADGUARD }
+
+        // AdGuard VPN in VPN mode: it is AdGuard's outbound proxy itself (or holds the VPN), its
+        // SOCKS5 is closed and nothing comes to pinohub. The other items would only be noise then.
+        val vpnMode = exitItem != null && exitItem.action == "vpn_connect" && vpns.isNotEmpty() && !arrives &&
+            Companions.installed(ctx, Companions.ADGUARD_VPN) &&
+            (uptimeMs >= SETTLE_MS || ownInVpn || missed.isNotEmpty())
+        if (vpnMode) {
+            out += Item(
+                Level.BAD, "AdGuard VPN の動作モードが SOCKS5 ではありません",
+                SOCKS_PATH,
+                action = "adguard_vpn_open", actionLabel = "開く",
+            )
+        }
+
+        // 1. pinohub outside AdGuard.
+        if (ownInVpn && !vpnMode) {
             out += Item(
                 Level.BAD, "pinohub の通信が VPN を経由しています",
                 "AdGuard → アプリ管理 → pinohub で、AdGuard を経由しない設定にする",
@@ -91,11 +122,6 @@ object Checks {
         }
 
         // 2. Is a VPN (AdGuard) up at all, and does it route the tailnet?
-        @Suppress("DEPRECATION")
-        val vpns = cm.allNetworks.filter {
-            cm.getNetworkCapabilities(it)?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
-        }
-        val always = alwaysOnVpn(ctx)?.takeIf { it != Companions.ADGUARD }
         if (vpns.isEmpty()) {
             out += if (always != null) {
                 Item(
@@ -107,13 +133,9 @@ object Checks {
                 Item(Level.BAD, "AdGuard が停止しています", action = "adguard_start", actionLabel = "起動")
             }
         } else {
-            val routes = vpns.flatMap { cm.getLinkProperties(it)?.routes.orEmpty() }
-            val probe = tailnetIps.filter { !it.contains(':') }.ifEmpty { listOf("100.100.100.100", "100.64.0.1") }
-            val missed = probe.filter { ip ->
-                val addr = runCatching { InetAddress.getByName(ip) }.getOrNull()
-                addr != null && routes.none { it.matches(addr) }
-            }
-            if (missed.isEmpty()) {
+            if (vpnMode) {
+                // Reported above.
+            } else if (missed.isEmpty()) {
                 out += Item(Level.OK, "AdGuard が tailnet への通信を pinohub に渡しています")
             } else {
                 out += Item(
@@ -131,12 +153,10 @@ object Checks {
             }
         }
 
-        // 3. Does anything from AdGuard actually arrive at the local proxy? (AdGuard's proxy
-        // setting itself cannot be read.)
-        val (recent, total) = trafficFromOthers(ctx) // total: since the service started
-        if (recent > 0 || total > 0) {
+        // 3. Does anything from AdGuard actually arrive at the local proxy?
+        if (arrives) {
             out += Item(Level.OK, "AdGuard の通信が pinohub を経由しています")
-        } else if (vpns.isNotEmpty() && uptimeMs >= SETTLE_MS) {
+        } else if (vpns.isNotEmpty() && uptimeMs >= SETTLE_MS && !vpnMode) {
             out += Item(
                 Level.BAD, "AdGuard の通信が pinohub を経由していません",
                 "AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー: SOCKS5 127.0.0.1:${o.proxyPort}",
@@ -145,7 +165,7 @@ object Checks {
         }
 
         // 4. The exit (AdGuard VPN's SOCKS5 mode).
-        if (o.exitEnabled) out += exit(o)
+        if (exitItem != null && !vpnMode) out += exitItem
 
         // 5. Tailscale itself (details and the login button are in the tailnet block).
         if (!tailscaleRunning) out += Item(Level.BAD, "tailnet に接続されていません")

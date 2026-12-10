@@ -75,13 +75,31 @@ route.rules（この順）:
 3. **AdGuard VPN の SOCKS5 モードは、ユーザー名とパスワードが要る**（無いと `unsupported auth method: 255`）
 4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 設定 → 一般設定 → 詳細設定 → ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から消す
 5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを pinohub にする
-6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（オートメーションには切り替えが無く、状態も読めないので、画面の一覧で知らせるだけ）
+6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（オートメーションには切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、ほかのアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（45 秒）は、問題があっても「確認中」とだけ出す。レポート（ホームの「レポート」）は `/sdcard/Android/data/dev.pinohub.app/files/report.txt` にも書く（`adb pull`）。
+画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、ほかのアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（45 秒）は、問題があっても「確認中」とだけ出す。レポート（ホームの「レポート」）は `Download/pinohub/report.txt` にも書く（書き直すたびに置き換え）。
+
+AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」だけを出す（ほかの項目は、その結果でしかないので隠す）。
+
+## AdGuard の設定ファイル
+
+AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
+
+| ファイル | キー | あるべき値 |
+| --- | --- | --- |
+| `filtering_settings.json` | `TrafficFilteringPermissionsList["dev.pinohub.app"]` | `false`（AdGuard を経由しない。`null` は既定 = 経由する） |
+| `outbound_proxy_settings.json` | `OutboundProxyEnabled`・`SelectedProxyId`・`OutboundProxiesList` | 有効で、選んだものが SOCKS5 `127.0.0.1:<ポート>` |
+| `protection_settings.json` | `ExcludedIPv4Routes`（1 行に 1 つ、`//` は注釈） | `100.64.0.0/10` に重なる範囲が無い |
+| `https_filtering_settings.json` | `HttpsFilteringEnabled` | `false` |
+| `integration_settings.json` | `IntegrationEnabled`（AdGuard VPN との連携） | `false` |
+| `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | 有効なら、パスワードを pinohub の設定に入れる（ファイルは変えない） |
+
+違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（ほかのエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確かめたのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
 
 ## まだ確かめていないこと
 
 - 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
 - libbox（Go）と Tauri（Rust）を同じプロセスで動かしたとき
 - AdGuard の画面の項目の名前（アプリ管理・プロキシサーバーの道すじは、まだ日本語の画面と照らし合わせていない）
-- AdGuard VPN を VPN モード（連携）にしたときの「接続確認」。VPN をどのアプリが持っているかは、いまは見ていない
+- AdGuard VPN を VPN モード（連携）にしたときの「接続確認」の見分け
+- 書き換えた設定ファイルを、AdGuard がインポートできるか（一部だけのエクスポートに値を足したときも）

@@ -79,6 +79,8 @@ export interface CompanionApp {
   pkg: string;
   installed: boolean;
   version: string | null;
+  /** The launcher icon (PNG, base64) when installed. */
+  icon: string | null;
   downloadUrl: string;
 }
 
@@ -88,9 +90,12 @@ export interface ShizukuStatus {
   state: ShizukuState;
   /** The installed Shizuku app (package), if any. */
   manager: string | null;
-  /** What the running server runs as (`adb`, `root`); null when it is not running. */
-  runsAs: string | null;
+  /** The Shizuku app's launcher icon (PNG, base64), if installed. */
+  icon: string | null;
 }
+
+/** The check of AdGuard's settings export. */
+export type BackupResult = { cancelled: true } | { cancelled: false; items: CheckItem[]; needsFix: boolean; pinSet: boolean };
 
 export interface CatalogApp {
   id: string;
@@ -132,4 +137,10 @@ export const native = {
   catalog: async (checkLatest: boolean) => (await call<{ apps: CatalogApp[] }>('catalog', { checkLatest })).apps,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
   openCatalogApp: async (id: string) => (await call<{ opened: boolean }>('open_catalog_app', { id })).opened,
+  /** Opens Download/pinohub (where the report and AdGuard's fixed settings are saved). */
+  openSaved: async () => (await call<{ opened: boolean }>('open_saved')).opened,
+  /** Lets the user pick AdGuard's settings export and checks it. */
+  adguardReadBackup: () => call<BackupResult>('adguard_read_backup'),
+  /** Writes the fixed copy of the picked export; resolves where. */
+  adguardSaveFixed: () => call<{ path: string }>('adguard_save_fixed'),
 };

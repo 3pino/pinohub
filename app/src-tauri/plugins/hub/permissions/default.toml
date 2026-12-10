@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認、Shizuku を使ったアプリのインストールを許可する"
+description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認、Shizuku を使ったアプリのインストール、AdGuard の設定ファイルの確認と修正を許可する"
 permissions = [
   "allow-status",
   "allow-get-settings",
@@ -20,4 +20,7 @@ permissions = [
   "allow-catalog",
   "allow-install-app",
   "allow-open-catalog-app",
+  "allow-open-saved",
+  "allow-adguard-read-backup",
+  "allow-adguard-save-fixed",
 ]

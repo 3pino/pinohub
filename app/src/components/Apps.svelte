@@ -8,7 +8,8 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { appAction, installErrorText, SHIZUKU_SOURCES, shizukuLabel } from '../lib/apps';
+  import { appAction, installErrorText, keepLatest, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
+  import OpenAppButton from './OpenAppButton.svelte';
   import { errorText } from '../lib/errors';
   import { openExternal } from '../lib/open';
   import { isAndroid, native, type CatalogApp, type ShizukuStatus } from '../lib/native';
@@ -32,7 +33,8 @@
   async function loadApps(checkLatest: boolean) {
     if (checkLatest) checking = true;
     try {
-      apps = await native.catalog(checkLatest);
+      const next = await native.catalog(checkLatest);
+      apps = checkLatest ? next : keepLatest(next, apps);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -127,12 +129,15 @@
   {:else}
     <Section title="Shizuku">
       {#if shizuku}
-        <StatusLine kind={ready ? 'ok' : 'warn'}>{shizukuLabel(shizuku)}</StatusLine>
-        {#if shizuku.state === 'no_permission'}
-          <div class="row"><Button variant="primary" onclick={requestShizuku}>許可を求める</Button></div>
-        {:else if shizuku.state === 'not_running' || shizuku.state === 'denied'}
-          <div class="row"><Button icon={ExternalLink} onclick={openShizuku}>Shizuku を開く</Button></div>
-        {/if}
+        <div class="row">
+          <span class="grow"><StatusLine kind={ready ? 'ok' : 'warn'}>{SHIZUKU_TEXT[shizuku.state]}</StatusLine></span>
+          {#if shizuku.state === 'no_permission'}
+            <Button variant="primary" onclick={requestShizuku}>許可を求める</Button>
+          {/if}
+          {#if shizuku.manager}
+            <OpenAppButton icon={shizuku.icon} name="Shizuku" onclick={openShizuku} />
+          {/if}
+        </div>
         {#if shizuku.state === 'not_installed' || shizuku.state === 'too_old'}
           {#each SHIZUKU_SOURCES as s (s.name)}
             <SettingRow name={s.name} description={s.note || undefined}>
@@ -176,10 +181,8 @@
                 {actionLabel[action]}
               </Button>
             {:else if app.installed && app.id !== 'pinohub'}
-              <Button icon={ExternalLink} onclick={() => openApp(app)}>開く</Button>
-            {:else if !app.latest}
-              <Button icon={ExternalLink} onclick={() => openUrl(app.releasesUrl)}>リリース</Button>
-            {:else}
+              <OpenAppButton icon={app.icon} name={app.name} onclick={() => openApp(app)} />
+            {:else if app.installed && app.latest}
               <span class="pill pill-ok">最新</span>
             {/if}
           </div>

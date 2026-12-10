@@ -17,6 +17,9 @@ const COMMANDS: &[&str] = &[
     "catalog",
     "install_app",
     "open_catalog_app",
+    "open_saved",
+    "adguard_read_backup",
+    "adguard_save_fixed",
 ];
 
 fn main() {

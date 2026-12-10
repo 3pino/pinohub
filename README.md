@@ -20,7 +20,7 @@
 1. AdGuard と AdGuard VPN を入れる
 2. pinohub を入れる（最初の 1 回だけ `adb install`。以降の更新は、Shizuku があれば「アプリ」から）
 3. AdGuard VPN の動作モードを SOCKS5 にし、そのユーザー名とパスワードを pinohub の「設定」→「tailnet とプロキシ」→「AdGuard VPN」に入れる
-4. ホームで「起動」し、tailnet に「ログイン」（ブラウザ）。「接続確認」に出る項目を、上から直す（AdGuard 側で必要な設定は、「設定」→「AdGuard と AdGuard VPN」に一覧があります）
+4. ホームで「起動」し、tailnet に「ログイン」（ブラウザ）。「接続確認」に出る項目を、上から直す（AdGuard 側で必要な設定は、「設定」→「AdGuard と AdGuard VPN」に一覧があります。AdGuard でエクスポートした設定ファイルを選ぶと確認し、直したファイルを作ります）
 
 仕組みと、実機でつまずいたところは [docs/tunnel.md](docs/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
 

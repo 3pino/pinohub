@@ -35,6 +35,7 @@ val versions = Properties().apply { file("../../gradle-versions.properties").inp
 
 dependencies {
     implementation("androidx.core:core-ktx:${versions.getProperty("androidx.core")}")
+    implementation("androidx.activity:activity:${versions.getProperty("androidx.activity")}")
     // The core (sing-box-lx's libbox, scripts/fetch-core.sh). Only compiled against here: a library
     // cannot bundle a local .aar, so the app module packages it (gen/android/app/build.gradle.kts).
     compileOnly(files("../../../libs/libbox.aar"))

@@ -11,6 +11,8 @@ import android.os.Build
 import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
+import androidx.activity.result.ActivityResult
+import app.tauri.annotation.ActivityCallback
 import app.tauri.annotation.Command
 import app.tauri.annotation.InvokeArg
 import app.tauri.annotation.TauriPlugin
@@ -21,6 +23,7 @@ import app.tauri.plugin.Plugin
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ShizukuShell
+import dev.pinohub.hub.tunnel.AdGuardBackup
 import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
 import dev.pinohub.hub.tunnel.CoreState
@@ -29,7 +32,6 @@ import dev.pinohub.hub.tunnel.Report
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
-import java.io.File
 import java.util.concurrent.Executors
 import org.json.JSONObject
 
@@ -216,14 +218,80 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun copyReport(invoke: Invoke) {
         background(invoke) {
             val text = Report.build(activity, withInternetTest = true)
-            val file = activity.getExternalFilesDir(null)?.let { dir ->
-                runCatching { File(dir, "report.txt").apply { writeText(text) } }.getOrNull()
-            }
+            val saved = runCatching {
+                Downloads.save(activity, "report.txt", "text/plain") { it.write(text.toByteArray()) }
+            }.onFailure { AppLog.w(TAG, "report not saved", it) }.getOrNull()
+            if (saved != null) lastSaved = saved to "text/plain"
             activity.runOnUiThread {
                 val cm = activity.getSystemService(ClipboardManager::class.java)
                 cm.setPrimaryClip(ClipData.newPlainText("pinohub report", text))
             }
-            JSObject().put("path", file?.path ?: JSONObject.NULL).put("length", text.length)
+            JSObject().put("path", saved?.path ?: JSONObject.NULL).put("length", text.length)
+        }
+    }
+
+    /** The last file saved to Download/pinohub, and its type (for [openSaved]). */
+    @Volatile
+    private var lastSaved: Pair<Downloads.Saved, String>? = null
+
+    /** Opens Download/pinohub in the file manager (or the last saved file). Resolves `{ opened }`. */
+    @Command
+    fun openSaved(invoke: Invoke) {
+        val (saved, mime) = lastSaved ?: return invoke.resolve(JSObject().put("opened", false))
+        invoke.resolve(JSObject().put("opened", Downloads.openFolder(activity, saved.uri, mime)))
+    }
+
+    // ---- AdGuard's settings export ----
+
+    /** The export the user picked last (read again when the fixed copy is written). */
+    @Volatile
+    private var backupUri: Uri? = null
+
+    /** Lets the user pick AdGuard's settings export and checks it. Resolves `{ cancelled }` or the result. */
+    @Command
+    fun adguardReadBackup(invoke: Invoke) {
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
+            .addCategory(Intent.CATEGORY_OPENABLE)
+            .setType("*/*")
+            .putExtra(Intent.EXTRA_MIME_TYPES, arrayOf("application/zip", "application/x-zip-compressed", "application/octet-stream"))
+        startActivityForResult(invoke, intent, "onBackupPicked")
+    }
+
+    @ActivityCallback
+    private fun onBackupPicked(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            invoke.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        background(invoke) {
+            val json = AdGuardBackup.read(activity, uri)
+            val s = settings
+            val a = AdGuardBackup.analyze(json, activity.packageName, s.options.proxyPort)
+            backupUri = uri
+            // The export carries the Automation password: pinohub's buttons need it.
+            val pinSet = a.pin != null && a.pin != s.adguardPassword
+            if (pinSet) s.adguardPassword = a.pin!!
+            JSObject()
+                .put("cancelled", false)
+                .put("items", checksJson(a.items))
+                .put("needsFix", a.needsFix)
+                .put("pinSet", pinSet)
+        }
+    }
+
+    /** Writes the fixed copy of the picked export to Download/pinohub. Resolves `{ path }`. */
+    @Command
+    fun adguardSaveFixed(invoke: Invoke) {
+        background(invoke) {
+            val src = backupUri ?: error("AdGuard の設定ファイルを選んでください")
+            val port = settings.options.proxyPort
+            val fixed = AdGuardBackup.fix(AdGuardBackup.read(activity, src), activity.packageName, port)
+            val saved = Downloads.save(activity, "adguard_settings_pinohub.zip", "application/zip") { out ->
+                AdGuardBackup.write(activity, src, out, fixed)
+            }
+            lastSaved = saved to "application/zip"
+            JSObject().put("path", saved.path)
         }
     }
 
@@ -282,6 +350,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
                     .put("pkg", app.pkg)
                     .put("installed", version != null)
                     .put("version", version ?: JSONObject.NULL)
+                    .put("icon", Icons.pngBase64(activity, app.pkg) ?: JSONObject.NULL)
                     .put("downloadUrl", app.downloadUrl),
             )
         }
@@ -317,7 +386,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         JSObject()
             .put("state", state.code)
             .put("manager", ShizukuShell.installedManager(activity) ?: JSONObject.NULL)
-            .put("runsAs", ShizukuShell.runsAs() ?: JSONObject.NULL)
+            .put("icon", ShizukuShell.installedManager(activity)?.let { Icons.pngBase64(activity, it) } ?: JSONObject.NULL)
 
     /** Opens an installed catalog app. Resolves `{ opened }`. */
     @Command

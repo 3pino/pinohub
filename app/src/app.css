@@ -218,6 +218,13 @@ textarea,
   width: 0;
   min-width: 100%;
 }
+/* Check items (Home, AdGuard's settings file): the icon in the level's color. */
+.check-bad > .setting-row-icon {
+  color: var(--danger);
+}
+.check-warn > .setting-row-icon {
+  color: var(--warning);
+}
 .setting-row-control {
   position: relative;
   flex: none;

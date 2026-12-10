@@ -1,20 +1,27 @@
 <script lang="ts">
   import { onMount, type Snippet } from 'svelte';
-  import ExternalLink from '@lucide/svelte/icons/external-link';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import { errorText } from '../lib/errors';
-  import { native } from '../lib/native';
+  import { hub } from '../lib/hub.svelte';
+  import { native, type CompanionApp } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
+  import OpenAppButton from './OpenAppButton.svelte';
 
-  // Where a setting comes from, with buttons to the apps where it is set.
-  let { title, onclose, children }: { title: string; onclose: () => void; children: Snippet } = $props();
+  // Where a setting comes from, with a button to the app where it is set.
+  let { title, app, onclose, children }: { title: string; app: CompanionApp['id']; onclose: () => void; children: Snippet } = $props();
 
-  onMount(() => ui.pushLayer(onclose));
+  const companion = $derived(hub.apps.find((a) => a.id === app));
+  const name = $derived(app === 'adguard' ? 'AdGuard' : 'AdGuard VPN');
 
-  async function open(action: 'adguard_open' | 'adguard_vpn_open') {
+  onMount(() => {
+    void hub.refresh();
+    return ui.pushLayer(onclose);
+  });
+
+  async function open() {
     try {
-      await native.runAction(action);
+      await native.runAction(app === 'adguard' ? 'adguard_open' : 'adguard_vpn_open');
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }
@@ -23,9 +30,8 @@
 
 <Modal {title} {onclose}>
   <div class="info small">{@render children()}</div>
-  <div class="modal-actions row-wrap">
-    <Button icon={ExternalLink} onclick={() => open('adguard_open')}>AdGuard を開く</Button>
-    <Button icon={ExternalLink} onclick={() => open('adguard_vpn_open')}>AdGuard VPN を開く</Button>
+  <div class="modal-actions">
+    <OpenAppButton icon={companion?.icon} {name} onclick={open} />
     <Button variant="primary" onclick={onclose}>閉じる</Button>
   </div>
 </Modal>

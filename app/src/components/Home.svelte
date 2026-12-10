@@ -5,8 +5,7 @@
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
-  import ExternalLink from '@lucide/svelte/icons/external-link';
-  import Settings2 from '@lucide/svelte/icons/settings-2';
+  import OpenAppButton from './OpenAppButton.svelte';
   import Play from '@lucide/svelte/icons/play';
   import Power from '@lucide/svelte/icons/power';
   import RotateCw from '@lucide/svelte/icons/rotate-cw';
@@ -77,7 +76,8 @@
   async function copyReport() {
     await run(async () => {
       const r = await native.copyReport();
-      ui.toast(r.path ? 'コピーしました（ファイルにも保存）' : 'コピーしました');
+      if (r.path) ui.toast(`コピーしました（${r.path} にも保存）`, 'info', { label: '開く', run: () => void native.openSaved() });
+      else ui.toast('コピーしました');
     });
   }
 
@@ -170,7 +170,7 @@
           <StatusLine kind={summary.kind}>{summary.text}</StatusLine>
         {/if}
         {#each settling ? [] : checks as c (c.what)}
-          <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)}>
+          <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)} class={`check-${c.level}`}>
             {#snippet control()}
               {#if c.action}
                 <Button variant={c.level === 'ok' ? 'default' : 'primary'} disabled={busy} onclick={() => runAction(c)}>{c.actionLabel}</Button>
@@ -182,11 +182,18 @@
     {/if}
 
     <Section title="開く">
-      <div class="row-wrap">
-        <Button icon={Settings2} onclick={() => runNative('vpn_settings')}>Android の VPN 設定</Button>
-        <Button icon={ExternalLink} onclick={() => runNative('adguard_open')}>AdGuard</Button>
-        <Button icon={ExternalLink} onclick={() => runNative('adguard_vpn_open')}>AdGuard VPN</Button>
-      </div>
+      <SettingRow name="Android の VPN 設定">
+        {#snippet control()}
+          <Button onclick={() => runNative('vpn_settings')}>開く</Button>
+        {/snippet}
+      </SettingRow>
+      {#each hub.apps as app (app.id)}
+        <SettingRow name={app.name}>
+          {#snippet control()}
+            <OpenAppButton icon={app.icon} name={app.name} onclick={() => runNative(app.id === 'adguard' ? 'adguard_open' : 'adguard_vpn_open')} />
+          {/snippet}
+        </SettingRow>
+      {/each}
     </Section>
 
     <Section title="診断">
@@ -210,7 +217,6 @@
           <Button disabled={busy} onclick={copyReport}>コピー</Button>
         {/snippet}
       </SettingRow>
-      <p class="small muted">pinohub v{status.version} ・ コア {status.coreVersion}</p>
     </Section>
   {/if}
 </Page>

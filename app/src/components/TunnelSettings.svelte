@@ -89,7 +89,7 @@
         {/snippet}
       </SettingRow>
       {#if draft.exitEnabled}
-        <div class="row row-wrap">
+        <div class="row row-wrap fields-bottom">
           <div class="field grow">
             <span class="field-label label-info">
               <label for="exit-host">SOCKS5 のホスト</label>
@@ -133,12 +133,12 @@
 </Page>
 
 {#if info === 'proxy'}
-  <InfoDialog title="プロキシのポート" onclose={() => (info = null)}>
+  <InfoDialog title="プロキシのポート" app="adguard" onclose={() => (info = null)}>
     <p>pinohub が AdGuard からの通信を受け取るポートです。ほかのアプリと重ならなければ、そのままで構いません。</p>
     <p>AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー に、SOCKS5・127.0.0.1・このポートを追加します（「接続確認」の［設定する］でも追加できます）。</p>
   </InfoDialog>
 {:else if info === 'vpn'}
-  <InfoDialog title="AdGuard VPN の SOCKS5" onclose={() => (info = null)}>
+  <InfoDialog title="AdGuard VPN の SOCKS5" app="adguardVpn" onclose={() => (info = null)}>
     <p>AdGuard VPN → 設定 → 詳細設定 → 動作モード で SOCKS5 を選び、さらに SOCKS5 を開くと、ホスト・ポート・ユーザー名・パスワードが表示されます。</p>
   </InfoDialog>
 {/if}
@@ -147,9 +147,17 @@
   .port {
     width: 8em;
   }
+  /* The info button must not make its label taller than the others in the row. */
   .label-info {
     display: inline-flex;
     align-items: center;
     gap: var(--space-1);
+    max-height: 1lh;
+  }
+  .label-info :global(.icon-btn) {
+    margin-block: -8px;
+  }
+  .fields-bottom {
+    align-items: flex-end;
   }
 </style>

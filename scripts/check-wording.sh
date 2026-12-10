@@ -32,7 +32,13 @@ RULES=(
   '直接の道|直接接続'
   '読めません|取得できません'
   '端末|デバイス'
+  '(^|[^そ])のまま|準拠 / 同じ'
+  '出口|AdGuard VPN / 経由先'
+  '届いて|届く|届きます|経由しています'
+  '中継|DERP|Tailscale のサーバー経由'
+  '電池の使い方|通信'
 )
+# The reasons and more wording: .pi/skills/pinohub-wording/SKILL.md
 
 is_target_file() {
   case "$1" in
