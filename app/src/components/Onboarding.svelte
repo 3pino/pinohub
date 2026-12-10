@@ -7,7 +7,6 @@
   import CircleX from '@lucide/svelte/icons/circle-x';
   import Download from '@lucide/svelte/icons/download';
   import ExternalLink from '@lucide/svelte/icons/external-link';
-  import FileArchive from '@lucide/svelte/icons/file-archive';
   import LogIn from '@lucide/svelte/icons/log-in';
   import Power from '@lucide/svelte/icons/power';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
@@ -292,20 +291,43 @@
     }
   }
 
+  /** Starts AdGuard (Automation, with the password read from its settings file); else opens it. */
+  async function startAdguard() {
+    await act(async () => {
+      const { ok } = await native.runAction('adguard_start');
+      if (!ok) await native.runAction('adguard_open');
+    });
+  }
+
+  const SOCKS_PATH = 'AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード → SOCKS5';
+
+  // The numbered steps of AdGuard; the later ones appear as the earlier ones are done.
+  type AgStep = 'install' | 'export' | 'pick' | 'save' | 'import' | 'start';
+  const agSteps = $derived.by((): AgStep[] => {
+    const out: AgStep[] = ['install', 'export', 'pick'];
+    if (backup?.needsFix) {
+      out.push('save');
+      if (savedPath) out.push('import');
+    }
+    if (backup && (!backup.needsFix || imported)) out.push('start');
+    return out;
+  });
+  const agNo = (s: AgStep) => agSteps.indexOf(s) + 1;
+
   const levelIcon = (c: CheckItem) => (c.level === 'ok' ? CircleCheck : c.level === 'warn' ? CircleAlert : CircleX);
   const vpnHolder = $derived(status?.routing.adguard ? 'AdGuard' : 'pinohub');
 </script>
 
-{#snippet appRow(app: CompanionApp | undefined, name: string, id: CompanionApp['id'])}
+{#snippet appRow(app: CompanionApp | undefined, id: CompanionApp['id'])}
   <div class="setting-row">
     <AppIcon icon={app?.icon} />
     <div class="setting-row-info">
-      <div class="setting-row-name">{name}</div>
+      <div class="setting-row-name">1. インストール</div>
       <div class="setting-row-description">{app?.installed ? `v${app.version}` : '未導入'}</div>
     </div>
     <div class="setting-row-control">
       {#if app?.installed}
-        <OpenAppButton icon={app.icon} {name} onclick={() => openCompanion(id)} />
+        <span class="pill pill-ok">インストール済み</span>
       {:else if installing === id}
         <StatusLine busy>インストール中</StatusLine>
       {:else if app}
@@ -315,6 +337,14 @@
       {/if}
     </div>
   </div>
+{/snippet}
+
+{#snippet openRow(name: string, path: string | undefined, app: CompanionApp, id: CompanionApp['id'])}
+  <SettingRow {name} description={path}>
+    {#snippet control()}
+      <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(id)} />
+    {/snippet}
+  </SettingRow>
 {/snippet}
 
 <section class="onboarding" aria-label="初期設定">
@@ -407,15 +437,15 @@
           <StatusLine busy>確認中</StatusLine>
         {/if}
       {:else if current.id === 'adguardVpn'}
-        <Section title="インストール">
-          {@render appRow(vpnApp, 'AdGuard VPN', 'adguardVpn')}
+        <Section title="手順">
+          {@render appRow(vpnApp, 'adguardVpn')}
           {#if !shizukuReady && !vpnApp?.installed}
             <StatusLine kind="warn">Shizuku が必要です</StatusLine>
           {/if}
-        </Section>
-        {#if vpnApp?.installed}
-          <Section title="SOCKS5">
-            <SettingRow name="動作モードを SOCKS5 にして接続" description="AdGuard VPN → 設定 → 詳細設定 → 動作モード → SOCKS5" />
+          {#if vpnApp?.installed}
+            {@render openRow('2. AdGuard VPN の初期設定', undefined, vpnApp, 'adguardVpn')}
+            {@render openRow('3. 動作モードを SOCKS5 にする', SOCKS_PATH, vpnApp, 'adguardVpn')}
+            <SettingRow name="4. ポート・ユーザー名・パスワードを入力" description="SOCKS5 の画面に表示されます" />
             <label class="field">
               <span class="field-label">ポート</span>
               <input class="input port" type="text" inputmode="numeric" bind:value={exitPort} />
@@ -432,26 +462,21 @@
               <span class="grow"></span>
               <Button variant="primary" disabled={settings.saving} onclick={saveExit}>保存</Button>
             </div>
+            {@render openRow('5. 接続する', 'AdGuard VPN → ホーム → 接続する', vpnApp, 'adguardVpn')}
             {#if exit}
               <SettingRow name={exit.what} description={exit.fix || undefined} icon={levelIcon(exit)} class={`check-${exit.level}`} />
             {/if}
-          </Section>
-        {/if}
+          {/if}
+        </Section>
       {:else if current.id === 'adguard'}
-        <Section title="インストール">
-          {@render appRow(adguardApp, 'AdGuard', 'adguard')}
+        <Section title="手順">
+          {@render appRow(adguardApp, 'adguard')}
           {#if !shizukuReady && !adguardApp?.installed}
             <StatusLine kind="warn">Shizuku が必要です</StatusLine>
           {/if}
-        </Section>
-        {#if adguardApp?.installed}
-          <Section title="設定ファイル">
-            <SettingRow name="エクスポート" description="AdGuard → 設定 → ︙ → 設定のエクスポート">
-              {#snippet control()}
-                <OpenAppButton icon={adguardApp.icon} name="AdGuard" onclick={() => openCompanion('adguard')} />
-              {/snippet}
-            </SettingRow>
-            <SettingRow name="エクスポートしたファイルを選ぶ" icon={FileArchive}>
+          {#if adguardApp?.installed}
+            {@render openRow(`${agNo('export')}. 設定をエクスポート`, 'AdGuard → 設定 → ︙ → 設定のエクスポート', adguardApp, 'adguard')}
+            <SettingRow name={`${agNo('pick')}. エクスポートしたファイルを選ぶ`}>
               {#snippet control()}
                 <Button variant={backup ? 'default' : 'primary'} disabled={busy} onclick={readBackup}>選ぶ</Button>
               {/snippet}
@@ -462,26 +487,31 @@
               {/each}
               {#if !backup.needsFix}
                 <SettingRow name="直すところはありません" icon={CircleCheck} class="check-ok" />
-              {:else if !savedPath}
-                <div class="row">
-                  <span class="grow"></span>
-                  <Button variant="primary" disabled={busy} onclick={saveFixed}>直したファイルを保存</Button>
-                </div>
               {:else}
-                <SettingRow name="インポート" description={`AdGuard → 設定 → ︙ → 設定のインポート → ${savedPath}`}>
+                <SettingRow name={`${agNo('save')}. 直したファイルを保存`} description={savedPath ?? undefined}>
                   {#snippet control()}
-                    <OpenAppButton icon={adguardApp.icon} name="AdGuard" onclick={() => openCompanion('adguard')} />
+                    <Button variant={savedPath ? 'default' : 'primary'} disabled={busy} onclick={saveFixed}>保存</Button>
                   {/snippet}
                 </SettingRow>
-                <SettingRow name="インポートしました">
-                  {#snippet control()}
-                    <Toggle label="インポートしました" bind:checked={imported} />
-                  {/snippet}
-                </SettingRow>
+                {#if savedPath}
+                  {@render openRow(`${agNo('import')}. 直したファイルをインポート`, 'AdGuard → 設定 → ︙ → 設定のインポート', adguardApp, 'adguard')}
+                  <SettingRow name="インポートしました">
+                    {#snippet control()}
+                      <Toggle label="インポートしました" bind:checked={imported} />
+                    {/snippet}
+                  </SettingRow>
+                {/if}
               {/if}
             {/if}
-          </Section>
-        {/if}
+            {#if agSteps.includes('start')}
+              <SettingRow name={`${agNo('start')}. AdGuard を開始`}>
+                {#snippet control()}
+                  <Button variant="primary" disabled={busy} onclick={startAdguard}>開始</Button>
+                {/snippet}
+              </SettingRow>
+            {/if}
+          {/if}
+        </Section>
       {:else if current.id === 'login'}
         <Section title="tailnet">
           <SettingRow

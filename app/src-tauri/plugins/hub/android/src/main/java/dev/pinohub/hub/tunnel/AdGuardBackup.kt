@@ -14,7 +14,8 @@ import java.util.zip.ZipOutputStream
  * read AdGuard's settings, but the user can export them: pinohub reads the parts the chain needs
  * and writes a fixed copy for AdGuard to import. Seen with AdGuard 4.16 (Manifest `id` 88).
  *
- * A partial export holds `null` for the parts that were not selected: those are "unknown".
+ * A missing file is "unknown". A `null` value is not: a fresh AdGuard exports `null` for what
+ * was never changed (HTTPS filtering, for one), and [fix] writes those too.
  */
 object AdGuardBackup {
     const val FILTERING = "json/filtering_settings.json"
@@ -91,7 +92,7 @@ object AdGuardBackup {
 
         val proxy = json[PROXY]
         when {
-            proxy == null || proxy.value("OutboundProxyEnabled") == null -> unknown("プロキシサーバー")
+            proxy == null -> unknown("プロキシサーバー")
             proxyIsPinohub(proxy, port) -> ok("プロキシサーバーは pinohub（127.0.0.1:$port）です")
             else -> bad("プロキシサーバーが pinohub ではありません")
         }
@@ -103,24 +104,28 @@ object AdGuardBackup {
             else -> ok("tailnet のアドレスは対象です")
         }
 
-        when (json[HTTPS]?.value("HttpsFilteringEnabled")) {
-            null -> unknown("HTTPS フィルタリングをオフ")
-            false -> ok("HTTPS フィルタリングはオフです")
-            else -> bad("HTTPS フィルタリングがオンです")
+        val https = json[HTTPS]
+        when {
+            https == null -> unknown("HTTPS フィルタリングをオフ")
+            https.value("HttpsFilteringEnabled") == false -> ok("HTTPS フィルタリングはオフです")
+            else -> bad("HTTPS フィルタリングがオフになっていません")
         }
 
-        when (json[INTEGRATION]?.value("IntegrationEnabled")) {
-            null -> unknown("AdGuard VPN との連携をオフ")
-            false -> ok("AdGuard VPN との連携はオフです")
+        val integration = json[INTEGRATION]
+        when {
+            integration == null -> unknown("AdGuard VPN との連携をオフ")
+            integration.value("IntegrationEnabled") == false -> ok("AdGuard VPN との連携はオフです")
             else -> bad("AdGuard VPN との連携がオンです")
         }
 
         val automation = json[AUTOMATION]
         val pin = (automation?.value("AutomationPinCode") as? String)?.takeIf { it.isNotEmpty() }
-        when (automation?.value("AutomationEnabled")) {
-            null -> unknown("オートメーション")
-            true -> ok("オートメーションは有効です")
-            // Not changed in the fixed file: only the user can choose the password.
+        when {
+            automation == null -> unknown("オートメーション")
+            automation.value("AutomationEnabled") == true -> ok("オートメーションは有効です")
+            // AdGuard makes up a password: the fixed file turns Automation on with it.
+            pin != null -> bad("オートメーションが無効です")
+            // No password to use: only the user can choose one.
             else -> items += Checks.Item(
                 Checks.Level.WARN, "オートメーションが無効です",
                 "AdGuard → 設定 → 一般設定 → 詳細設定 → オートメーション",
@@ -225,6 +230,14 @@ object AdGuardBackup {
             if (i.value("IntegrationEnabled") != false) {
                 i.put("IntegrationEnabled", false)
                 out[INTEGRATION] = i.toString()
+            }
+        }
+
+        json[AUTOMATION]?.let { a ->
+            val pin = (a.value("AutomationPinCode") as? String)?.takeIf { it.isNotEmpty() }
+            if (pin != null && a.value("AutomationEnabled") != true) {
+                a.put("AutomationEnabled", true)
+                out[AUTOMATION] = a.toString()
             }
         }
         return out

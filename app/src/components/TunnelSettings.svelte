@@ -142,7 +142,7 @@
   </InfoDialog>
 {:else if info === 'vpn'}
   <InfoDialog title="AdGuard VPN の SOCKS5" app="adguardVpn" onclose={() => (info = null)}>
-    <p>AdGuard VPN → 設定 → 詳細設定 → 動作モード で SOCKS5 を選び、さらに SOCKS5 を開くと、ホスト・ポート・ユーザー名・パスワードが表示されます。</p>
+    <p>AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード で SOCKS5 を選び、さらに SOCKS5 を開くと、ホスト・ポート・ユーザー名・パスワードが表示されます。</p>
   </InfoDialog>
 {/if}
 

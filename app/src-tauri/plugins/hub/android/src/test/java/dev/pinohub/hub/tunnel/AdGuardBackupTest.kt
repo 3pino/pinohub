@@ -49,13 +49,43 @@ class AdGuardBackupTest {
     }
 
     @Test
-    fun partialExportIsUnknown() {
+    fun missingFilesAreUnknown() {
         val a = AdGuardBackup.analyze(
-            mapOf(AdGuardBackup.HTTPS to JSONObject("""{"HttpsFilteringEnabled":null}""")),
+            mapOf(AdGuardBackup.INTEGRATION to JSONObject("""{"IntegrationEnabled":false}""")),
             pkg, 1081,
         )
         assertFalse(a.needsFix)
         assertTrue(a.items.none { it.level == Checks.Level.BAD })
+    }
+
+    // Trimmed from the export of an AdGuard 4.16.2 that was hardly set up (password replaced).
+    private fun fresh() = mapOf(
+        AdGuardBackup.FILTERING to JSONObject("""{"TrafficFilteringPermissionsList":{"org.mozilla.firefox":null}}"""),
+        AdGuardBackup.PROXY to JSONObject(
+            """{"OutboundProxyEnabled":false,"SelectedProxyId":null,"OutboundProxyAllowToFilterDnsRequests":false,"OutboundProxiesList":[]}""",
+        ),
+        AdGuardBackup.PROTECTION to JSONObject("""{"ExcludedIPv4Routes":"// Reserved subnets\n0.0.0.0/8\n10.0.0.0/8\n100.64.0.0/10\n172.16.0.0/12"}"""),
+        AdGuardBackup.HTTPS to JSONObject("""{"HttpsFilteringEnabled":null,"HttpsAllowListEnabled":true}"""),
+        AdGuardBackup.INTEGRATION to JSONObject("""{"IntegrationEnabled":true}"""),
+        AdGuardBackup.AUTOMATION to JSONObject("""{"AutomationEnabled":false,"AutomationPinCode":"abc1234"}"""),
+    )
+
+    @Test
+    fun freshExportIsFixed() {
+        val json = fresh()
+        val a = AdGuardBackup.analyze(json, pkg, 1081)
+        assertTrue(a.needsFix)
+        assertEquals("abc1234", a.pin)
+        assertEquals(6, a.items.count { it.level == Checks.Level.BAD })
+
+        val fixed = AdGuardBackup.fix(json, pkg, 1081)
+        assertEquals(6, fixed.size)
+        val again = json.mapValues { (name, obj) -> fixed[name]?.let { JSONObject(it) } ?: obj }
+        val b = AdGuardBackup.analyze(again, pkg, 1081)
+        assertFalse(b.needsFix)
+        assertTrue(b.items.all { it.level == Checks.Level.OK })
+        val proxy = again.getValue(AdGuardBackup.PROXY)
+        assertEquals(1, proxy.getInt("SelectedProxyId"))
     }
 
     @Test

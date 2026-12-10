@@ -104,7 +104,7 @@
       <SettingRow name="HTTPS フィルタリングをオフ" description="オンだと、多くの通信が失敗します" />
       <SettingRow name="AdGuard VPN との連携をオフ" />
     {/if}
-    <SettingRow name="AdGuard VPN の動作モードを SOCKS5" description="AdGuard VPN → 設定 → 詳細設定 → 動作モード" />
+    <SettingRow name="AdGuard VPN の動作モードを SOCKS5" description="AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード" />
   </Section>
 
   {#if draft}

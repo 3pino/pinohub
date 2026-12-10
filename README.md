@@ -21,8 +21,8 @@
 
 1. **Android の設定**: 通知を許可し、電池の最適化から除外し、自動起動をオンにする
 2. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、pinohub を許可する
-3. **AdGuard VPN**（任意）: pinohub からインストール。動作モードを SOCKS5 にして接続し、そのポート・ユーザー名・パスワードを pinohub で指定する
-4. **AdGuard**（任意）: pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを pinohub で選ぶ。直すところがあれば、pinohub が直したファイルを AdGuard でインポートする
+3. **AdGuard VPN**（任意）: pinohub からインストールし、AdGuard VPN の初期設定を済ませる。動作モードを SOCKS5 にし、そのポート・ユーザー名・パスワードを pinohub で指定して、AdGuard VPN のホームで「接続する」
+4. **AdGuard**（任意）: pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを pinohub で選ぶ。直すところがあれば、pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始
 5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
 6. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か pinohub）を、Android の「VPN の常時接続」にする
 

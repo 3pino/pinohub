@@ -252,7 +252,7 @@ object Checks {
         alwaysOnCache = null
     }
 
-    private const val SOCKS_PATH = "AdGuard VPN → 設定 → 詳細設定 → 動作モード → SOCKS5"
+    const val SOCKS_PATH = "AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード → SOCKS5"
 
     /** AdGuard VPN's SOCKS5 as [o] reaches it, now (the setup screen; no cache). */
     fun probeExit(o: TunnelOptions): Item {
@@ -264,7 +264,7 @@ object Checks {
             } catch (_: Throwable) {
                 return Item(
                     Level.BAD, "AdGuard VPN の SOCKS5（$where）が開いていません",
-                    "$SOCKS_PATH にして接続",
+                    "$SOCKS_PATH にし、AdGuard VPN のホームで「接続する」",
                     action = "vpn_connect", actionLabel = "接続",
                 )
             }

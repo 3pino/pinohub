@@ -106,7 +106,7 @@ AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、pinohub に通信
 
 ## AdGuard の設定ファイル
 
-AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
+AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。ただし、すべてエクスポートしても、一度も変えていない項目は `null` のことがある（入れたばかりの AdGuard の `HttpsFilteringEnabled` など）。そのため `null` も「直すもの」として扱い、ファイル自体が無いときだけ「分からない」とする。初期設定と「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
 
 | ファイル | キー | あるべき値 |
 | --- | --- | --- |
@@ -115,7 +115,7 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 | `protection_settings.json` | `ExcludedIPv4Routes`（1 行に 1 つ、`//` は注釈） | `100.64.0.0/10` に重なる範囲が無い |
 | `https_filtering_settings.json` | `HttpsFilteringEnabled` | `false` |
 | `integration_settings.json` | `IntegrationEnabled`（AdGuard VPN との連携） | `false` |
-| `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | 有効なら、パスワードを pinohub の設定に入れる（ファイルは変えない） |
+| `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | `true`。パスワードを pinohub の設定に入れる。無効でも、AdGuard が作ったパスワードがあれば、それで有効にする |
 
 違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（ほかのエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確かめたのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
 
