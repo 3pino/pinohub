@@ -64,7 +64,7 @@ route.rules（この順）:
 
 - `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar` を作る。CI は `.github/workflows/core.yml`（タグ `core-*` でリリースに載せる）
 - アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar` を使う（`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
-- いまは neptuel の `core-1`（同じ pin とパッチ）を使っている。このリポジトリで `core-*` を出したら、`core/core.release` を書き換える
+- コアを作り直したら、タグ `core-<番号>` を push し、`core.yml` がリリースを出したあとで `core/core.release` の `TAG` を上げる
 
 ## 実機で確かめたこと（neptuel、Pixel 9a・Android 17）
 
