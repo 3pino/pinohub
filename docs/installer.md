@@ -48,6 +48,29 @@ pinohub 自身の更新では、Android が pinohub を入れ替えるときに�
 
 Play ストアの AdGuard VPN は、署名が違うことがある（Play の署名）。そのときは上書きできないので、先にアンインストールする。
 
+## PC（Linux・Windows）
+
+デスクトップ版の「アプリ」の画面も、同じ 4 つの操作（一覧・ベータ版・インストール／更新・開く）を、Rust（`app/src-tauri/src/apps/`）で行う。Shizuku は要らない。pinohub 自身は、設定の画面の更新（updater）で更新するので、一覧に出ない。
+
+手順は Android と同じ形:
+
+1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`）
+2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` だけ。https のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
+3. **署名を確かめる**: `.sig`（minisign）を、カタログに固定した公開鍵（各アプリの `tauri.conf.json` の `plugins.updater.pubkey`）で確かめる。合わなければ入れない。アプリの鍵を替えたら、`catalog.rs` も直す
+4. OS ごとに入れる
+
+| OS | 入っているかの見分け方 | 入れ方 |
+| --- | --- | --- |
+| Linux（deb） | `dpkg-query` | `pkexec dpkg -i`（パスワードを聞かれる） |
+| Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
+| Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進み具合だけ見せる）で動かす |
+
+- deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる
+- ベータ版の設定は、`<設定のフォルダ>/pinohub/config.json` の `beta`（Linux は `~/.config`、Windows は `%APPDATA%`）。同じファイルに、アプリが読むサーバーのアドレス（`server_url`）も入る
+- 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
+- 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
+- Windows の実機での確認は、まだ
+
 ## これから
 
 - 3pino のアプリから pinohub に更新を頼む（tauri-kit の `apk-updater` が、pinohub があれば頼み、Shizuku があれば直接、どちらも無ければ今のインストーラー）。pinohub は呼び出し元の署名を確かめる

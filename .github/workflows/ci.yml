@@ -111,3 +111,9 @@ jobs:
       # 署名の鍵（Secrets）が要らないよう、バンドルは作らない
       - run: npx tauri build --no-bundle
         working-directory: app
+      # 他のアプリのインストール・更新（src-tauri/src/apps）の試験。GitHub に触れるものは --ignored なので走らない
+      - run: cargo test --locked
+        working-directory: app/src-tauri
+      - run: cargo clippy --all-targets --locked -- -D warnings
+        working-directory: app/src-tauri
+        if: runner.os == 'Linux'

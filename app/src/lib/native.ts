@@ -1,4 +1,4 @@
-// The Android hub plugin (app/src-tauri/plugins/hub). Every command goes straight to Kotlin (HubPlugin.kt).
+// The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { invoke } from '@tauri-apps/api/core';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 
@@ -142,7 +142,10 @@ export interface CatalogApp {
 
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
 
-const call = <T>(cmd: string, args?: Record<string, unknown>) => invoke<T>(`plugin:hub|${cmd}`, args);
+// Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src/apps), which have only the four of the
+// 3pino Works apps' install and update (`catalog`, `set_beta`, `install_app`, `open_catalog_app`).
+const call = <T>(cmd: string, args?: Record<string, unknown>) =>
+  isAndroid ? invoke<T>(`plugin:hub|${cmd}`, args) : invoke<T>(cmd, args);
 
 export const native = {
   status: () => call<HubStatus>('status'),

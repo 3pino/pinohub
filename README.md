@@ -9,6 +9,10 @@
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
 - Shizuku を使った、3pino Works の各アプリのインストールと更新（AdGuard と AdGuard VPN も、公式サイトの APK からインストール）
 
+機能（Linux・Windows）:
+
+- 3pino Works の各アプリのインストールと更新（ベータ版も）。署名を確認してから入れます
+
 これから:
 
 - 3pino Works の通知の配達

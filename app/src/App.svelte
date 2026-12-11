@@ -131,7 +131,7 @@
 
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'ホーム', icon: House, alert: homeAlert },
-    ...(isAndroid ? [{ id: 'apps', label: 'アプリ', icon: LayoutGrid }] : []),
+    { id: 'apps', label: 'アプリ', icon: LayoutGrid },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
 </script>

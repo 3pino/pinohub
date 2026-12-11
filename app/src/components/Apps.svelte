@@ -35,6 +35,7 @@
   let installing = $state<string | null>(null);
 
   async function loadShizuku() {
+    if (!isAndroid) return;
     try {
       shizuku = await native.shizukuStatus();
     } catch (e) {
@@ -144,7 +145,8 @@
     }
   }
 
-  const ready = $derived(shizuku?.state === 'ready');
+  // A PC needs no Shizuku.
+  const ready = $derived(!isAndroid || shizuku?.state === 'ready');
   const actionLabel = { install: 'インストール', update: '更新', none: '' } as const;
 
   const describe = (app: CatalogApp, action: string) =>
@@ -158,9 +160,7 @@
 </script>
 
 <Page title="アプリ" header={false}>
-  {#if !isAndroid}
-    <p class="empty">アプリの管理は Android だけです。</p>
-  {:else}
+  {#if isAndroid}
     <Section title="依存関係">
       {#if shizuku}
         <div class="setting-row">
@@ -209,47 +209,47 @@
         </div>
       {/each}
     </Section>
-
-    <Section title="3pino Works">
-      <SettingRow name="ベータ版">
-        {#snippet control()}
-          <Toggle label="ベータ版" checked={beta} disabled={checking || installing !== null} onchange={setBeta} />
-        {/snippet}
-      </SettingRow>
-      <div class="row">
-        <span class="grow"></span>
-        <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
-          {checking ? '確認中' : '確認'}
-        </Button>
-      </div>
-      {#each apps as app (app.id)}
-        {@const action = appAction(app)}
-        <div class="setting-row">
-          <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
-          <div class="setting-row-info">
-            <div class="setting-row-name">
-              {app.name}
-              {#if isPrerelease(app.installed)}<span class="pill pill-accent">ベータ版</span>{/if}
-            </div>
-            <div class="setting-row-description">{describe(app, action)}</div>
-          </div>
-          <div class="setting-row-control">
-            {#if installing === app.id}
-              <StatusLine busy>インストール中</StatusLine>
-            {:else if action !== 'none'}
-              <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => install(app)}>
-                {actionLabel[action]}
-              </Button>
-            {:else if app.installed && app.id !== 'pinohub'}
-              <OpenAppButton icon={app.icon} name={app.name} onclick={() => openApp(app)} />
-            {:else if app.installed && app.latest}
-              <span class="pill pill-ok">最新</span>
-            {/if}
-          </div>
-        </div>
-      {/each}
-    </Section>
   {/if}
+
+  <Section title="3pino Works">
+    <SettingRow name="ベータ版">
+      {#snippet control()}
+        <Toggle label="ベータ版" checked={beta} disabled={checking || installing !== null} onchange={setBeta} />
+      {/snippet}
+    </SettingRow>
+    <div class="row">
+      <span class="grow"></span>
+      <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
+        {checking ? '確認中' : '確認'}
+      </Button>
+    </div>
+    {#each apps as app (app.id)}
+      {@const action = appAction(app)}
+      <div class="setting-row">
+        <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
+        <div class="setting-row-info">
+          <div class="setting-row-name">
+            {app.name}
+            {#if isPrerelease(app.installed)}<span class="pill pill-accent">ベータ版</span>{/if}
+          </div>
+          <div class="setting-row-description">{describe(app, action)}</div>
+        </div>
+        <div class="setting-row-control">
+          {#if installing === app.id}
+            <StatusLine busy>インストール中</StatusLine>
+          {:else if action !== 'none'}
+            <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => install(app)}>
+              {actionLabel[action]}
+            </Button>
+          {:else if app.installed && app.id !== 'pinohub'}
+            <OpenAppButton icon={app.icon} name={app.name} onclick={() => openApp(app)} />
+          {:else if app.installed && app.latest}
+            <span class="pill pill-ok">最新</span>
+          {/if}
+        </div>
+      </div>
+    {/each}
+  </Section>
 </Page>
 
 <style>
