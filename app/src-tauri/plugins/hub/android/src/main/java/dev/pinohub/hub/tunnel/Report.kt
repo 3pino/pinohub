@@ -20,7 +20,19 @@ import java.util.Locale
  */
 object Report {
 
+    /** Takes a while when the connection is bad (every test waits its time out); [ReportProgress] tells how far it is. */
     fun build(context: Context, withInternetTest: Boolean): String {
+        val specs = if (withInternetTest) runCatching { NetState.paths() }.getOrDefault(emptyList()) else emptyList()
+        // Steps: the device, the server, (the tests, one step for each test), the status, the config and logs
+        ReportProgress.begin(total = 4 + (if (withInternetTest) 1 + specs.size * NetProbe.TESTS_PER_PATH else 0), label = "情報を集めています")
+        try {
+            return buildText(context, withInternetTest, specs)
+        } finally {
+            ReportProgress.end()
+        }
+    }
+
+    private fun buildText(context: Context, withInternetTest: Boolean, specs: List<NetProbe.PathSpec>): String {
         val settings = TunnelSettings(context)
         val o = TunnelService.runningOptions ?: settings.effectiveOptions
         val paths = TunnelPaths(context.filesDir)
@@ -60,23 +72,27 @@ object Report {
         sb.append("excluded domains: ${o.excludedDomainList().joinToString(", ").ifEmpty { "(none)" }}\n")
         sb.append("start on boot: ${settings.startOnBoot}, want running: ${settings.wantRunning}\n")
 
+        ReportProgress.advance("デバイスとネットワークの状態を読んでいます")
         section("device and networks")
         sb.append(runCatching { NetState.describe(context) }.getOrElse { "failed: ${it.message}" }).append('\n')
 
+        ReportProgress.advance("サーバーへの接続を確認しています")
         section("server (push)")
         sb.append(serverState(context)).append('\n')
 
         if (withInternetTest) {
+            ReportProgress.advance("通信を試しています")
             // The same tests on every path: where "no connection" breaks (the network, the VPN, DNS, HTTPS)
             section("connection tests (read the => lines first)")
             sb.append(
                 runCatching {
                     val proxy = if (TunnelService.state == CoreState.Running) "pinohub proxy: ${NetProbe.proxyListening(o.proxyPort)}\n" else ""
-                    proxy + NetProbe.render(NetProbe.run(NetState.paths()))
+                    proxy + NetProbe.render(NetProbe.run(specs) { ReportProgress.advance() })
                 }.getOrElse { "failed: ${it.message}" },
             ).append('\n')
         }
 
+        ReportProgress.advance("接続の状態を読んでいます")
         if (TunnelService.state == CoreState.Running) {
             section("status")
             sb.append(runCatching { render(Diagnostics.status(o)) }.getOrElse { "failed: ${it.message}" }).append('\n')
@@ -91,6 +107,7 @@ object Report {
             }
         }
 
+        ReportProgress.advance("設定とログを集めています")
         section("config (secrets masked)")
         sb.append(
             runCatching { ConfigBuilder.mask(ConfigBuilder.build(paths, o, Build.MODEL)) }

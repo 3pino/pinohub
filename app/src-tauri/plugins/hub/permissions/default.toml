@@ -11,6 +11,7 @@ permissions = [
   "allow-restart",
   "allow-test-internet",
   "allow-copy-report",
+  "allow-report-progress",
   "allow-run-action",
   "allow-companion-apps",
   "allow-open-app",

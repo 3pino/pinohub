@@ -35,6 +35,7 @@ import dev.pinohub.hub.link.ServerFinder
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.Report
+import dev.pinohub.hub.tunnel.ReportProgress
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
@@ -405,6 +406,16 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             }
             JSObject().put("path", saved?.path ?: JSONObject.NULL).put("length", text.length)
         }
+    }
+
+    /** How far the report is (the screen asks now and then while it is made). Answers at once, even while the report runs. */
+    @Command
+    fun reportProgress(invoke: Invoke) {
+        val s = ReportProgress.state()
+        invoke.resolve(
+            JSObject().put("running", s.running).put("done", s.done).put("total", s.total)
+                .put("percent", ReportProgress.percent(s)).put("label", s.label),
+        )
     }
 
     /** The last file saved to Download/pinohub, and its type (for [openSaved]). */

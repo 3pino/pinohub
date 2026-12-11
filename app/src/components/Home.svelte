@@ -13,9 +13,10 @@
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native } from '../lib/native';
+  import { isAndroid, native, type ReportProgress } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
+  import ProgressBar from './ProgressBar.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
 
   const status = $derived(hub.status);
@@ -39,8 +40,18 @@
     }
   }
 
+  // The report takes a while when the connection is bad: show how far it is.
+  let reportProgress = $state<ReportProgress | null>(null);
+
   async function copyReport() {
     busy = true;
+    reportProgress = { running: true, done: 0, total: 1, percent: 0, label: '' };
+    const timer = setInterval(() => {
+      native
+        .reportProgress()
+        .then((p) => (reportProgress = p))
+        .catch(() => {});
+    }, 250);
     try {
       const r = await native.copyReport();
       if (r.path) ui.toast(`コピーしました（${r.path} にも保存）`, 'info', { label: '開く', run: () => void native.openSaved() });
@@ -48,6 +59,8 @@
     } catch (e) {
       showError(e);
     } finally {
+      clearInterval(timer);
+      reportProgress = null;
       busy = false;
     }
   }
@@ -144,6 +157,16 @@
           <Button disabled={busy} onclick={copyReport}>コピー</Button>
         {/snippet}
       </SettingRow>
+      {#if reportProgress}
+        <div class="report-progress">
+          <div class="row">
+            <span class="grow">レポートの作成中</span>
+            <span class="small muted">{reportProgress.percent}%</span>
+          </div>
+          <ProgressBar percent={reportProgress.percent} label="レポートの作成中" />
+          {#if reportProgress.label}<span class="small muted">{reportProgress.label}</span>{/if}
+        </div>
+      {/if}
     </Section>
   {/if}
 </Page>
@@ -153,6 +176,11 @@
 {/if}
 
 <style>
+  .report-progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-2);
+  }
   .peers {
     list-style: none;
     margin: 0;

@@ -62,6 +62,16 @@ export interface HubStatus {
   server: ServerStatus;
 }
 
+export interface ReportProgress {
+  running: boolean;
+  done: number;
+  total: number;
+  /** Whole percent, 0 to 100. */
+  percent: number;
+  /** What it is doing now. */
+  label: string;
+}
+
 /** A 3Pino Works Server found on the tailnet. */
 export interface FoundServer {
   /** The device's name. */
@@ -174,6 +184,8 @@ export const native = {
   restart: () => call<void>('restart'),
   testInternet: () => call<{ viaProxy: string; direct: string }>('test_internet'),
   copyReport: () => call<{ path: string | null; length: number }>('copy_report'),
+  /** How far the report is. Answers at once, even while copyReport is still running. */
+  reportProgress: () => call<ReportProgress>('report_progress'),
   /** `ok` is false when the app's Automation password is missing. */
   runAction: (action: string) => call<{ ok: boolean }>('run_action', { action }),
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,

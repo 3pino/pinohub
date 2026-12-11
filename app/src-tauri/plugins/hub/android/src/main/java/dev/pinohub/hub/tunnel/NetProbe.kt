@@ -24,11 +24,16 @@ import java.util.concurrent.TimeoutException
  * only HTTPS. Every test is bounded in time and never throws.
  */
 object NetProbe {
-    private const val TIMEOUT_MS = 3_000
-    private const val ABORT_SECONDS = 8L
+    // The report shows a progress bar, so a test may take its time; but every test must end.
+    // HTTPS can use the connect time and then the read time, so the whole run waits a little longer than that.
+    private const val TIMEOUT_MS = 5_000
+    private const val ABORT_SECONDS = 12L
     const val HOST = "connectivitycheck.gstatic.com"
     private val TCP_TARGETS = listOf("1.1.1.1" to 443, "8.8.8.8" to 443)
     private const val DNS_SERVER = "1.1.1.1"
+
+    /** How many tests run on each path (for the progress bar): DNS, the TCP targets, UDP DNS, HTTPS. */
+    val TESTS_PER_PATH = 1 + TCP_TARGETS.size + 1 + 1
 
     enum class Kind { DNS, TCP, UDP, HTTPS }
 
@@ -201,8 +206,8 @@ object NetProbe {
         }
     }
 
-    /** Runs the tests on every path at once; about eight seconds at most. */
-    fun run(specs: List<PathSpec>): List<PathResult> {
+    /** Runs the tests on every path at once; twelve seconds at most. [onTestDone] is called as each test ends. */
+    fun run(specs: List<PathSpec>, onTestDone: () -> Unit = {}): List<PathResult> {
         if (specs.isEmpty()) return emptyList()
         val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }
         try {
@@ -216,7 +221,7 @@ object NetProbe {
                     add(Job(spec, "HTTPS $HOST", Kind.HTTPS) { https(n, "https://$HOST/generate_204") })
                 }
             }
-            val futures = jobs.map { job -> pool.submit(Callable { job.task() }) }
+            val futures = jobs.map { job -> pool.submit(Callable { job.task().also { onTestDone() } }) }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ABORT_SECONDS)
             val results = jobs.indices.map { i ->
                 val left = (deadline - System.nanoTime()).coerceAtLeast(0)

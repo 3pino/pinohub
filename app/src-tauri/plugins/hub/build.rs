@@ -8,6 +8,7 @@ const COMMANDS: &[&str] = &[
     "restart",
     "test_internet",
     "copy_report",
+    "report_progress",
     "run_action",
     "companion_apps",
     "open_app",
