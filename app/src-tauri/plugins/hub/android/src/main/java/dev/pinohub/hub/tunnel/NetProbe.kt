@@ -1,0 +1,240 @@
+package dev.pinohub.hub.tunnel
+
+import android.net.Network
+import java.io.IOException
+import java.net.DatagramPacket
+import java.net.DatagramSocket
+import java.net.HttpURLConnection
+import java.net.InetAddress
+import java.net.InetSocketAddress
+import java.net.Socket
+import java.net.URL
+import java.text.SimpleDateFormat
+import java.util.Locale
+import java.util.concurrent.Callable
+import java.util.concurrent.ExecutionException
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+import java.util.concurrent.TimeoutException
+
+/**
+ * Small connection tests for the report: DNS, TCP to an IP address (no DNS), UDP DNS and HTTPS, on
+ * each path the device has (what apps use by default, and every network by itself). Comparing the
+ * paths shows where a "no connection at all" breaks: the underlying network, the VPN, DNS, or
+ * only HTTPS. Every test is bounded in time and never throws.
+ */
+object NetProbe {
+    private const val TIMEOUT_MS = 3_000
+    private const val ABORT_SECONDS = 8L
+    const val HOST = "connectivitycheck.gstatic.com"
+    private val TCP_TARGETS = listOf("1.1.1.1" to 443, "8.8.8.8" to 443)
+    private const val DNS_SERVER = "1.1.1.1"
+
+    enum class Kind { DNS, TCP, UDP, HTTPS }
+
+    data class Outcome(val ok: Boolean, val ms: Long, val detail: String) {
+        override fun toString(): String =
+            if (ok) "ok ${ms}ms" + (if (detail.isEmpty()) "" else ": $detail") else "FAIL ${ms}ms: $detail"
+    }
+
+    data class Probe(val name: String, val kind: Kind, val outcome: Outcome)
+
+    /** A path to test: [network] null is what apps use by default. [vpn]: the path is a VPN network. */
+    data class PathSpec(val label: String, val network: Network?, val vpn: Boolean)
+
+    data class PathResult(val label: String, val vpn: Boolean, val probes: List<Probe>)
+
+    /** Runs [block], timing it; a failure is the outcome, not an exception. */
+    fun timed(block: () -> String): Outcome {
+        val start = System.nanoTime()
+        val elapsed = { (System.nanoTime() - start) / 1_000_000 }
+        return try {
+            val detail = block()
+            Outcome(true, elapsed(), detail)
+        } catch (t: Throwable) {
+            Outcome(false, elapsed(), "${t.javaClass.simpleName}: ${t.message.orEmpty().take(80)}")
+        }
+    }
+
+    // ---- the pure parts (tested) ----
+
+    /** A DNS query for the A records of [name]: the packet to send to a resolver. */
+    fun dnsQuery(name: String, id: Int): ByteArray {
+        val out = java.io.ByteArrayOutputStream()
+        out.write(id shr 8)
+        out.write(id and 0xff)
+        out.write(0x01) // recursion desired
+        out.write(0x00)
+        out.write(0x00)
+        out.write(0x01) // one question
+        repeat(6) { out.write(0) } // no answers, authorities, additionals
+        for (label in name.split('.')) {
+            out.write(label.length)
+            out.write(label.toByteArray(Charsets.US_ASCII))
+        }
+        out.write(0)
+        out.write(0x00)
+        out.write(0x01) // A
+        out.write(0x00)
+        out.write(0x01) // IN
+        return out.toByteArray()
+    }
+
+    /** What a DNS answer says; throws when it is not the answer to the query [id]. */
+    fun dnsSummary(buf: ByteArray, length: Int, id: Int): String {
+        if (length < 12) throw IOException("short answer ($length bytes)")
+        val got = ((buf[0].toInt() and 0xff) shl 8) or (buf[1].toInt() and 0xff)
+        if (got != id) throw IOException("answer to another query")
+        val rcode = buf[3].toInt() and 0x0f
+        val answers = ((buf[6].toInt() and 0xff) shl 8) or (buf[7].toInt() and 0xff)
+        if (rcode != 0) throw IOException("rcode $rcode")
+        return "$answers answers"
+    }
+
+    /** Device clock minus the server's `Date` header, in milliseconds; null when there is none or it is unreadable. */
+    fun clockSkewMs(dateHeader: String?, nowMs: Long): Long? {
+        if (dateHeader.isNullOrBlank()) return null
+        val parsed = runCatching {
+            SimpleDateFormat("EEE, dd MMM yyyy HH:mm:ss zzz", Locale.US).parse(dateHeader)
+        }.getOrNull() ?: return null
+        return nowMs - parsed.time
+    }
+
+    private fun skewText(ms: Long): String = "clock ${if (ms >= 0) "+" else "-"}${Math.abs(ms) / 1000}s vs server"
+
+    /** What the results say, in plain sentences, to read first. */
+    fun summarize(paths: List<PathResult>): List<String> {
+        fun PathResult.ok(kind: Kind) = probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.any { it.outcome.ok } }
+        fun PathResult.failed(kind: Kind) = probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.none { it.outcome.ok } }
+        val out = mutableListOf<String>()
+        val plain = paths.filter { !it.vpn }
+        val vpns = paths.filter { it.vpn }
+        if (paths.isEmpty()) return listOf("no network to test")
+        if (plain.none { it.ok(Kind.TCP) }) {
+            out += "NO underlying network reaches the internet (TCP to an IP address fails on every non-VPN network)"
+        }
+        for (p in vpns) {
+            when {
+                p.failed(Kind.TCP) && plain.any { it.ok(Kind.TCP) } ->
+                    out += "${p.label}: TCP fails while a non-VPN network works: the VPN path is broken"
+                p.ok(Kind.TCP) && p.failed(Kind.DNS) ->
+                    out += "${p.label}: TCP works, DNS fails: the VPN's DNS is broken"
+                p.ok(Kind.TCP) && p.ok(Kind.DNS) && p.failed(Kind.HTTPS) ->
+                    out += "${p.label}: TCP and DNS work, HTTPS fails (TLS, packet size, clock or interception)"
+                p.ok(Kind.TCP) && p.failed(Kind.UDP) ->
+                    out += "${p.label}: TCP works, UDP fails: the VPN does not pass UDP"
+            }
+        }
+        val default = paths.firstOrNull()
+        if (default != null && !default.vpn) {
+            when {
+                default.ok(Kind.TCP) && default.failed(Kind.DNS) -> out += "${default.label}: TCP works, DNS fails"
+                default.ok(Kind.TCP) && default.ok(Kind.DNS) && default.failed(Kind.HTTPS) ->
+                    out += "${default.label}: TCP and DNS work, HTTPS fails"
+            }
+        }
+        if (out.isEmpty()) out += "every test passed on every path"
+        return out
+    }
+
+    fun render(paths: List<PathResult>): String {
+        val sb = StringBuilder()
+        for (line in summarize(paths)) sb.append("=> ").append(line).append('\n')
+        for (p in paths) {
+            sb.append(p.label).append(if (p.vpn) "  [VPN]" else "").append('\n')
+            for (probe in p.probes) sb.append("  ${probe.name}: ${probe.outcome}\n")
+        }
+        return sb.toString().trimEnd()
+    }
+
+    // ---- the tests that touch the network ----
+
+    private fun dns(net: Network?, host: String): Outcome = timed {
+        val all = if (net != null) net.getAllByName(host) else InetAddress.getAllByName(host)
+        all.joinToString(" ") { it.hostAddress.orEmpty() }.take(80)
+    }
+
+    private fun tcp(net: Network?, ip: String, port: Int): Outcome = timed {
+        val socket = net?.socketFactory?.createSocket() ?: Socket()
+        socket.use {
+            it.connect(InetSocketAddress(InetAddress.getByName(ip), port), TIMEOUT_MS)
+            "connected"
+        }
+    }
+
+    private fun udpDns(net: Network?, server: String): Outcome = timed {
+        val id = 0x2a2a
+        val query = dnsQuery("example.com", id)
+        DatagramSocket().use { socket ->
+            net?.bindSocket(socket)
+            socket.soTimeout = TIMEOUT_MS
+            socket.send(DatagramPacket(query, query.size, InetAddress.getByName(server), 53))
+            val buf = ByteArray(512)
+            val packet = DatagramPacket(buf, buf.size)
+            socket.receive(packet)
+            dnsSummary(buf, packet.length, id)
+        }
+    }
+
+    /** `generate_204`: 204 is the answer when the connection is free; anything else is a login page or a block. */
+    private fun https(net: Network?, url: String): Outcome = timed {
+        val target = URL(url)
+        val conn = (if (net != null) net.openConnection(target) else target.openConnection()) as HttpURLConnection
+        conn.connectTimeout = TIMEOUT_MS
+        conn.readTimeout = TIMEOUT_MS
+        conn.instanceFollowRedirects = false
+        try {
+            val code = conn.responseCode
+            val skew = clockSkewMs(conn.getHeaderField("Date"), System.currentTimeMillis())?.let { skewText(it) }
+            if (code != 204) throw IOException("HTTP $code, expected 204" + (skew?.let { " ($it)" } ?: ""))
+            "HTTP 204" + (skew?.let { ", $it" } ?: "")
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** TCP to the pinohub proxy on this device: whether anything listens there. */
+    fun proxyListening(port: Int): Outcome = timed {
+        Socket().use {
+            it.connect(InetSocketAddress("127.0.0.1", port), TIMEOUT_MS)
+            "127.0.0.1:$port accepts connections"
+        }
+    }
+
+    /** Runs the tests on every path at once; about eight seconds at most. */
+    fun run(specs: List<PathSpec>): List<PathResult> {
+        if (specs.isEmpty()) return emptyList()
+        val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }
+        try {
+            class Job(val spec: PathSpec, val name: String, val kind: Kind, val task: () -> Outcome)
+            val jobs = specs.flatMap { spec ->
+                val n = spec.network
+                buildList {
+                    add(Job(spec, "DNS $HOST", Kind.DNS) { dns(n, HOST) })
+                    TCP_TARGETS.forEach { (ip, port) -> add(Job(spec, "TCP $ip:$port", Kind.TCP) { tcp(n, ip, port) }) }
+                    add(Job(spec, "UDP DNS $DNS_SERVER:53", Kind.UDP) { udpDns(n, DNS_SERVER) })
+                    add(Job(spec, "HTTPS $HOST", Kind.HTTPS) { https(n, "https://$HOST/generate_204") })
+                }
+            }
+            val futures = jobs.map { job -> pool.submit(Callable { job.task() }) }
+            val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ABORT_SECONDS)
+            val results = jobs.indices.map { i ->
+                val left = (deadline - System.nanoTime()).coerceAtLeast(0)
+                try {
+                    futures[i].get(left, TimeUnit.NANOSECONDS)
+                } catch (e: TimeoutException) {
+                    futures[i].cancel(true)
+                    Outcome(false, ABORT_SECONDS * 1000, "no answer in ${ABORT_SECONDS}s")
+                } catch (e: ExecutionException) {
+                    Outcome(false, 0, e.cause?.javaClass?.simpleName ?: "failed")
+                }
+            }
+            return specs.map { spec ->
+                val probes = jobs.indices.filter { jobs[it].spec === spec }.map { Probe(jobs[it].name, jobs[it].kind, results[it]) }
+                PathResult(spec.label, spec.vpn, probes)
+            }
+        } finally {
+            pool.shutdownNow()
+        }
+    }
+}

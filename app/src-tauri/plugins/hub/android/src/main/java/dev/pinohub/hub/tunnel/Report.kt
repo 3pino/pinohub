@@ -6,6 +6,7 @@ import android.os.Build
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
+import dev.pinohub.hub.push.PushClient
 import java.io.File
 import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
@@ -59,6 +60,23 @@ object Report {
         sb.append("excluded domains: ${o.excludedDomainList().joinToString(", ").ifEmpty { "(none)" }}\n")
         sb.append("start on boot: ${settings.startOnBoot}, want running: ${settings.wantRunning}\n")
 
+        section("device and networks")
+        sb.append(runCatching { NetState.describe(context) }.getOrElse { "failed: ${it.message}" }).append('\n')
+
+        section("server (push)")
+        sb.append(serverState(context)).append('\n')
+
+        if (withInternetTest) {
+            // The same tests on every path: where "no connection" breaks (the network, the VPN, DNS, HTTPS)
+            section("connection tests (read the => lines first)")
+            sb.append(
+                runCatching {
+                    val proxy = if (TunnelService.state == CoreState.Running) "pinohub proxy: ${NetProbe.proxyListening(o.proxyPort)}\n" else ""
+                    proxy + NetProbe.render(NetProbe.run(NetState.paths()))
+                }.getOrElse { "failed: ${it.message}" },
+            ).append('\n')
+        }
+
         if (TunnelService.state == CoreState.Running) {
             section("status")
             sb.append(runCatching { render(Diagnostics.status(o)) }.getOrElse { "failed: ${it.message}" }).append('\n')
@@ -95,6 +113,16 @@ object Report {
             sb.append(tail(paths.prevLog, 16_000)).append('\n')
         }
         return sb.toString()
+    }
+
+    /** The connection to 3Pino Works Server (the push client): address, state, why it failed. */
+    private fun serverState(context: Context): String {
+        val url = TunnelSettings(context).serverUrl
+        if (url.isEmpty()) return "no server set"
+        val err = PushClient.error
+        return "$url, ${PushClient.state.name.lowercase()}" +
+            (if (PushClient.login.isNotEmpty()) ", as ${PushClient.login}" else "") +
+            (if (err.isNotEmpty()) ", last error: $err" else "")
     }
 
     /** The VPN networks this app can see (interface, routes) and whether its own traffic is in one. */
