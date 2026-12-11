@@ -1,7 +1,9 @@
 package dev.pinohub.hub.link
 
+import android.app.BroadcastOptions
 import android.content.Context
 import android.content.Intent
+import android.os.Build
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.installer.ApkCheck
 import dev.pinohub.hub.installer.Catalog
@@ -42,6 +44,20 @@ object Link {
         return entry.takeIf { ApkCheck.installedCerts(ctx, pkg).contains(it.certSha256) }
     }
 
+    /**
+     * Sends a broadcast to an app. On Android 14 and later the receiver can ask who sent it
+     * (`sentFromPackage`; tauri-kit's `PushReceiver` does), and gets the answer only when the sender
+     * allows it here. Without this every message is ignored.
+     */
+    fun send(ctx: Context, intent: Intent) {
+        if (Build.VERSION.SDK_INT >= 34) {
+            val options = BroadcastOptions.makeBasic().setShareIdentityEnabled(true)
+            ctx.sendBroadcast(intent, null, options.toBundle())
+        } else {
+            ctx.sendBroadcast(intent)
+        }
+    }
+
     @Volatile
     private var announced: Pair<String, String>? = null
 
@@ -60,7 +76,7 @@ object Link {
                 .putExtra("v", VERSION)
                 .putExtra("url", s.url)
                 .putExtra("login", s.login)
-            runCatching { ctx.sendBroadcast(intent) }.onFailure { AppLog.w("Link", "announce to ${entry.pkg}: ${it.message}") }
+            runCatching { send(ctx, intent) }.onFailure { AppLog.w("Link", "announce to ${entry.pkg}: ${it.message}") }
         }
     }
 }

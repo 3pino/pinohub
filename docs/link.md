@@ -44,6 +44,8 @@ pinohub が答える相手と、渡す相手は、カタログ（`installer/Cata
 
 どちらのブロードキャストも、アプリのレシーバーを、署名レベルの権限 `dev.pinohub.permission.DELIVER`（pinohub が定める）で守る。pinohub と同じ鍵のアプリしかこの権限を持てないので、ほかのアプリは送れない。
 
+Android 14 以降は、受け取る側が「送り主のパッケージ」（`sentFromPackage`）も確かめる。この値は、送る側が `BroadcastOptions.setShareIdentityEnabled(true)` で許したときしか入らない。pinohub は、すべてのブロードキャストを `Link.send` で、これを許して送る（許さないと、受け取る側は全部を無視する）。
+
 ## アドレスを預かる（Android）
 
 設定 → サーバー の「探す」は、押したときだけ、tailnet のオンラインのデバイスの 8100 番に `/api/health` を問い合わせる（pinohub のプロキシ経由。3 秒で切り、同時に 8 台まで）。`apps` に `pinohub` があり `ok` なら「使う」で設定できる。`pinohub` が無いものは「サーバーの更新が必要です」と出して選べない（v0.2.0 より前）。友達（ノードの共有）は 8100 しか通らないので、問い合わせるのはそこだけ。

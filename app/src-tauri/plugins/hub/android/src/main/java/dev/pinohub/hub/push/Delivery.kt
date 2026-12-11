@@ -41,7 +41,8 @@ object Delivery {
             .putExtra("seq", m.seq)
             .putExtra("at", m.at)
             .putExtra("data", m.data.toString())
-        ctx.sendBroadcast(intent)
+        // Android 14+: the receiver checks the sender, which it can see only if we allow it
+        dev.pinohub.hub.link.Link.send(ctx, intent)
         return "sent to ${entry.pkg}"
     }
 }
