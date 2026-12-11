@@ -81,6 +81,11 @@ class FlagArgs {
 }
 
 @InvokeArg
+class PortArgs {
+    var port: Int = 0
+}
+
+@InvokeArg
 class StartArgs {
     var allowVpn: Boolean = true
 }
@@ -321,16 +326,18 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun findServer(invoke: Invoke) {
+        // The port is a setting of the server; 0: not given
+        val typedPort = invoke.parseArgs(PortArgs::class.java).port.takeIf { it > 0 }
         background(invoke) {
             val s = settings
             if (TunnelService.state != CoreState.Running) error("先に pinohub を起動してください")
             val ts = Diagnostics.tailscale()
             if (!ts.running) error("先に tailnet にログインしてください")
-            val devices = ts.peers.filter { it.online }.map { it.name to it.ip }
-            val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort)
+            val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(it.name, it.ip, it.dns) }
+            val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort, typedPort, s.serverUrl)
             val list = JSArray()
             found.forEach {
-                list.put(JSObject().put("name", it.name).put("url", it.url).put("kind", it.kind.name.lowercase()))
+                list.put(JSObject().put("name", it.name).put("url", it.url).put("kind", it.kind.name.lowercase()).put("version", it.version))
             }
             JSObject().put("checked", devices.size).put("found", list)
         }

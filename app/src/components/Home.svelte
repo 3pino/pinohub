@@ -1,4 +1,6 @@
 <script lang="ts">
+  import CircleAlert from '@lucide/svelte/icons/circle-alert';
+  import CircleCheck from '@lucide/svelte/icons/circle-check';
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
@@ -7,7 +9,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { tailnetLabel } from '../lib/checks';
+  import { serverLabel, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
@@ -67,6 +69,24 @@
   {:else}
     <Section title="常駐サービス">
       <ServiceStatus {status} />
+    </Section>
+
+    <Section title="サーバー">
+      {#if !status.server.url}
+        <SettingRow name="サーバーを設定してください" icon={CircleAlert} class="check-warn">
+          {#snippet control()}
+            <Button variant="primary" onclick={() => ui.openSettings('server')}>設定</Button>
+          {/snippet}
+        </SettingRow>
+      {:else}
+        <SettingRow
+          name={serverLabel(status.server, running)}
+          description={status.server.state === 'connected' ? undefined : status.server.error || undefined}
+          icon={status.server.state === 'connected' ? CircleCheck : undefined}
+          class={status.server.state === 'connected' ? 'service-ok' : ''}
+          onclick={() => ui.openSettings('server')}
+        />
+      {/if}
     </Section>
 
     {#if running}

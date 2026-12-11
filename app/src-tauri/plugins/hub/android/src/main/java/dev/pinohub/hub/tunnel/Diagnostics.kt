@@ -20,7 +20,8 @@ import java.net.URL
 /** The live state of the tunnel, for the status screen and the report. All calls block. */
 object Diagnostics {
 
-    data class Peer(val name: String, val online: Boolean, val path: String, val ip: String)
+    /** [dns]: the device's name on the tailnet, like `host.tail1234.ts.net` (no trailing dot); empty if unknown. */
+    data class Peer(val name: String, val online: Boolean, val path: String, val ip: String, val dns: String = "")
 
     data class Tailscale(
         /** Tailscale's backend state (`Running`, `NeedsLogin`, ...); empty while starting. */
@@ -96,6 +97,7 @@ object Diagnostics {
                         online = it.online,
                         path = if (it.online) it.path.orEmpty().ifEmpty { "idle" } else "offline",
                         ip = ips(it).firstOrNull().orEmpty(),
+                        dns = it.dnsName.orEmpty().trimEnd('.'),
                     )
                 }
             val state = st.backendState.orEmpty()

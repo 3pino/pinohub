@@ -117,7 +117,7 @@ describe('server search', () => {
   it('says why nothing was found', () => {
     expect(searchNothing({ checked: 0, found: [] })).toBe('オンラインのデバイスがありません');
     expect(searchNothing({ checked: 3, found: [] })).toContain('3 台');
-    expect(searchNothing({ checked: 3, found: [{ name: 'a', url: 'http://a:8100', kind: 'old' }] })).toBe('使えるサーバーはありません');
+    expect(searchNothing({ checked: 3, found: [{ name: 'a', url: 'http://a:8100', kind: 'old', version: '0.1.0' }] })).toBe('使えるサーバーはありません');
   });
 });
 

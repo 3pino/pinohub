@@ -29,6 +29,7 @@
   import AppIcon from './AppIcon.svelte';
   import LoginDialog from './LoginDialog.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
+  import ServerPicker from './ServerPicker.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
 
   // The first-run setup, one step per screen. Steps whose result can be read move on by
@@ -47,6 +48,7 @@
     { id: 'adguardVpn', title: 'AdGuard VPN', skippable: true, auto: true },
     { id: 'adguard', title: 'AdGuard', skippable: true },
     { id: 'login', title: 'tailnet にログイン', auto: true },
+    { id: 'server', title: 'サーバー', auto: true },
     { id: 'start', title: '起動' },
   ];
 
@@ -100,6 +102,9 @@
         return !!adguardApp?.installed && ((!!backup && (!backup.needsFix || imported)) || adguardWorking(status));
       case 'login':
         return loggedIn || (status?.state === 'running' && status.tailscale?.state === 'Running');
+      case 'server':
+        // Not the address alone: the connection must work
+        return status?.state === 'running' && status.server.state === 'connected';
       case 'start':
         return status?.state === 'running' && (status.routing.adguard || status.vpnActive);
     }
@@ -151,6 +156,7 @@
       case 'adguardVpn':
         return hub.apps.length > 0 && (!vpnApp?.installed || exit !== null);
       case 'login':
+      case 'server':
         return !!status;
       default:
         return true;
@@ -595,6 +601,13 @@
           </SettingRow>
           {#if busy}<StatusLine busy>準備中</StatusLine>{/if}
         </Section>
+      {:else if current.id === 'server' && status}
+        {#if status.state !== 'running'}
+          <Section title="常駐サービス">
+            <ServiceStatus {status} />
+          </Section>
+        {/if}
+        <ServerPicker />
       {:else if current.id === 'start' && status}
         <Section title="常駐サービス">
           <ServiceStatus {status} />

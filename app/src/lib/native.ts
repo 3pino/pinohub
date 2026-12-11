@@ -69,6 +69,8 @@ export interface FoundServer {
   url: string;
   /** `ready`: can be used. `old`: older than v0.2.0 (no pinohub's part). `down`: reports a problem. */
   kind: 'ready' | 'old' | 'down';
+  /** The server's version (empty if it did not say). */
+  version: string;
 }
 
 export interface FoundServers {
@@ -186,7 +188,7 @@ export const native = {
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
   /** Looks for 3Pino Works Servers among the online devices of the tailnet (only when asked). */
-  findServer: () => call<FoundServers>('find_server'),
+  findServer: (port: number | null) => call<FoundServers>('find_server', { port: port ?? 0 }),
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
