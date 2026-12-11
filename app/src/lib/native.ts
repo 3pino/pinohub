@@ -62,6 +62,21 @@ export interface HubStatus {
   server: ServerStatus;
 }
 
+/** A 3Pino Works Server found on the tailnet. */
+export interface FoundServer {
+  /** The device's name. */
+  name: string;
+  url: string;
+  /** `ready`: can be used. `old`: older than v0.2.0 (no pinohub's part). `down`: reports a problem. */
+  kind: 'ready' | 'old' | 'down';
+}
+
+export interface FoundServers {
+  /** How many online devices were asked. */
+  checked: number;
+  found: FoundServer[];
+}
+
 export interface ServerStatus {
   /** Empty: no server set. */
   url: string;
@@ -170,6 +185,8 @@ export const native = {
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
+  /** Looks for 3Pino Works Servers among the online devices of the tailnet (only when asked). */
+  findServer: () => call<FoundServers>('find_server'),
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),

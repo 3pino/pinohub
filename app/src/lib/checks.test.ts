@@ -3,8 +3,10 @@ import {
   ADGUARD_ARRIVES,
   adguardWorking,
   checkSummary,
+  foundNote,
   parsePort,
   routeGroups,
+  searchNothing,
   serverLabel,
   serviceLabel,
   serviceLevel,
@@ -102,6 +104,20 @@ describe('serverLabel', () => {
     expect(serverLabel({ state: 'connecting', error: '' }, true)).toBe('接続中');
     expect(serverLabel({ state: 'connecting', error: 'x' }, true)).toBe('再接続中');
     expect(serverLabel({ state: 'off', error: '' }, false)).toBe('pinohub が停止中です');
+  });
+});
+
+describe('server search', () => {
+  it('notes the servers that cannot be used', () => {
+    expect(foundNote('ready')).toBe('');
+    expect(foundNote('old')).toBe('サーバーの更新が必要です');
+    expect(foundNote('down')).toBe('動作に問題があります');
+  });
+
+  it('says why nothing was found', () => {
+    expect(searchNothing({ checked: 0, found: [] })).toBe('オンラインのデバイスがありません');
+    expect(searchNothing({ checked: 3, found: [] })).toContain('3 台');
+    expect(searchNothing({ checked: 3, found: [{ name: 'a', url: 'http://a:8100', kind: 'old' }] })).toBe('使えるサーバーはありません');
   });
 });
 

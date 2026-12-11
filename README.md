@@ -29,7 +29,7 @@
 4. **AdGuard**（任意）: pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを pinohub で選ぶ。直すところがあれば、pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始
 5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
 6. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か pinohub）を、Android の「VPN の常時接続」にする
-7. **サーバー**（任意）: 「設定」→「サーバー」に、3Pino Works Server のアドレス（disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定する。「テスト」で通知が出れば、接続できています
+7. **サーバー**（任意）: 「設定」→「サーバー」に、3Pino Works Server のアドレス（disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定する。「探す」で、tailnet のオンラインのデバイスから見つけることもできる（起動して、tailnet にログインしてから）。「テスト」で通知が出れば、接続できています
 
 AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします（署名も確認します）。インストールしたあとの更新は、それぞれのアプリが行います。
 

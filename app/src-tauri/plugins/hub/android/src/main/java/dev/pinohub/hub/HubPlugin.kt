@@ -31,6 +31,7 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import dev.pinohub.hub.tunnel.AdGuardBackup
 import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
+import dev.pinohub.hub.link.ServerFinder
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.Report
@@ -311,6 +312,27 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
                 if (!res.isSuccessful) error("サーバーがエラーを返しました（HTTP ${res.code}）")
             }
             JSObject()
+        }
+    }
+
+    /**
+     * Looks for 3Pino Works Servers among the online devices of the tailnet (port 8100 only).
+     * Only when the user asks; needs the core running and the tailnet logged in.
+     */
+    @Command
+    fun findServer(invoke: Invoke) {
+        background(invoke) {
+            val s = settings
+            if (TunnelService.state != CoreState.Running) error("先に pinohub を起動してください")
+            val ts = Diagnostics.tailscale()
+            if (!ts.running) error("先に tailnet にログインしてください")
+            val devices = ts.peers.filter { it.online }.map { it.name to it.ip }
+            val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort)
+            val list = JSArray()
+            found.forEach {
+                list.put(JSObject().put("name", it.name).put("url", it.url).put("kind", it.kind.name.lowercase()))
+            }
+            JSObject().put("checked", devices.size).put("found", list)
         }
     }
 

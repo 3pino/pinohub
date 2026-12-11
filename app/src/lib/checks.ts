@@ -1,5 +1,5 @@
 // Small pure helpers for the status screen (tested in checks.test.ts).
-import type { CheckItem, CheckLevel, HubStatus, Routing, ServerStatus, ServiceState, TailscaleStatus } from './native';
+import type { CheckItem, CheckLevel, FoundServer, FoundServers, HubStatus, Routing, ServerStatus, ServiceState, TailscaleStatus } from './native';
 
 /** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
@@ -69,6 +69,20 @@ export function serverLabel(s: Pick<ServerStatus, 'state' | 'error'>, serviceRun
   if (s.state === 'connected') return '接続済み';
   if (s.state === 'connecting') return s.error ? '再接続中' : '接続中';
   return serviceRunning ? '未接続' : 'pinohub が停止中です';
+}
+
+/** What to say about a server found on the tailnet; empty for one that can be used. */
+export function foundNote(kind: FoundServer['kind']): string {
+  if (kind === 'old') return 'サーバーの更新が必要です';
+  if (kind === 'down') return '動作に問題があります';
+  return '';
+}
+
+/** The line after a search that found nothing usable. */
+export function searchNothing(result: FoundServers): string {
+  if (result.checked === 0) return 'オンラインのデバイスがありません';
+  if (result.found.length === 0) return `${result.checked} 台に問い合わせましたが、サーバーは見つかりませんでした`;
+  return '使えるサーバーはありません';
 }
 
 /** The tailnet line under the service state. */

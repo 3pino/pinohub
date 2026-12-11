@@ -28,5 +28,6 @@ permissions = [
   "allow-set-beta",
   "allow-server-test",
   "allow-pending-setup",
+  "allow-find-server",
   "allow-probe-exit",
 ]
