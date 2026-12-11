@@ -2,22 +2,19 @@
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
-機能（Android）:
+機能:
 
-- **tailnet に接続**: Tailscale の公式アプリなしで、tailnet のデバイスに接続します
-- **AdGuard・AdGuard VPN と同時に使う**（どちらも任意）: AdGuard があれば AdGuard が VPN を持ち、pinohub はローカルのプロキシとして tailnet と AdGuard VPN へ振り分けます。AdGuard がなければ、pinohub が VPN になります
+- 3pino Works の各アプリのインストールと更新。ベータ版を含む。
+  - Android では Shizuku を使い、簡便にインストールする。
+- Tailscale の公式アプリなしで、tailnet のデバイスに接続する
+- AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
-- Shizuku を使った、3pino Works の各アプリのインストールと更新（AdGuard と AdGuard VPN も、公式サイトの APK からインストール）
-
-機能（Linux・Windows）:
-
-- 3pino Works の各アプリのインストールと更新（ベータ版も）。署名を確認してから入れます
 
 これから:
 
 - 3pino Works の通知の配達
 - Shizuku 自身と AdGuard・AdGuard VPN の更新、3pino Works の各アプリから pinohub に更新を頼む仕組み
-- デバイスどうしのクリップボードとファイルの送信（KDE Connect の代わり）
+- デバイスどうしのクリップボードとファイルの送信
 
 ## インストールと初期設定
 

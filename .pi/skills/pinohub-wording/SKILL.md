@@ -24,6 +24,7 @@ Keep the text short. End with a noun or 「〜しています」. No explanatory
 | 入れる・入っています | インストール・インストールされています. For a value: 指定 |
 | 確かめる・調べる | 確認 |
 | 端末 | デバイス |
+| 穴（比喩） | 未対応・未整備・未実装・対応範囲外・制約など、直接の語 |
 | デバイスの起動時に開始 | 自動起動 |
 
 ## Settings

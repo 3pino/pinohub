@@ -1,5 +1,6 @@
 # pinohub's own words for check-typos (tab separated: kind<TAB>bad<TAB>good).
-# The shared list is works' scripts/typos.tsv; these two are in it from the next works release on
+# The shared list is works' scripts/typos.tsv; these are in it from the next works release on
 # (a word in both lists is counted once), and are here so they are caught now.
 typo	戦る	戻る
 typo	済、んだ	済ませた
+word	穴	未対応・未整備・未実装・対応範囲外・制約
