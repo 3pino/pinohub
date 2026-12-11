@@ -31,7 +31,13 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 - Tailscale Serve（https）のアドレスでつながるか
 - 止まっているアプリにブロードキャストが届くか（`FLAG_INCLUDE_STOPPED_PACKAGES`）
 
+## アプリごとのメッセージ
+
+- disnans: 通知（`notify`）と既読の位置（`read`）。形と保持の時間は、サーバー（pino-works-server）の `crates/pinohub/README.md`。サーバーは、これまでの WebSocket にも同じ通知を流す（古いアプリのため。しばらく残す）。アプリは `message_id` で重複を見分ける。
+  - アプリ（Android）は、pinohub がサーバーにつながっている間、自分の常駐サービスを止める。つながっていない・pinohub が無いときは、これまでどおり自分でつなぐ
+  - 通知を出すのは、いつもアプリ。pinohub は出さない
+
 ## これから
 
-- disnans・offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
+- offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
 - クリップの送信と履歴の画面。Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

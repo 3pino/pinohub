@@ -134,6 +134,8 @@ pinohub のベータ版・アプリのベータ版（works v0.14.0 の `-beta.N`
 1. **土台**: tauri-kit に `PushReceiver` と、アドレスの読み取りを作る。pinohub に ContentProvider・アドレス変更のブロードキャスト・`pinohub://setup` を足す
 2. **確認（高）**: 土台を入れたアプリのベータ版（disnans の `-beta.1` など）を作り、上の「高」を確認する
 3. **disnans の通知を push に**: サーバーは両方の経路。アプリは `NotifyService` を外す
+   - **いまの状況**: サーバーは両方に送る（main）。disnans v0.2.90-beta.1 は、pinohub がサーバーにつながっている間だけ `NotifyService` を止める（後方互換。pinohub が無い・止まっているときはこれまでどおり）。完全に外すのは、アプリが十分に更新されてから
+   - 既知のすき間: pinohub があとから止まったとき、disnans を開くまで、常駐サービスは戻らない（pinohub の状態の変化は知らせていない）。この経路の間は、「通知が止まった」という報告に注意
 4. **アドレスの設定を消す**（Android）: 3 アプリの画面を、pinohub への案内に替える。Fixplor の Android に、共有フォルダを足す。pinohub に「探す」を足す
 5. **offsave の常駐の通知を外す**。ハートビートを pinohub の接続に移す（サーバーの `up` と、ハンドラも）
 6. **pinohub のデスクトップ版**: トレイ・サーバーの登録・設定ファイル・通知。PC のアプリを、同じ形にする。Fixplor は、Android と PC を同じ関数で読む
