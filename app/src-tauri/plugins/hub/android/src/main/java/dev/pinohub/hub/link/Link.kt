@@ -1,0 +1,66 @@
+package dev.pinohub.hub.link
+
+import android.content.Context
+import android.content.Intent
+import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.installer.ApkCheck
+import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.tunnel.TunnelSettings
+
+/**
+ * What the 3pino Works apps ask pinohub: which server, as whom, and whether it is connected
+ * (docs/link.md). Read through [LinkProvider]; a change is announced with [announce].
+ *
+ * Every question and every message is tied to the catalog (installer/Catalog.kt): an app counts
+ * only when it is installed and signed with the catalog's certificate.
+ */
+object Link {
+    /** The version of this interface (the `v` in the answers and in the broadcasts). */
+    const val VERSION = 1
+    const val AUTHORITY = "dev.pinohub.app.link"
+    const val ACTION_SERVER_CHANGED = "dev.pinohub.action.SERVER_CHANGED"
+    const val OWN_PACKAGE = "dev.pinohub.app"
+
+    /** The columns of `content://dev.pinohub.app.link/server` (one row). */
+    val SERVER_COLUMNS = arrayOf("v", "url", "login", "state", "error")
+
+    data class Server(val url: String, val login: String, val state: String, val error: String) {
+        fun row(): Array<Any> = arrayOf(VERSION, url, login, state, error)
+    }
+
+    fun server(ctx: Context): Server {
+        val url = TunnelSettings(ctx).serverUrl
+        if (url.isEmpty()) return Server("", "", "off", "")
+        return Server(url, PushClient.login, PushClient.state.name.lowercase(), PushClient.error)
+    }
+
+    /** The catalog entry of an installed app signed with the catalog's certificate; null for anything else. */
+    fun trusted(ctx: Context, pkg: String?): Catalog.Entry? {
+        if (pkg == null) return null
+        val entry = Catalog.ENTRIES.find { it.pkg == pkg } ?: return null
+        return entry.takeIf { ApkCheck.installedCerts(ctx, pkg).contains(it.certSha256) }
+    }
+
+    @Volatile
+    private var announced: Pair<String, String>? = null
+
+    /** Tells the installed apps the server (and who we are on it) when it differs from the last time told. */
+    fun announce(ctx: Context) {
+        val s = server(ctx)
+        val now = s.url to s.login
+        if (announced == now) return
+        announced = now
+        for (entry in Catalog.ENTRIES) {
+            if (entry.pkg == OWN_PACKAGE) continue
+            if (trusted(ctx, entry.pkg) == null) continue
+            val intent = Intent(ACTION_SERVER_CHANGED)
+                .setPackage(entry.pkg)
+                .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
+                .putExtra("v", VERSION)
+                .putExtra("url", s.url)
+                .putExtra("login", s.login)
+            runCatching { ctx.sendBroadcast(intent) }.onFailure { AppLog.w("Link", "announce to ${entry.pkg}: ${it.message}") }
+        }
+    }
+}

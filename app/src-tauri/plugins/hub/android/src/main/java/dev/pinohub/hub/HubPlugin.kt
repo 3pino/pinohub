@@ -23,6 +23,8 @@ import app.tauri.plugin.Plugin
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ShizukuShell
+import dev.pinohub.hub.link.Link
+import dev.pinohub.hub.link.SetupRequest
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -205,6 +207,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             s.serverUrl = serverUrl
             // Another server numbers its messages anew
             s.lastSeq = 0
+            PushClient.stop()
+            Link.announce(activity)
         }
         s.options = TunnelOptions(
             authKey = a.authKey,
@@ -308,6 +312,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             }
             JSObject()
         }
+    }
+
+    /** The address an app handed over with `pinohub://setup` (once), or null. The screen asks the user before using it. */
+    @Command
+    fun pendingSetup(invoke: Invoke) {
+        val server = SetupRequest.take(activity)
+        invoke.resolve(JSObject().put("server", server ?: JSONObject.NULL))
     }
 
     /** Offer pre-releases of the 3pino Works apps (the apps screen). */

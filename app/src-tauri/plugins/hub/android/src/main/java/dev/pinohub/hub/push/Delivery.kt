@@ -18,7 +18,7 @@ import dev.pinohub.hub.installer.Catalog
  *     <intent-filter><action android:name="dev.pinohub.action.PUSH" /></intent-filter>
  *   </receiver>
  *
- * Extras: `app`, `seq` (Long), `at` (Long, ms), `data` (the JSON as a string).
+ * Extras: `v` (the interface's version, link/Link.kt), `app`, `seq` (Long), `at` (Long, ms), `data` (the JSON as a string).
  */
 object Delivery {
     const val ACTION = "dev.pinohub.action.PUSH"
@@ -36,6 +36,7 @@ object Delivery {
         val intent = Intent(ACTION)
             .setPackage(entry.pkg)
             .addFlags(Intent.FLAG_INCLUDE_STOPPED_PACKAGES or Intent.FLAG_RECEIVER_FOREGROUND)
+            .putExtra("v", dev.pinohub.hub.link.Link.VERSION)
             .putExtra("app", m.app)
             .putExtra("seq", m.seq)
             .putExtra("at", m.at)

@@ -40,6 +40,27 @@
             android:multiprocess="false"
             android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
 
+        <!-- What the 3pino Works apps ask: the server, the login on it, the connection (link/Link.kt, docs/link.md).
+             Open to every app; the provider refuses all but the catalog's apps itself. -->
+        <provider
+            android:name="dev.pinohub.hub.link.LinkProvider"
+            android:authorities="dev.pinohub.app.link"
+            android:exported="true" />
+
+        <!-- pinohub://setup?server=...: an app hands over the address it used to keep; the screen asks the user -->
+        <activity
+            android:name="dev.pinohub.hub.link.SetupActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay">
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="pinohub" android:host="setup" />
+            </intent-filter>
+        </activity>
+
         <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
              Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
         <service

@@ -24,6 +24,7 @@ const COMMANDS: &[&str] = &[
     "set_onboarded",
     "set_beta",
     "server_test",
+    "pending_setup",
     "probe_exit",
 ];
 

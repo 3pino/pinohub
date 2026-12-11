@@ -167,6 +167,8 @@ export const native = {
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
+  /** The address an app handed over with `pinohub://setup` (once); null if none. */
+  pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
   installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),

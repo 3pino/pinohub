@@ -20,24 +20,18 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 
 ほかのアプリへは、明示的なブロードキャスト（`dev.pinohub.action.PUSH`、`setPackage`）で渡す。アプリのレシーバーは、pinohub が定める署名レベルの権限 `dev.pinohub.permission.DELIVER` で守る。pinohub と同じ鍵で署名したアプリしかこの権限を持てないので、ほかのアプリはそのレシーバーに送れない。
 
-```xml
-<receiver android:name=".PushReceiver" android:exported="true"
-    android:permission="dev.pinohub.permission.DELIVER">
-  <intent-filter><action android:name="dev.pinohub.action.PUSH" /></intent-filter>
-</receiver>
-```
+レシーバーは、tauri-kit の `tauri-plugin-pinohub` がアプリのマニフェストに入れる（アプリはハンドラを書くだけ）。
 
-追加データ: `app`・`seq`（Long）・`at`（Long、ミリ秒）・`data`（JSON の文字列）。通知を出すのは、受け取ったアプリ。
+追加データ: `v`（[版](link.md)）・`app`・`seq`（Long）・`at`（Long、ミリ秒）・`data`（JSON の文字列）。通知を出すのは、受け取ったアプリ。
 
 受け取ったメッセージは、渡してから `ack` する。つなぎ直したときに同じ番号が来たら、渡さずに `ack` だけする（`TunnelSettings.lastSeq`。サーバーを変えると 0 に戻す）。
 
 ## まだ確かめていないこと
 
-- 実機で、サーバーにつながるか（プロキシ経由の WebSocket と、tailnet の名前）
 - Tailscale Serve（https）のアドレスでつながるか
 - 止まっているアプリにブロードキャストが届くか（`FLAG_INCLUDE_STOPPED_PACKAGES`）
 
 ## これから
 
-- disnans・offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（レシーバー）は tauri-kit に置く
+- disnans・offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
 - クリップの送信と履歴の画面。Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

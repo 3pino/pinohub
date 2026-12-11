@@ -19,6 +19,8 @@ class Ui {
   onboarding = $state<'first' | 'again' | null>(null);
   /** The step it opens at (null: the first). */
   onboardingStep = $state<OnboardingStep | null>(null);
+  /** A server address an app asked pinohub to use (`pinohub://setup`); it waits here until the user decides. */
+  pendingServer = $state<string | null>(null);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;
   // Not reactive: pushing a layer from inside an $effect must not re-run that effect.
@@ -49,6 +51,12 @@ class Ui {
   openOnboarding(step: OnboardingStep | null = null) {
     this.onboardingStep = step;
     this.onboarding = 'again';
+  }
+
+  /** An app handed over a server address: shows the server settings, which ask the user. */
+  offerServer(server: string) {
+    this.pendingServer = server;
+    this.openSettings('server');
   }
 
   openSettings(sub: SettingsSub) {

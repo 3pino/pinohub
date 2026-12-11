@@ -43,6 +43,18 @@
     }
   }
 
+  // An app handed over the address it used to keep: it is used only after the user says yes.
+  async function useOffered() {
+    const offered = ui.pendingServer;
+    if (!offered || !settings.value) return;
+    url = offered;
+    if (await settings.save({ ...settings.value, serverUrl: offered })) {
+      ui.pendingServer = null;
+      await settings.load();
+      url = settings.value?.serverUrl ?? offered;
+    }
+  }
+
   async function test() {
     testing = true;
     try {
@@ -57,6 +69,19 @@
 </script>
 
 <Page title="サーバー" {onback}>
+  {#if ui.pendingServer && ui.pendingServer !== settings.value?.serverUrl}
+    <Section title="アプリからの依頼">
+      <div class="field">
+        <span class="field-label">このアドレスを使いますか</span>
+        <span>{ui.pendingServer}</span>
+      </div>
+      <div class="row">
+        <span class="grow"></span>
+        <Button onclick={() => (ui.pendingServer = null)}>やめる</Button>
+        <Button variant="primary" disabled={settings.saving} onclick={useOffered}>使う</Button>
+      </div>
+    </Section>
+  {/if}
   <Section title="3Pino Works Server">
     <label class="field">
       <span class="field-label">アドレス</span>

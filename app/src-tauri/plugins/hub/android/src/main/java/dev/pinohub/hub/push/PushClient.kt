@@ -3,6 +3,7 @@ package dev.pinohub.hub.push
 import android.content.Context
 import android.os.Build
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.tunnel.TunnelSettings
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -121,6 +122,8 @@ object PushClient {
                         backoffMs = MIN_BACKOFF_MS
                     }
                     AppLog.i(TAG, "connected as ${m.login}")
+                    // The apps learn who we are on the server
+                    Link.announce(ctx)
                 }
                 is PushProtocol.Incoming.Msg -> {
                     val settings = TunnelSettings(ctx)

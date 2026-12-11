@@ -18,7 +18,7 @@
   import Settings_ from './components/Settings.svelte';
   import { checkSummary } from './lib/checks';
   import { hub } from './lib/hub.svelte';
-  import { isAndroid } from './lib/native';
+  import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
@@ -44,6 +44,18 @@
       stopUpdate();
       stopHub();
     };
+  });
+
+  // An app can hand over the server address it used to keep (`pinohub://setup`): ask when pinohub comes to the front.
+  onMount(() => {
+    if (!isAndroid) return;
+    const check = () => {
+      if (document.visibilityState !== 'visible') return;
+      void native.pendingSetup().then((server) => server && ui.offerServer(server)).catch(() => {});
+    };
+    check();
+    document.addEventListener('visibilitychange', check);
+    return () => document.removeEventListener('visibilitychange', check);
   });
 
   // External links open in the default browser.
