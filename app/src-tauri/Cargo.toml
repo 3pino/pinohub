@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-app"
-version = "0.1.22"
+version = "0.1.23"
 description = "pinohub"
 edition = "2021"
 license = "GPL-3.0-only"
