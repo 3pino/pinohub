@@ -619,8 +619,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         val checkLatest = invoke.parseArgs(CatalogArgs::class.java).checkLatest
         background(invoke) {
             val list = JSArray()
-            val entries = Catalog.ENTRIES
             val beta = settings.beta
+            val entries = Catalog.entries(beta)
             val latest = if (checkLatest) {
                 entries.map { e -> worker.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e, beta) } } }
                     .map { it.get() }

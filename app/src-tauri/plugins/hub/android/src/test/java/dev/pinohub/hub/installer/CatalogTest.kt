@@ -65,4 +65,10 @@ class CatalogTest {
         assertEquals(Catalog.ENTRIES.size, Catalog.ENTRIES.map { it.id }.toSet().size)
         assertEquals(Catalog.ENTRIES.size, Catalog.ENTRIES.map { it.pkg }.toSet().size)
     }
+
+    @Test
+    fun betaOnlyEntriesAppearOnlyWhenBetaEnabled() {
+        assertTrue(Catalog.entries(false).none { it.id == "widfull" })
+        assertTrue(Catalog.entries(true).any { it.id == "widfull" })
+    }
 }

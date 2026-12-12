@@ -34,6 +34,9 @@ pinohub 自身の更新では、Android が pinohub を入れ替えるときに�
 | disnans | `dev.disnans.app` | 3pino/disnans |
 | fixplor | `dev.fixplor.app` | 3pino/fixplor |
 | offsave | `dev.offsave.app` | 3pino/offsave |
+| widfull | `dev.widfull.app` | 3pino/widfull |
+
+`widfull` はベータ版がオンのときのみ一覧に出ます。
 
 証明書の SHA-256 は、各アプリの公開済みの APK（`apksigner verify --print-certs`）から取った。アプリの鍵を替えたら、ここも直す。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
 

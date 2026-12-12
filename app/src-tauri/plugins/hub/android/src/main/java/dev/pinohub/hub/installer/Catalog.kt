@@ -16,6 +16,8 @@ object Catalog {
         /** The signing certificate's SHA-256 (lower-case hex, no separators). */
         val certSha256: String,
         val description: String,
+        /** Shown in the app list only when the beta channel is enabled. */
+        val betaOnly: Boolean = false,
     ) {
         /** The APK of a release, as the shared `android-apk` action names it (3pino/works). */
         fun assetName(version: String) = "${id}_${version}_android-arm64.apk"
@@ -47,7 +49,15 @@ object Catalog {
             "c8320a2ab0a5f898665a9ee64f3b285338293af4bc60c641b5392c31bb1ade0a",
             "友達どうしで、スクリーンタイムを見守る",
         ),
+        Entry(
+            "widfull", "widfull", "dev.widfull.app", "3pino/widfull",
+            "702ec5db7b391964865458e3456b9b87348e3c33a499aafd2ac21a1680085d37",
+            "ロック画面・通知・ランチャーのカスタム",
+            betaOnly = true,
+        ),
     )
+
+    fun entries(beta: Boolean): List<Entry> = if (beta) ENTRIES else ENTRIES.filterNot { it.betaOnly }
 
     fun byId(id: String): Entry? = ENTRIES.find { it.id == id }
 
