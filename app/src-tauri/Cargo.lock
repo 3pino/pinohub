@@ -3913,7 +3913,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.4.0#63214d0b08616da1fd4d815681a6f65be8cb96c1"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.5.0#518a45cdee77ffe0c2486892be6156f254613b7f"
 dependencies = [
  "serde",
  "serde_json",
@@ -3956,7 +3956,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-apk-updater"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.4.0#63214d0b08616da1fd4d815681a6f65be8cb96c1"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.5.0#518a45cdee77ffe0c2486892be6156f254613b7f"
 dependencies = [
  "serde",
  "tauri",

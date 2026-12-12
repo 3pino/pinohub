@@ -2,7 +2,7 @@
    このファイルには、pinohub 本体だけのグローバルなスタイルを置く */
 @import '@3pino/design-system';
 
-/* アプリの色味（アイコン app/scripts/make-icons.mjs の HUE と同じ値にする） */
+/* アプリの色味（package.json の icons で 3pino/works の make-app-icons に渡す --hue と同じ値にする） */
 :root {
   --hue: 170;
 }

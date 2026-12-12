@@ -1,7 +1,7 @@
 # tailnet とプロキシ（tunnel）
 
 pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
-[neptuel](https://github.com/3pino/neptuel) から取り込んだ（設計の経緯は neptuel の `docs/DESIGN.md`）。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
+非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
 
 ## 制約
 
@@ -35,6 +35,7 @@ tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ─�
 ```
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
+- 出口を sing-box の `trusttunnel` にしないのは、AdGuard VPN のアカウントから TrustTunnel（`tt://`）の資格情報が取れないため。SOCKS5 モードが入り口になる
 - AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが pinohub
 - **ループを防ぐ**: pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに pinohub を入れる）。そうしないと、pinohub の通信が AdGuard → pinohub と回る
 - Tailscale の公式アプリは要らない（アカウントだけ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない

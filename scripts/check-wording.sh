@@ -43,7 +43,7 @@ RULES=(
   'いまできること|使いはじめ|機能 / インストールと初期設定'
   'オートメーション|自動化'
 )
-# The reasons and more wording: .pi/skills/pinohub-wording/SKILL.md
+# Rules for every app belong in 3pino/works scripts/typos.tsv (check-typos); these are pinohub's own.
 
 is_target_file() {
   case "$1" in
