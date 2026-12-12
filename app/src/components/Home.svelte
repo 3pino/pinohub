@@ -14,6 +14,7 @@
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type ReportProgress } from '../lib/native';
+  import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from './Page.svelte';
   import ProgressBar from './ProgressBar.svelte';
@@ -46,10 +47,14 @@
   async function copyReport() {
     busy = true;
     reportProgress = { running: true, done: 0, total: 1, percent: 0, label: '' };
+    // An answer can arrive after the report is done: it must not bring the bar back
+    let active = true;
     const timer = setInterval(() => {
       native
         .reportProgress()
-        .then((p) => (reportProgress = p))
+        .then((p) => {
+          if (showProgress(active, p)) reportProgress = p;
+        })
         .catch(() => {});
     }, 250);
     try {
@@ -59,6 +64,7 @@
     } catch (e) {
       showError(e);
     } finally {
+      active = false;
       clearInterval(timer);
       reportProgress = null;
       busy = false;
