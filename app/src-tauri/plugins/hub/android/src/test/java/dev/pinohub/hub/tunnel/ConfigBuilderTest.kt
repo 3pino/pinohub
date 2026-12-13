@@ -93,6 +93,8 @@ class ConfigBuilderTest {
         val root = build(TunnelOptions(useAdguard = false, exitEnabled = false))
         val tun = root.getJSONArray("inbounds").getJSONObject(1)
         assertEquals("tun", tun.getString("type"))
+        // The system stack needs a socket of this app, which is outside the VPN: TCP through the TUN would hang
+        assertEquals("gvisor", tun.getString("stack"))
         val routes = tun.getJSONArray("route_address")
         val list = (0 until routes.length()).map { routes.getString(it) }
         assertEquals(ConfigBuilder.TAILNET_CIDRS + ConfigBuilder.TUN_ROUTES, list)

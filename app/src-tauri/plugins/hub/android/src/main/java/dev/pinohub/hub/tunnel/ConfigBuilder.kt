@@ -125,6 +125,10 @@ object ConfigBuilder {
             .put("tag", TAG_TUN)
             .put("address", JSONArray().put(TUN_ADDRESS_4).put(TUN_ADDRESS_6))
             .put("auto_route", true)
+            // Not the default (system for TCP): its listener is a socket of this app, and this app is left
+            // out of the VPN, so its replies to the TUN address went to the mobile network and every
+            // TCP connection through the TUN hung. gVisor answers inside the core, with no socket.
+            .put("stack", "gvisor")
         if (o.exitEnabled) {
             // Everything; AdGuard VPN's own traffic must not come back into it.
             tun.put("exclude_package", JSONArray().put(ADGUARD_VPN_PACKAGE))
