@@ -129,7 +129,7 @@ object NetState {
         return sb.toString()
     }
 
-    /** The paths to test: what apps use by default, then every other network that has internet by itself. */
+    /** The paths to test: what apps use by default, then every other non-VPN network that has internet by itself. */
     fun paths(): List<NetProbe.PathSpec> {
         val cm = Hub.connectivity
         val active = cm.activeNetwork
@@ -146,6 +146,8 @@ object NetState {
             if (n == active) continue
             val caps = cm.getNetworkCapabilities(n) ?: continue
             if (!caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) continue
+            // An app may not bind a socket to another app's VPN network (EPERM): it can only be tested as the default path
+            if (caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN)) continue
             out += NetProbe.PathSpec("net $n ${transports(caps)} (by itself)", n, caps.hasTransport(NetworkCapabilities.TRANSPORT_VPN))
         }
         return out

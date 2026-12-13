@@ -30,12 +30,14 @@ object NetProbe {
     private const val ABORT_SECONDS = 12L
     const val HOST = "connectivitycheck.gstatic.com"
     private val TCP_TARGETS = listOf("1.1.1.1" to 443, "8.8.8.8" to 443)
+    private const val TCP6_TARGET = "2606:4700:4700::1111"
     private const val DNS_SERVER = "1.1.1.1"
+    private const val SLOW_MS = 2_000L
 
-    /** How many tests run on each path (for the progress bar): DNS, the TCP targets, UDP DNS, HTTPS. */
-    val TESTS_PER_PATH = 1 + TCP_TARGETS.size + 1 + 1
+    /** How many tests run on each path (for the progress bar): DNS, the TCP targets, TCP over IPv6, UDP DNS, HTTPS. */
+    val TESTS_PER_PATH = 1 + TCP_TARGETS.size + 1 + 1 + 1
 
-    enum class Kind { DNS, TCP, UDP, HTTPS }
+    enum class Kind { DNS, TCP, TCP6, UDP, HTTPS }
 
     data class Outcome(val ok: Boolean, val ms: Long, val detail: String) {
         override fun toString(): String =
@@ -138,6 +140,16 @@ object NetProbe {
                     out += "${default.label}: TCP and DNS work, HTTPS fails"
             }
         }
+        for (p in paths) {
+            if (p.ok(Kind.TCP) && p.failed(Kind.TCP6)) {
+                out += "${p.label}: IPv4 connects, IPv6 does not (a site with IPv6 can wait for it before it falls back to IPv4)"
+            }
+            val https = p.probes.firstOrNull { it.kind == Kind.HTTPS }?.outcome
+            val tcpMs = p.probes.filter { it.kind == Kind.TCP && it.outcome.ok }.minOfOrNull { it.outcome.ms }
+            if (https != null && https.ok && https.ms >= SLOW_MS && tcpMs != null && tcpMs < SLOW_MS / 2) {
+                out += "${p.label}: HTTPS took ${https.ms}ms while TCP took ${tcpMs}ms: something slows the TLS handshake or the name lookup"
+            }
+        }
         if (out.isEmpty()) out += "every test passed on every path"
         return out
     }
@@ -217,6 +229,7 @@ object NetProbe {
                 buildList {
                     add(Job(spec, "DNS $HOST", Kind.DNS) { dns(n, HOST) })
                     TCP_TARGETS.forEach { (ip, port) -> add(Job(spec, "TCP $ip:$port", Kind.TCP) { tcp(n, ip, port) }) }
+                    add(Job(spec, "TCP [$TCP6_TARGET]:443", Kind.TCP6) { tcp(n, TCP6_TARGET, 443) })
                     add(Job(spec, "UDP DNS $DNS_SERVER:53", Kind.UDP) { udpDns(n, DNS_SERVER) })
                     add(Job(spec, "HTTPS $HOST", Kind.HTTPS) { https(n, "https://$HOST/generate_204") })
                 }

@@ -49,8 +49,8 @@ class ReportProgressTest {
     }
 
     @Test
-    fun eachPathHasFiveTests() {
-        // The bar's total is built from this: DNS, two TCP targets, UDP DNS, HTTPS
-        assertEquals(5, NetProbe.TESTS_PER_PATH)
+    fun eachPathHasSixTests() {
+        // The bar's total is built from this: DNS, two TCP targets, TCP over IPv6, UDP DNS, HTTPS
+        assertEquals(6, NetProbe.TESTS_PER_PATH)
     }
 }

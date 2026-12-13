@@ -15,13 +15,14 @@ class NetProbeTest {
     private val bad = Outcome(false, 3000, "SocketTimeoutException: timed out")
 
     /** A path where each kind of test has the given result. */
-    private fun path(label: String, vpn: Boolean, dns: Outcome, tcp: Outcome, udp: Outcome, https: Outcome) = PathResult(
+    private fun path(label: String, vpn: Boolean, dns: Outcome, tcp: Outcome, udp: Outcome, https: Outcome, tcp6: Outcome = tcp) = PathResult(
         label,
         vpn,
         listOf(
             Probe("DNS", Kind.DNS, dns),
             Probe("TCP a", Kind.TCP, tcp),
             Probe("TCP b", Kind.TCP, tcp),
+            Probe("TCP6", Kind.TCP6, tcp6),
             Probe("UDP", Kind.UDP, udp),
             Probe("HTTPS", Kind.HTTPS, https),
         ),
@@ -162,6 +163,19 @@ class NetProbeTest {
         assertTrue(lines[0].startsWith("=> "))
         assertTrue(text.contains("default  [VPN]"))
         assertTrue(text.contains("  TCP a: FAIL 3000ms: SocketTimeoutException: timed out"))
+    }
+
+    @Test
+    fun ipv6FailsWhileIpv4Works() {
+        val lines = NetProbe.summarize(listOf(path("default", false, ok, ok, ok, ok, tcp6 = bad)))
+        assertTrue(lines.single().contains("IPv4 connects, IPv6 does not"))
+    }
+
+    @Test
+    fun aSlowHttpsIsToldWhenTcpIsFast() {
+        val slow = Outcome(true, 3127, "HTTP 204")
+        val lines = NetProbe.summarize(listOf(path("default", false, ok, ok, ok, slow)))
+        assertTrue(lines.single().contains("HTTPS took 3127ms while TCP took 12ms"))
     }
 
     @Test
