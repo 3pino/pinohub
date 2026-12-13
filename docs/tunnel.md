@@ -16,7 +16,7 @@ AdGuard と AdGuard VPN は、どちらも任意。インストールされて�
 | なし | あり | pinohub | すべて（AdGuard VPN 自身と pinohub は除く） | AdGuard VPN |
 | なし | なし | pinohub | tailnet（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）と DNS だけ | ― |
 
-AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に pinohub（`hijack-dns`）なので、tailnet の名前も引ける。pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。ほかのアプリが VPN を始めると、pinohub は停止する（`onRevoke`）。
+AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に pinohub（`hijack-dns`）なので、tailnet の名前も引ける。pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。このため、tun の `stack` は `gvisor` にする。既定の TCP の処理（system）は、pinohub のソケットで応答するが、そのソケットは VPN の外なので、応答（172.19.0.2 宛て）がモバイル回線に出て行き、tun を通る TCP が全部止まる（ping と DNS は通る）。gvisor はコアの中で応答するので、ソケットを使わない。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。ほかのアプリが VPN を始めると、pinohub は停止する（`onRevoke`）。
 
 ほかのアプリ（AdGuard など）が常時接続になっていると、Android は許可の画面をすぐ閉じる。一度も許可していないアプリは、Android の VPN の設定の一覧にも出ない。そのときは「VPN の常時接続が AdGuard になっているため、起動できません」と出し、VPN の設定を開くボタンを付ける。
 
