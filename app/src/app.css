@@ -46,35 +46,6 @@ textarea,
   padding-bottom: max(env(safe-area-inset-bottom), var(--space-6));
 }
 
-/* ---- ページ ---- */
-.page {
-  flex: 1;
-  min-height: 0;
-  display: flex;
-  flex-direction: column;
-}
-.page-title {
-  margin: 0;
-  font-size: var(--fs-lg);
-  font-weight: var(--fw-bold);
-}
-.page-body {
-  flex: 1;
-  min-height: 0;
-}
-/* 見出しの行が無い画面: ノッチ・ステータスバーの下に隙間を空ける */
-.page-headless {
-  padding-top: max(env(safe-area-inset-top), var(--space-4));
-}
-.page-inner {
-  max-width: 720px;
-  margin: 0 auto;
-  padding: var(--space-7);
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-7);
-}
-
 /* ---- 面 ---- */
 .card {
   background: var(--surface);

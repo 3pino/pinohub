@@ -3,7 +3,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
-  import Page from './Page.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
   import ServerPicker from './ServerPicker.svelte';
 
   // 3Pino Works Server: where messages for the apps and the shared clips come from.

@@ -13,7 +13,7 @@
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
   import InfoDialog from './InfoDialog.svelte';
-  import Page from './Page.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
 
   let { onback }: { onback: () => void } = $props();
 

@@ -20,7 +20,7 @@
   import { isAndroid, native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
-  import Page from './Page.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import TunnelSettings from './TunnelSettings.svelte';
 

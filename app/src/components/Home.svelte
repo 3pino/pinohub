@@ -16,7 +16,7 @@
   import { isAndroid, native, type ReportProgress } from '../lib/native';
   import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
-  import Page from './Page.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
   import ProgressBar from './ProgressBar.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
 

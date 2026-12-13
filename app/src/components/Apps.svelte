@@ -24,7 +24,7 @@
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type CatalogApp, type CompanionApp, type ShizukuStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
-  import Page from './Page.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
 
   let shizuku = $state<ShizukuStatus | null>(null);
   let apps = $state<CatalogApp[]>([]);
