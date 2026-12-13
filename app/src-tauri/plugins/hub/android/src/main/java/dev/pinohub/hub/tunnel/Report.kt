@@ -107,6 +107,12 @@ object Report {
             }
         }
 
+        if (TunnelService.state == CoreState.Stopping || TunnelService.state == CoreState.Starting) {
+            // Stuck in "stopping" / "starting": where the threads wait shows which call does not return
+            section("threads (the core is ${TunnelService.state})")
+            sb.append(StopWatchdog.threadDump()).append('\n')
+        }
+
         ReportProgress.advance("設定とログを集めています")
         section("config (secrets masked)")
         sb.append(

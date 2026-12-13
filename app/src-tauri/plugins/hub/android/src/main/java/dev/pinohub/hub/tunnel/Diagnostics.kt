@@ -42,7 +42,9 @@ object Diagnostics {
     /** [settling]: just started and not everything is fine yet; the screen shows "starting", not the problems. */
     class Status(val tailscale: Tailscale, val checks: List<Checks.Item>, val settling: Boolean)
 
-    private var client: CommandClient? = null
+    // No lock around the client: a connect that does not return (the core is going down) must not
+    // keep close() from running, or stopping the core waits for it forever.
+    private val client = java.util.concurrent.atomic.AtomicReference<CommandClient?>(null)
 
     private object NoopHandler : CommandClientHandler {
         override fun clearLogs() {}
@@ -59,19 +61,20 @@ object Diagnostics {
         override fun writeStatus(status: StatusMessage?) {}
     }
 
-    @Synchronized
     private fun ensureClient(): CommandClient {
-        client?.let { return it }
+        client.get()?.let { return it }
         val c = CommandClient(NoopHandler, CommandClientOptions())
         c.connect()
-        client = c
-        return c
+        if (client.compareAndSet(null, c)) return c
+        // Another thread was first (or close() ran meanwhile): use theirs
+        runCatching { c.disconnect() }
+        return client.get() ?: c
     }
 
-    @Synchronized
+    /** Does not wait: a disconnect that hangs hangs its own thread only. */
     fun close() {
-        runCatching { client?.disconnect() }
-        client = null
+        val c = client.getAndSet(null) ?: return
+        Thread({ runCatching { c.disconnect() } }, "pinohub-diag-close").apply { isDaemon = true }.start()
     }
 
     fun tailscale(): Tailscale {

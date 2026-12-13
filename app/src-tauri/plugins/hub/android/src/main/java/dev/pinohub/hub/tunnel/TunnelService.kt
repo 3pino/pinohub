@@ -12,6 +12,7 @@ import android.graphics.drawable.Icon
 import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
+import android.os.Process
 import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
@@ -70,7 +71,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 worker.execute {
                     if (state != CoreState.Stopped) {
                         setState(CoreState.Stopping, "")
-                        runCatching { stopCoreInner() }
+                        stopGuarded()
                         setState(CoreState.Stopped, "")
                     }
                     startCore(allowVpn)
@@ -129,7 +130,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             PushClient.start(applicationContext, options.proxyPort)
         } catch (t: Throwable) {
             AppLog.e(TAG, "start failed", t)
-            runCatching { stopCoreInner() }
+            stopGuarded()
             setState(CoreState.Stopped, t.message ?: t.javaClass.simpleName)
             stopForeground(STOP_FOREGROUND_REMOVE)
             stopSelf()
@@ -140,9 +141,27 @@ class TunnelService : VpnService(), CommandServerHandler {
         if (state == CoreState.Stopped) return
         setState(CoreState.Stopping, "")
         AppLog.i(TAG, "stopping core")
-        runCatching { stopCoreInner() }.onFailure { AppLog.w(TAG, "stop failed", it) }
+        stopGuarded()
         setState(CoreState.Stopped, "")
         stopForeground(STOP_FOREGROUND_REMOVE)
+    }
+
+    /**
+     * [stopCoreInner] with a time limit. If a call into the core never returns, the screen would
+     * say "stopping" forever and the VPN interface would stay up with nothing behind it (the tailnet
+     * and its DNS stop working). Then: log where it hangs, free the interface, and end the process
+     * (the core cannot be started again in a process where it did not stop).
+     */
+    private fun stopGuarded() {
+        if (StopWatchdog.run(STOP_TIMEOUT_MS) { stopCoreInner() }) return
+        AppLog.e(TAG, "stopping the core did not finish in ${STOP_TIMEOUT_MS / 1000}s; threads:\n${StopWatchdog.threadDump()}")
+        runCatching { tunFd?.close() }
+        tunFd = null
+        TunnelSettings(this).wantRunning = false
+        lastError = "停止が終わらなかったため、アプリを終了しました"
+        stopSelf()
+        Thread.sleep(500)
+        Process.killProcess(Process.myPid())
     }
 
     private fun stopCoreInner() {
@@ -289,6 +308,7 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     companion object {
         private const val TAG = "TunnelService"
+        private const val STOP_TIMEOUT_MS = 10_000L
         private const val CHANNEL_SERVICE = "pinohub-service"
         private const val NOTIFICATION_ID = 1
         const val ACTION_STOP = "dev.pinohub.hub.STOP"
