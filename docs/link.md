@@ -54,6 +54,25 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 
 アプリが、pinohub に預ける前に自分で持っていたアドレスを、`pinohub://setup?server=<アドレス>` で渡せる。pinohub は、画面で「このアドレスを使いますか」と尋ね、使うと答えたときだけ設定する（リンクだけでは何も変えない）。
 
+## 更新を頼む（Android）
+
+アプリは、自分の更新を pinohub に頼める（tauri-kit の `apk-updater` が、pinohub があれば頼み、無ければ、これまでどおりシステムのインストーラーを開く）。pinohub が Shizuku で入れるので、アプリは「不明なアプリのインストール」の許可が要らず、インストーラーの画面も出ない。
+
+`ContentResolver.call(content://dev.pinohub.app.link, <メソッド>, <引数>, null)` で頼む。答えは `Bundle`（`v`・`ok`・`reason`）。
+
+| メソッド | 引数 | 答え |
+| --- | --- | --- |
+| `update_ready` | なし | `ok`: いま入れられる（Shizuku が使える）。だめなら `reason`（`shizuku_not_running` など） |
+| `update` | タグ（`v0.3.13`） | `ok`: 始めた（すぐ答え、入れるのは裏で続く）。だめなら `reason` |
+| `update_status` | なし | `state`（`downloading`・`installing`・`done`・`failed`。無ければ空）・`tag`・`downloaded`・`total`（不明なら -1）・`error`（失敗の理由） |
+
+- 頼めるのは、カタログのアプリが**自分自身**の更新だけ（呼び出し元の署名を、[相手の確認](#相手の確認)と同じく確かめる）。取るのはカタログのリポジトリのリリースだけで、署名の確認もふだんのインストールと同じ（[docs/installer.md](installer.md)）
+- 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（pinohub 自身は、自分の画面で更新する）・`busy`（ほかのタグを入れている途中）・`shizuku_<状態>`
+- 同じタグをもう一度頼むと、入れている途中のものが続く
+- 入れ終わると、Android がアプリを入れ替える（アプリのプロセスは終わる）。アプリは `installing` になったところで待つのをやめる
+- 失敗したとき（`failed`）や pinohub が答えなくなったときは、アプリはシステムのインストーラーで入れ直す（許可があれば）
+- 古い pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおりに入れる
+
 ## PC
 
 pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（まだ無い）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。

@@ -76,6 +76,9 @@ object Catalog {
         return tag.takeIf { TAG.matches(it) }
     }
 
+    /** Looks like a release tag (`v1.2.3`, `v0.2.0-beta.1`). */
+    fun isTag(tag: String): Boolean = TAG.matches(tag)
+
     private val TAG = Regex("""v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.\-]+)?""")
 
     /**

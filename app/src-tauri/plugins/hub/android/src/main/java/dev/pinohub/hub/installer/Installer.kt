@@ -71,6 +71,13 @@ object Installer {
         }
     }
 
+    /** What an install reports while it runs (the apps that asked for their own update show it). */
+    interface Progress {
+        /** [total] is -1 when the server does not say. */
+        fun downloading(downloaded: Long, total: Long) {}
+        fun installing() {}
+    }
+
     /** One install at a time (they share the download dir). */
     @Synchronized
     fun install(ctx: Context, entry: Catalog.Entry, beta: Boolean): Latest {
@@ -78,16 +85,26 @@ object Installer {
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
         val latest = latest(entry, beta) ?: throw Failure("no_release", "no release in ${entry.repo}")
+        return installRelease(ctx, entry, latest, object : Progress {})
+    }
+
+    /** Installs the release [latest] of [entry] (an app asked for it: [AppUpdates]). */
+    @Synchronized
+    fun installRelease(ctx: Context, entry: Catalog.Entry, latest: Latest, progress: Progress): Latest {
+        val state = ShizukuShell.state(ctx)
+        if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
+
         val dir = File(ctx.getExternalFilesDir(null), "apks").apply { mkdirs() }
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, entry.assetName(latest.version))
         AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
         // Only GitHub's release downloads (the redirect goes to its asset host).
-        download(entry.downloadUrl(latest.tag), apk) { it == "github.com" || it.endsWith(".githubusercontent.com") }
+        download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
 
         try {
             verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
             AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
+            progress.installing()
             pmInstall(ctx, apk)
             AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
             return latest
@@ -109,7 +126,7 @@ object Installer {
         dir.listFiles()?.forEach { it.delete() }
         val apk = File(dir, "${app.id}.apk")
         AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
-        download(app.apkUrl, apk) { it in app.apkHosts }
+        download(app.apkUrl, apk, object : Progress {}) { it in app.apkHosts }
         try {
             val version = verify(ctx, app.pkg, app.certSha256, apk, null)
             AppLog.i(TAG, "installing ${app.id} $version")
@@ -121,7 +138,7 @@ object Installer {
         }
     }
 
-    private fun download(url: String, dest: File, allowedHost: (String) -> Boolean) {
+    private fun download(url: String, dest: File, progress: Progress, allowedHost: (String) -> Boolean) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000
@@ -135,6 +152,8 @@ object Installer {
                 throw Failure("download_failed", "unexpected host $host")
             }
             var total = 0L
+            var told = 0L
+            progress.downloading(0, length)
             conn.inputStream.use { input ->
                 dest.outputStream().use { out ->
                     val buf = ByteArray(64 * 1024)
@@ -144,9 +163,14 @@ object Installer {
                         total += n
                         if (total > MAX_APK_BYTES) throw Failure("download_failed", "too large")
                         out.write(buf, 0, n)
+                        if (total - told >= 256 * 1024) {
+                            told = total
+                            progress.downloading(total, length)
+                        }
                     }
                 }
             }
+            progress.downloading(total, length)
         } catch (f: Failure) {
             throw f
         } catch (e: IOException) {

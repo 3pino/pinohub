@@ -6,13 +6,16 @@ import android.content.UriMatcher
 import android.database.Cursor
 import android.database.MatrixCursor
 import android.net.Uri
+import android.os.Bundle
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
+import dev.pinohub.hub.installer.AppUpdates
 
 /**
  * `content://dev.pinohub.app.link/server`: the server's address, the login on it and the connection
- * state, for the 3pino Works apps (docs/link.md). Read only. Anyone but an installed catalog app
- * signed with the catalog's certificate gets a SecurityException.
+ * state, for the 3pino Works apps (docs/link.md). Read only. Also takes an app's request to update
+ * itself ([call]). Anyone but an installed catalog app signed with the catalog's certificate gets a
+ * SecurityException.
  */
 class LinkProvider : ContentProvider() {
     private val matcher = UriMatcher(UriMatcher.NO_MATCH).apply { addURI(Link.AUTHORITY, "server", SERVER) }
@@ -31,6 +34,26 @@ class LinkProvider : ContentProvider() {
             throw SecurityException("not a 3pino Works app")
         }
         return MatrixCursor(Link.SERVER_COLUMNS, 1).apply { addRow(Link.server(ctx).row()) }
+    }
+
+    /**
+     * An app asks pinohub to update it (`update_ready`, `update` with the tag, `update_status`).
+     * Only for the catalog's apps, each about itself. Null for a method this pinohub does not know.
+     */
+    override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
+        val ctx = context ?: return null
+        val caller = callingPackage
+        val entry = Link.trusted(ctx, caller)
+        if (entry == null) {
+            AppLog.w("LinkProvider", "refused $method: $caller")
+            throw SecurityException("not a 3pino Works app")
+        }
+        return when (method) {
+            "update_ready" -> AppUpdates.ready(ctx)
+            "update" -> AppUpdates.start(ctx, entry, arg)
+            "update_status" -> AppUpdates.status(entry)
+            else -> null
+        }
     }
 
     override fun getType(uri: Uri): String? = "vnd.android.cursor.item/vnd.dev.pinohub.server"

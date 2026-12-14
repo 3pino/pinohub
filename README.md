@@ -6,6 +6,7 @@
 
 - 3pino Works の各アプリのインストールと更新。ベータ版を含む。
   - Android では Shizuku を使い、簡便にインストールする。
+  - 3pino Works の各アプリの「更新」も、pinohub が引き受ける（アプリにインストールの許可が要らない）。
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
@@ -13,7 +14,7 @@
 これから:
 
 - 3pino Works の通知の配達
-- Shizuku 自身と AdGuard・AdGuard VPN の更新、3pino Works の各アプリから pinohub に更新を頼む仕組み
+- Shizuku 自身と AdGuard・AdGuard VPN の更新
 - デバイスどうしのクリップボードとファイルの送信
 
 ## インストールと初期設定
