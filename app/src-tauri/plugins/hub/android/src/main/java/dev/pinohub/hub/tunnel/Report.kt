@@ -107,6 +107,9 @@ object Report {
             }
         }
 
+        section("why the process ended before (newest first)")
+        sb.append(ExitReasons.report(Hub.context)).append('\n')
+
         if (TunnelService.state == CoreState.Stopping || TunnelService.state == CoreState.Starting) {
             // Stuck in "stopping" / "starting": where the threads wait shows which call does not return
             section("threads (the core is ${TunnelService.state})")
