@@ -195,7 +195,7 @@ async fn send_path(link: &ServerLink, path: &Path, to: &[String]) -> Result<Valu
         .map_err(|e| format!("ファイルを開けません（{e}）"))?;
     let meta = file.metadata().await.map_err(|e| e.to_string())?;
     if !meta.is_file() {
-        return Err("フォルダーは送れません".into());
+        return Err("フォルダは送れません".into());
     }
     let name = path
         .file_name()
@@ -235,11 +235,11 @@ pub async fn clip_save(link: State<'_, ServerLink>, id: String) -> Result<Value,
     // Without the desktop's own setting (XDG user dirs): ~/Downloads
     let dir = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
-        .ok_or("ダウンロードのフォルダーがありません")?
+        .ok_or("ダウンロードのフォルダがありません")?
         .join("pinohub");
     tokio::fs::create_dir_all(&dir)
         .await
-        .map_err(|e| format!("フォルダーを作れません（{e}）"))?;
+        .map_err(|e| format!("フォルダを作れません（{e}）"))?;
     let res = link.data(&id).await?;
     let (path, mut file) = create_new(&dir, &name).await?;
     let tmp_ok = async {
