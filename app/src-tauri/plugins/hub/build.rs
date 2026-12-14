@@ -28,6 +28,13 @@ const COMMANDS: &[&str] = &[
     "pending_setup",
     "find_server",
     "probe_exit",
+    "clips_list",
+    "clips_users",
+    "clip_send_text",
+    "clip_send_file",
+    "clip_copy",
+    "clip_save",
+    "clip_delete",
 ];
 
 fn main() {

@@ -25,6 +25,7 @@ import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ShizukuShell
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.SetupRequest
+import dev.pinohub.hub.push.Clips
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -89,6 +90,27 @@ class PortArgs {
 @InvokeArg
 class StartArgs {
     var allowVpn: Boolean = true
+}
+
+@InvokeArg
+class ClipListArgs {
+    var before: String? = null
+}
+
+@InvokeArg
+class ClipTextArgs {
+    var text: String = ""
+    var to: Array<String> = emptyArray()
+}
+
+@InvokeArg
+class ClipToArgs {
+    var to: Array<String> = emptyArray()
+}
+
+@InvokeArg
+class ClipIdArgs {
+    lateinit var id: String
 }
 
 @InvokeArg
@@ -317,6 +339,79 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             client.newCall(request).execute().use { res ->
                 if (!res.isSuccessful) error("サーバーがエラーを返しました（HTTP ${res.code}）")
             }
+            JSObject()
+        }
+    }
+
+    // ---- Clips (the shared clipboard and files; docs/push.md) ----
+
+    /** The history, newest first. `before`: older than this clip. */
+    @Command
+    fun clipsList(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipListArgs::class.java)
+        background(invoke) { JSObject().put("clips", Clips.list(activity, args.before)).put("login", PushClient.login) }
+    }
+
+    /** The other users of the server (who a clip can go to). */
+    @Command
+    fun clipsUsers(invoke: Invoke) {
+        background(invoke) { JSObject().put("users", Clips.users(activity)) }
+    }
+
+    @Command
+    fun clipSendText(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipTextArgs::class.java)
+        background(invoke) {
+            if (args.text.isEmpty()) error("送るテキストがありません")
+            JSObject().put("clip", Clips.sendText(activity, args.text, args.to.toList()))
+        }
+    }
+
+    /** Lets the user pick a file and sends it. Resolves `{ cancelled }` or `{ clip }`. */
+    @Command
+    fun clipSendFile(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipToArgs::class.java)
+        pendingClipTo = args.to.toList()
+        val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*")
+        startActivityForResult(invoke, intent, "onClipFilePicked")
+    }
+
+    private var pendingClipTo: List<String> = emptyList()
+
+    @ActivityCallback
+    private fun onClipFilePicked(invoke: Invoke, result: ActivityResult) {
+        val uri = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || uri == null) {
+            invoke.resolve(JSObject().put("cancelled", true))
+            return
+        }
+        val to = pendingClipTo
+        background(invoke) { JSObject().put("cancelled", false).put("clip", Clips.sendFile(activity, uri, to)) }
+    }
+
+    /** Puts a text clip on the clipboard. */
+    @Command
+    fun clipCopy(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipIdArgs::class.java)
+        background(invoke) {
+            Clips.copy(activity, Clips.get(activity, args.id))
+            JSObject()
+        }
+    }
+
+    /** Saves a clip to Download/pinohub. Resolves `{ path }`. */
+    @Command
+    fun clipSave(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipIdArgs::class.java)
+        background(invoke) { JSObject().put("path", Clips.save(activity, Clips.get(activity, args.id))) }
+    }
+
+    /** Deletes a clip from everyone's history (only its sender may). */
+    @Command
+    fun clipDelete(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipIdArgs::class.java)
+        background(invoke) {
+            Clips.delete(activity, args.id)
             JSObject()
         }
     }

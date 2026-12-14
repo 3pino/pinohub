@@ -1,6 +1,7 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
   import House from '@lucide/svelte/icons/house';
+  import ClipboardList from '@lucide/svelte/icons/clipboard-list';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Settings from '@lucide/svelte/icons/settings';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
@@ -13,6 +14,7 @@
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
   import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import Apps from './components/Apps.svelte';
+  import Clips from './components/Clips.svelte';
   import Home from './components/Home.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import Settings_ from './components/Settings.svelte';
@@ -131,6 +133,8 @@
 
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'ホーム', icon: House, alert: homeAlert },
+    // The clips go through pinohub's own connection to the server: Android only (the desktop app comes later)
+    ...(isAndroid ? [{ id: 'clips', label: 'クリップ', icon: ClipboardList }] : []),
     { id: 'apps', label: 'アプリ', icon: LayoutGrid },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
@@ -147,6 +151,8 @@
     <main class="shell-main">
       {#if ui.tab === 'home'}
         <Home />
+      {:else if ui.tab === 'clips'}
+        <Clips />
       {:else if ui.tab === 'apps'}
         <Apps />
       {:else}

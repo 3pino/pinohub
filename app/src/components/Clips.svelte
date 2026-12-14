@@ -1,0 +1,251 @@
+<script lang="ts">
+  import { onMount, untrack } from 'svelte';
+  import Copy from '@lucide/svelte/icons/copy';
+  import Download from '@lucide/svelte/icons/download';
+  import FileIcon from '@lucide/svelte/icons/file';
+  import ImageIcon from '@lucide/svelte/icons/image';
+  import Paperclip from '@lucide/svelte/icons/paperclip';
+  import RefreshCw from '@lucide/svelte/icons/refresh-cw';
+  import Send from '@lucide/svelte/icons/send';
+  import TextIcon from '@lucide/svelte/icons/text';
+  import Trash2 from '@lucide/svelte/icons/trash-2';
+  import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Icon from '@3pino/ui-kit-web/Icon.svelte';
+  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Page from '@3pino/ui-kit-web/Page.svelte';
+  import Section from '@3pino/ui-kit-web/Section.svelte';
+  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
+  import { canDelete, describe, merge, title, toggle, type Clip, type ClipUser } from '../lib/clips';
+  import { errorText } from '../lib/errors';
+  import { hub } from '../lib/hub.svelte';
+  import { native } from '../lib/native';
+  import { ui } from '../lib/ui.svelte';
+
+  const PAGE = 50;
+  const KIND_ICON = { text: TextIcon, image: ImageIcon, file: FileIcon } as const;
+
+  let clips = $state<Clip[]>([]);
+  let users = $state<ClipUser[]>([]);
+  let me = $state('');
+  let loading = $state(false);
+  /** More older clips may be on the server. */
+  let more = $state(false);
+  let text = $state('');
+  /** Friends the next clip goes to (my own devices always get it). */
+  let to = $state<string[]>([]);
+  let sending = $state(false);
+  /** The clip a button is working on. */
+  let busy = $state<string | null>(null);
+
+  const connected = $derived(hub.status?.server.state === 'connected');
+
+  async function load() {
+    if (loading) return;
+    loading = true;
+    try {
+      const [list, others] = await Promise.all([native.clipsList(), native.clipsUsers()]);
+      me = list.login;
+      // A refresh keeps the older pages already read
+      clips = merge(clips, list.clips);
+      more = clips.length >= PAGE && (more || list.clips.length >= PAGE);
+      users = others;
+      to = to.filter((l) => others.some((u) => u.login === l));
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      loading = false;
+    }
+  }
+
+  async function loadMore() {
+    const last = clips.at(-1);
+    if (!last || loading) return;
+    loading = true;
+    try {
+      const list = await native.clipsList(last.id);
+      clips = merge(clips, list.clips);
+      more = list.clips.length >= PAGE;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      loading = false;
+    }
+  }
+
+  // Read when the server comes up, and again when pinohub comes to the front (a clip may have arrived).
+  $effect(() => {
+    // Only `connected` is followed: load() reads and writes its own state
+    if (connected) untrack(() => void load());
+  });
+
+  onMount(() => {
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && connected) void load();
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  });
+
+  const toWhom = () => (to.length === 0 ? '自分のデバイス' : to.map((l) => users.find((u) => u.login === l)?.name || l).join('・'));
+
+  async function sendText() {
+    const body = text;
+    if (!body.trim() || sending) return;
+    sending = true;
+    try {
+      const clip = await native.clipSendText(body, to);
+      clips = merge(clips, [clip]);
+      text = '';
+      ui.toast(`${toWhom()}に送りました`);
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function sendFile() {
+    if (sending) return;
+    sending = true;
+    try {
+      const r = await native.clipSendFile(to);
+      if (!r.cancelled) {
+        clips = merge(clips, [r.clip]);
+        ui.toast(`${toWhom()}に送りました`);
+      }
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function run(clip: Clip, work: () => Promise<string | void>) {
+    busy = clip.id;
+    try {
+      const done = await work();
+      if (done) ui.toast(done);
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      busy = null;
+    }
+  }
+
+  const copy = (clip: Clip) =>
+    run(clip, async () => {
+      await native.clipCopy(clip.id);
+      return 'コピーしました';
+    });
+
+  const save = (clip: Clip) => run(clip, async () => `保存しました: ${await native.clipSave(clip.id)}`);
+
+  async function remove(clip: Clip) {
+    const ok = await ui.confirm({
+      title: 'このクリップを消しますか？',
+      body: '送った相手の履歴からも消えます。',
+      okLabel: '消す',
+      danger: true,
+    });
+    if (!ok) return;
+    await run(clip, async () => {
+      await native.clipDelete(clip.id);
+      clips = clips.filter((c) => c.id !== clip.id);
+    });
+  }
+</script>
+
+<Page title="クリップ" header={false}>
+  {#if !hub.status}
+    <StatusLine busy>確認中</StatusLine>
+  {:else if !connected}
+    <Section title="サーバー">
+      <p class="note">
+        クリップは、3Pino Works Server を通して、自分のほかのデバイスや友達に届きます。いまはサーバーに接続していません。
+      </p>
+      <div class="row">
+        <span class="grow"></span>
+        <Button variant="primary" onclick={() => ui.openSettings('server')}>サーバーの設定</Button>
+      </div>
+    </Section>
+  {:else}
+    <Section title="送る">
+      <div class="recipients" role="group" aria-label="宛先">
+        <span class="pill pill-accent">自分のデバイスにも届きます</span>
+        {#each users as u (u.login)}
+          <Button
+            variant={to.includes(u.login) ? 'primary' : 'default'}
+            aria-pressed={to.includes(u.login)}
+            onclick={() => (to = toggle(to, u.login))}>{u.name || u.login}</Button
+          >
+        {/each}
+      </div>
+      <textarea class="textarea" rows="3" placeholder="送るテキスト" aria-label="送るテキスト" bind:value={text}></textarea>
+      <div class="row">
+        <Button icon={Paperclip} disabled={sending} onclick={sendFile}>ファイル</Button>
+        <span class="grow"></span>
+        <Button variant="primary" icon={Send} disabled={sending || !text.trim()} onclick={sendText}>送る</Button>
+      </div>
+    </Section>
+
+    <Section title="履歴">
+      <div class="row">
+        <span class="note">30 日で消えます</span>
+        <span class="grow"></span>
+        <Button icon={RefreshCw} disabled={loading} onclick={load}>{loading ? '読み込み中' : '更新'}</Button>
+      </div>
+      {#if clips.length === 0 && !loading}
+        <p class="note">まだありません。</p>
+      {/if}
+      {#each clips as clip (clip.id)}
+        <div class="setting-row">
+          <Icon icon={KIND_ICON[clip.kind]} />
+          <div class="setting-row-info">
+            <div class="setting-row-name clip-title">{title(clip)}</div>
+            <div class="setting-row-description">{describe(clip, me, users)}</div>
+          </div>
+          <div class="setting-row-control row">
+            {#if busy === clip.id}
+              <StatusLine busy>処理中</StatusLine>
+            {:else}
+              {#if clip.kind === 'text'}
+                <IconButton label="コピー" icon={Copy} onclick={() => copy(clip)} />
+              {/if}
+              <IconButton label="保存" icon={Download} onclick={() => save(clip)} />
+              {#if canDelete(clip, me)}
+                <IconButton label="消す" icon={Trash2} onclick={() => remove(clip)} />
+              {/if}
+            {/if}
+          </div>
+        </div>
+      {/each}
+      {#if more}
+        <div class="row">
+          <span class="grow"></span>
+          <Button disabled={loading} onclick={loadMore}>もっと見る</Button>
+        </div>
+      {/if}
+    </Section>
+  {/if}
+</Page>
+
+<style>
+  .note {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+  }
+  .recipients {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: var(--space-2);
+    margin-bottom: var(--space-3);
+  }
+  .textarea {
+    width: 100%;
+    margin-bottom: var(--space-3);
+  }
+  .clip-title {
+    overflow-wrap: anywhere;
+  }
+</style>

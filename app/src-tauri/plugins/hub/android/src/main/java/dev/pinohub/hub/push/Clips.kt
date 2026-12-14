@@ -1,0 +1,126 @@
+package dev.pinohub.hub.push
+
+import android.content.ClipData
+import android.content.ClipboardManager
+import android.content.Context
+import android.net.Uri
+import android.provider.OpenableColumns
+import dev.pinohub.hub.Downloads
+import dev.pinohub.hub.R
+import dev.pinohub.hub.tunnel.TunnelSettings
+import okhttp3.MediaType
+import okhttp3.MediaType.Companion.toMediaTypeOrNull
+import okhttp3.Request
+import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.toRequestBody
+import okio.BufferedSink
+import okio.source
+import org.json.JSONArray
+import org.json.JSONObject
+
+/**
+ * The shared clipboard and files of the server's users (docs/push.md): the screen's history, sending,
+ * and the notification's copy and save. Everything goes through the server (pino-works-server,
+ * crates/pinohub), over the same proxy as the push connection. All calls block.
+ */
+object Clips {
+    /** The history (sent and received), newest first. */
+    fun list(ctx: Context, before: String?): JSONArray = JSONArray(getText(ctx, ClipRequests.listPath(before)))
+
+    /** The other users of the server (who a clip can go to). */
+    fun users(ctx: Context): JSONArray = JSONArray(getText(ctx, "users"))
+
+    fun get(ctx: Context, id: String): Clip =
+        Clip.of(JSONObject(getText(ctx, ClipRequests.clipPath(id)))) ?: error(ctx.getString(R.string.pinohub_clip_gone))
+
+    fun sendText(ctx: Context, text: String, to: List<String>): JSONObject {
+        val path = ClipRequests.createPath("text", to, "", "text/plain", TunnelSettings(ctx).deviceId)
+        return post(ctx, path, text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaTypeOrNull()))
+    }
+
+    /** Sends a file the user picked (or shared to pinohub), streamed: there is no size limit. */
+    fun sendFile(ctx: Context, uri: Uri, to: List<String>): JSONObject {
+        val resolver = ctx.contentResolver
+        val mime = resolver.getType(uri) ?: "application/octet-stream"
+        var name = ""
+        var size = -1L
+        resolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use { c ->
+            if (c.moveToFirst()) {
+                c.getColumnIndex(OpenableColumns.DISPLAY_NAME).takeIf { it >= 0 }?.let { name = c.getString(it) ?: "" }
+                c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
+            }
+        }
+        val path = ClipRequests.createPath(ClipRequests.kindOf(mime), to, name.ifEmpty { "file" }, mime, TunnelSettings(ctx).deviceId)
+        val body = object : RequestBody() {
+            override fun contentType(): MediaType? = mime.toMediaTypeOrNull()
+            override fun contentLength(): Long = size
+            override fun writeTo(sink: BufferedSink) {
+                val input = resolver.openInputStream(uri) ?: error("ファイルを開けません")
+                input.source().use { sink.writeAll(it) }
+            }
+        }
+        return post(ctx, path, body)
+    }
+
+    /** Deletes a clip from everyone's history (only its sender may). */
+    fun delete(ctx: Context, id: String) {
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(id))).delete().build()
+        client.newCall(request).execute().use { res -> if (!res.isSuccessful) error(failure(res.code, res.body?.string())) }
+    }
+
+    /** Puts a text clip on this device's clipboard. */
+    fun copy(ctx: Context, clip: Clip) {
+        val text = clip.text ?: String(data(ctx, clip.id), Charsets.UTF_8)
+        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("pinohub", text))
+    }
+
+    /** Saves a clip to Download/pinohub. Returns where. */
+    fun save(ctx: Context, clip: Clip): String {
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(clip.id, data = true))).build()
+        val name = clip.name.ifEmpty { if (clip.kind == "text") "${clip.id}.txt" else clip.id }
+        return client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
+            val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
+            Downloads.save(ctx, name, clip.mime) { out -> body.byteStream().copyTo(out) }.path
+        }
+    }
+
+    private fun data(ctx: Context, id: String): ByteArray {
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(id, data = true))).build()
+        return client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
+            res.body?.bytes() ?: error(ctx.getString(R.string.pinohub_clip_gone))
+        }
+    }
+
+    private fun getText(ctx: Context, path: String): String {
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, path)).build()
+        return client.newCall(request).execute().use { res ->
+            val text = res.body?.string() ?: ""
+            if (!res.isSuccessful) error(failure(res.code, text))
+            text
+        }
+    }
+
+    private fun post(ctx: Context, path: String, body: RequestBody): JSONObject {
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, path)).post(body).build()
+        return client.newCall(request).execute().use { res ->
+            val text = res.body?.string() ?: ""
+            if (!res.isSuccessful) error(failure(res.code, text))
+            JSONObject(text)
+        }
+    }
+
+    private fun http(ctx: Context) = PushClient.http() ?: error(ctx.getString(R.string.pinohub_clip_offline))
+
+    /** The server's message (`{"code":"...","message":"..."}`) when it gave one. */
+    private fun failure(code: Int, body: String?): String {
+        val message = body?.let { runCatching { JSONObject(it).optString("message") }.getOrNull() }?.takeIf { it.isNotEmpty() }
+        return message ?: "サーバーがエラーを返しました（HTTP $code）"
+    }
+}

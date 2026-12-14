@@ -26,6 +26,14 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 
 受け取ったメッセージは、渡してから `ack` する。つなぎ直したときに同じ番号が来たら、渡さずに `ack` だけする（`TunnelSettings.lastSeq`。サーバーを変えると 0 に戻す）。
 
+## クリップの画面（Android）
+
+下の「クリップ」のタブ（`Clips.svelte`）。サーバーにつながっているときだけ使える。
+
+- 送る: 宛先（サーバーの利用者。選ばなければ自分のデバイスだけ。自分のデバイスには、いつも届く）を選び、テキストかファイルを送る。ファイルは Android のファイルの選択から選び、そのまま流して送る（大きさの制限は無い）
+- 履歴: 送った・受け取ったもの（新しい順、50 件ずつ）。テキストはコピー、どれも「ダウンロード/pinohub」へ保存。送ったものは消せる（相手の履歴からも消える）
+- サーバーとのやり取りは Kotlin（`push/Clips.kt`）が、通知の接続と同じプロキシを通して行う（画面の WebView からは、サーバーに届かないことがあるため）
+
 ## まだ確かめていないこと
 
 - Tailscale Serve（https）のアドレスでつながるか
@@ -40,4 +48,4 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 ## これから
 
 - offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
-- クリップの送信と履歴の画面。Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる
+- 共有メニューから送る（ほかのアプリの「共有」で pinohub を選ぶ）。Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

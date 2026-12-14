@@ -1,5 +1,6 @@
 // The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { invoke } from '@tauri-apps/api/core';
+import type { Clip, ClipUser } from './clips';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 
 export const isAndroid = detectAndroid();
@@ -216,4 +217,16 @@ export const native = {
   adguardReadBackup: () => call<BackupResult>('adguard_read_backup'),
   /** Writes the fixed copy of the picked export; resolves where. */
   adguardSaveFixed: () => call<{ path: string }>('adguard_save_fixed'),
+  // Clips (Android only): the shared clipboard and files of the server's users.
+  /** The history, newest first; `before`: older than this clip. `login`: who we are on the server. */
+  clipsList: (before?: string) => call<{ clips: Clip[]; login: string }>('clips_list', { before: before ?? null }),
+  clipsUsers: async () => (await call<{ users: ClipUser[] }>('clips_users')).users,
+  /** `to`: login names; empty: only my own devices. */
+  clipSendText: async (text: string, to: string[]) => (await call<{ clip: Clip }>('clip_send_text', { text, to })).clip,
+  /** Lets the user pick a file and sends it. */
+  clipSendFile: (to: string[]) => call<{ cancelled: true } | { cancelled: false; clip: Clip }>('clip_send_file', { to }),
+  clipCopy: (id: string) => call<void>('clip_copy', { id }),
+  /** Saves to Download/pinohub; resolves where. */
+  clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
+  clipDelete: (id: string) => call<void>('clip_delete', { id }),
 };
