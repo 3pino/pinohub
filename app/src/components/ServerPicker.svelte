@@ -8,7 +8,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { foundNote, parsePort, searchNothing, serverLabel } from '../lib/checks';
+  import { foundNote, searchNothing, serverLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type FoundServers } from '../lib/native';
@@ -21,7 +21,6 @@
   let { test = false }: { test?: boolean } = $props();
 
   let url = $state('');
-  let port = $state('');
   let testing = $state(false);
   let searching = $state(false);
   let result = $state<FoundServers | null>(null);
@@ -47,8 +46,6 @@
   const serviceRunning = $derived(!isAndroid || hub.status?.state === 'running');
   let savingPc = $state(false);
   const saving = $derived(isAndroid ? settings.saving : savingPc);
-  const typedPort = $derived(port.trim() === '' ? null : parsePort(port));
-  const portBad = $derived(port.trim() !== '' && typedPort === null);
 
   // Search only when asked: the core must run and the tailnet must be logged in.
   const searchBlock = $derived(
@@ -56,9 +53,7 @@
       ? '先に pinohub を起動してください'
       : hub.status?.tailscale?.state !== 'Running'
         ? '先に tailnet にログインしてください'
-        : portBad
-          ? 'ポートが正しくありません'
-          : '',
+        : '',
   );
   const usable = $derived(result?.found.filter((f) => f.kind === 'ready') ?? []);
 
@@ -66,7 +61,7 @@
     searching = true;
     result = null;
     try {
-      result = await native.findServer(typedPort);
+      result = await native.findServer(null);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -130,15 +125,6 @@
   <div class="row">
     <!-- Searching goes through pinohub's own tailnet: Android only (a PC uses the OS's Tailscale) -->
     {#if isAndroid}
-      <input
-        class="input port"
-        type="text"
-        inputmode="numeric"
-        autocomplete="off"
-        placeholder="ポート"
-        aria-label="探すときのポート"
-        bind:value={port}
-      />
       <Button icon={Search} disabled={searching || !!searchBlock} onclick={search}>探す</Button>
     {/if}
     <span class="grow"></span>
@@ -186,10 +172,3 @@
     {/if}
   </Section>
 {/if}
-
-<style>
-  .port {
-    width: 6rem;
-    flex: none;
-  }
-</style>

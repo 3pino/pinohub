@@ -9,6 +9,7 @@
 //! the same way.
 
 mod clips;
+pub(crate) mod clipsync;
 mod handoff;
 mod link;
 mod messages;

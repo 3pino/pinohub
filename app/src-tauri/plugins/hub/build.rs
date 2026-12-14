@@ -13,6 +13,7 @@ const COMMANDS: &[&str] = &[
     "companion_apps",
     "open_app",
     "request_notifications",
+    "grant_with_shizuku",
     "shizuku_status",
     "shizuku_request",
     "catalog",

@@ -31,7 +31,7 @@
   /** More older clips may be on the server. */
   let more = $state(false);
   let text = $state('');
-  /** Friends the next clip goes to (my own devices always get it). */
+  /** Friends the next clip goes to (my own devices always get it). None by default, and none again after each send. */
   let to = $state<string[]>([]);
   let sending = $state(false);
   /** The clip a button is working on. */
@@ -125,6 +125,7 @@
       clips = merge(clips, [clip]);
       text = '';
       ui.toast(`${toWhom()}に送りました`);
+      to = [];
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -140,6 +141,7 @@
       if (!r.cancelled) {
         clips = merge(clips, [r.clip]);
         ui.toast(`${toWhom()}に送りました`);
+      to = [];
       }
     } catch (e) {
       ui.toast(errorText(e), 'error');
@@ -155,6 +157,7 @@
       const made = await native.clipSendPaths(paths, to);
       clips = merge(clips, made);
       ui.toast(`${toWhom()}に送りました`);
+      to = [];
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -170,6 +173,7 @@
       clips = merge(clips, made);
       ui.shared = null;
       ui.toast(`${toWhom()}に送りました`);
+      to = [];
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -236,13 +240,13 @@
   }
 </script>
 
-<Page title="クリップ" header={false}>
+<Page title="Pinohub Clip" header={false}>
   {#if !hub.server}
     <StatusLine busy>確認中</StatusLine>
   {:else if !connected}
     <Section title="サーバー">
       <p class="note">
-        クリップは、3Pino Works Server を経由して、自分のほかのデバイスや友達に送られます。いまはサーバーに接続していません。
+        Pinohub Clip は、3Pino Works Server を経由して、自分のデバイスのクリップボードをそろえます（友達にも送れます）。いまはサーバーに接続していません。
       </p>
       <div class="row">
         <span class="grow"></span>
@@ -252,7 +256,7 @@
   {:else}
     <Section title="送る" class={dragging ? 'drop-target' : ''}>
       <div class="recipients" role="group" aria-label="宛先">
-        <span class="pill pill-accent">自分のデバイスにも送ります</span>
+        <span class="pill pill-accent">自分のデバイス</span>
         {#each users as u (u.login)}
           <Button
             variant={to.includes(u.login) ? 'primary' : 'default'}
@@ -283,6 +287,11 @@
     </Section>
 
     <Section title="履歴">
+      <p class="note">
+        {isAndroid
+          ? '自分のほかのデバイスでコピーしたテキストは、このデバイスのクリップボードにも入ります。'
+          : 'この PC でコピーしたテキストは、ここに入り、自分のほかのデバイスのクリップボードにも入ります。'}
+      </p>
       <div class="row">
         <span class="note">30 日で消えます</span>
         <span class="grow"></span>

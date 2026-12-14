@@ -1,6 +1,7 @@
 //! pinohub's own messages from the server, as notifications on a PC: a clip someone sent and the test
 //! message. The same words as Android (push/Messages.kt). A PC notification has no buttons: the clip
-//! is copied or saved on the クリップ screen.
+//! is copied or saved on the Clip screen. A text from the user's own other device goes on the clipboard
+//! without a notification (`clipsync`).
 
 use serde_json::Value;
 
@@ -32,6 +33,9 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
     if !own_device.is_empty() && s("fromDevice") == own_device {
         return None;
     }
+    if is_synced_text(c, own_device, login) {
+        return None;
+    }
     let title = if !login.is_empty() && s("from") == login {
         "ほかのデバイスから".to_owned()
     } else {
@@ -50,6 +54,16 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
         _ => "ファイル".to_owned(),
     };
     Some(Notice { title, body })
+}
+
+/// A text the user copied on another of their devices: it goes on this PC's clipboard, with no notification.
+pub fn is_synced_text(c: &Value, own_device: &str, login: &str) -> bool {
+    let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
+    !login.is_empty()
+        && s("from") == login
+        && s("kind") == "text"
+        && !s("id").is_empty()
+        && (own_device.is_empty() || s("fromDevice") != own_device)
 }
 
 #[cfg(test)]
@@ -97,6 +111,20 @@ mod tests {
             notice(&long, "me", "alice").unwrap().body.chars().count(),
             500
         );
+    }
+
+    #[test]
+    fn a_text_from_my_other_device_is_not_shown() {
+        let c = json!({"id": "1", "from": "alice", "fromDevice": "phone", "kind": "text", "text": "hi"});
+        assert!(is_synced_text(&c, "me", "alice"));
+        assert_eq!(notice(&msg(c), "me", "alice"), None);
+        // A friend's text is shown, and not put on the clipboard
+        let c = json!({"id": "2", "from": "bob", "fromDevice": "x", "kind": "text", "text": "hi"});
+        assert!(!is_synced_text(&c, "me", "alice"));
+        assert!(notice(&msg(c), "me", "alice").is_some());
+        // Not before the login is known
+        let c = json!({"id": "3", "from": "alice", "fromDevice": "phone", "kind": "text", "text": "hi"});
+        assert!(!is_synced_text(&c, "me", ""));
     }
 
     #[test]

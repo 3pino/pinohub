@@ -9,9 +9,7 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import {
     appAction,
-    installErrorText,
     isPrerelease,
-    keepLatest,
     SHIZUKU_SOURCES,
     SHIZUKU_TEXT,
     WORKS_LOGOS,
@@ -22,52 +20,33 @@
   import { errorText } from '../lib/errors';
   import { openExternal } from '../lib/open';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type CatalogApp, type CompanionApp, type ShizukuStatus } from '../lib/native';
+  import { catalog } from '../lib/catalog.svelte';
+  import { isAndroid, native, type CatalogApp, type CompanionApp } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
+  import { updater } from '../lib/updater.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
 
-  let shizuku = $state<ShizukuStatus | null>(null);
-  let apps = $state<CatalogApp[]>([]);
-  /** Pre-releases count as the latest too. */
-  let beta = $state(false);
-  let checking = $state(false);
-  /** The app being installed (one at a time). */
-  let installing = $state<string | null>(null);
-
-  async function loadShizuku() {
-    if (!isAndroid) return;
-    try {
-      shizuku = await native.shizukuStatus();
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    }
-  }
-
-  async function loadApps(checkLatest: boolean) {
-    if (checkLatest) checking = true;
-    try {
-      const r = await native.catalog(checkLatest);
-      beta = r.beta;
-      apps = checkLatest ? r.apps : keepLatest(r.apps, apps);
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      checking = false;
-    }
-  }
+  const shizuku = $derived(catalog.shizuku);
+  const apps = $derived(catalog.apps);
+  const checking = $derived(catalog.checking);
+  const installing = $derived(catalog.installing);
 
   onMount(() => {
-    void loadShizuku();
-    void loadApps(true);
+    void catalog.loadShizuku();
+    void catalog.loadApps(true);
     void hub.refresh();
+    if (!isAndroid) {
+      void updater.loadVersion();
+      void updater.check({ quiet: true });
+    }
     // Shizuku stops and starts outside pinohub (reboots, its own app): read it again now and then.
     const timer = setInterval(() => {
-      if (document.visibilityState === 'visible') void loadShizuku();
+      if (document.visibilityState === 'visible') void catalog.loadShizuku();
     }, 3000);
     const onVisible = () => {
       if (document.visibilityState === 'visible') {
-        void loadShizuku();
-        void loadApps(false);
+        void catalog.loadShizuku();
+        void catalog.loadApps(false);
       }
     };
     document.addEventListener('visibilitychange', onVisible);
@@ -79,7 +58,7 @@
 
   async function requestShizuku() {
     try {
-      shizuku = await native.shizukuRequest();
+      catalog.shizuku = await native.shizukuRequest();
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }
@@ -102,17 +81,7 @@
       });
       if (!ok) return;
     }
-    installing = app.id;
-    try {
-      const r = await native.installApp(app.id);
-      if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
-      else ui.toast(installErrorText(r.code, r.message), 'error');
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      installing = null;
-      await loadApps(false).then(() => loadApps(true));
-    }
+    await catalog.install(app);
   }
 
   async function openApp(app: CatalogApp) {
@@ -125,13 +94,20 @@
 
   const openUrl = (url: string) => openExternal(url);
 
-  async function setBeta(on: boolean) {
-    try {
-      await native.setBeta(on);
-      await loadApps(true);
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    }
+  /** The 確認 button: the catalog's latest versions, and on a PC pinohub's own (its updater). */
+  function checkAll() {
+    void catalog.loadApps(true);
+    if (!isAndroid) void updater.check({ quiet: true });
+  }
+
+  // A PC: pinohub itself is not in the catalog (it updates through its own updater, as in the settings),
+  // but it is listed here too so that it can be updated with the others.
+  const selfUpdate = $derived(updater.state);
+  const selfBusy = $derived(selfUpdate.kind === 'downloading' || selfUpdate.kind === 'installing');
+
+  async function updateSelf() {
+    const ok = await ui.confirm({ title: 'pinohub を更新しますか？', body: 'アプリが一度閉じます。', okLabel: '更新する' });
+    if (ok) await updater.install();
   }
 
   // AdGuard and AdGuard VPN need setting up after the install: the setup's step does both.
@@ -214,16 +190,43 @@
   <Section title="3pino Works">
     <SettingRow name="ベータ版">
       {#snippet control()}
-        <Toggle label="ベータ版" checked={beta} disabled={checking || installing !== null} onchange={setBeta} />
+        <Toggle
+          label="ベータ版"
+          checked={catalog.beta ?? false}
+          disabled={catalog.beta === null || checking || installing !== null}
+          onchange={(on) => catalog.setBeta(on)}
+        />
       {/snippet}
     </SettingRow>
     <div class="row">
       <span class="grow"></span>
-      <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={() => loadApps(true)}>
+      <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={checkAll}>
         {checking ? '確認中' : '確認'}
       </Button>
     </div>
-    {#each apps as app (app.id)}
+    {#if !isAndroid && updater.supported}
+      <div class="setting-row">
+        <AppIcon icon={null} logo={WORKS_LOGOS.pinohub} />
+        <div class="setting-row-info">
+          <div class="setting-row-name">pinohub</div>
+          <div class="setting-row-description">
+            {[updater.version ? `v${updater.version}` : '', selfUpdate.kind === 'available' ? `→ v${selfUpdate.version}` : '']
+              .filter(Boolean)
+              .join('・')}
+          </div>
+        </div>
+        <div class="setting-row-control">
+          {#if selfBusy}
+            <StatusLine busy>インストール中</StatusLine>
+          {:else if selfUpdate.kind === 'available'}
+            <Button variant="primary" icon={Download} disabled={installing !== null} onclick={updateSelf}>更新</Button>
+          {:else if selfUpdate.kind === 'latest'}
+            <span class="pill pill-ok">最新</span>
+          {/if}
+        </div>
+      </div>
+    {/if}
+    {#each apps.filter((a) => isAndroid || a.id !== 'pinohub') as app (app.id)}
       {@const action = appAction(app)}
       <div class="setting-row">
         <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />

@@ -16,6 +16,7 @@ permissions = [
   "allow-companion-apps",
   "allow-open-app",
   "allow-request-notifications",
+  "allow-grant-with-shizuku",
   "allow-shizuku-status",
   "allow-shizuku-request",
   "allow-catalog",

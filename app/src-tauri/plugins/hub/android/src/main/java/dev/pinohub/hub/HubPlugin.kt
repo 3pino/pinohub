@@ -801,6 +801,30 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve()
     }
 
+    /**
+     * The Android settings of the setup, granted through Shizuku (the shell may grant them): the
+     * notifications and the exception from battery optimization; also turns on start-on-boot. Each that
+     * fails is left to its own button. Resolves `{ notifications, battery }` (allowed after this).
+     */
+    @Command
+    fun grantWithShizuku(invoke: Invoke) {
+        background(invoke) {
+            val pkg = activity.packageName
+            if (ShizukuShell.state(activity) == ShizukuShell.State.READY) {
+                if (!notificationsAllowed()) {
+                    val r = runCatching { ShizukuShell.exec(listOf("pm", "grant", pkg, Manifest.permission.POST_NOTIFICATIONS), 15) }
+                    AppLog.i(TAG, "grant notifications: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
+                }
+                if (!batteryUnrestricted()) {
+                    val r = runCatching { ShizukuShell.exec(listOf("cmd", "deviceidle", "whitelist", "+$pkg"), 15) }
+                    AppLog.i(TAG, "battery exception: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
+                }
+            }
+            settings.startOnBoot = true
+            JSObject().put("notifications", notificationsAllowed()).put("battery", batteryUnrestricted())
+        }
+    }
+
     private fun notificationsAllowed(): Boolean =
         Build.VERSION.SDK_INT < 33 ||
             activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED

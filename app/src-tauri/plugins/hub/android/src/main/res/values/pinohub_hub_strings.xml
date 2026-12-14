@@ -4,7 +4,7 @@
     <string name="pinohub_service_starting">起動中</string>
     <string name="pinohub_service_running">tailnet とプロキシ 127.0.0.1:%1$d</string>
     <string name="pinohub_stop">停止</string>
-    <string name="pinohub_channel_clips">クリップボードとファイル</string>
+    <string name="pinohub_channel_clips">Pinohub Clip</string>
     <string name="pinohub_test_title">pinohub</string>
     <string name="pinohub_test_text">サーバーからの通知を受け取りました</string>
     <string name="pinohub_clip_from">%1$s から</string>

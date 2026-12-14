@@ -6,16 +6,20 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
 import dev.pinohub.hub.tunnel.TunnelSettings
 import org.json.JSONObject
+import kotlin.concurrent.thread
 
 /**
  * pinohub's own messages from the server: a clip someone sent (a notification with ［コピー］ or
- * ［保存］), a clip taken back, and the test message.
+ * ［保存］; a text from the user's own other device goes on the clipboard instead), a clip taken back,
+ * and the test message.
  */
 object Messages {
+    private const val TAG = "Messages"
     private const val CHANNEL = "pinohub-clips"
 
     fun handle(ctx: Context, m: PushProtocol.Incoming.Msg): String = when (m.data.optString("type")) {
@@ -35,6 +39,13 @@ object Messages {
         val clip = Clip.of(c) ?: return "bad clip"
         // Sent from this device: nothing to tell
         if (clip.fromDevice == TunnelSettings(ctx).deviceId) return "own clip"
+        // A text the user copied on another of their devices: on the clipboard, with no notification
+        if (isSyncedText(clip, PushClient.login)) {
+            thread(name = "pinohub-clip-sync") {
+                runCatching { Clips.copy(ctx, clip) }.onFailure { AppLog.w(TAG, "clip ${clip.id}: ${it.message}") }
+            }
+            return "clip copied"
+        }
         val title = if (clip.from == PushClient.login) {
             ctx.getString(R.string.pinohub_clip_from_self)
         } else {
@@ -61,6 +72,9 @@ object Messages {
         manager(ctx).notify(notificationId(clip.id), n)
         return "clip shown"
     }
+
+    /** From the same user (another of their devices) and a text: Pinohub Clip keeps the clipboards in step. */
+    fun isSyncedText(clip: Clip, login: String?): Boolean = !login.isNullOrEmpty() && clip.from == login && clip.kind == "text"
 
     fun notificationId(clipId: String): Int = 2000 + (clipId.hashCode() and 0x7ffffff)
 

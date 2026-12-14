@@ -1,12 +1,12 @@
 //! The one WebSocket to the server. Connects again by itself, waiting longer after each failure (up to
 //! a minute), and at once when the address changes.
 
-use super::messages::notice;
+use super::handoff::Handoff;
+use super::messages::{is_synced_text, notice};
 use super::protocol::{self, Incoming};
 use super::ServerStatus;
 use crate::apps::store;
 use futures_util::{SinkExt, StreamExt};
-use super::handoff::Handoff;
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
@@ -135,7 +135,8 @@ impl ServerLink {
         }
         let outbox = self.inner.outbox.lock().map_err(|_| "not_connected")?;
         let tx = outbox.as_ref().ok_or("not_connected")?;
-        tx.send(protocol::up(app, data)).map_err(|_| "not_connected")
+        tx.send(protocol::up(app, data))
+            .map_err(|_| "not_connected")
     }
 
     /// The server's address while connected; otherwise the reason it cannot be used.
@@ -335,6 +336,24 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
         let _ = app.emit(CLIPS_EVENT, data);
     }
     let login = link.status().login;
+    // A text the user copied on another of their devices: on this PC's clipboard, no notification
+    if kind == "clip" {
+        if let Some(clip) = data
+            .get("clip")
+            .filter(|c| is_synced_text(c, link.device(), &login))
+        {
+            let (app, link, clip) = (app.clone(), link.clone(), clip.clone());
+            tauri::async_runtime::spawn(async move {
+                let put = match link.clip_text(&clip).await {
+                    Ok(text) => super::clipsync::put(&app, text),
+                    Err(e) => Err(e),
+                };
+                if let Err(e) = put {
+                    eprintln!("pinohub: cannot put the clip on the clipboard: {e}");
+                }
+            });
+        }
+    }
     if let Some(n) = notice(data, link.device(), &login) {
         let app = app.clone();
         // The OS's notification service can be slow to answer: not on the connection's task

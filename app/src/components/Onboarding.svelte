@@ -43,8 +43,9 @@
   type StepId = OnboardingStep;
   const STEPS: { id: StepId; title: string; skippable?: boolean; auto?: boolean }[] = [
     { id: 'welcome', title: 'pinohub' },
-    { id: 'android', title: 'Android の設定', auto: true },
+    // Shizuku first: with it, the Android settings are granted in one go (no system screens)
     { id: 'shizuku', title: 'Shizuku', auto: true },
+    { id: 'android', title: 'Android の設定', auto: true },
     { id: 'adguardVpn', title: 'AdGuard VPN', skippable: true, auto: true },
     { id: 'adguard', title: 'AdGuard', skippable: true },
     { id: 'login', title: 'tailnet にログイン', auto: true },
@@ -265,6 +266,33 @@
     }
   }
 
+  // The Android step with Shizuku: grant what the shell can grant, once each time the step is shown.
+  // What fails stays on its own button below.
+  let granting = $state(false);
+  let grantedStep = -1;
+  $effect(() => {
+    if (current.id !== 'android') {
+      grantedStep = -1;
+      return;
+    }
+    if (!shizukuReady || grantedStep === step || isDone('android')) return;
+    grantedStep = step;
+    void grantAll();
+  });
+
+  async function grantAll() {
+    granting = true;
+    try {
+      await native.grantWithShizuku();
+      await settings.load();
+      hub.status = await native.status();
+    } catch {
+      // The buttons below still work.
+    } finally {
+      granting = false;
+    }
+  }
+
   async function setStartOnBoot(on: boolean) {
     if (settings.value) await settings.save({ ...settings.value, startOnBoot: on }, { quiet: true });
   }
@@ -278,6 +306,15 @@
   }
 
   async function install(app: CompanionApp) {
+    // Most people skip these two: make sure the install is wanted (opened from the apps screen, it is)
+    if (mode === 'first') {
+      const ok = await ui.confirm({
+        title: '必須ではありません。インストールしますか？',
+        body: `${app.name} は使わなくても pinohub は動作します。`,
+        okLabel: 'インストール',
+      });
+      if (!ok) return;
+    }
     installing = app.id;
     try {
       const r = await native.installCompanion(app.id);
@@ -441,6 +478,9 @@
           <p class="ob-lead">pinohub へようこそ</p>
         </div>
       {:else if current.id === 'android'}
+        {#if granting}
+          <StatusLine busy>Shizuku で設定しています</StatusLine>
+        {/if}
         {#if status}
           <Section title="必須">
             <SettingRow name="通知" icon={Bell}>

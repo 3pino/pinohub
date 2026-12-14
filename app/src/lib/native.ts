@@ -193,6 +193,8 @@ export const native = {
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,
   openApp: async (id: CompanionApp['id']) => (await call<{ opened: boolean }>('open_app', { id })).opened,
   requestNotifications: () => call<void>('request_notifications'),
+  /** Android: notifications, the battery exception and start-on-boot at once, through Shizuku. */
+  grantWithShizuku: () => call<{ notifications: boolean; battery: boolean }>('grant_with_shizuku'),
   shizukuStatus: () => call<ShizukuStatus>('shizuku_status'),
   /** Shows Shizuku's permission dialog; resolves with the state after the answer. */
   shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),

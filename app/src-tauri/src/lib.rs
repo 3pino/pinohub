@@ -37,7 +37,10 @@ pub fn run() {
         .on_window_event(tray::on_window_event)
         .setup(|app| {
             use tauri::Manager;
-            app.manage(server::ServerLink::start(app.handle()));
+            let link = server::ServerLink::start(app.handle());
+            // A text copied on this PC goes to the user's other devices (Pinohub Clip)
+            server::clipsync::start(app.handle(), link.clone());
+            app.manage(link);
             tray::setup(app);
             Ok(())
         })

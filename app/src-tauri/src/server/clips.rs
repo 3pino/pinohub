@@ -39,7 +39,7 @@ impl ServerLink {
         read_json(res).await.map(|_| ())
     }
 
-    async fn send_clip(
+    pub(super) async fn send_clip(
         &self,
         query: [(&str, String); 5],
         content_type: &str,
@@ -66,6 +66,15 @@ impl ServerLink {
                 e
             }
         })
+    }
+
+    /// The text of a text clip (sent along for small ones, read from the server otherwise).
+    pub(super) async fn clip_text(&self, clip: &Value) -> Result<String, String> {
+        if let Some(t) = clip.get("text").and_then(Value::as_str) {
+            return Ok(t.to_owned());
+        }
+        let id = clip.get("id").and_then(Value::as_str).unwrap_or("");
+        self.data(id).await?.text().await.map_err(request_error)
     }
 
     async fn data(&self, id: &str) -> Result<reqwest::Response, String> {
