@@ -1,0 +1,451 @@
+package dev.pinohub.hub.core
+
+import android.Manifest
+import android.content.Context
+import android.content.pm.PackageManager
+import android.net.Uri
+import android.os.Build
+import android.os.PowerManager
+import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.Companions
+import dev.pinohub.hub.Downloads
+import dev.pinohub.hub.Hub
+import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.installer.Installer
+import dev.pinohub.hub.installer.ShizukuShell
+import dev.pinohub.hub.link.Link
+import dev.pinohub.hub.link.ServerFinder
+import dev.pinohub.hub.link.SetupRequest
+import dev.pinohub.hub.push.Clips
+import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.push.PushProtocol
+import dev.pinohub.hub.push.ShareRequest
+import dev.pinohub.hub.tunnel.AdGuardBackup
+import dev.pinohub.hub.tunnel.Automation
+import dev.pinohub.hub.tunnel.Checks
+import dev.pinohub.hub.tunnel.CoreState
+import dev.pinohub.hub.tunnel.Diagnostics
+import dev.pinohub.hub.tunnel.Report
+import dev.pinohub.hub.tunnel.ReportProgress
+import dev.pinohub.hub.tunnel.TunnelOptions
+import dev.pinohub.hub.tunnel.TunnelService
+import dev.pinohub.hub.tunnel.TunnelSettings
+import okhttp3.RequestBody.Companion.toRequestBody
+import org.json.JSONArray
+import org.json.JSONObject
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.Executors
+import java.util.concurrent.TimeUnit
+
+/**
+ * What the screen asks the core (through [CoreProvider]), run in the core's process, where the
+ * service, the server connection and the settings live. The answers are the JSON the screen's
+ * commands resolve with (HubPlugin passes them on); the method names are the commands' in snake case.
+ * Everything that needs an activity (a picker, a permission dialog, opening another app) stays in
+ * HubPlugin.
+ */
+object CoreApi {
+    private const val TAG = "CoreApi"
+
+    /** A failure meant for the screen (a wrong input, not running): its message is shown, nothing is logged. */
+    class Refusal(message: String) : Exception(message)
+
+    private fun refuse(message: String): Nothing = throw Refusal(message)
+
+    /** The latest-release lookups of the catalog run side by side. */
+    private val lookups = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-lookup").apply { isDaemon = true } }
+
+    fun call(ctx: Context, method: String, a: JSONObject): JSONObject = when (method) {
+        "status" -> status(ctx)
+        "get_settings" -> getSettings(ctx)
+        "set_settings" -> setSettings(ctx, a)
+        "own_vpn" -> JSONObject().put("ownVpn", TunnelSettings(ctx).effectiveOptions.ownVpn)
+        "always_on_vpn" -> alwaysOnVpn(ctx)
+        "server_test" -> serverTest()
+        "clips_list" -> JSONObject().put("clips", Clips.list(ctx, a.optStringOrNull("before"))).put("login", PushClient.login)
+        "clips_users" -> JSONObject().put("users", Clips.users(ctx))
+        "clip_send_text" -> {
+            val text = a.optString("text")
+            if (text.isEmpty()) refuse("送るテキストがありません")
+            JSONObject().put("clip", Clips.sendText(ctx, text, a.strings("to")))
+        }
+        "clip_send_file" -> JSONObject().put("clip", Clips.sendFile(ctx, Uri.parse(a.getString("uri")), a.strings("to")))
+        "pending_share" -> pendingShare(ctx)
+        "send_shared" -> {
+            val p = ShareRequest.peek(ctx) ?: refuse("送るものがありません")
+            JSONObject().put("clips", Clips.sendShared(ctx, p, a.strings("to")))
+        }
+        "discard_shared" -> JSONObject().also { ShareRequest.clear(ctx) }
+        "clip_copy" -> JSONObject().also { Clips.copy(ctx, Clips.get(ctx, a.getString("id"))) }
+        "clip_save" -> JSONObject().put("path", Clips.save(ctx, Clips.get(ctx, a.getString("id"))))
+        "clip_delete" -> JSONObject().also { Clips.delete(ctx, a.getString("id")) }
+        "find_server" -> findServer(ctx, a.optInt("port", 0).takeIf { it > 0 })
+        "pending_setup" -> JSONObject().put("server", SetupRequest.take(ctx) ?: JSONObject.NULL)
+        "set_beta" -> JSONObject().also { TunnelSettings(ctx).beta = a.optBoolean("value") }
+        "set_onboarded" -> JSONObject().also { TunnelSettings(ctx).onboarded = a.optBoolean("value") }
+        "probe_exit" -> checkJson(Checks.probeExit(TunnelSettings(ctx).options))
+        "test_internet" -> {
+            val (via, direct) = Diagnostics.testInternet(TunnelSettings(ctx).options)
+            JSONObject().put("viaProxy", via).put("direct", direct)
+        }
+        "report" -> report(ctx)
+        "report_progress" -> {
+            val s = ReportProgress.state()
+            JSONObject().put("running", s.running).put("done", s.done).put("total", s.total)
+                .put("percent", ReportProgress.percent(s)).put("label", s.label)
+        }
+        "adguard_read" -> adguardRead(ctx, Uri.parse(a.getString("uri")))
+        "adguard_save_fixed" -> adguardSaveFixed(ctx, Uri.parse(a.getString("uri")))
+        "automation" -> automation(ctx, a.getString("action"))
+        "catalog" -> catalog(ctx, a.optBoolean("checkLatest"))
+        "install_app" -> installApp(ctx, a.getString("id"))
+        "install_companion" -> installCompanion(ctx, a.getString("id"))
+        "shizuku_status" -> JSONObject().put("state", ShizukuShell.state(ctx).code)
+        "shizuku_request" -> JSONObject().put("state", shizukuRequest(ctx).code)
+        "grant_with_shizuku" -> grantWithShizuku(ctx)
+        else -> throw IllegalArgumentException("unknown method: $method")
+    }
+
+    private fun status(ctx: Context): JSONObject {
+        val s = TunnelSettings(ctx)
+        val o = s.options
+        val state = TunnelService.state
+        // What the core runs with (or would start with): the companion apps it uses.
+        val used = TunnelService.runningOptions ?: s.effectiveOptions
+        val out = JSONObject()
+        out.put("routing", JSONObject().put("adguard", used.useAdguard).put("adguardVpn", used.exitEnabled))
+        out.put("vpnActive", TunnelService.runningVpn)
+        out.put("state", state.name.lowercase())
+        out.put("lastError", TunnelService.lastError)
+        out.put("coreVersion", TunnelService.coreVersion())
+        out.put("version", Hub.versionName())
+        out.put("proxyPort", o.proxyPort)
+        out.put("notifications", notificationsAllowed(ctx))
+        out.put("batteryUnrestricted", batteryUnrestricted(ctx))
+        out.put("hostname", o.hostname)
+        out.put("onboarded", s.onboarded)
+        out.put(
+            "server",
+            JSONObject()
+                .put("url", s.serverUrl)
+                .put("state", PushClient.state.name.lowercase())
+                .put("login", PushClient.login)
+                .put("error", PushClient.error),
+        )
+        if (state == CoreState.Running) {
+            val d = Diagnostics.status(used)
+            out.put("tailscale", tailscaleJson(d.tailscale))
+            out.put("checks", checksJson(d.checks))
+            out.put("settling", d.settling)
+        } else {
+            out.put("tailscale", JSONObject.NULL)
+            out.put("checks", JSONArray())
+            out.put("settling", false)
+        }
+        return out
+    }
+
+    private fun getSettings(ctx: Context): JSONObject {
+        val s = TunnelSettings(ctx)
+        val o = s.options
+        return JSONObject()
+            .put("authKey", o.authKey)
+            .put("hostname", o.hostname)
+            .put("controlUrl", o.controlUrl)
+            .put("useAdguard", o.useAdguard)
+            .put("proxyPort", o.proxyPort)
+            .put("exitEnabled", o.exitEnabled)
+            .put("exitHost", o.exitHost)
+            .put("exitPort", o.exitPort)
+            .put("exitUser", o.exitUser)
+            .put("exitPassword", o.exitPassword)
+            .put("powerMode", o.powerMode)
+            .put("excludedDomains", o.excludedDomains)
+            .put("adguardPassword", s.adguardPassword)
+            .put("adguardVpnPassword", s.adguardVpnPassword)
+            .put("startOnBoot", s.startOnBoot)
+            .put("serverUrl", s.serverUrl)
+    }
+
+    /**
+     * Saves the settings. Answers `{ restart, allowVpn, ownVpn }`: whether the running service must
+     * restart with them (the screen asks for the VPN consent first when [TunnelOptions.ownVpn], then
+     * sends the restart), and how it was running.
+     */
+    private fun setSettings(ctx: Context, a: JSONObject): JSONObject {
+        val proxyPort = a.optInt("proxyPort", 1081)
+        val exitPort = a.optInt("exitPort", 1080)
+        val exitHost = a.optString("exitHost", "127.0.0.1")
+        if (proxyPort !in 1024..65535 || exitPort !in 1..65535) {
+            refuse("ポートは 1024〜65535（AdGuard VPN は 1〜65535）で指定してください")
+        }
+        if (proxyPort == exitPort && exitHost.trim() == "127.0.0.1") {
+            refuse("プロキシと AdGuard VPN に、同じポートは使えません")
+        }
+        val serverUrl = PushProtocol.normalizeServer(a.optString("serverUrl"))
+            ?: refuse("サーバーのアドレスは http://ホスト名:ポート の形で指定してください")
+        val s = TunnelSettings(ctx)
+        val before = s.options
+        val serverChanged = serverUrl != s.serverUrl
+        if (serverChanged) {
+            s.serverUrl = serverUrl
+            // Another server numbers its messages anew
+            s.lastSeq = 0
+            PushClient.stop()
+            Link.announce(ctx)
+        }
+        s.options = TunnelOptions(
+            authKey = a.optString("authKey"),
+            hostname = a.optString("hostname"),
+            controlUrl = a.optString("controlUrl"),
+            useAdguard = a.optBoolean("useAdguard", true),
+            proxyPort = proxyPort,
+            exitEnabled = a.optBoolean("exitEnabled", true),
+            exitHost = exitHost,
+            exitPort = exitPort,
+            exitUser = a.optString("exitUser"),
+            exitPassword = a.optString("exitPassword"),
+            powerMode = a.optString("powerMode", "auto"),
+            excludedDomains = a.optString("excludedDomains"),
+        )
+        s.adguardPassword = a.optString("adguardPassword")
+        s.adguardVpnPassword = a.optString("adguardVpnPassword")
+        s.startOnBoot = a.optBoolean("startOnBoot")
+        Checks.forgetExit()
+        val restart = TunnelService.state != CoreState.Stopped && s.options != before
+        if (!restart && serverChanged && TunnelService.state == CoreState.Running) {
+            PushClient.start(ctx, s.options.proxyPort)
+        }
+        return JSONObject()
+            .put("restart", restart)
+            .put("allowVpn", TunnelService.runningAllowVpn)
+            .put("ownVpn", s.effectiveOptions.ownVpn)
+    }
+
+    /** The app set as Android's always-on VPN when it is not pinohub: `{ label }` (null when none). */
+    private fun alwaysOnVpn(ctx: Context): JSONObject {
+        val always = runCatching { Checks.alwaysOnVpn(ctx) }.getOrNull()?.takeIf { it != ctx.packageName }
+        return JSONObject().put("label", always?.let { Checks.appLabel(ctx, it) } ?: JSONObject.NULL)
+    }
+
+    /** Asks the server for a test message to this user's devices (it comes back as a notification). */
+    private fun serverTest(): JSONObject {
+        val (client, server) = PushClient.http() ?: refuse("サーバーに接続していません")
+        val request = okhttp3.Request.Builder()
+            .url(PushProtocol.apiUrl(server, "test"))
+            .post(ByteArray(0).toRequestBody())
+            .build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) refuse("サーバーがエラーを返しました（HTTP ${res.code}）")
+        }
+        return JSONObject()
+    }
+
+    private fun pendingShare(ctx: Context): JSONObject {
+        val p = ShareRequest.peek(ctx) ?: return JSONObject().put("share", JSONObject.NULL)
+        val files = JSONArray()
+        for (f in p.files) files.put(JSONObject().put("name", f.name).put("mime", f.mime).put("size", f.size))
+        return JSONObject().put("share", JSONObject().put("text", p.text ?: JSONObject.NULL).put("files", files))
+    }
+
+    private fun findServer(ctx: Context, typedPort: Int?): JSONObject {
+        val s = TunnelSettings(ctx)
+        if (TunnelService.state != CoreState.Running) refuse("先に Pinohub を起動してください")
+        val ts = Diagnostics.tailscale()
+        if (!ts.running) refuse("先に tailnet にログインしてください")
+        val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(it.name, it.ip, it.dns) }
+        val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort, typedPort, s.serverUrl)
+        val list = JSONArray()
+        found.forEach {
+            list.put(JSONObject().put("name", it.name).put("url", it.url).put("kind", it.kind.name.lowercase()).put("version", it.version))
+        }
+        return JSONObject().put("checked", devices.size).put("found", list)
+    }
+
+    /**
+     * Builds the report and writes it to Download/pinohub as `report_<date>_<time>.txt`. Answers
+     * `{ text, path, uri }` (path and uri null when it could not be written); the screen copies the text.
+     */
+    private fun report(ctx: Context): JSONObject {
+        val text = Report.build(ctx, withInternetTest = true)
+        val saved = runCatching {
+            val name = "report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.txt"
+            Downloads.save(ctx, name, "text/plain") { it.write(text.toByteArray()) }
+        }.onFailure { AppLog.w(TAG, "report not saved", it) }.getOrNull()
+        return JSONObject()
+            .put("text", text)
+            .put("path", saved?.path ?: JSONObject.NULL)
+            .put("uri", saved?.uri?.toString() ?: JSONObject.NULL)
+    }
+
+    /** Checks AdGuard's settings export the user picked; its Automation password is kept (the buttons need it). */
+    private fun adguardRead(ctx: Context, uri: Uri): JSONObject {
+        val json = AdGuardBackup.read(ctx, uri)
+        val s = TunnelSettings(ctx)
+        val a = AdGuardBackup.analyze(json, ctx.packageName, s.options.proxyPort)
+        val pinSet = a.pin != null && a.pin != s.adguardPassword
+        if (pinSet) s.adguardPassword = a.pin!!
+        return JSONObject()
+            .put("items", checksJson(a.items))
+            .put("needsFix", a.needsFix)
+            .put("pinSet", pinSet)
+    }
+
+    /** Writes the fixed copy of the export to Download/pinohub. Answers `{ path, uri }`. */
+    private fun adguardSaveFixed(ctx: Context, src: Uri): JSONObject {
+        val port = TunnelSettings(ctx).options.proxyPort
+        val fixed = AdGuardBackup.fix(AdGuardBackup.read(ctx, src), ctx.packageName, port)
+        val saved = Downloads.save(ctx, "adguard_settings_pinohub.zip", "application/zip") { out ->
+            AdGuardBackup.write(ctx, src, out, fixed)
+        }
+        return JSONObject().put("path", saved.path).put("uri", saved.uri.toString())
+    }
+
+    /** The setup check's buttons that drive AdGuard / AdGuard VPN. `ok` is false without the app's Automation password. */
+    private fun automation(ctx: Context, action: String): JSONObject {
+        val s = TunnelSettings(ctx)
+        val ok = when (action) {
+            "adguard_start" -> Automation.adguard(ctx, s, "start")
+            "adguard_proxy" -> Automation.adguardUsePinohub(ctx, s, quiet = false)
+            "vpn_connect" -> Automation.adguardVpn(ctx, s, "connect")
+            else -> throw IllegalArgumentException("unknown action: $action")
+        }
+        return JSONObject().put("ok", ok)
+    }
+
+    /** The catalog and what is installed; with [checkLatest] also each latest release. Without icons (the screen draws them). */
+    private fun catalog(ctx: Context, checkLatest: Boolean): JSONObject {
+        val list = JSONArray()
+        val beta = TunnelSettings(ctx).beta
+        val entries = Catalog.entries(beta)
+        val latest = if (checkLatest) {
+            entries.map { e -> lookups.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e, beta) } } }
+                .map { it.get() }
+        } else {
+            null
+        }
+        entries.forEachIndexed { i, e ->
+            val o = JSONObject()
+                .put("id", e.id)
+                .put("name", e.name)
+                .put("pkg", e.pkg)
+                .put("description", e.description)
+                .put("releasesUrl", e.releasesUrl())
+                .put("installed", Companions.versionName(ctx, e.pkg) ?: JSONObject.NULL)
+            val r = latest?.get(i)
+            o.put("latest", r?.getOrNull()?.version ?: JSONObject.NULL)
+            o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)
+            list.put(o)
+        }
+        return JSONObject().put("apps", list).put("beta", beta)
+    }
+
+    /**
+     * Installs or updates a catalog app through Shizuku. `{ ok: true, version }` or
+     * `{ ok: false, code, message }`. Updating pinohub itself ends both processes when Android replaces it.
+     */
+    private fun installApp(ctx: Context, id: String): JSONObject {
+        val entry = Catalog.byId(id) ?: throw IllegalArgumentException("unknown app")
+        return try {
+            val latest = Installer.install(ctx, entry, TunnelSettings(ctx).beta)
+            JSONObject().put("ok", true).put("version", latest.version)
+        } catch (f: Installer.Failure) {
+            AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
+            JSONObject().put("ok", false).put("code", f.code).put("message", f.message)
+        }
+    }
+
+    private fun installCompanion(ctx: Context, id: String): JSONObject {
+        val app = Companions.byId(id) ?: throw IllegalArgumentException("unknown app")
+        return try {
+            val version = Installer.installCompanion(ctx, app)
+            Checks.forgetExit()
+            JSONObject().put("ok", true).put("version", version)
+        } catch (f: Installer.Failure) {
+            AppLog.w(TAG, "install ${app.id} failed: ${f.code}: ${f.message}")
+            JSONObject().put("ok", false).put("code", f.code).put("message", f.message)
+        }
+    }
+
+    /**
+     * Asks Shizuku for the permission and waits for the answer (Shizuku shows its own dialog). Shizuku's
+     * binder comes to the core's process (its provider lives there), so the request is made here.
+     */
+    private fun shizukuRequest(ctx: Context): ShizukuShell.State {
+        val latch = CountDownLatch(1)
+        var result = ShizukuShell.State.NO_PERMISSION
+        ShizukuShell.requestPermission(ctx) {
+            result = it
+            latch.countDown()
+        }
+        if (!latch.await(SHIZUKU_WAIT_S, TimeUnit.SECONDS)) return ShizukuShell.state(ctx)
+        return result
+    }
+
+    /**
+     * The Android settings of the setup, granted through Shizuku: the notifications and the exception
+     * from battery optimization; also turns on start-on-boot. Answers `{ notifications, battery }`.
+     */
+    private fun grantWithShizuku(ctx: Context): JSONObject {
+        val pkg = ctx.packageName
+        if (ShizukuShell.state(ctx) == ShizukuShell.State.READY) {
+            if (!notificationsAllowed(ctx)) {
+                val r = runCatching { ShizukuShell.exec(listOf("pm", "grant", pkg, Manifest.permission.POST_NOTIFICATIONS), 15) }
+                AppLog.i(TAG, "grant notifications: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
+            }
+            if (!batteryUnrestricted(ctx)) {
+                val r = runCatching { ShizukuShell.exec(listOf("cmd", "deviceidle", "whitelist", "+$pkg"), 15) }
+                AppLog.i(TAG, "battery exception: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
+            }
+        }
+        TunnelSettings(ctx).startOnBoot = true
+        return JSONObject().put("notifications", notificationsAllowed(ctx)).put("battery", batteryUnrestricted(ctx))
+    }
+
+    private fun notificationsAllowed(ctx: Context): Boolean =
+        Build.VERSION.SDK_INT < 33 ||
+            ctx.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
+
+    private fun batteryUnrestricted(ctx: Context): Boolean =
+        ctx.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(ctx.packageName) == true
+
+    private fun tailscaleJson(t: Diagnostics.Tailscale): JSONObject {
+        val peers = JSONArray()
+        t.peers.forEach {
+            peers.put(JSONObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip))
+        }
+        return JSONObject()
+            .put("state", t.state)
+            .put("stateText", t.stateText)
+            .put("network", t.network)
+            .put("selfName", t.selfName)
+            .put("selfIps", JSONArray(t.selfIps))
+            .put("authUrl", t.authUrl)
+            .put("health", JSONArray(t.health))
+            .put("peers", peers)
+            .put("error", t.error)
+    }
+
+    private fun checkJson(item: Checks.Item): JSONObject =
+        JSONObject()
+            .put("level", item.level.code)
+            .put("what", item.what)
+            .put("fix", item.fix)
+            .put("action", item.action)
+            .put("actionLabel", item.actionLabel)
+
+    private fun checksJson(items: List<Checks.Item>): JSONArray = JSONArray().also { out -> items.forEach { out.put(checkJson(it)) } }
+
+    private fun JSONObject.optStringOrNull(key: String): String? = if (isNull(key)) null else optString(key)
+
+    private fun JSONObject.strings(key: String): List<String> {
+        val arr = optJSONArray(key) ?: return emptyList()
+        return (0 until arr.length()).map { arr.getString(it) }
+    }
+
+    /** How long a Shizuku permission dialog may stay open. */
+    private const val SHIZUKU_WAIT_S = 120L
+}

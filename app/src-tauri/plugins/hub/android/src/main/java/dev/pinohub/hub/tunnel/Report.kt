@@ -6,6 +6,7 @@ import android.os.Build
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
+import dev.pinohub.hub.ProcessMemory
 import dev.pinohub.hub.push.PushClient
 import java.io.File
 import java.io.RandomAccessFile
@@ -60,6 +61,10 @@ object Report {
         sb.append("Tailscale app: ${Companions.versionName(context, Companions.TAILSCALE) ?: "not installed"}\n")
         sb.append("always-on VPN: ${runCatching { Checks.alwaysOnVpn(context) }.getOrNull() ?: "none or unknown"}\n")
         sb.append(vpnNetworks())
+
+        // The core and the screen run in separate processes: how much each holds now
+        section("processes and memory")
+        sb.append(runCatching { ProcessMemory.render(ProcessMemory.read(context), context.packageName) }.getOrElse { "failed: ${it.message}" }).append('\n')
 
         section("settings")
         sb.append("auth key: ${if (o.authKey.isEmpty()) "(empty)" else "set, ${o.authKey.length} chars"}\n")

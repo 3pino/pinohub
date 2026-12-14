@@ -1,11 +1,19 @@
 package dev.pinohub.hub
 
+import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
+import android.os.Build
+import java.io.File
 
 /**
  * Process-wide state of the hub. The plugin lives in a library, so there is no Application
  * class of our own: whoever runs first (the plugin, the service, the boot receiver) calls [init].
+ *
+ * Pinohub runs in two processes (docs/tunnel.md, "プロセス"): the app's own process is the core
+ * (the service, the server connection, the providers and receivers), and the screen (Tauri's
+ * WebView and Rust) has a process of its own, `:ui`, that Android may end once it is closed.
+ * The screen reaches the core only through [dev.pinohub.hub.core.CoreProvider].
  */
 object Hub {
     @Volatile
@@ -19,10 +27,22 @@ object Hub {
         if (ctx != null) return
         val app = context.applicationContext
         ctx = app
-        AppLog.init(app.filesDir)
-        // Why the process before this one ended (once per exit), beside the service's own lines
-        runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
+        AppLog.init(app.filesDir, if (isCore(app)) "" else "[ui] ")
+        // Why the core's process before this one ended (once per exit), beside the service's own lines
+        if (isCore(app)) runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
     }
+
+    /** This process's name: the package for the core, `<package>:ui` for the screen. */
+    val processName: String by lazy {
+        if (Build.VERSION.SDK_INT >= 28) {
+            Application.getProcessName()
+        } else {
+            runCatching { File("/proc/self/cmdline").readText().substringBefore('\u0000').trim() }.getOrDefault("")
+        }
+    }
+
+    /** Whether this is the core's process (the app's own, where the service runs). */
+    fun isCore(context: Context): Boolean = processName.isEmpty() || processName == context.packageName
 
     val connectivity: ConnectivityManager by lazy {
         context.getSystemService(ConnectivityManager::class.java)

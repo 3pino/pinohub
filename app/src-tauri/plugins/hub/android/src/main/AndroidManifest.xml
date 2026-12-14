@@ -48,6 +48,14 @@
             android:authorities="dev.pinohub.app.link"
             android:exported="true" />
 
+        <!-- The screen's way into the core (core/CoreProvider.kt). The screen (MainActivity) runs in its
+             own process, ":ui"; everything declared here has no process attribute and runs in the
+             app's own process with the service (docs/tunnel.md, "プロセス"). -->
+        <provider
+            android:name="dev.pinohub.hub.core.CoreProvider"
+            android:authorities="${applicationId}.core"
+            android:exported="false" />
+
         <!-- pinohub://setup?server=...: an app hands over the address it used to keep; the screen asks the user -->
         <activity
             android:name="dev.pinohub.hub.link.SetupActivity"

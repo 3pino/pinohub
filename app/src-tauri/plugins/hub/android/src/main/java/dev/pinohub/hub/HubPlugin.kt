@@ -5,10 +5,9 @@ import android.app.Activity
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Intent
-import android.content.pm.PackageManager
 import android.net.Uri
+import android.net.VpnService
 import android.os.Build
-import android.os.PowerManager
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.activity.result.ActivityResult
@@ -20,31 +19,11 @@ import app.tauri.plugin.Invoke
 import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
+import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.installer.Catalog
-import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ShizukuShell
-import dev.pinohub.hub.link.Link
-import dev.pinohub.hub.link.SetupRequest
-import dev.pinohub.hub.push.Clips
-import dev.pinohub.hub.push.ShareRequest
-import dev.pinohub.hub.push.PushClient
-import dev.pinohub.hub.push.PushProtocol
-import okhttp3.RequestBody.Companion.toRequestBody
-import dev.pinohub.hub.tunnel.AdGuardBackup
-import dev.pinohub.hub.tunnel.Automation
-import dev.pinohub.hub.tunnel.Checks
-import dev.pinohub.hub.link.ServerFinder
-import dev.pinohub.hub.tunnel.CoreState
-import dev.pinohub.hub.tunnel.Diagnostics
-import dev.pinohub.hub.tunnel.Report
-import dev.pinohub.hub.tunnel.ReportProgress
-import dev.pinohub.hub.tunnel.TunnelOptions
-import dev.pinohub.hub.tunnel.TunnelService
-import dev.pinohub.hub.tunnel.TunnelSettings
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.Executors
+import org.json.JSONArray
 import org.json.JSONObject
 
 // Command arguments. Tauri builds them from JSON.
@@ -123,6 +102,11 @@ class CatalogArgs {
 /**
  * The entry from the WebView (Svelte) to the resident service. The command names and
  * permissions match build.rs and permissions/default.toml.
+ *
+ * This runs in the screen's process (`:ui`). The service, the server connection and the settings
+ * live in the core's process: the commands ask it through [Core] ([dev.pinohub.hub.core.CoreApi]
+ * does the work) and keep here only what needs the activity (pickers, the VPN consent, permission
+ * dialogs, opening other apps) and what only reads the package manager (versions and icons).
  */
 @TauriPlugin
 class HubPlugin(private val activity: Activity) : Plugin(activity) {
@@ -131,144 +115,66 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         Hub.init(activity)
     }
 
-    private val settings get() = TunnelSettings(activity)
-
-    /** Blocking work (status, probes, report) never runs on the UI thread. */
+    /** Calls into the core never run on the UI thread. */
     private val worker = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-hub").apply { isDaemon = true } }
 
-    private fun background(invoke: Invoke, block: () -> JSObject) {
+    private fun background(invoke: Invoke, block: () -> JSONObject) {
         worker.execute {
             try {
-                invoke.resolve(block())
+                invoke.resolve(js(block()))
             } catch (t: Throwable) {
-                AppLog.e(TAG, "command failed", t)
+                AppLog.w(TAG, "command failed: ${t.message ?: t.javaClass.simpleName}")
                 invoke.reject(t.message ?: t.javaClass.simpleName)
             }
         }
     }
 
-    @Command
-    fun status(invoke: Invoke) {
-        background(invoke) {
-            val s = settings
-            val o = s.options
-            val state = TunnelService.state
-            // What the core runs with (or would start with): the companion apps it uses.
-            val used = TunnelService.runningOptions ?: s.effectiveOptions
-            val out = JSObject()
-            out.put("routing", JSObject().put("adguard", used.useAdguard).put("adguardVpn", used.exitEnabled))
-            out.put("vpnActive", TunnelService.runningVpn)
-            out.put("state", state.name.lowercase())
-            out.put("lastError", TunnelService.lastError)
-            out.put("coreVersion", TunnelService.coreVersion())
-            out.put("version", Hub.versionName())
-            out.put("proxyPort", o.proxyPort)
-            out.put("notifications", notificationsAllowed())
-            out.put("batteryUnrestricted", batteryUnrestricted())
-            out.put("hostname", o.hostname)
-            out.put("onboarded", s.onboarded)
-            out.put(
-                "server",
-                JSObject()
-                    .put("url", s.serverUrl)
-                    .put("state", PushClient.state.name.lowercase())
-                    .put("login", PushClient.login)
-                    .put("error", PushClient.error),
-            )
-            if (state == CoreState.Running) {
-                val d = Diagnostics.status(used)
-                out.put("tailscale", tailscaleJson(d.tailscale))
-                out.put("checks", checksJson(d.checks))
-                out.put("settling", d.settling)
-            } else {
-                out.put("tailscale", JSONObject.NULL)
-                out.put("checks", JSArray())
-                out.put("settling", false)
-            }
-            out
-        }
-    }
+    /** Runs [method] in the core and resolves with its answer. */
+    private fun core(invoke: Invoke, method: String, args: JSONObject = JSONObject()) =
+        background(invoke) { Core.call(activity, method, args) }
+
+    private fun js(o: JSONObject): JSObject = o as? JSObject ?: JSObject(o.toString())
 
     @Command
-    fun getSettings(invoke: Invoke) {
-        val s = settings
-        val o = s.options
-        val out = JSObject()
-        out.put("authKey", o.authKey)
-        out.put("hostname", o.hostname)
-        out.put("controlUrl", o.controlUrl)
-        out.put("useAdguard", o.useAdguard)
-        out.put("proxyPort", o.proxyPort)
-        out.put("exitEnabled", o.exitEnabled)
-        out.put("exitHost", o.exitHost)
-        out.put("exitPort", o.exitPort)
-        out.put("exitUser", o.exitUser)
-        out.put("exitPassword", o.exitPassword)
-        out.put("powerMode", o.powerMode)
-        out.put("excludedDomains", o.excludedDomains)
-        out.put("adguardPassword", s.adguardPassword)
-        out.put("adguardVpnPassword", s.adguardVpnPassword)
-        out.put("startOnBoot", s.startOnBoot)
-        out.put("serverUrl", s.serverUrl)
-        invoke.resolve(out)
-    }
+    fun status(invoke: Invoke) = core(invoke, "status")
+
+    @Command
+    fun getSettings(invoke: Invoke) = core(invoke, "get_settings")
 
     /** Saves the settings; a running service restarts when the tunnel options changed. Resolves `{ restarted }`. */
     @Command
     fun setSettings(invoke: Invoke) {
         val a = invoke.parseArgs(SettingsArgs::class.java)
-        if (a.proxyPort !in 1024..65535 || a.exitPort !in 1..65535) {
-            invoke.reject("ポートは 1024〜65535（AdGuard VPN は 1〜65535）で指定してください")
-            return
-        }
-        if (a.proxyPort == a.exitPort && a.exitHost.trim() == "127.0.0.1") {
-            invoke.reject("プロキシと AdGuard VPN に、同じポートは使えません")
-            return
-        }
-        val serverUrl = PushProtocol.normalizeServer(a.serverUrl)
-        if (serverUrl == null) {
-            invoke.reject("サーバーのアドレスは http://ホスト名:ポート の形で指定してください")
-            return
-        }
-        val s = settings
-        val before = s.options
-        val serverChanged = serverUrl != s.serverUrl
-        if (serverChanged) {
-            s.serverUrl = serverUrl
-            // Another server numbers its messages anew
-            s.lastSeq = 0
-            PushClient.stop()
-            Link.announce(activity)
-        }
-        s.options = TunnelOptions(
-            authKey = a.authKey,
-            hostname = a.hostname,
-            controlUrl = a.controlUrl,
-            useAdguard = a.useAdguard,
-            proxyPort = a.proxyPort,
-            exitEnabled = a.exitEnabled,
-            exitHost = a.exitHost,
-            exitPort = a.exitPort,
-            exitUser = a.exitUser,
-            exitPassword = a.exitPassword,
-            powerMode = a.powerMode,
-            excludedDomains = a.excludedDomains,
-        )
-        s.adguardPassword = a.adguardPassword
-        s.adguardVpnPassword = a.adguardVpnPassword
-        s.startOnBoot = a.startOnBoot
-        Checks.forgetExit()
-        val restart = TunnelService.state != CoreState.Stopped && s.options != before
-        if (!restart) {
-            if (serverChanged && TunnelService.state == CoreState.Running) {
-                PushClient.start(activity, s.options.proxyPort)
+        val args = JSONObject()
+            .put("authKey", a.authKey)
+            .put("hostname", a.hostname)
+            .put("controlUrl", a.controlUrl)
+            .put("useAdguard", a.useAdguard)
+            .put("proxyPort", a.proxyPort)
+            .put("exitEnabled", a.exitEnabled)
+            .put("exitHost", a.exitHost)
+            .put("exitPort", a.exitPort)
+            .put("exitUser", a.exitUser)
+            .put("exitPassword", a.exitPassword)
+            .put("powerMode", a.powerMode)
+            .put("excludedDomains", a.excludedDomains)
+            .put("adguardPassword", a.adguardPassword)
+            .put("adguardVpnPassword", a.adguardVpnPassword)
+            .put("startOnBoot", a.startOnBoot)
+            .put("serverUrl", a.serverUrl)
+        worker.execute {
+            val r = try {
+                Core.call(activity, "set_settings", args)
+            } catch (t: Throwable) {
+                invoke.reject(t.message ?: t.javaClass.simpleName)
+                return@execute
             }
-            return invoke.resolve(JSObject().put("restarted", false))
-        }
-        val allowVpn = TunnelService.runningAllowVpn
-        withVpnConsent(invoke, allowVpn) {
-            TunnelService.restart(activity, allowVpn)
-            invoke.resolve(JSObject().put("restarted", true))
+            if (!r.optBoolean("restart")) return@execute invoke.resolve(JSObject().put("restarted", false))
+            val allowVpn = r.optBoolean("allowVpn", true)
+            withVpnConsent(invoke, allowVpn, r.optBoolean("ownVpn")) {
+                Core.restartService(activity, allowVpn)
+                invoke.resolve(JSObject().put("restarted", true))
+            }
         }
     }
 
@@ -277,12 +183,21 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Volatile
     private var afterConsent: (() -> Unit)? = null
 
-    /** Runs [then] once Android allows pinohub's VPN (asks the user the first time). */
-    private fun withVpnConsent(invoke: Invoke, allowVpn: Boolean = true, then: () -> Unit) {
-        val ask = TunnelService.vpnConsent(activity, settings.effectiveOptions, allowVpn)
+    /**
+     * Runs [then] once Android allows pinohub's VPN (asks the user the first time). [ownVpn]: whether
+     * the core would be the VPN with the saved settings; null asks the core. Call off the UI thread.
+     */
+    private fun withVpnConsent(invoke: Invoke, allowVpn: Boolean = true, ownVpn: Boolean? = null, then: () -> Unit) {
+        val needed = try {
+            allowVpn && (ownVpn ?: Core.call(activity, "own_vpn").optBoolean("ownVpn"))
+        } catch (t: Throwable) {
+            invoke.reject(t.message ?: t.javaClass.simpleName)
+            return
+        }
+        val ask = if (needed) VpnService.prepare(activity) else null
         if (ask == null) return then()
         afterConsent = then
-        startActivityForResult(invoke, ask, "onVpnConsent")
+        activity.runOnUiThread { startActivityForResult(invoke, ask, "onVpnConsent") }
     }
 
     @ActivityCallback
@@ -296,9 +211,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         // Android closes the consent dialog at once while another app is the always-on VPN
         // (and pinohub then is not listed in the VPN settings either). Say so.
         worker.execute {
-            val always = runCatching { Checks.alwaysOnVpn(activity) }.getOrNull()?.takeIf { it != activity.packageName }
+            val label = runCatching { Core.call(activity, "always_on_vpn").optString("label").takeIf { it.isNotEmpty() && it != "null" } }.getOrNull()
             invoke.reject(
-                if (always != null) "VPN の常時接続が ${Checks.appLabel(activity, always)} になっているため、起動できません"
+                if (label != null) "VPN の常時接続が $label になっているため、起動できません"
                 else "VPN の許可が必要です",
             )
         }
@@ -307,42 +222,34 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun start(invoke: Invoke) {
         val allowVpn = runCatching { invoke.parseArgs(StartArgs::class.java).allowVpn }.getOrDefault(true)
-        withVpnConsent(invoke, allowVpn) {
-            TunnelService.start(activity, allowVpn)
-            invoke.resolve()
+        worker.execute {
+            withVpnConsent(invoke, allowVpn) {
+                Core.startService(activity, allowVpn)
+                invoke.resolve()
+            }
         }
     }
 
     @Command
     fun stop(invoke: Invoke) {
-        runCatching { TunnelService.stop(activity) }
+        runCatching { Core.stopService(activity) }
             .onSuccess { invoke.resolve() }
             .onFailure { invoke.reject(it.message ?: "stop failed") }
     }
 
     @Command
     fun restart(invoke: Invoke) {
-        withVpnConsent(invoke) {
-            TunnelService.restart(activity)
-            invoke.resolve()
+        worker.execute {
+            withVpnConsent(invoke) {
+                Core.restartService(activity)
+                invoke.resolve()
+            }
         }
     }
 
     /** Asks the server for a test message to this user's devices (it comes back as a notification). */
     @Command
-    fun serverTest(invoke: Invoke) {
-        background(invoke) {
-            val (client, server) = PushClient.http() ?: error("サーバーに接続していません")
-            val request = okhttp3.Request.Builder()
-                .url(PushProtocol.apiUrl(server, "test"))
-                .post(ByteArray(0).toRequestBody())
-                .build()
-            client.newCall(request).execute().use { res ->
-                if (!res.isSuccessful) error("サーバーがエラーを返しました（HTTP ${res.code}）")
-            }
-            JSObject()
-        }
-    }
+    fun serverTest(invoke: Invoke) = core(invoke, "server_test")
 
     // ---- Clips (the shared clipboard and files; docs/push.md) ----
 
@@ -350,22 +257,17 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun clipsList(invoke: Invoke) {
         val args = invoke.parseArgs(ClipListArgs::class.java)
-        background(invoke) { JSObject().put("clips", Clips.list(activity, args.before)).put("login", PushClient.login) }
+        core(invoke, "clips_list", JSONObject().put("before", args.before ?: JSONObject.NULL))
     }
 
     /** The other users of the server (who a clip can go to). */
     @Command
-    fun clipsUsers(invoke: Invoke) {
-        background(invoke) { JSObject().put("users", Clips.users(activity)) }
-    }
+    fun clipsUsers(invoke: Invoke) = core(invoke, "clips_users")
 
     @Command
     fun clipSendText(invoke: Invoke) {
         val args = invoke.parseArgs(ClipTextArgs::class.java)
-        background(invoke) {
-            if (args.text.isEmpty()) error("送るテキストがありません")
-            JSObject().put("clip", Clips.sendText(activity, args.text, args.to.toList()))
-        }
+        core(invoke, "clip_send_text", JSONObject().put("text", args.text).put("to", JSONArray(args.to.toList())))
     }
 
     /** Lets the user pick a file and sends it. Resolves `{ cancelled }` or `{ clip }`. */
@@ -386,65 +288,36 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             invoke.resolve(JSObject().put("cancelled", true))
             return
         }
-        val to = pendingClipTo
-        background(invoke) { JSObject().put("cancelled", false).put("clip", Clips.sendFile(activity, uri, to)) }
+        // The picker's grant is pinohub's (the app, not this process): the core reads the file
+        val args = JSONObject().put("uri", uri.toString()).put("to", JSONArray(pendingClipTo))
+        background(invoke) { Core.call(activity, "clip_send_file", args).put("cancelled", false) }
     }
 
     /** What another app shared to pinohub, waiting to be sent (it stays until sent or discarded). */
     @Command
-    fun pendingShare(invoke: Invoke) {
-        val p = ShareRequest.peek(activity)
-        if (p == null) {
-            invoke.resolve(JSObject().put("share", JSONObject.NULL))
-            return
-        }
-        val files = JSArray()
-        for (f in p.files) files.put(JSObject().put("name", f.name).put("mime", f.mime).put("size", f.size))
-        invoke.resolve(JSObject().put("share", JSObject().put("text", p.text ?: JSONObject.NULL).put("files", files)))
-    }
+    fun pendingShare(invoke: Invoke) = core(invoke, "pending_share")
 
     /** Sends what was shared to [ClipToArgs.to] (and my own devices). Resolves `{ clips }`. */
     @Command
     fun sendShared(invoke: Invoke) {
         val args = invoke.parseArgs(ClipToArgs::class.java)
-        background(invoke) {
-            val p = ShareRequest.peek(activity) ?: error("送るものがありません")
-            JSObject().put("clips", Clips.sendShared(activity, p, args.to.toList()))
-        }
+        core(invoke, "send_shared", JSONObject().put("to", JSONArray(args.to.toList())))
     }
 
     @Command
-    fun discardShared(invoke: Invoke) {
-        ShareRequest.clear(activity)
-        invoke.resolve()
-    }
+    fun discardShared(invoke: Invoke) = core(invoke, "discard_shared")
 
     /** Puts a text clip on the clipboard. */
     @Command
-    fun clipCopy(invoke: Invoke) {
-        val args = invoke.parseArgs(ClipIdArgs::class.java)
-        background(invoke) {
-            Clips.copy(activity, Clips.get(activity, args.id))
-            JSObject()
-        }
-    }
+    fun clipCopy(invoke: Invoke) = core(invoke, "clip_copy", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
     /** Saves a clip to Download/pinohub. Resolves `{ path }`. */
     @Command
-    fun clipSave(invoke: Invoke) {
-        val args = invoke.parseArgs(ClipIdArgs::class.java)
-        background(invoke) { JSObject().put("path", Clips.save(activity, Clips.get(activity, args.id))) }
-    }
+    fun clipSave(invoke: Invoke) = core(invoke, "clip_save", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
     /** Deletes a clip from everyone's history (only its sender may). */
     @Command
-    fun clipDelete(invoke: Invoke) {
-        val args = invoke.parseArgs(ClipIdArgs::class.java)
-        background(invoke) {
-            Clips.delete(activity, args.id)
-            JSObject()
-        }
-    }
+    fun clipDelete(invoke: Invoke) = core(invoke, "clip_delete", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
     /**
      * Looks for 3pino Works Servers among the online devices of the tailnet (port 8100 only).
@@ -453,64 +326,27 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun findServer(invoke: Invoke) {
         // The port is a setting of the server; 0: not given
-        val typedPort = invoke.parseArgs(PortArgs::class.java).port.takeIf { it > 0 }
-        background(invoke) {
-            val s = settings
-            if (TunnelService.state != CoreState.Running) error("先に Pinohub を起動してください")
-            val ts = Diagnostics.tailscale()
-            if (!ts.running) error("先に tailnet にログインしてください")
-            val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(it.name, it.ip, it.dns) }
-            val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort, typedPort, s.serverUrl)
-            val list = JSArray()
-            found.forEach {
-                list.put(JSObject().put("name", it.name).put("url", it.url).put("kind", it.kind.name.lowercase()).put("version", it.version))
-            }
-            JSObject().put("checked", devices.size).put("found", list)
-        }
+        core(invoke, "find_server", JSONObject().put("port", invoke.parseArgs(PortArgs::class.java).port))
     }
 
     /** The address an app handed over with `pinohub://setup` (once), or null. The screen asks the user before using it. */
     @Command
-    fun pendingSetup(invoke: Invoke) {
-        val server = SetupRequest.take(activity)
-        invoke.resolve(JSObject().put("server", server ?: JSONObject.NULL))
-    }
+    fun pendingSetup(invoke: Invoke) = core(invoke, "pending_setup")
 
     /** Offer pre-releases of the 3pino Works apps (the apps screen). */
     @Command
-    fun setBeta(invoke: Invoke) {
-        settings.beta = invoke.parseArgs(FlagArgs::class.java).value
-        invoke.resolve()
-    }
+    fun setBeta(invoke: Invoke) = core(invoke, "set_beta", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
     /** The first-run setup is done (or shown again: false). */
     @Command
-    fun setOnboarded(invoke: Invoke) {
-        settings.onboarded = invoke.parseArgs(FlagArgs::class.java).value
-        invoke.resolve()
-    }
+    fun setOnboarded(invoke: Invoke) = core(invoke, "set_onboarded", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
     /** AdGuard VPN's SOCKS5 with the saved settings, checked now. Resolves a check item. */
     @Command
-    fun probeExit(invoke: Invoke) {
-        background(invoke) {
-            val item = Checks.probeExit(settings.options)
-            JSObject()
-                .put("level", item.level.code)
-                .put("what", item.what)
-                .put("fix", item.fix)
-                .put("action", item.action)
-                .put("actionLabel", item.actionLabel)
-        }
-    }
+    fun probeExit(invoke: Invoke) = core(invoke, "probe_exit")
 
     @Command
-    fun testInternet(invoke: Invoke) {
-        background(invoke) {
-            val (via, direct) = Diagnostics.testInternet(settings.options)
-            JSObject().put("viaProxy", via).put("direct", direct)
-        }
-    }
+    fun testInternet(invoke: Invoke) = core(invoke, "test_internet")
 
     /**
      * Builds the report, copies it to the clipboard and also writes it to Download/pinohub as
@@ -519,39 +355,35 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun copyReport(invoke: Invoke) {
         background(invoke) {
-            val text = Report.build(activity, withInternetTest = true)
-            val saved = runCatching {
-                val name = "report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.txt"
-                Downloads.save(activity, name, "text/plain") { it.write(text.toByteArray()) }
-            }.onFailure { AppLog.w(TAG, "report not saved", it) }.getOrNull()
-            if (saved != null) lastSaved = saved to "text/plain"
+            val r = Core.call(activity, "report")
+            val text = r.getString("text")
+            remember(r, "text/plain")
             activity.runOnUiThread {
                 val cm = activity.getSystemService(ClipboardManager::class.java)
                 cm.setPrimaryClip(ClipData.newPlainText("pinohub report", text))
             }
-            JSObject().put("path", saved?.path ?: JSONObject.NULL).put("length", text.length)
+            JSONObject().put("path", r.opt("path") ?: JSONObject.NULL).put("length", text.length)
         }
     }
 
     /** How far the report is (the screen asks now and then while it is made). Answers at once, even while the report runs. */
     @Command
-    fun reportProgress(invoke: Invoke) {
-        val s = ReportProgress.state()
-        invoke.resolve(
-            JSObject().put("running", s.running).put("done", s.done).put("total", s.total)
-                .put("percent", ReportProgress.percent(s)).put("label", s.label),
-        )
-    }
+    fun reportProgress(invoke: Invoke) = core(invoke, "report_progress")
 
     /** The last file saved to Download/pinohub, and its type (for [openSaved]). */
     @Volatile
-    private var lastSaved: Pair<Downloads.Saved, String>? = null
+    private var lastSaved: Pair<Uri, String>? = null
+
+    private fun remember(saved: JSONObject, mime: String) {
+        val uri = saved.optString("uri").takeIf { !saved.isNull("uri") && it.isNotEmpty() } ?: return
+        lastSaved = Uri.parse(uri) to mime
+    }
 
     /** Opens Download/pinohub in the file manager (or the last saved file). Resolves `{ opened }`. */
     @Command
     fun openSaved(invoke: Invoke) {
-        val (saved, mime) = lastSaved ?: return invoke.resolve(JSObject().put("opened", false))
-        invoke.resolve(JSObject().put("opened", Downloads.openFolder(activity, saved.uri, mime)))
+        val (uri, mime) = lastSaved ?: return invoke.resolve(JSObject().put("opened", false))
+        invoke.resolve(JSObject().put("opened", Downloads.openFolder(activity, uri, mime)))
     }
 
     // ---- AdGuard's settings export ----
@@ -578,18 +410,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             return
         }
         background(invoke) {
-            val json = AdGuardBackup.read(activity, uri)
-            val s = settings
-            val a = AdGuardBackup.analyze(json, activity.packageName, s.options.proxyPort)
+            val r = Core.call(activity, "adguard_read", JSONObject().put("uri", uri.toString()))
             backupUri = uri
-            // The export carries the Automation password: pinohub's buttons need it.
-            val pinSet = a.pin != null && a.pin != s.adguardPassword
-            if (pinSet) s.adguardPassword = a.pin!!
-            JSObject()
-                .put("cancelled", false)
-                .put("items", checksJson(a.items))
-                .put("needsFix", a.needsFix)
-                .put("pinSet", pinSet)
+            r.put("cancelled", false)
         }
     }
 
@@ -598,13 +421,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun adguardSaveFixed(invoke: Invoke) {
         background(invoke) {
             val src = backupUri ?: error("AdGuard の設定ファイルを選んでください")
-            val port = settings.options.proxyPort
-            val fixed = AdGuardBackup.fix(AdGuardBackup.read(activity, src), activity.packageName, port)
-            val saved = Downloads.save(activity, "adguard_settings_pinohub.zip", "application/zip") { out ->
-                AdGuardBackup.write(activity, src, out, fixed)
-            }
-            lastSaved = saved to "application/zip"
-            JSObject().put("path", saved.path)
+            val r = Core.call(activity, "adguard_save_fixed", JSONObject().put("uri", src.toString()))
+            remember(r, "application/zip")
+            JSONObject().put("path", r.getString("path"))
         }
     }
 
@@ -615,11 +434,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun runAction(invoke: Invoke) {
         val action = invoke.parseArgs(ActionArgs::class.java).action
-        val s = settings
         val ok = when (action) {
-            "adguard_start" -> Automation.adguard(activity, s, "start")
-            "adguard_proxy" -> Automation.adguardUsePinohub(activity, s, quiet = false)
-            "vpn_connect" -> Automation.adguardVpn(activity, s, "connect")
+            "adguard_start", "adguard_proxy", "vpn_connect" ->
+                return core(invoke, "automation", JSONObject().put("action", action))
             "battery" -> {
                 activity.startActivity(
                     Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
@@ -676,21 +493,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun installCompanion(invoke: Invoke) {
-        val app = Companions.byId(invoke.parseArgs(AppArgs::class.java).id)
-        if (app == null) {
-            invoke.reject("unknown app")
-            return
-        }
-        background(invoke) {
-            try {
-                val version = Installer.installCompanion(activity, app)
-                Checks.forgetExit()
-                JSObject().put("ok", true).put("version", version)
-            } catch (f: Installer.Failure) {
-                AppLog.w(TAG, "install ${app.id} failed: ${f.code}: ${f.message}")
-                JSObject().put("ok", false).put("code", f.code).put("message", f.message)
-            }
-        }
+        val id = invoke.parseArgs(AppArgs::class.java).id
+        if (Companions.byId(id) == null) return invoke.reject("unknown app")
+        core(invoke, "install_companion", JSONObject().put("id", id))
     }
 
     /** Opens AdGuard / AdGuard VPN (their settings live there). Resolves `{ opened }`. */
@@ -708,21 +513,19 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** `{ state, manager }`: state is ShizukuShell.State's code; manager the installed Shizuku app, if any. */
     @Command
-    fun shizukuStatus(invoke: Invoke) {
-        invoke.resolve(shizukuJson(ShizukuShell.state(activity)))
-    }
+    fun shizukuStatus(invoke: Invoke) = background(invoke) { shizukuJson(Core.call(activity, "shizuku_status")) }
 
     /** Asks Shizuku for the permission (its dialog). Resolves like shizukuStatus once answered. */
     @Command
-    fun shizukuRequest(invoke: Invoke) {
-        ShizukuShell.requestPermission(activity) { invoke.resolve(shizukuJson(it)) }
-    }
+    fun shizukuRequest(invoke: Invoke) = background(invoke) { shizukuJson(Core.call(activity, "shizuku_request")) }
 
-    private fun shizukuJson(state: ShizukuShell.State): JSObject =
-        JSObject()
-            .put("state", state.code)
-            .put("manager", ShizukuShell.installedManager(activity) ?: JSONObject.NULL)
-            .put("icon", ShizukuShell.installedManager(activity)?.let { Icons.pngBase64(activity, it) } ?: JSONObject.NULL)
+    /** Adds the installed Shizuku app and its icon to the core's answer (`{ state }`). */
+    private fun shizukuJson(core: JSONObject): JSONObject {
+        val manager = ShizukuShell.installedManager(activity)
+        return core
+            .put("manager", manager ?: JSONObject.NULL)
+            .put("icon", manager?.let { Icons.pngBase64(activity, it) } ?: JSONObject.NULL)
+    }
 
     /** Opens an installed catalog app. Resolves `{ opened }`. */
     @Command
@@ -743,30 +546,14 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun catalog(invoke: Invoke) {
         val checkLatest = invoke.parseArgs(CatalogArgs::class.java).checkLatest
         background(invoke) {
-            val list = JSArray()
-            val beta = settings.beta
-            val entries = Catalog.entries(beta)
-            val latest = if (checkLatest) {
-                entries.map { e -> worker.submit<Result<Installer.Latest?>> { runCatching { Installer.latest(e, beta) } } }
-                    .map { it.get() }
-            } else {
-                null
+            val r = Core.call(activity, "catalog", JSONObject().put("checkLatest", checkLatest))
+            // The icons are drawn here: the screen's images stay out of the core's process
+            val apps = r.getJSONArray("apps")
+            for (i in 0 until apps.length()) {
+                val o = apps.getJSONObject(i)
+                o.put("icon", Icons.pngBase64(activity, o.getString("pkg")) ?: JSONObject.NULL)
             }
-            entries.forEachIndexed { i, e ->
-                val o = JSObject()
-                    .put("id", e.id)
-                    .put("name", e.name)
-                    .put("pkg", e.pkg)
-                    .put("description", e.description)
-                    .put("releasesUrl", e.releasesUrl())
-                    .put("installed", Companions.versionName(activity, e.pkg) ?: JSONObject.NULL)
-                    .put("icon", Icons.pngBase64(activity, e.pkg) ?: JSONObject.NULL)
-                val r = latest?.get(i)
-                o.put("latest", r?.getOrNull()?.version ?: JSONObject.NULL)
-                o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)
-                list.put(o)
-            }
-            JSObject().put("apps", list).put("beta", beta)
+            r
         }
     }
 
@@ -777,20 +564,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun installApp(invoke: Invoke) {
-        val entry = Catalog.byId(invoke.parseArgs(AppArgs::class.java).id)
-        if (entry == null) {
-            invoke.reject("unknown app")
-            return
-        }
-        background(invoke) {
-            try {
-                val latest = Installer.install(activity, entry, settings.beta)
-                JSObject().put("ok", true).put("version", latest.version)
-            } catch (f: Installer.Failure) {
-                AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
-                JSObject().put("ok", false).put("code", f.code).put("message", f.message)
-            }
-        }
+        val id = invoke.parseArgs(AppArgs::class.java).id
+        if (Catalog.byId(id) == null) return invoke.reject("unknown app")
+        core(invoke, "install_app", JSONObject().put("id", id))
     }
 
     @Command
@@ -807,66 +583,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
      * fails is left to its own button. Resolves `{ notifications, battery }` (allowed after this).
      */
     @Command
-    fun grantWithShizuku(invoke: Invoke) {
-        background(invoke) {
-            val pkg = activity.packageName
-            if (ShizukuShell.state(activity) == ShizukuShell.State.READY) {
-                if (!notificationsAllowed()) {
-                    val r = runCatching { ShizukuShell.exec(listOf("pm", "grant", pkg, Manifest.permission.POST_NOTIFICATIONS), 15) }
-                    AppLog.i(TAG, "grant notifications: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
-                }
-                if (!batteryUnrestricted()) {
-                    val r = runCatching { ShizukuShell.exec(listOf("cmd", "deviceidle", "whitelist", "+$pkg"), 15) }
-                    AppLog.i(TAG, "battery exception: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
-                }
-            }
-            settings.startOnBoot = true
-            JSObject().put("notifications", notificationsAllowed()).put("battery", batteryUnrestricted())
-        }
-    }
-
-    private fun notificationsAllowed(): Boolean =
-        Build.VERSION.SDK_INT < 33 ||
-            activity.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) == PackageManager.PERMISSION_GRANTED
-
-    private fun batteryUnrestricted(): Boolean =
-        activity.getSystemService(PowerManager::class.java)?.isIgnoringBatteryOptimizations(activity.packageName) == true
-
-    private fun tailscaleJson(t: Diagnostics.Tailscale): JSObject {
-        val peers = JSArray()
-        t.peers.forEach {
-            peers.put(JSObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip))
-        }
-        val health = JSArray()
-        t.health.forEach { health.put(it) }
-        val ips = JSArray()
-        t.selfIps.forEach { ips.put(it) }
-        return JSObject()
-            .put("state", t.state)
-            .put("stateText", t.stateText)
-            .put("network", t.network)
-            .put("selfName", t.selfName)
-            .put("selfIps", ips)
-            .put("authUrl", t.authUrl)
-            .put("health", health)
-            .put("peers", peers)
-            .put("error", t.error)
-    }
-
-    private fun checksJson(items: List<Checks.Item>): JSArray {
-        val out = JSArray()
-        items.forEach {
-            out.put(
-                JSObject()
-                    .put("level", it.level.code)
-                    .put("what", it.what)
-                    .put("fix", it.fix)
-                    .put("action", it.action)
-                    .put("actionLabel", it.actionLabel),
-            )
-        }
-        return out
-    }
+    fun grantWithShizuku(invoke: Invoke) = core(invoke, "grant_with_shizuku")
 
     companion object {
         private const val TAG = "HubPlugin"

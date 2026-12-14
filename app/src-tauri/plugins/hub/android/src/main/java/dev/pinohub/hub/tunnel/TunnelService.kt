@@ -75,6 +75,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             }
             ACTION_RESTART -> {
                 val allowVpn = intent.getBooleanExtra(EXTRA_ALLOW_VPN, true)
+                TunnelSettings(this).wantRunning = allowVpn
                 startForegroundCompat()
                 worker.execute {
                     if (state != CoreState.Stopped) {
@@ -87,6 +88,9 @@ class TunnelService : VpnService(), CommandServerHandler {
             }
             else -> {
                 val allowVpn = intent?.getBooleanExtra(EXTRA_ALLOW_VPN, true) ?: true
+                // Set here, in the core's process, not by the caller: the screen runs in a process of
+                // its own, and the core's copy of the settings would not see its write.
+                if (intent != null) TunnelSettings(this).wantRunning = allowVpn
                 startForegroundCompat()
                 if (state == CoreState.Stopped) {
                     worker.execute { startCore(allowVpn) }
@@ -325,9 +329,10 @@ class TunnelService : VpnService(), CommandServerHandler {
         private const val STOP_TIMEOUT_MS = 10_000L
         private const val CHANNEL_SERVICE = "pinohub-service"
         private const val NOTIFICATION_ID = 1
-        const val ACTION_STOP = "dev.pinohub.hub.STOP"
-        const val ACTION_RESTART = "dev.pinohub.hub.RESTART"
-        const val EXTRA_ALLOW_VPN = "allow_vpn"
+        // The same names as the screen's (dev.pinohub.hub.core.Core), which sends them without this class
+        const val ACTION_STOP = dev.pinohub.hub.core.Core.ACTION_STOP
+        const val ACTION_RESTART = dev.pinohub.hub.core.Core.ACTION_RESTART
+        const val EXTRA_ALLOW_VPN = dev.pinohub.hub.core.Core.EXTRA_ALLOW_VPN
 
         @Volatile
         var state: CoreState = CoreState.Stopped
@@ -392,20 +397,21 @@ class TunnelService : VpnService(), CommandServerHandler {
             libboxReady = true
         }
 
+        /*
+         * start / restart / stop only send the intent: the service itself saves `wantRunning`
+         * (onStartCommand), so that these work from the screen's process too (dev.pinohub.hub.core.Core).
+         */
         fun start(context: Context, allowVpn: Boolean = true) {
-            TunnelSettings(context).wantRunning = allowVpn
             context.startForegroundService(Intent(context, TunnelService::class.java).putExtra(EXTRA_ALLOW_VPN, allowVpn))
         }
 
         fun restart(context: Context, allowVpn: Boolean = true) {
-            TunnelSettings(context).wantRunning = allowVpn
             context.startForegroundService(
                 Intent(context, TunnelService::class.java).setAction(ACTION_RESTART).putExtra(EXTRA_ALLOW_VPN, allowVpn),
             )
         }
 
         fun stop(context: Context) {
-            TunnelSettings(context).wantRunning = false
             context.startService(Intent(context, TunnelService::class.java).setAction(ACTION_STOP))
         }
 

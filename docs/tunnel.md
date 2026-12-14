@@ -84,11 +84,28 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 
 `core/patches/tailscale/0001-magicsock-power-profile.patch` が、`sagernet/tailscale` に `magicsock.PowerProfile`（ハートビート・直接の道の再試行・定期の STUN・netcheck のキャッシュ）を足す。`core/patches/sing-box-lx/0001-tailscale-power-policy.patch` が、endpoint の設定 `neptuel_power_mode`（`auto` | `stock` | `derp` | `relaxed`）を足し、既定のネットワークから方式を選ぶ（モバイル回線 → 中継（DERP）だけ）。設定の名前は neptuel で作ったときのまま。
 
+## プロセス
+
+pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分だけ。
+
+| プロセス | 中身 | いつあるか |
+| --- | --- | --- |
+| `dev.pinohub.app`（コア） | `TunnelService`（libbox・Go のコア）、サーバーとの接続（`PushClient`）、通知、`LinkProvider`・`CoreProvider`・Shizuku の受け口、起動時の受信 | 常駐サービスが動いている間。画面から呼ばれたときも |
+| `dev.pinohub.app:ui`（画面） | `MainActivity`（Tauri の WebView と Rust）と `HubPlugin` | 画面を開いている間。閉じたあとは、Android がメモリを空けるときに終わらせる（タスクから消すと、すぐ終わる） |
+
+- 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（レポート・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
+- 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・ほかのアプリや設定を開く）と、パッケージの情報だけで済むもの（アプリの版とアイコン）
+- 設定（`TunnelSettings`）はコアのプロセスだけが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、ほかのプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
+- Shizuku の binder は、Shizuku の受け口があるコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
+- 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
+- `hub.log` には両方のプロセスが書く。画面の行には `[ui]` が付く。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
+- 「why the process ended before」は、コアのプロセスの終了だけを出す（画面のプロセスが終わるのは、ふつうのこと）
+
 ## 常駐が落ちるとき
 
 落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `hub.log` に書き、レポートの「why the process ended before」に新しい順に出す（理由・説明・重要度・メモリ）。理由の見方:
 
-- `LOW_MEMORY`: メモリ不足。大きいプロセスから止められる。pinohub は、Tauri の WebView と Go のコアが同じプロセスにいる
+- `LOW_MEMORY`: メモリ不足。大きいプロセスから止められる。画面（Tauri の WebView）は別のプロセスなので、コアのプロセスは小さい（「プロセス」）
 - `CRASH_NATIVE`: コアなどのネイティブのクラッシュ（レポートの「core crash report」）
 - `USER_STOPPED`: 強制停止、またはタスクからのスワイプ
 - `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
@@ -145,7 +162,7 @@ AdGuard の zip には、圧縮しないエントリーで、大きさをデー�
 ## まだ確かめていないこと
 
 - 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
-- libbox（Go）と Tauri（Rust）を同じプロセスで動かしたとき
+- 画面を別のプロセスにしたあとの、実機でのメモリの量（レポートの「processes and memory」）と、画面とコアの間の呼び出し
 - AdGuard の画面の項目の名前（プロキシサーバーの道すじは、まだ日本語の画面と照らし合わせていない）
 - AdGuard がないときの pinohub の VPN（tun。DNS・常時接続・ほかの VPN に取られたとき）
 - AdGuard VPN を VPN モード（連携）にしたときの「接続確認」の見分け

@@ -10,11 +10,15 @@
         android:label="@string/app_name"
         android:theme="@style/Theme.pinohub_app"
         android:usesCleartextTraffic="${usesCleartextTraffic}">
+        <!-- The screen (the WebView and Tauri's Rust) has a process of its own: when it is closed,
+             Android may end it and free its memory while the service goes on in the app's own
+             process (the hub plugin's manifest; docs/tunnel.md, "プロセス"). -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
             android:label="@string/main_activity_title"
             android:name=".MainActivity"
+            android:process=":ui"
             android:exported="true">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
