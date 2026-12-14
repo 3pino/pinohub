@@ -99,7 +99,7 @@ pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 - Shizuku の binder は、Shizuku の受け口があるコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
 - `hub.log` には両方のプロセスが書く。画面の行には `[ui]` が付く。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
-- 画面のプロセスでは、androidx.startup の受け口（`InitializationProvider`）が動かない（既定のプロセスにだけ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `ProcessLifecycleInitializer` を自分で呼ぶ。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
+- 画面のプロセスでは、androidx.startup の受け口（`InitializationProvider`）が動かない（既定のプロセスにだけ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
 - 「why the process ended before」は、コアのプロセスの終了だけを出す（画面のプロセスが終わるのは、ふつうのこと）
 
 ## 常駐が落ちるとき
