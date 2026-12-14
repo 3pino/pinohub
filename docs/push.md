@@ -49,7 +49,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 - アドレスとデバイスの ID は、`<設定のフォルダ>/pinohub/config.json` の `server_url`・`device_id`（[link.md](link.md) の PC。アプリが読むのと同じファイル）。「設定」→「サーバー」で保存すると、すぐにつなぎ直す
 - プロキシは通さない。tailnet には OS の Tailscale でつながっている前提（サーバーの「探す」は Android だけ）
-- pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
+- pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。閉じたウィンドウは、隠さずに WebView ごと破棄する（隠した WebView は、接続を続けるだけのときも数百 MB を持つ）。開くときに作り直す（トレイの「開く」・2 回目の起動）。ログイン時の起動（`--hidden`）では、ウィンドウを作らない。ウィンドウの設定は `tauri.linux.conf.json` と `tauri.windows.conf.json`（`create: false`）に置き、Android は `tauri.conf.json` のまま。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
 - 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）
 - `hello` の `platform` は `linux` か `windows`、`name` はホスト名
 - `pinohub` 宛て: クリップとテストは、OS の通知にする（ボタンは無い。コピーと保存は画面で）。自分の PC から送ったものは出さない。自分のほかのデバイスから来たテキストは、通知せずにクリップボードに入れる。クリップが来た・消えたときは、画面に `pinohub://clips` を送り、開いている履歴を読み直す

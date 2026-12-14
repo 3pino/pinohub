@@ -16,8 +16,13 @@ use tauri_kit::{
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     // Single instance first (desktop only; the shared part is in tauri-kit).
-    let builder = tauri::Builder::default()
-        .with_single_instance()
+    let builder = tauri::Builder::default();
+    // A second launch opens the window (a PC: it is made again when it was closed)
+    #[cfg(any(windows, target_os = "linux"))]
+    let builder = builder.with_single_instance_then(tray::open_window);
+    #[cfg(not(any(windows, target_os = "linux")))]
+    let builder = builder.with_single_instance();
+    let builder = builder
         .with_platform(DEFAULT_GLOBAL_NAME, &PlatformInfo::detect())
         .plugin(tauri_plugin_opener::init())
         // Desktop self-update (updater and process). No-op on Android.
@@ -34,7 +39,6 @@ pub fn run() {
                 .args([tray::HIDDEN_ARG])
                 .build(),
         )
-        .on_window_event(tray::on_window_event)
         .setup(|app| {
             use tauri::Manager;
             let link = server::ServerLink::start(app.handle());
@@ -42,6 +46,7 @@ pub fn run() {
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
             tray::setup(app);
+            tray::open_first_window(app);
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -73,7 +78,20 @@ pub fn run() {
         .plugin(tauri_plugin_hub::init())
         .plugin(tauri_plugin_apk_updater::init());
 
-    builder
-        .run(tauri::generate_context!())
+    let app = builder
+        .build(tauri::generate_context!())
         .expect("failed to start pinohub");
+    app.run(|_app, _event| {
+        // The last window closing does not end pinohub while the tray is there (the window and its
+        // WebView are gone, the link to the server stays). The tray's 終了 exits with a code.
+        #[cfg(any(windows, target_os = "linux"))]
+        if let tauri::RunEvent::ExitRequested {
+            api, code: None, ..
+        } = &_event
+        {
+            if tray::present() {
+                api.prevent_exit();
+            }
+        }
+    });
 }

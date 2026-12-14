@@ -1,0 +1,15 @@
+{
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "create": false,
+        "title": "Pinohub",
+        "width": 900,
+        "height": 720,
+        "minWidth": 360,
+        "minHeight": 480
+      }
+    ]
+  }
+}

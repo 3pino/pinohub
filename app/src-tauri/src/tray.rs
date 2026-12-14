@@ -1,13 +1,15 @@
-//! pinohub stays in the tray on a PC: closing the window hides it, and the connection to the server
-//! goes on. The tray's menu opens the window again or quits. Started at login (`--hidden`), only the
-//! tray icon appears.
+//! pinohub stays in the tray on a PC: closing the window destroys it (and its WebView), and the
+//! connection to the server goes on. The tray's menu makes the window again or quits. Started at login
+//! (`--hidden`), only the tray icon appears and no window is made.
 //!
 //! Without a tray (Linux without libayatana-appindicator), closing the window quits as usual: there
-//! would be no way back to a hidden window.
+//! would be no way back to a closed window.
 
 use std::sync::atomic::{AtomicBool, Ordering};
-use tauri::{App, Manager, Window, WindowEvent};
+use tauri::{App, AppHandle, Manager, WebviewWindowBuilder};
 use tauri_kit::show_main_window;
+
+const LABEL: &str = "main";
 
 /// The argument of the login item: start without the window.
 pub const HIDDEN_ARG: &str = "--hidden";
@@ -21,11 +23,6 @@ pub fn setup(app: &App) {
         Ok(Ok(())) => TRAY.store(true, Ordering::SeqCst),
         Ok(Err(e)) => eprintln!("pinohub: no tray icon ({e})"),
         Err(_) => eprintln!("pinohub: no tray icon (the system's tray library is missing)"),
-    }
-    if TRAY.load(Ordering::SeqCst) && std::env::args().any(|a| a == HIDDEN_ARG) {
-        if let Some(w) = app.get_webview_window("main") {
-            let _ = w.hide();
-        }
     }
 }
 
@@ -43,7 +40,7 @@ fn build(app: &App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id().as_ref() {
-            "tray-open" => show_main_window(app),
+            "tray-open" => open_window(app),
             "tray-quit" => app.exit(0),
             _ => {}
         })
@@ -54,7 +51,7 @@ fn build(app: &App) -> tauri::Result<()> {
                 ..
             } = event
             {
-                show_main_window(tray.app_handle());
+                open_window(tray.app_handle());
             }
         });
     if let Some(icon) = app.default_window_icon() {
@@ -64,12 +61,46 @@ fn build(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
-/// Closing the window hides it while there is a tray to bring it back.
-pub fn on_window_event(window: &Window, event: &WindowEvent) {
-    if let WindowEvent::CloseRequested { api, .. } = event {
-        if TRAY.load(Ordering::SeqCst) {
-            api.prevent_close();
-            let _ = window.hide();
-        }
+/// Whether the tray icon is there (then the last window closing does not end the app).
+pub fn present() -> bool {
+    TRAY.load(Ordering::SeqCst)
+}
+
+/// The window at start: not made when started at login with a tray (only the icon appears).
+pub fn open_first_window(app: &App) {
+    if present() && std::env::args().any(|a| a == HIDDEN_ARG) {
+        return;
     }
+    open_window(app.handle());
+}
+
+/// Brings the window to the front. Closing the window destroys it with its WebView (a hidden WebView
+/// keeps hundreds of MB while pinohub only keeps the link to the server), so it is made again here.
+pub fn open_window(app: &AppHandle) {
+    if app.get_webview_window(LABEL).is_some() {
+        show_main_window(app);
+        return;
+    }
+    // Not on the caller's thread: a window made inside an event handler can wait for the very thread it runs on
+    let app = app.clone();
+    std::thread::spawn(move || {
+        let Some(config) = app
+            .config()
+            .app
+            .windows
+            .iter()
+            .find(|w| w.label == LABEL)
+            .cloned()
+        else {
+            eprintln!("pinohub: no window in the config");
+            return;
+        };
+        match WebviewWindowBuilder::from_config(&app, &config).and_then(|b| b.build()) {
+            Ok(w) => {
+                let _ = w.set_focus();
+            }
+            // Two openings at once: the other one made it
+            Err(e) => eprintln!("pinohub: the window could not be made ({e})"),
+        }
+    });
 }
