@@ -2,6 +2,7 @@
   import { onMount, untrack } from 'svelte';
   import Copy from '@lucide/svelte/icons/copy';
   import Download from '@lucide/svelte/icons/download';
+  import Eye from '@lucide/svelte/icons/eye';
   import FileIcon from '@lucide/svelte/icons/file';
   import ImageIcon from '@lucide/svelte/icons/image';
   import Paperclip from '@lucide/svelte/icons/paperclip';
@@ -42,6 +43,8 @@
   /** Image clips' previews (`data:` addresses), by clip ID. A clip with none is too big or not an ordinary image. */
   let previews = $state<Record<string, string>>({});
   const previewTried = new Set<string>();
+  /** Larger images are not read by themselves (each is a download): their 「表示」 button reads one. */
+  const AUTO_PREVIEW_MAX = 4 * 1024 * 1024;
   let previewing = false;
 
   /** Reads the previews of the image clips in the list, one at a time (they come over the server's link). */
@@ -50,7 +53,7 @@
     previewing = true;
     try {
       for (;;) {
-        const next = clips.find((c) => c.kind === 'image' && !previewTried.has(c.id));
+        const next = clips.find((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX && !previewTried.has(c.id));
         if (!next) break;
         previewTried.add(next.id);
         try {
@@ -66,7 +69,7 @@
   }
 
   $effect(() => {
-    if (clips.some((c) => c.kind === 'image')) untrack(() => void loadPreviews());
+    if (clips.some((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX)) untrack(() => void loadPreviews());
   });
 
   const connected = $derived(hub.server?.state === 'connected');
@@ -220,11 +223,19 @@
   /** A PC copies a text and an image (as an image); Android copies any clip (an image and a file as a file). */
   const canCopy = (clip: Clip) => clip.kind === 'text' || clip.kind === 'image' || isAndroid;
 
+  /** Reads one image for the list (a large one, on the user's word). */
+  const show = (clip: Clip) =>
+    run(clip, async () => {
+      const url = await native.clipPreview(clip.id);
+      if (url) previews[clip.id] = url;
+      else throw new Error('画像として表示できません');
+    });
+
   const copy = (clip: Clip) =>
     run(clip, async () => {
       if (clip.kind === 'image' && !isAndroid) {
         const url = previews[clip.id] ?? (await native.clipPreview(clip.id));
-        if (!url) throw new Error('大きいため、コピーできません。保存してください');
+        if (!url) throw new Error('画像としてコピーできません。保存してください');
         await copyImage(url);
       } else {
         await native.clipCopy(clip.id);
@@ -322,6 +333,9 @@
             {#if busy === clip.id}
               <StatusLine busy>処理中</StatusLine>
             {:else}
+              {#if clip.kind === 'image' && !previews[clip.id] && clip.size > AUTO_PREVIEW_MAX}
+                <IconButton label="表示" icon={Eye} onclick={() => show(clip)} />
+              {/if}
               {#if canCopy(clip)}
                 <IconButton label="コピー" icon={Copy} onclick={() => copy(clip)} />
               {/if}
@@ -376,5 +390,14 @@
     margin-top: var(--space-2);
     border-radius: var(--radius-sm);
     object-fit: contain;
+    /* A transparent image (an SVG) on a checkerboard, as in Fixplor's preview */
+    background-color: #fff;
+    background-image:
+      linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),
+      linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
+    background-size: 16px 16px;
+    background-position:
+      0 0,
+      8px 8px;
   }
 </style>

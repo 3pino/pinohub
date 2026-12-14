@@ -233,33 +233,31 @@ pub async fn clip_copy(
         .map_err(|e| format!("クリップボードに書けません（{e}）"))
 }
 
-/// The biggest image shown as a preview (a bigger one is saved or copied, not shown in the list).
-const PREVIEW_MAX: u64 = 4 * 1024 * 1024;
+/// The type of an image clip, for its `data:` address: `image/<name>` and nothing else in it (the
+/// sender names it). An SVG is an image here as in Fixplor: it is drawn by an `<img>` (no script runs,
+/// nothing is loaded from outside), and the server hands the content out as an attachment.
+fn image_mime(clip: &Value) -> Option<&str> {
+    if clip.get("kind").and_then(Value::as_str) != Some("image") {
+        return None;
+    }
+    let mime = clip.get("mime").and_then(Value::as_str)?;
+    let name = mime.strip_prefix("image/")?;
+    let plain = !name.is_empty()
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || matches!(c, '.' | '+' | '-'));
+    plain.then_some(mime)
+}
 
-/// The image types a preview is made of (no SVG: it can carry a script).
-const PREVIEW_TYPES: [&str; 6] = [
-    "image/png",
-    "image/jpeg",
-    "image/gif",
-    "image/webp",
-    "image/bmp",
-    "image/avif",
-];
-
-/// An image clip as a `data:` address for the list and for copying it as an image. Resolves `{ url }`;
-/// `url` is null when the clip is not a small, ordinary image.
+/// An image clip as a `data:` address, for the list and for copying it as an image. No size limit (the
+/// screen decides which ones to load by itself). Resolves `{ url }`; `url` is null for a clip that is not an image.
 #[tauri::command]
 pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
     use base64::Engine;
     let clip = link.clip(&id).await?;
-    let mime = clip.get("mime").and_then(Value::as_str).unwrap_or("");
-    let size = clip.get("size").and_then(Value::as_u64).unwrap_or(0);
-    if clip.get("kind").and_then(Value::as_str) != Some("image")
-        || !PREVIEW_TYPES.contains(&mime)
-        || size > PREVIEW_MAX
-    {
+    let Some(mime) = image_mime(&clip) else {
         return Ok(json!({ "url": null }));
-    }
+    };
     let bytes = link.data(&id).await?.bytes().await.map_err(request_error)?;
     let url = format!(
         "data:{mime};base64,{}",
@@ -387,6 +385,22 @@ async fn create_new(dir: &Path, name: &str) -> Result<(PathBuf, tokio::fs::File)
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn an_image_clip_has_a_plain_image_type() {
+        let c = |kind: &str, mime: &str| json!({ "kind": kind, "mime": mime });
+        assert_eq!(image_mime(&c("image", "image/png")), Some("image/png"));
+        assert_eq!(
+            image_mime(&c("image", "image/svg+xml")),
+            Some("image/svg+xml")
+        );
+        assert_eq!(image_mime(&c("file", "image/png")), None);
+        assert_eq!(image_mime(&c("image", "text/html")), None);
+        assert_eq!(image_mime(&c("image", "image/")), None);
+        // Nothing but the type may be put in the address
+        assert_eq!(image_mime(&c("image", "image/png,<b>")), None);
+        assert_eq!(image_mime(&c("image", "image/png;base64")), None);
+    }
 
     #[test]
     fn saved_names_stay_in_the_folder() {

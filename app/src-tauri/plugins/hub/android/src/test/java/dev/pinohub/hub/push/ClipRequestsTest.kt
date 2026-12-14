@@ -1,7 +1,9 @@
 package dev.pinohub.hub.push
 
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertThrows
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 class ClipRequestsTest {
@@ -41,6 +43,15 @@ class ClipRequestsTest {
         assertEquals("image", ClipRequests.kindOf("IMAGE/JPEG"))
         assertEquals("file", ClipRequests.kindOf("application/pdf"))
         assertEquals("file", ClipRequests.kindOf(""))
+    }
+
+    @Test fun imageClips() {
+        assertTrue(ClipRequests.isImageClip("image", "image/png"))
+        assertTrue(ClipRequests.isImageClip("image", "image/svg+xml"))
+        assertFalse(ClipRequests.isImageClip("file", "image/png"))
+        assertFalse(ClipRequests.isImageClip("image", "text/html"))
+        assertFalse(ClipRequests.isImageClip("image", "image/png,<b>"))
+        assertFalse(ClipRequests.isImageClip("image", "image/"))
     }
 
     @Test fun cacheFileNames() {

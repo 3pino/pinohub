@@ -33,6 +33,11 @@ object ClipRequests {
     /** `image` for pictures, else `file` (texts are sent as `text`). */
     fun kindOf(mime: String): String = if (mime.lowercase().startsWith("image/")) "image" else "file"
 
+    /** An image clip with a plain type (`image/<name>`, nothing else in it: it goes into a `data:` address). */
+    fun isImageClip(kind: String, mime: String): Boolean = kind == "image" && IMAGE_MIME.matches(mime)
+
+    private val IMAGE_MIME = Regex("^image/[A-Za-z0-9.+-]+$")
+
     /** A file name safe to make in the cache: no folders, no dots at the start; the ID when nothing is left. */
     fun fileNameOf(name: String, id: String): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\').trim().trimStart('.')
