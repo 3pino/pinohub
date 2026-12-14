@@ -185,7 +185,7 @@
   {:else if !connected}
     <Section title="サーバー">
       <p class="note">
-        クリップは、3Pino Works Server を通して、自分のほかのデバイスや友達に届きます。いまはサーバーに接続していません。
+        クリップは、3Pino Works Server を経由して、自分のほかのデバイスや友達に送られます。いまはサーバーに接続していません。
       </p>
       <div class="row">
         <span class="grow"></span>
@@ -195,7 +195,7 @@
   {:else}
     <Section title="送る">
       <div class="recipients" role="group" aria-label="宛先">
-        <span class="pill pill-accent">自分のデバイスにも届きます</span>
+        <span class="pill pill-accent">自分のデバイスにも送ります</span>
         {#each users as u (u.login)}
           <Button
             variant={to.includes(u.login) ? 'primary' : 'default'}
