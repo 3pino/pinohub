@@ -12,7 +12,7 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Finds 3Pino Works Servers on the tailnet: asks `/api/health` of each online device, through
+ * Finds 3pino Works Servers on the tailnet: asks `/api/health` of each online device, through
  * pinohub's own proxy. Runs only when the user asks.
  *
  * The server's port is a setting of the server, so several are tried per device: the one the user
@@ -30,7 +30,7 @@ object ServerFinder {
         /** A server with pinohub's part. */
         READY,
 
-        /** A 3Pino Works Server older than v0.2.0 (no pinohub's part). */
+        /** A 3pino Works Server older than v0.2.0 (no pinohub's part). */
         OLD,
 
         /** It has pinohub's part, but reports a problem (a database is down). */
@@ -44,11 +44,11 @@ object ServerFinder {
 
     data class Health(val kind: Kind, val version: String)
 
-    /** What `/api/health` told: not a 3Pino Works Server at all (null), or what kind of one. */
+    /** What `/api/health` told: not a 3pino Works Server at all (null), or what kind of one. */
     fun classify(body: String): Health? {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val apps = json.optJSONObject("apps") ?: return null
-        // Every 3Pino Works Server lists its apps; anything else that answers JSON is not one
+        // Every 3pino Works Server lists its apps; anything else that answers JSON is not one
         if (!apps.has("disnans") && !apps.has("offsave") && !apps.has("pinohub")) return null
         val version = json.optString("version")
         if (!apps.has("pinohub")) return Health(Kind.OLD, version)

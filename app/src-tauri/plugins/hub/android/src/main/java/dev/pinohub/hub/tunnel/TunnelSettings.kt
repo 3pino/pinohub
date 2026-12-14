@@ -79,7 +79,7 @@ class TunnelSettings(private val context: Context) {
         }
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
 
-    /** 3Pino Works Server (`http://host:8100`), where pinohub gets its messages and clips. Empty: none. */
+    /** 3pino Works Server (`http://host:8100`), where pinohub gets its messages and clips. Empty: none. */
     var serverUrl: String
         get() = str("server_url")
         set(v) = prefs.edit().putString("server_url", v.trim()).apply()

@@ -1,4 +1,4 @@
-//! The messages between pinohub and 3Pino Works Server (pino-works-server, crates/pinohub), and the
+//! The messages between pinohub and 3pino Works Server (pino-works-server, crates/pinohub), and the
 //! paths of its HTTP API. The same as the Kotlin side (push/PushProtocol.kt, push/ClipRequests.kt):
 //!
 //! ```text

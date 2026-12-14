@@ -246,7 +246,7 @@
   {:else if !connected}
     <Section title="サーバー">
       <p class="note">
-        Pinohub Clip は、3Pino Works Server を経由して、自分のデバイスのクリップボードをそろえます（友達にも送れます）。いまはサーバーに接続していません。
+        Pinohub Clip は、3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます（友達にも送れます）。いまはサーバーに接続していません。
       </p>
       <div class="row">
         <span class="grow"></span>

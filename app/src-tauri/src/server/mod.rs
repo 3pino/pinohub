@@ -1,4 +1,4 @@
-//! The link to 3Pino Works Server on a PC (Linux and Windows): one WebSocket while pinohub runs (the
+//! The link to 3pino Works Server on a PC (Linux and Windows): one WebSocket while pinohub runs (the
 //! window closed included: pinohub stays in the tray), and the server's HTTP API for the clips. The
 //! Android side is the Kotlin plugin (push/); the screen calls the same commands on both
 //! (`server_test`, `clips_list`, `clip_send_text`, ...), plus `server_status` and `set_server` here.

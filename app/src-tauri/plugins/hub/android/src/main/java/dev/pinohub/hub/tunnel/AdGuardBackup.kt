@@ -113,16 +113,16 @@ object AdGuardBackup {
         // pinohub must not be routed through AdGuard (its own traffic would loop back into it).
         val routed = json[FILTERING]?.optJSONObject("TrafficFilteringPermissionsList")
         when {
-            routed == null -> unknown("pinohub を AdGuard の対象外にする")
-            routed.value(pkg) == false -> ok("pinohub は AdGuard の対象外です")
-            else -> bad("pinohub が AdGuard の対象です")
+            routed == null -> unknown("Pinohub を AdGuard の対象外にする")
+            routed.value(pkg) == false -> ok("Pinohub は AdGuard の対象外です")
+            else -> bad("Pinohub が AdGuard の対象です")
         }
 
         val proxy = json[PROXY]
         when {
             proxy == null -> unknown("プロキシサーバー")
-            proxyIsPinohub(proxy, port) -> ok("プロキシサーバーは pinohub（127.0.0.1:$port）です")
-            else -> bad("プロキシサーバーが pinohub ではありません")
+            proxyIsPinohub(proxy, port) -> ok("プロキシサーバーは Pinohub（127.0.0.1:$port）です")
+            else -> bad("プロキシサーバーが Pinohub ではありません")
         }
 
         val routes = json[PROTECTION]?.value("ExcludedIPv4Routes") as? String

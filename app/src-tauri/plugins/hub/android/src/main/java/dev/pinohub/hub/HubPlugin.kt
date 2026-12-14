@@ -447,7 +447,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
-     * Looks for 3Pino Works Servers among the online devices of the tailnet (port 8100 only).
+     * Looks for 3pino Works Servers among the online devices of the tailnet (port 8100 only).
      * Only when the user asks; needs the core running and the tailnet logged in.
      */
     @Command
@@ -456,7 +456,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         val typedPort = invoke.parseArgs(PortArgs::class.java).port.takeIf { it > 0 }
         background(invoke) {
             val s = settings
-            if (TunnelService.state != CoreState.Running) error("先に pinohub を起動してください")
+            if (TunnelService.state != CoreState.Running) error("先に Pinohub を起動してください")
             val ts = Diagnostics.tailscale()
             if (!ts.running) error("先に tailnet にログインしてください")
             val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(it.name, it.ip, it.dns) }

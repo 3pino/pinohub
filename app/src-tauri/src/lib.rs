@@ -1,7 +1,7 @@
 // Installing and updating the 3pino Works apps on a PC (Android does it in the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod apps;
-// The link to 3Pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
+// The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
 // The tray icon and the window that hides instead of closing (a PC).

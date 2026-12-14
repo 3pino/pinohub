@@ -59,7 +59,7 @@ export interface HubStatus {
   routing: Routing;
   /** True when the running core currently holds Android's VPN interface. */
   vpnActive: boolean;
-  /** The connection to 3Pino Works Server (messages and clips). */
+  /** The connection to 3pino Works Server (messages and clips). */
   server: ServerStatus;
 }
 
@@ -73,7 +73,7 @@ export interface ReportProgress {
   label: string;
 }
 
-/** A 3Pino Works Server found on the tailnet. */
+/** A 3pino Works Server found on the tailnet. */
 export interface FoundServer {
   /** The device's name. */
   name: string;
@@ -123,7 +123,7 @@ export interface HubSettings {
   adguardPassword: string;
   adguardVpnPassword: string;
   startOnBoot: boolean;
-  /** 3Pino Works Server (`http://host:8100`); empty: none. */
+  /** 3pino Works Server (`http://host:8100`); empty: none. */
   serverUrl: string;
 }
 
@@ -203,7 +203,7 @@ export const native = {
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
-  /** Looks for 3Pino Works Servers among the online devices of the tailnet (only when asked). */
+  /** Looks for 3pino Works Servers among the online devices of the tailnet (only when asked). */
   findServer: (port: number | null) => call<FoundServers>('find_server', { port: port ?? 0 }),
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
@@ -238,7 +238,7 @@ export const native = {
   sendShared: async (to: string[]) => (await call<{ clips: Clip[] }>('send_shared', { to })).clips,
   discardShared: () => call<void>('discard_shared'),
   // A PC only (Android has them in `status` and `setSettings`).
-  /** The connection to 3Pino Works Server. */
+  /** The connection to 3pino Works Server. */
   serverStatus: () => call<ServerStatus>('server_status'),
   /** Saves the address (as typed) and connects; resolves it normalized. */
   setServer: async (url: string) => (await call<{ url: string }>('set_server', { url })).url,

@@ -5,7 +5,7 @@ import java.net.URI
 import java.security.SecureRandom
 
 /**
- * The messages between pinohub and 3Pino Works Server (pino-works-server, crates/pinohub):
+ * The messages between pinohub and 3pino Works Server (pino-works-server, crates/pinohub):
  *
  *   pinohub -> {"type":"hello","device":"<id>","name":"Pixel 9a","platform":"android"}
  *   server  -> {"type":"ready","login":"alice@github","name":"alice","up":true}

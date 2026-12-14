@@ -147,7 +147,7 @@
     {/if}
 
     <Section title="このアプリ">
-      <UpdateSettings {updater} appName="pinohub" notify={(text) => ui.toast(text)} />
+      <UpdateSettings {updater} appName="Pinohub" notify={(text) => ui.toast(text)} />
     </Section>
   </Page>
 {/if}

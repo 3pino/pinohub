@@ -103,7 +103,7 @@
         </div>
       {/if}
     {:else}
-      <SettingRow name="pinohub を対象外にする" description="アプリの管理 → pinohub をオフ" />
+      <SettingRow name="Pinohub を対象外にする" description="アプリの管理 → Pinohub をオフ" />
       <SettingRow
         name="プロキシサーバー"
         description={`設定 → フィルタリング → ネットワーク → プロキシ: SOCKS5 127.0.0.1:${draft?.proxyPort ?? hub.status?.proxyPort ?? 1081}`}

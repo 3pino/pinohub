@@ -1,6 +1,6 @@
 # サーバー連携を pinohub に集める計画
 
-disnans・Fixplor・offsave は、同じ 3Pino Works Server を使う。サーバーのアドレスの管理と、通知の配達を、pinohub に集める。この文書は、その計画。実装の前の設計で、決まっていないところは「未決」に書く。
+disnans・Fixplor・offsave は、同じ 3pino Works Server を使う。サーバーのアドレスの管理と、通知の配達を、pinohub に集める。この文書は、その計画。実装の前の設計で、決まっていないところは「未決」に書く。
 
 ## 決めたこと
 

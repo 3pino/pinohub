@@ -12,7 +12,7 @@
   "app": {
     "windows": [
       {
-        "title": "pinohub",
+        "title": "Pinohub",
         "width": 900,
         "height": 720,
         "minWidth": 360,

@@ -40,7 +40,7 @@ pub fn set_beta_in(dir: &Path, value: bool) -> Result<(), String> {
     })
 }
 
-/// 3Pino Works Server (`http://host:8100`); empty: none. The apps read the same key.
+/// 3pino Works Server (`http://host:8100`); empty: none. The apps read the same key.
 pub fn server_url_in(dir: &Path) -> String {
     read(dir)
         .get("server_url")

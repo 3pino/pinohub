@@ -42,7 +42,7 @@
 
   type StepId = OnboardingStep;
   const STEPS: { id: StepId; title: string; skippable?: boolean; auto?: boolean }[] = [
-    { id: 'welcome', title: 'pinohub' },
+    { id: 'welcome', title: 'Pinohub' },
     // Shizuku first: with it, the Android settings are granted in one go (no system screens)
     { id: 'shizuku', title: 'Shizuku', auto: true },
     { id: 'android', title: 'Android の設定', auto: true },
@@ -310,7 +310,7 @@
     if (mode === 'first') {
       const ok = await ui.confirm({
         title: '必須ではありません。インストールしますか？',
-        body: `${app.name} は使わなくても pinohub は動作します。`,
+        body: `${app.name} は使わなくても Pinohub は動作します。`,
         okLabel: 'インストール',
       });
       if (!ok) return;
@@ -422,7 +422,7 @@
   const agNo = (s: AgStep) => agSteps.indexOf(s) + 1;
 
   const levelIcon = (c: CheckItem) => (c.level === 'ok' ? CircleCheck : c.level === 'warn' ? CircleAlert : CircleX);
-  const vpnHolder = $derived(status?.routing.adguard ? 'AdGuard' : 'pinohub');
+  const vpnHolder = $derived(status?.routing.adguard ? 'AdGuard' : 'Pinohub');
 </script>
 
 {#snippet appRow(app: CompanionApp | undefined, id: CompanionApp['id'])}
@@ -475,7 +475,7 @@
       {#if current.id === 'welcome'}
         <div class="ob-welcome">
           <img src="/icon.svg" alt="" width="96" height="96" />
-          <p class="ob-lead">pinohub へようこそ</p>
+          <p class="ob-lead">Pinohub へようこそ</p>
         </div>
       {:else if current.id === 'android'}
         {#if granting}

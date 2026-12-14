@@ -15,7 +15,7 @@
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
 
-  // The address of 3Pino Works Server: typed, or found on the tailnet (Android), with the state of the
+  // The address of 3pino Works Server: typed, or found on the tailnet (Android), with the state of the
   // connection under it. Used in the settings and in the first-run setup. Android saves it with the
   // other settings (the service restarts); a PC with its own command (src-tauri/src/server).
   let { test = false }: { test?: boolean } = $props();
@@ -50,7 +50,7 @@
   // Search only when asked: the core must run and the tailnet must be logged in.
   const searchBlock = $derived(
     !serviceRunning
-      ? '先に pinohub を起動してください'
+      ? '先に Pinohub を起動してください'
       : hub.status?.tailscale?.state !== 'Running'
         ? '先に tailnet にログインしてください'
         : '',
@@ -117,7 +117,7 @@
   }
 </script>
 
-<Section title="3Pino Works Server">
+<Section title="3pino Works Server">
   <label class="field">
     <span class="field-label">アドレス</span>
     <input class="input" type="url" autocomplete="off" spellcheck="false" placeholder="http://サーバー:8100" bind:value={url} />

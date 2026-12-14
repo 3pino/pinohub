@@ -42,7 +42,7 @@ dependencies {
     // Installs and updates with the shell's rights (installer/)
     implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")
     implementation("dev.rikka.shizuku:provider:${versions.getProperty("shizuku")}")
-    // The WebSocket to 3Pino Works Server and the clips' downloads (push/)
+    // The WebSocket to 3pino Works Server and the clips' downloads (push/)
     implementation("com.squareup.okhttp3:okhttp:${versions.getProperty("okhttp")}")
     implementation(project(":tauri-android"))
     testImplementation("junit:junit:${versions.getProperty("junit")}")

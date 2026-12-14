@@ -63,7 +63,7 @@ object Checks {
         if (Companions.installed(ctx, Companions.TAILSCALE)) {
             out += Item(
                 Level.WARN, "Tailscale 公式アプリがインストールされています",
-                "不要です（VPN を使用すると、pinohub と AdGuard が起動できません）",
+                "不要です（VPN を使用すると、Pinohub と AdGuard が起動できません）",
             )
         }
         out += if (o.ownVpn) ownVpn(ctx, o, tailnetIps, uptimeMs) else viaAdguard(ctx, o, tailnetIps, uptimeMs)
@@ -107,19 +107,19 @@ object Checks {
         val always = alwaysOnVpn(ctx)?.takeIf { it != ctx.packageName }
         if (vpns.isEmpty()) {
             out += Item(
-                Level.BAD, "pinohub の VPN が停止しています",
+                Level.BAD, "Pinohub の VPN が停止しています",
                 if (always != null) "VPN の常時接続が ${appLabel(ctx, always)} になっています" else "",
                 action = "vpn_settings", actionLabel = "VPN の設定",
             )
         } else if (tailnetMissed(vpns, tailnetIps).isEmpty()) {
-            out += Item(Level.OK, "tailnet への通信が pinohub を経由しています")
+            out += Item(Level.OK, "tailnet への通信が Pinohub を経由しています")
         } else if (uptimeMs >= SETTLE_MS) {
-            out += Item(Level.BAD, "tailnet への通信が pinohub を経由していません", action = "vpn_settings", actionLabel = "VPN の設定")
+            out += Item(Level.BAD, "tailnet への通信が Pinohub を経由していません", action = "vpn_settings", actionLabel = "VPN の設定")
         }
         if (always != null && vpns.isNotEmpty()) {
             out += Item(
                 Level.WARN, "VPN の常時接続が ${appLabel(ctx, always)} になっています",
-                "再起動のあと、pinohub が起動できません",
+                "再起動のあと、Pinohub が起動できません",
                 action = "vpn_settings", actionLabel = "VPN の設定",
             )
         }
@@ -159,8 +159,8 @@ object Checks {
         // 1. pinohub outside AdGuard.
         if (ownInVpn && !vpnMode) {
             out += Item(
-                Level.BAD, "pinohub の通信が VPN を経由しています",
-                "AdGuard → アプリの管理 → pinohub をオフにする",
+                Level.BAD, "Pinohub の通信が VPN を経由しています",
+                "AdGuard → アプリの管理 → Pinohub をオフにする",
                 action = "adguard_open", actionLabel = "開く",
             )
         }
@@ -180,7 +180,7 @@ object Checks {
             if (vpnMode) {
                 // Reported above.
             } else if (missed.isEmpty()) {
-                out += Item(Level.OK, "AdGuard が tailnet への通信を pinohub に渡しています")
+                out += Item(Level.OK, "AdGuard が tailnet への通信を Pinohub に渡しています")
             } else {
                 out += Item(
                     Level.BAD, "AdGuard が tailnet のアドレスを対象外にしています",
@@ -199,10 +199,10 @@ object Checks {
 
         // 3. Does anything from AdGuard actually arrive at the local proxy?
         if (arrives) {
-            out += Item(Level.OK, "AdGuard の通信が pinohub を経由しています")
+            out += Item(Level.OK, "AdGuard の通信が Pinohub を経由しています")
         } else if (vpns.isNotEmpty() && uptimeMs >= SETTLE_MS && !vpnMode) {
             out += Item(
-                Level.BAD, "AdGuard の通信が pinohub を経由していません",
+                Level.BAD, "AdGuard の通信が Pinohub を経由していません",
                 "AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー: SOCKS5 127.0.0.1:${o.proxyPort}",
                 action = "adguard_proxy", actionLabel = "設定する",
             )
