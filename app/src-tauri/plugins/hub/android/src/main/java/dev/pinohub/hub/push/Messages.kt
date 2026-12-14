@@ -47,7 +47,12 @@ object Messages {
             return "clip copied"
         }
         val title = if (clip.from == PushClient.login) {
-            ctx.getString(R.string.pinohub_clip_from_self)
+            // The user's other device: by its name when the server says it
+            if (clip.fromDeviceName.isEmpty()) {
+                ctx.getString(R.string.pinohub_clip_from_self)
+            } else {
+                ctx.getString(R.string.pinohub_clip_from, clip.fromDeviceName)
+            }
         } else {
             ctx.getString(R.string.pinohub_clip_from, clip.fromName)
         }
@@ -112,6 +117,8 @@ data class Clip(
     val from: String,
     val fromName: String,
     val fromDevice: String?,
+    /** The sending device's name (empty from a server that does not say). */
+    val fromDeviceName: String = "",
     val kind: String,
     val mime: String,
     val name: String,
@@ -126,6 +133,7 @@ data class Clip(
                 from = o.optString("from"),
                 fromName = o.optString("fromName").ifEmpty { o.optString("from") },
                 fromDevice = o.optString("fromDevice").takeIf { it.isNotEmpty() && !o.isNull("fromDevice") },
+                fromDeviceName = o.optString("fromDeviceName"),
                 kind = o.optString("kind"),
                 mime = o.optString("mime").ifEmpty { "application/octet-stream" },
                 name = o.optString("name"),

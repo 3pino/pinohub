@@ -8,7 +8,7 @@
     <string name="pinohub_test_title">pinohub</string>
     <string name="pinohub_test_text">サーバーからの通知を受け取りました</string>
     <string name="pinohub_clip_from">%1$s から</string>
-    <string name="pinohub_clip_from_self">ほかのデバイスから</string>
+    <string name="pinohub_clip_from_self">他のデバイスから</string>
     <string name="pinohub_clip_text">テキスト</string>
     <string name="pinohub_clip_image">画像</string>
     <string name="pinohub_clip_file">ファイル</string>

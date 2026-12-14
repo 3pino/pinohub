@@ -14,8 +14,11 @@
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
+  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
+  import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { canDelete, describe, merge, sharedSummary, title, toggle, type Clip, type ClipUser } from '../lib/clips';
+  import { copyImage } from '../lib/clipImage';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native } from '../lib/native';
@@ -30,12 +33,41 @@
   let loading = $state(false);
   /** More older clips may be on the server. */
   let more = $state(false);
-  let text = $state('');
   /** Friends the next clip goes to (my own devices always get it). None by default, and none again after each send. */
   let to = $state<string[]>([]);
   let sending = $state(false);
   /** The clip a button is working on. */
   let busy = $state<string | null>(null);
+
+  /** Image clips' previews (`data:` addresses), by clip ID. A clip with none is too big or not an ordinary image. */
+  let previews = $state<Record<string, string>>({});
+  const previewTried = new Set<string>();
+  let previewing = false;
+
+  /** Reads the previews of the image clips in the list, one at a time (they come over the server's link). */
+  async function loadPreviews() {
+    if (previewing) return;
+    previewing = true;
+    try {
+      for (;;) {
+        const next = clips.find((c) => c.kind === 'image' && !previewTried.has(c.id));
+        if (!next) break;
+        previewTried.add(next.id);
+        try {
+          const url = await native.clipPreview(next.id);
+          if (url) previews[next.id] = url;
+        } catch {
+          // No preview for this one; its buttons still work
+        }
+      }
+    } finally {
+      previewing = false;
+    }
+  }
+
+  $effect(() => {
+    if (clips.some((c) => c.kind === 'image')) untrack(() => void loadPreviews());
+  });
 
   const connected = $derived(hub.server?.state === 'connected');
   /** A PC: files are being dragged over the window. */
@@ -116,23 +148,6 @@
 
   const toWhom = () => (to.length === 0 ? '自分のデバイス' : to.map((l) => users.find((u) => u.login === l)?.name || l).join('・'));
 
-  async function sendText() {
-    const body = text;
-    if (!body.trim() || sending) return;
-    sending = true;
-    try {
-      const clip = await native.clipSendText(body, to);
-      clips = merge(clips, [clip]);
-      text = '';
-      ui.toast(`${toWhom()}に送りました`);
-      to = [];
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      sending = false;
-    }
-  }
-
   async function sendFile() {
     if (sending) return;
     sending = true;
@@ -202,9 +217,18 @@
     }
   }
 
+  /** A PC copies a text and an image (as an image); Android copies any clip (an image and a file as a file). */
+  const canCopy = (clip: Clip) => clip.kind === 'text' || clip.kind === 'image' || isAndroid;
+
   const copy = (clip: Clip) =>
     run(clip, async () => {
-      await native.clipCopy(clip.id);
+      if (clip.kind === 'image' && !isAndroid) {
+        const url = previews[clip.id] ?? (await native.clipPreview(clip.id));
+        if (!url) throw new Error('大きいため、コピーできません。保存してください');
+        await copyImage(url);
+      } else {
+        await native.clipCopy(clip.id);
+      }
       return 'コピーしました';
     });
 
@@ -245,9 +269,7 @@
     <StatusLine busy>確認中</StatusLine>
   {:else if !connected}
     <Section title="サーバー">
-      <p class="note">
-        Pinohub Clip は、3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます（友達にも送れます）。いまはサーバーに接続していません。
-      </p>
+      <p class="note">サーバーに接続していません</p>
       <div class="row">
         <span class="grow"></span>
         <Button variant="primary" onclick={() => ui.openSettings('server')}>サーバーの設定</Button>
@@ -255,16 +277,13 @@
     </Section>
   {:else}
     <Section title="送る" class={dragging ? 'drop-target' : ''}>
-      <div class="recipients" role="group" aria-label="宛先">
-        <span class="pill pill-accent">自分のデバイス</span>
-        {#each users as u (u.login)}
-          <Button
-            variant={to.includes(u.login) ? 'primary' : 'default'}
-            aria-pressed={to.includes(u.login)}
-            onclick={() => (to = toggle(to, u.login))}>{u.name || u.login}</Button
-          >
-        {/each}
-      </div>
+      {#each users as u (u.login)}
+        <SettingRow name="{u.name || u.login} にも送信">
+          {#snippet control()}
+            <Toggle label="{u.name || u.login} にも送信" checked={to.includes(u.login)} onchange={() => (to = toggle(to, u.login))} />
+          {/snippet}
+        </SettingRow>
+      {/each}
       {#if ui.shared}
         <div class="shared">
           <div class="setting-row-name">共有されたもの</div>
@@ -277,21 +296,12 @@
           </div>
         </div>
       {/if}
-      <textarea class="textarea" rows="3" placeholder="送るテキスト" aria-label="送るテキスト" bind:value={text}></textarea>
       <div class="row">
         <Button icon={Paperclip} disabled={sending} onclick={sendFile}>ファイル</Button>
-        {#if !isAndroid}<span class="note">ウィンドウにドロップしても送れます</span>{/if}
-        <span class="grow"></span>
-        <Button variant="primary" icon={Send} disabled={sending || !text.trim()} onclick={sendText}>送る</Button>
       </div>
     </Section>
 
     <Section title="履歴">
-      <p class="note">
-        {isAndroid
-          ? '自分のほかのデバイスでコピーしたテキストは、このデバイスのクリップボードにも入ります。'
-          : 'この PC でコピーしたテキストは、ここに入り、自分のほかのデバイスのクリップボードにも入ります。'}
-      </p>
       <div class="row">
         <span class="note">30 日で消えます</span>
         <span class="grow"></span>
@@ -306,12 +316,13 @@
           <div class="setting-row-info">
             <div class="setting-row-name clip-title">{title(clip)}</div>
             <div class="setting-row-description">{describe(clip, me, users)}</div>
+            {#if previews[clip.id]}<img class="preview" src={previews[clip.id]} alt={title(clip)} />{/if}
           </div>
           <div class="setting-row-control row">
             {#if busy === clip.id}
               <StatusLine busy>処理中</StatusLine>
             {:else}
-              {#if clip.kind === 'text'}
+              {#if canCopy(clip)}
                 <IconButton label="コピー" icon={Copy} onclick={() => copy(clip)} />
               {/if}
               <IconButton label="保存" icon={Download} onclick={() => save(clip)} />
@@ -337,17 +348,6 @@
     color: var(--text-muted);
     font-size: var(--fs-sm);
   }
-  .recipients {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    gap: var(--space-2);
-    margin-bottom: var(--space-3);
-  }
-  .textarea {
-    width: 100%;
-    margin-bottom: var(--space-3);
-  }
   .shared {
     margin-bottom: var(--space-4);
     padding: var(--space-3);
@@ -368,5 +368,13 @@
   }
   .clip-title {
     overflow-wrap: anywhere;
+  }
+  .preview {
+    display: block;
+    max-width: 100%;
+    max-height: 12rem;
+    margin-top: var(--space-2);
+    border-radius: var(--radius-sm);
+    object-fit: contain;
   }
 </style>

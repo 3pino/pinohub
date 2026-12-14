@@ -84,11 +84,48 @@ object Clips {
         client.newCall(request).execute().use { res -> if (!res.isSuccessful) error(failure(res.code, res.body?.string())) }
     }
 
-    /** Puts a text clip on this device's clipboard. */
+    /**
+     * Puts a clip on this device's clipboard: a text as text; an image or a file as a content address of
+     * a copy in the cache (the apps that paste get read access from Android; it serves as an image
+     * and as a file).
+     */
     fun copy(ctx: Context, clip: Clip) {
-        val text = clip.text ?: String(data(ctx, clip.id), Charsets.UTF_8)
-        ctx.getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("pinohub", text))
+        val manager = ctx.getSystemService(ClipboardManager::class.java)
+        if (clip.kind == "text") {
+            val text = clip.text ?: String(data(ctx, clip.id), Charsets.UTF_8)
+            manager.setPrimaryClip(ClipData.newPlainText("pinohub", text))
+            return
+        }
+        val dir = java.io.File(ctx.cacheDir, CACHE_DIR)
+        // Only the latest copy stays
+        dir.deleteRecursively()
+        val file = java.io.File(dir, ClipRequests.fileNameOf(clip.name, clip.id))
+        file.parentFile?.mkdirs()
+        val (client, server) = http(ctx)
+        val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(clip.id, data = true))).build()
+        client.newCall(request).execute().use { res ->
+            if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
+            val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
+            file.outputStream().use { out -> body.byteStream().copyTo(out) }
+        }
+        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
     }
+
+    /** An image clip as a `data:` address for the list; null when it is not a small ordinary image. */
+    fun preview(ctx: Context, clip: Clip): String? {
+        if (clip.kind != "image" || clip.mime !in PREVIEW_TYPES || clip.size > PREVIEW_MAX) return null
+        val bytes = data(ctx, clip.id)
+        return "data:${clip.mime};base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
+    }
+
+    private const val CACHE_DIR = "clip-copy"
+
+    /** The biggest image shown as a preview. */
+    private const val PREVIEW_MAX = 4L * 1024 * 1024
+
+    /** The image types a preview is made of (no SVG: it can carry a script). */
+    private val PREVIEW_TYPES = setOf("image/png", "image/jpeg", "image/gif", "image/webp", "image/bmp", "image/avif")
 
     /** Saves a clip to Download/pinohub. Returns where. */
     fun save(ctx: Context, clip: Clip): String {

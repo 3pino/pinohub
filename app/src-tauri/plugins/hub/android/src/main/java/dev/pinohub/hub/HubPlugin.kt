@@ -307,9 +307,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun discardShared(invoke: Invoke) = core(invoke, "discard_shared")
 
-    /** Puts a text clip on the clipboard. */
+    /** Puts a clip on the clipboard: a text as text, an image or a file as a file (a content address). */
     @Command
     fun clipCopy(invoke: Invoke) = core(invoke, "clip_copy", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
+
+    /** An image clip as a `data:` address for the list. Resolves `{ url }` (null: not a small ordinary image). */
+    @Command
+    fun clipPreview(invoke: Invoke) = core(invoke, "clip_preview", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
     /** Saves a clip to Download/pinohub. Resolves `{ path }`. */
     @Command

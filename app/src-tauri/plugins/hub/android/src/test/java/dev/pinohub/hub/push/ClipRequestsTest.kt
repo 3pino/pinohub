@@ -42,4 +42,13 @@ class ClipRequestsTest {
         assertEquals("file", ClipRequests.kindOf("application/pdf"))
         assertEquals("file", ClipRequests.kindOf(""))
     }
+
+    @Test fun cacheFileNames() {
+        assertEquals("photo.png", ClipRequests.fileNameOf("photo.png", "01H"))
+        assertEquals("passwd", ClipRequests.fileNameOf("../../etc/passwd", "01H"))
+        assertEquals("a.txt", ClipRequests.fileNameOf("C:\\dir\\a.txt", "01H"))
+        assertEquals("hidden", ClipRequests.fileNameOf("..hidden", "01H"))
+        assertEquals("01H", ClipRequests.fileNameOf("", "01H"))
+        assertEquals("01H", ClipRequests.fileNameOf("..", "01H"))
+    }
 }

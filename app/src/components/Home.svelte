@@ -102,9 +102,6 @@
         {@render serverRow(server, true)}
       {/if}
     </Section>
-    <Section title="pinohub">
-      <p class="empty">ウィンドウを閉じても、トレイに常駐して通知を受け取ります。終了は、トレイのメニューから。</p>
-    </Section>
   {:else if !status}
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>

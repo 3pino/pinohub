@@ -233,6 +233,41 @@ pub async fn clip_copy(
         .map_err(|e| format!("クリップボードに書けません（{e}）"))
 }
 
+/// The biggest image shown as a preview (a bigger one is saved or copied, not shown in the list).
+const PREVIEW_MAX: u64 = 4 * 1024 * 1024;
+
+/// The image types a preview is made of (no SVG: it can carry a script).
+const PREVIEW_TYPES: [&str; 6] = [
+    "image/png",
+    "image/jpeg",
+    "image/gif",
+    "image/webp",
+    "image/bmp",
+    "image/avif",
+];
+
+/// An image clip as a `data:` address for the list and for copying it as an image. Resolves `{ url }`;
+/// `url` is null when the clip is not a small, ordinary image.
+#[tauri::command]
+pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
+    use base64::Engine;
+    let clip = link.clip(&id).await?;
+    let mime = clip.get("mime").and_then(Value::as_str).unwrap_or("");
+    let size = clip.get("size").and_then(Value::as_u64).unwrap_or(0);
+    if clip.get("kind").and_then(Value::as_str) != Some("image")
+        || !PREVIEW_TYPES.contains(&mime)
+        || size > PREVIEW_MAX
+    {
+        return Ok(json!({ "url": null }));
+    }
+    let bytes = link.data(&id).await?.bytes().await.map_err(request_error)?;
+    let url = format!(
+        "data:{mime};base64,{}",
+        base64::engine::general_purpose::STANDARD.encode(&bytes)
+    );
+    Ok(json!({ "url": url }))
+}
+
 /// Saves a clip to Downloads/pinohub (a new name when one is taken). Resolves `{ path }`; the screen offers to
 /// show it in the file manager (opener's `revealItemInDir`).
 #[tauri::command]

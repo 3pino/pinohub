@@ -136,7 +136,7 @@
       </Section>
 
       <Section title="PC の設定">
-        <SettingRow name="ログイン時に起動" description="トレイに常駐して、通知を受け取ります" icon={Power}>
+        <SettingRow name="ログイン時に起動" icon={Power}>
           {#snippet control()}
             {#if autostart !== null}
               <Toggle label="ログイン時に起動" checked={autostart} onchange={setAutostart} />

@@ -68,6 +68,9 @@ class PushProtocolTest {
         val c = Clip.of(JSONObject("""{"id":"01J","from":"a@x","fromName":"a","fromDevice":null,"kind":"text","mime":"text/plain","name":"","size":3,"text":"abc"}"""))!!
         assertEquals("abc", c.text)
         assertNull(c.fromDevice)
+        assertEquals("", c.fromDeviceName)
+        val named = Clip.of(JSONObject("""{"id":"01K","from":"a@x","fromDevice":"d","fromDeviceName":"Pixel 9a"}"""))!!
+        assertEquals("Pixel 9a", named.fromDeviceName)
         assertNull(Clip.of(JSONObject("{}")))
     }
 

@@ -34,6 +34,7 @@ const COMMANDS: &[&str] = &[
     "clip_send_text",
     "clip_send_file",
     "clip_copy",
+    "clip_preview",
     "clip_save",
     "clip_delete",
     "pending_share",

@@ -33,6 +33,12 @@ object ClipRequests {
     /** `image` for pictures, else `file` (texts are sent as `text`). */
     fun kindOf(mime: String): String = if (mime.lowercase().startsWith("image/")) "image" else "file"
 
+    /** A file name safe to make in the cache: no folders, no dots at the start; the ID when nothing is left. */
+    fun fileNameOf(name: String, id: String): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\').trim().trimStart('.')
+        return base.ifEmpty { id }
+    }
+
     private val ID = Regex("^[0-9A-Za-z]{1,64}$")
 
     private fun enc(s: String): String = URLEncoder.encode(s, "UTF-8").replace("+", "%20")

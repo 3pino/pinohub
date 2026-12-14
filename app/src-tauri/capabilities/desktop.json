@@ -1,8 +1,14 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "デスクトップ版のアプリの更新と、クリップ（通知・保存したファイルの表示）",
+  "description": "デスクトップ版のアプリの更新と、クリップ（通知・保存したファイルの表示・画像のコピー）",
   "platforms": ["linux", "windows"],
   "windows": ["main"],
-  "permissions": ["updater:default", "process:allow-restart", "notification:default", "opener:allow-reveal-item-in-dir"]
+  "permissions": [
+    "updater:default",
+    "process:allow-restart",
+    "notification:default",
+    "opener:allow-reveal-item-in-dir",
+    "clipboard-manager:allow-write-image"
+  ]
 }

@@ -54,7 +54,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         TunnelSettings(this).wantRunning = false
         worker.execute {
             stopCore()
-            lastError = "ほかのアプリが VPN を開始したため、停止しました"
+            lastError = "他のアプリが VPN を開始したため、停止しました"
             stopSelf()
         }
     }

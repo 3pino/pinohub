@@ -228,7 +228,10 @@ export const native = {
   clipSendText: async (text: string, to: string[]) => (await call<{ clip: Clip }>('clip_send_text', { text, to })).clip,
   /** Lets the user pick a file and sends it. */
   clipSendFile: (to: string[]) => call<{ cancelled: true } | { cancelled: false; clip: Clip }>('clip_send_file', { to }),
+  /** Android: any clip (an image or a file as a file). A PC: a text. */
   clipCopy: (id: string) => call<void>('clip_copy', { id }),
+  /** An image clip as a `data:` address; null when it is not a small ordinary image. */
+  clipPreview: async (id: string) => (await call<{ url: string | null }>('clip_preview', { id })).url,
   /** Saves to Download/pinohub; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),

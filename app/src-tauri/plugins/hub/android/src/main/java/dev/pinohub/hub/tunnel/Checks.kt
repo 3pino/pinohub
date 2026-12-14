@@ -276,7 +276,7 @@ object Checks {
             output.flush()
             val greet = ByteArray(2)
             if (input.readFully(greet) < 2 || greet[0].toInt() != 5) {
-                return Item(Level.BAD, "$where が SOCKS5 ではありません", "ポートがほかのアプリと重なっていませんか")
+                return Item(Level.BAD, "$where が SOCKS5 ではありません", "ポートが他のアプリと重なっていませんか")
             }
             when (greet[1].toInt() and 0xff) {
                 0xff -> return Item(

@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-app"
-version = "0.3.3"
+version = "0.3.4"
 description = "pinohub"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -47,6 +47,7 @@ tauri-plugin-notification = "2"
 tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
+tauri-plugin-window-state = "2"
 
 # 起動しているアプリとの受け渡し（名前付きパイプを、この利用者だけに開く）
 [target.'cfg(windows)'.dependencies]

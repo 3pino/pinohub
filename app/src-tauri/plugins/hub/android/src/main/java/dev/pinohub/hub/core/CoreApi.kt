@@ -80,6 +80,7 @@ object CoreApi {
         }
         "discard_shared" -> JSONObject().also { ShareRequest.clear(ctx) }
         "clip_copy" -> JSONObject().also { Clips.copy(ctx, Clips.get(ctx, a.getString("id"))) }
+        "clip_preview" -> JSONObject().put("url", Clips.preview(ctx, Clips.get(ctx, a.getString("id"))) ?: JSONObject.NULL)
         "clip_save" -> JSONObject().put("path", Clips.save(ctx, Clips.get(ctx, a.getString("id"))))
         "clip_delete" -> JSONObject().also { Clips.delete(ctx, a.getString("id")) }
         "find_server" -> findServer(ctx, a.optInt("port", 0).takeIf { it > 0 })

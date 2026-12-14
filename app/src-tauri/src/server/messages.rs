@@ -37,7 +37,11 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
         return None;
     }
     let title = if !login.is_empty() && s("from") == login {
-        "ほかのデバイスから".to_owned()
+        // The user's other device: by its name when the server says it
+        match s("fromDeviceName") {
+            "" => "他のデバイスから".to_owned(),
+            name => format!("{name} から"),
+        }
     } else {
         let name = if s("fromName").is_empty() {
             s("from")
@@ -99,9 +103,17 @@ mod tests {
         assert_eq!(
             notice(&file, "me", "alice"),
             Some(Notice {
-                title: "ほかのデバイスから".into(),
+                title: "他のデバイスから".into(),
                 body: "a.pdf".into()
             })
+        );
+        // The device's name, when the server says it
+        let named = msg(
+            json!({"id": "5", "from": "alice", "fromDevice": "phone", "fromDeviceName": "Pixel 9a", "kind": "file", "name": "a.pdf"}),
+        );
+        assert_eq!(
+            notice(&named, "me", "alice").unwrap().title,
+            "Pixel 9a から"
         );
         let image = msg(json!({"id": "3", "from": "bob", "kind": "image", "name": ""}));
         assert_eq!(notice(&image, "me", "alice").unwrap().body, "画像");

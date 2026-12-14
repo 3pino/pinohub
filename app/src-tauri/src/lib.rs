@@ -33,6 +33,8 @@ pub fn run() {
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
+        .plugin(tauri_plugin_window_state::Builder::default().build())
         // Started at login: in the tray, without the window
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -66,6 +68,7 @@ pub fn run() {
             server::clip_send_file,
             server::clip_send_paths,
             server::clip_copy,
+            server::clip_preview,
             server::clip_save,
             server::clip_delete,
         ]);
