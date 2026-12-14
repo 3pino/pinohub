@@ -73,6 +73,17 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 - 失敗したとき（`failed`）や pinohub が答えなくなったときは、アプリはシステムのインストーラーで入れ直す（許可があれば）
 - 古い pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおりに入れる
 
+## サーバーに送る（Android）
+
+アプリは、サーバーの自分の部分へのメッセージを、pinohub の接続に乗せて送れる（`up`）。アプリが自分でサーバーにつなぐ代わり。サーバーの答えは、ふつうのメッセージ（`dev.pinohub.action.PUSH`、そのアプリ宛て、このデバイスだけ）で届く。
+
+`ContentResolver.call(content://dev.pinohub.app.link, "up", <JSON のオブジェクト>, null)`。答えは `Bundle`（`v`・`ok`・`reason`）。
+
+- `ok`: サーバーへ送った（サーバーが受け取ったかは分からない。答えを待つなら、届かなければ送り直す）
+- 断る理由（`reason`）: `not_connected`（pinohub がサーバーにつながっていない）・`server_old`（サーバーが `up` を受けない。v0.3.3 より前）・`bad_json`（オブジェクトでない）・`too_large`（256 KiB を超える）
+- 宛先のアプリは、呼び出し元（カタログの `id`）。ほかのアプリの名前では送れない
+- 古い pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおり自分でつなぐ
+
 ## PC
 
 pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。同じファイルに、pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。

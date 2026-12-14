@@ -10,12 +10,14 @@ import android.os.Bundle
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.installer.AppUpdates
+import dev.pinohub.hub.push.PushClient
+import org.json.JSONObject
 
 /**
  * `content://dev.pinohub.app.link/server`: the server's address, the login on it and the connection
  * state, for the 3pino Works apps (docs/link.md). Read only. Also takes an app's request to update
- * itself ([call]). Anyone but an installed catalog app signed with the catalog's certificate gets a
- * SecurityException.
+ * itself, and an app's message for its part of the server ([call]). Anyone but an installed catalog
+ * app signed with the catalog's certificate gets a SecurityException.
  */
 class LinkProvider : ContentProvider() {
     private val matcher = UriMatcher(UriMatcher.NO_MATCH).apply { addURI(Link.AUTHORITY, "server", SERVER) }
@@ -52,7 +54,24 @@ class LinkProvider : ContentProvider() {
             "update_ready" -> AppUpdates.ready(ctx)
             "update" -> AppUpdates.start(ctx, entry, arg)
             "update_status" -> AppUpdates.status(entry)
+            "up" -> up(entry.id, arg)
             else -> null
+        }
+    }
+
+    /** `up`: [arg] is a JSON object for the caller's part of the server, sent through pinohub's connection. */
+    private fun up(app: String, arg: String?): Bundle {
+        val why = when {
+            arg == null || arg.length > MAX_UP_CHARS -> if (arg == null) "bad_json" else "too_large"
+            else -> {
+                val data = runCatching { JSONObject(arg) }.getOrNull()
+                if (data == null) "bad_json" else PushClient.sendUp(app, data)
+            }
+        }
+        return Bundle().apply {
+            putInt("v", Link.VERSION)
+            putBoolean("ok", why == null)
+            putString("reason", why ?: "")
         }
     }
 
@@ -63,5 +82,7 @@ class LinkProvider : ContentProvider() {
 
     private companion object {
         const val SERVER = 1
+        /** Well under a binder transaction's 1 MB. */
+        const val MAX_UP_CHARS = 256 * 1024
     }
 }

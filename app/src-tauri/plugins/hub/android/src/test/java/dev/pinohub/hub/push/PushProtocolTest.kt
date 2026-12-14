@@ -32,6 +32,10 @@ class PushProtocolTest {
             PushProtocol.Incoming.Ready("alice@github", "alice"),
             PushProtocol.parse("""{"type":"ready","login":"alice@github","name":"alice"}"""),
         )
+        assertEquals(
+            PushProtocol.Incoming.Ready("alice@github", "alice", up = true),
+            PushProtocol.parse("""{"type":"ready","login":"alice@github","name":"alice","up":true}"""),
+        )
         val m = PushProtocol.parse("""{"type":"msg","seq":12,"app":"disnans","data":{"n":1},"at":5}""")
         assertTrue(m is PushProtocol.Incoming.Msg)
         m as PushProtocol.Incoming.Msg
@@ -65,5 +69,13 @@ class PushProtocolTest {
         assertEquals("abc", c.text)
         assertNull(c.fromDevice)
         assertNull(Clip.of(JSONObject("{}")))
+    }
+
+    @Test
+    fun writesAnAppsMessageForTheServer() {
+        val o = JSONObject(PushProtocol.up("offsave", JSONObject().put("n", 1)))
+        assertEquals("up", o.getString("type"))
+        assertEquals("offsave", o.getString("app"))
+        assertEquals(1, o.getJSONObject("data").getInt("n"))
     }
 }
