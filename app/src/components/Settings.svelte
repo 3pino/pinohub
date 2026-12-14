@@ -29,7 +29,19 @@
   onMount(() => {
     void updater.loadVersion();
     if (isAndroid && !settings.value) void settings.load();
+    if (!isAndroid) void native.autostartEnabled().then((on) => (autostart = on)).catch(() => {});
   });
+
+  // A PC: started at login, in the tray (tauri-plugin-autostart)
+  let autostart = $state<boolean | null>(null);
+  async function setAutostart(on: boolean) {
+    try {
+      await native.setAutostart(on);
+      autostart = on;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
+  }
 
   async function setStartOnBoot(on: boolean) {
     if (settings.value) await settings.save({ ...settings.value, startOnBoot: on }, { quiet: true });
@@ -118,6 +130,20 @@
           </SettingRow>
         </Section>
       {/if}
+    {:else}
+      <Section title="接続">
+        <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
+      </Section>
+
+      <Section title="PC の設定">
+        <SettingRow name="ログイン時に起動" description="トレイに常駐して、通知を受け取ります" icon={Power}>
+          {#snippet control()}
+            {#if autostart !== null}
+              <Toggle label="ログイン時に起動" checked={autostart} onchange={setAutostart} />
+            {/if}
+          {/snippet}
+        </SettingRow>
+      </Section>
     {/if}
 
     <Section title="このアプリ">

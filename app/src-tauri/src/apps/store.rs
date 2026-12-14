@@ -35,9 +35,45 @@ pub fn beta_in(dir: &Path) -> bool {
 }
 
 pub fn set_beta_in(dir: &Path, value: bool) -> Result<(), String> {
+    update(dir, |map| {
+        map.insert("beta".into(), json!(value));
+    })
+}
+
+/// 3Pino Works Server (`http://host:8100`); empty: none. The apps read the same key.
+pub fn server_url_in(dir: &Path) -> String {
+    read(dir)
+        .get("server_url")
+        .and_then(Value::as_str)
+        .unwrap_or("")
+        .to_owned()
+}
+
+pub fn set_server_url_in(dir: &Path, url: &str) -> Result<(), String> {
+    update(dir, |map| {
+        map.insert("server_url".into(), json!(url));
+    })
+}
+
+/// This PC's ID for the server (made once: 32 characters of `A-Za-z0-9_-`, like Android's).
+pub fn device_id_in(dir: &Path, make: impl FnOnce() -> String) -> Result<String, String> {
+    if let Some(id) = read(dir).get("device_id").and_then(Value::as_str) {
+        if !id.is_empty() {
+            return Ok(id.to_owned());
+        }
+    }
+    let id = make();
+    update(dir, |map| {
+        map.insert("device_id".into(), json!(id));
+    })?;
+    Ok(id)
+}
+
+/// Rewrites the file with `change` applied, keeping every key it does not touch.
+fn update(dir: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let mut map = read(dir);
     map.insert("schema_version".into(), json!(SCHEMA_VERSION));
-    map.insert("beta".into(), json!(value));
+    change(&mut map);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("config.json.tmp");
     let body = serde_json::to_vec_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
@@ -51,6 +87,18 @@ pub fn beta() -> bool {
 
 pub fn set_beta(value: bool) -> Result<(), String> {
     set_beta_in(&config_dir().ok_or("no config folder")?, value)
+}
+
+pub fn server_url() -> String {
+    config_dir().map(|d| server_url_in(&d)).unwrap_or_default()
+}
+
+pub fn set_server_url(url: &str) -> Result<(), String> {
+    set_server_url_in(&config_dir().ok_or("no config folder")?, url)
+}
+
+pub fn device_id(make: impl FnOnce() -> String) -> Result<String, String> {
+    device_id_in(&config_dir().ok_or("no config folder")?, make)
 }
 
 #[cfg(test)]
@@ -81,6 +129,25 @@ mod tests {
         assert_eq!(v["server_url"], "http://s:8100");
         set_beta_in(&dir, false).unwrap();
         assert!(!beta_in(&dir));
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_server_and_the_device_id_keep_the_other_keys() {
+        let dir = temp("server");
+        assert_eq!(server_url_in(&dir), "");
+        set_beta_in(&dir, true).unwrap();
+        set_server_url_in(&dir, "http://s:8100").unwrap();
+        assert_eq!(server_url_in(&dir), "http://s:8100");
+        assert!(beta_in(&dir));
+        let id = device_id_in(&dir, || "first".into()).unwrap();
+        assert_eq!(id, "first");
+        // Made once: the second maker is not used
+        assert_eq!(device_id_in(&dir, || "second".into()).unwrap(), "first");
+        let v: Value =
+            serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
+        assert_eq!(v["schema_version"], 1);
+        assert_eq!(v["server_url"], "http://s:8100");
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

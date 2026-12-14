@@ -1,6 +1,7 @@
-// The resident service's live state, polled while the screen is visible (Android only).
+// The resident service's live state, polled while the screen is visible. A PC has no service to show: only the
+// connection to the server.
 import { errorText } from './errors';
-import { isAndroid, native, type CompanionApp, type HubStatus } from './native';
+import { isAndroid, native, type CompanionApp, type HubStatus, type ServerStatus } from './native';
 
 const POLL_MS = 3000;
 
@@ -8,13 +9,19 @@ class HubState {
   status = $state<HubStatus | null>(null);
   apps = $state<CompanionApp[]>([]);
   error = $state<string | null>(null);
+  /** A PC: the connection to the server (Android has it in `status`). */
+  private pcServer = $state<ServerStatus | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private inFlight = false;
 
+  /** The connection to 3Pino Works Server; null until read. */
+  get server(): ServerStatus | null {
+    return isAndroid ? (this.status?.server ?? null) : this.pcServer;
+  }
+
   /** Starts polling; returns the stopper. Pauses while the page is hidden. */
   start(): () => void {
-    if (!isAndroid) return () => {};
     this.running = true;
     const onVisible = () => {
       if (document.visibilityState === 'visible') void this.refresh();
@@ -31,13 +38,17 @@ class HubState {
 
   /** Reads the status (and the companion apps) now, then schedules the next read. */
   async refresh(): Promise<void> {
-    if (!isAndroid || this.inFlight) return;
+    if (this.inFlight) return;
     this.inFlight = true;
     if (this.timer) clearTimeout(this.timer);
     try {
-      const [status, apps] = await Promise.all([native.status(), native.companionApps()]);
-      this.status = status;
-      this.apps = apps;
+      if (isAndroid) {
+        const [status, apps] = await Promise.all([native.status(), native.companionApps()]);
+        this.status = status;
+        this.apps = apps;
+      } else {
+        this.pcServer = await native.serverStatus();
+      }
       this.error = null;
     } catch (e) {
       this.error = errorText(e);

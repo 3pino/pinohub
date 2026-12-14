@@ -75,4 +75,4 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 
 ## PC
 
-pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（まだ無い）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。
+pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。同じファイルに、pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。

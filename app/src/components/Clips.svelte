@@ -18,7 +18,7 @@
   import { canDelete, describe, merge, sharedSummary, title, toggle, type Clip, type ClipUser } from '../lib/clips';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { native } from '../lib/native';
+  import { isAndroid, native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
 
   const PAGE = 50;
@@ -37,7 +37,9 @@
   /** The clip a button is working on. */
   let busy = $state<string | null>(null);
 
-  const connected = $derived(hub.status?.server.state === 'connected');
+  const connected = $derived(hub.server?.state === 'connected');
+  /** A PC: files are being dragged over the window. */
+  let dragging = $state(false);
 
   async function load() {
     if (loading) return;
@@ -86,6 +88,32 @@
     return () => document.removeEventListener('visibilitychange', onVisible);
   });
 
+  // A PC: pinohub says when a clip came or went (src-tauri/src/server), and files dropped on the window are sent.
+  onMount(() => {
+    if (isAndroid) return;
+    let stopped = false;
+    const stops: (() => void)[] = [];
+    void (async () => {
+      const [{ listen }, { getCurrentWebview }] = await Promise.all([import('@tauri-apps/api/event'), import('@tauri-apps/api/webview')]);
+      const unlisteners = await Promise.all([
+        listen('pinohub://clips', () => {
+          if (connected) void load();
+        }),
+        getCurrentWebview().onDragDropEvent((e) => {
+          const p = e.payload;
+          dragging = p.type === 'enter' || p.type === 'over';
+          if (p.type === 'drop' && p.paths.length > 0) void sendPaths(p.paths);
+        }),
+      ]);
+      if (stopped) unlisteners.forEach((u) => u());
+      else stops.push(...unlisteners);
+    })().catch(() => {});
+    return () => {
+      stopped = true;
+      stops.forEach((u) => u());
+    };
+  });
+
   const toWhom = () => (to.length === 0 ? '自分のデバイス' : to.map((l) => users.find((u) => u.login === l)?.name || l).join('・'));
 
   async function sendText() {
@@ -113,6 +141,20 @@
         clips = merge(clips, [r.clip]);
         ui.toast(`${toWhom()}に送りました`);
       }
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function sendPaths(paths: string[]) {
+    if (sending || !connected) return;
+    sending = true;
+    try {
+      const made = await native.clipSendPaths(paths, to);
+      clips = merge(clips, made);
+      ui.toast(`${toWhom()}に送りました`);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -162,7 +204,22 @@
       return 'コピーしました';
     });
 
-  const save = (clip: Clip) => run(clip, async () => `保存しました: ${await native.clipSave(clip.id)}`);
+  const save = (clip: Clip) =>
+    run(clip, async () => {
+      const path = await native.clipSave(clip.id);
+      // A PC: the saved file, shown in the file manager
+      if (!isAndroid) ui.toast(`保存しました: ${path}`, 'info', { label: '開く', run: () => void reveal(path) });
+      else return `保存しました: ${path}`;
+    });
+
+  async function reveal(path: string) {
+    try {
+      const { revealItemInDir } = await import('@tauri-apps/plugin-opener');
+      await revealItemInDir(path);
+    } catch (e) {
+      ui.toast(`開けませんでした（${errorText(e)}）`, 'error');
+    }
+  }
 
   async function remove(clip: Clip) {
     const ok = await ui.confirm({
@@ -180,7 +237,7 @@
 </script>
 
 <Page title="クリップ" header={false}>
-  {#if !hub.status}
+  {#if !hub.server}
     <StatusLine busy>確認中</StatusLine>
   {:else if !connected}
     <Section title="サーバー">
@@ -193,7 +250,7 @@
       </div>
     </Section>
   {:else}
-    <Section title="送る">
+    <Section title="送る" class={dragging ? 'drop-target' : ''}>
       <div class="recipients" role="group" aria-label="宛先">
         <span class="pill pill-accent">自分のデバイスにも送ります</span>
         {#each users as u (u.login)}
@@ -219,6 +276,7 @@
       <textarea class="textarea" rows="3" placeholder="送るテキスト" aria-label="送るテキスト" bind:value={text}></textarea>
       <div class="row">
         <Button icon={Paperclip} disabled={sending} onclick={sendFile}>ファイル</Button>
+        {#if !isAndroid}<span class="note">ウィンドウにドロップしても送れます</span>{/if}
         <span class="grow"></span>
         <Button variant="primary" icon={Send} disabled={sending || !text.trim()} onclick={sendText}>送る</Button>
       </div>
@@ -293,6 +351,11 @@
     white-space: pre-wrap;
     max-height: 8lh;
     overflow: hidden;
+  }
+  :global(.drop-target) {
+    outline: 2px dashed var(--accent);
+    outline-offset: var(--space-1);
+    border-radius: var(--radius-sm);
   }
   .clip-title {
     overflow-wrap: anywhere;

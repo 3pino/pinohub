@@ -170,8 +170,9 @@ export interface CatalogApp {
 
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
 
-// Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src/apps), which have only the four of the
-// 3pino Works apps' install and update (`catalog`, `set_beta`, `install_app`, `open_catalog_app`).
+// Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
+// and update (`catalog`, `set_beta`, `install_app`, `open_catalog_app`), the server (`server_test`) and the clips
+// (`clips_list`, `clip_send_text`, ...), plus the PC's own below (`serverStatus`, `setServer`, ...).
 const call = <T>(cmd: string, args?: Record<string, unknown>) =>
   isAndroid ? invoke<T>(`plugin:hub|${cmd}`, args) : invoke<T>(cmd, args);
 
@@ -217,7 +218,7 @@ export const native = {
   adguardReadBackup: () => call<BackupResult>('adguard_read_backup'),
   /** Writes the fixed copy of the picked export; resolves where. */
   adguardSaveFixed: () => call<{ path: string }>('adguard_save_fixed'),
-  // Clips (Android only): the shared clipboard and files of the server's users.
+  // Clips (Android and a PC): the shared clipboard and files of the server's users.
   /** The history, newest first; `before`: older than this clip. `login`: who we are on the server. */
   clipsList: (before?: string) => call<{ clips: Clip[]; login: string }>('clips_list', { before: before ?? null }),
   clipsUsers: async () => (await call<{ users: ClipUser[] }>('clips_users')).users,
@@ -229,9 +230,19 @@ export const native = {
   /** Saves to Download/pinohub; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),
-  /** What another app shared to pinohub (it waits until sent or discarded); null if none. */
+  /** Android: what another app shared to pinohub (it waits until sent or discarded); null if none. */
   pendingShare: async () => (await call<{ share: Shared | null }>('pending_share')).share,
   /** Sends what was shared to `to` (and my own devices). */
   sendShared: async (to: string[]) => (await call<{ clips: Clip[] }>('send_shared', { to })).clips,
   discardShared: () => call<void>('discard_shared'),
+  // A PC only (Android has them in `status` and `setSettings`).
+  /** The connection to 3Pino Works Server. */
+  serverStatus: () => call<ServerStatus>('server_status'),
+  /** Saves the address (as typed) and connects; resolves it normalized. */
+  setServer: async (url: string) => (await call<{ url: string }>('set_server', { url })).url,
+  /** pinohub starts in the tray when the user logs in. */
+  autostartEnabled: () => call<boolean>('autostart_enabled'),
+  setAutostart: (value: boolean) => call<void>('set_autostart', { value }),
+  /** Sends files dropped on the window. */
+  clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
 };

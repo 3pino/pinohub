@@ -141,8 +141,7 @@
 
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'ホーム', icon: House, alert: homeAlert },
-    // The clips go through pinohub's own connection to the server: Android only (the desktop app comes later)
-    ...(isAndroid ? [{ id: 'clips', label: 'クリップ', icon: ClipboardList }] : []),
+    { id: 'clips', label: 'クリップ', icon: ClipboardList },
     { id: 'apps', label: 'アプリ', icon: LayoutGrid },
     { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);

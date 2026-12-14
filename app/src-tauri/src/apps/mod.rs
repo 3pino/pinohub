@@ -12,7 +12,7 @@ mod linux;
 mod parse;
 mod release;
 mod signature;
-mod store;
+pub(crate) mod store;
 #[cfg(windows)]
 mod windows;
 

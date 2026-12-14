@@ -10,12 +10,15 @@
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
+- **クリップ**: 3Pino Works Server を経由して、テキストとファイルを自分のほかのデバイスや友達に送ります（Android・PC）
+- PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
 
 これから:
 
 - 3pino Works の通知の配達
 - Shizuku 自身と AdGuard・AdGuard VPN の更新
-- デバイスどうしのクリップボードとファイルの送信: Android の「クリップ」のタブと共有メニューはできた（テキスト・ファイルの送信と履歴）。クリップボードの検知・デスクトップ版はこれから
+- クリップボードの変化の検知（Android）
+- PC で、ほかのアプリにサーバーからのメッセージを渡す
 
 ## インストールと初期設定
 
@@ -28,6 +31,8 @@
 5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
 6. **サーバー**: 3Pino Works Server のアドレス（disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます。サーバーのポートを 8100 から変えているときは、「ポート」を指定して探します（Tailscale Serve の https も試します）
 7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
+
+PC は、「設定」→「サーバー」でアドレスを指定するだけです。tailnet には、OS の Tailscale で接続します。「設定」→「ログイン時に起動」をオンにすると、ログインしたときにトレイだけで起動します。
 
 AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします（署名も確認します）。インストールしたあとの更新は、それぞれのアプリが行います。
 

@@ -11,12 +11,13 @@
   import { foundNote, parsePort, searchNothing, serverLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { native, type FoundServers } from '../lib/native';
+  import { isAndroid, native, type FoundServers } from '../lib/native';
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
 
-  // The address of 3Pino Works Server: typed, or found on the tailnet, with the state of the
-  // connection under it. Used in the settings and in the first-run setup.
+  // The address of 3Pino Works Server: typed, or found on the tailnet (Android), with the state of the
+  // connection under it. Used in the settings and in the first-run setup. Android saves it with the
+  // other settings (the service restarts); a PC with its own command (src-tauri/src/server).
   let { test = false }: { test?: boolean } = $props();
 
   let url = $state('');
@@ -27,17 +28,25 @@
 
   onMount(() => {
     void (async () => {
-      if (!settings.value) await settings.load();
-      url = settings.value?.serverUrl ?? '';
+      if (isAndroid) {
+        if (!settings.value) await settings.load();
+        url = settings.value?.serverUrl ?? '';
+      } else {
+        await hub.refresh();
+        url = hub.server?.url ?? '';
+      }
     })();
-    void hub.refresh();
+    if (isAndroid) void hub.refresh();
     // The connection changes by itself (connecting, retrying): read it now and then.
     const timer = setInterval(() => void hub.refresh(), 3000);
     return () => clearInterval(timer);
   });
 
-  const server = $derived(hub.status?.server);
-  const serviceRunning = $derived(hub.status?.state === 'running');
+  const server = $derived(hub.server);
+  // A PC has no service: pinohub itself keeps the connection
+  const serviceRunning = $derived(!isAndroid || hub.status?.state === 'running');
+  let savingPc = $state(false);
+  const saving = $derived(isAndroid ? settings.saving : savingPc);
   const typedPort = $derived(port.trim() === '' ? null : parsePort(port));
   const portBad = $derived(port.trim() !== '' && typedPort === null);
 
@@ -66,6 +75,7 @@
   }
 
   async function saveUrl(address: string): Promise<boolean> {
+    if (!isAndroid) return savePc(address);
     if (!settings.value) return false;
     if (await settings.save({ ...settings.value, serverUrl: address })) {
       await settings.load();
@@ -74,6 +84,21 @@
       return true;
     }
     return false;
+  }
+
+  async function savePc(address: string): Promise<boolean> {
+    savingPc = true;
+    try {
+      url = await native.setServer(address);
+      ui.toast('保存しました');
+      void hub.refresh();
+      return true;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+      return false;
+    } finally {
+      savingPc = false;
+    }
   }
 
   /** Sets the address (found, or offered by an app and agreed to by the user). True when it was saved. */
@@ -103,20 +128,23 @@
     <input class="input" type="url" autocomplete="off" spellcheck="false" placeholder="http://サーバー:8100" bind:value={url} />
   </label>
   <div class="row">
-    <input
-      class="input port"
-      type="text"
-      inputmode="numeric"
-      autocomplete="off"
-      placeholder="ポート"
-      aria-label="探すときのポート"
-      bind:value={port}
-    />
-    <Button icon={Search} disabled={searching || !!searchBlock} onclick={search}>探す</Button>
+    <!-- Searching goes through pinohub's own tailnet: Android only (a PC uses the OS's Tailscale) -->
+    {#if isAndroid}
+      <input
+        class="input port"
+        type="text"
+        inputmode="numeric"
+        autocomplete="off"
+        placeholder="ポート"
+        aria-label="探すときのポート"
+        bind:value={port}
+      />
+      <Button icon={Search} disabled={searching || !!searchBlock} onclick={search}>探す</Button>
+    {/if}
     <span class="grow"></span>
-    <Button variant="primary" disabled={settings.saving} onclick={() => saveUrl(url)}>保存</Button>
+    <Button variant="primary" disabled={saving} onclick={() => saveUrl(url)}>保存</Button>
   </div>
-  {#if searchBlock}<p class="small muted">{searchBlock}</p>{/if}
+  {#if isAndroid && searchBlock}<p class="small muted">{searchBlock}</p>{/if}
 </Section>
 
 {#if searching}
@@ -129,7 +157,7 @@
       <SettingRow name={f.name} description={foundNote(f.kind) || [f.url, f.version && `v${f.version}`].filter(Boolean).join('  ')}>
         {#snippet control()}
           {#if f.kind === 'ready'}
-            <Button variant="primary" disabled={settings.saving} onclick={() => use(f.url)}>使う</Button>
+            <Button variant="primary" disabled={saving} onclick={() => use(f.url)}>使う</Button>
           {/if}
         {/snippet}
       </SettingRow>

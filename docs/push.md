@@ -26,14 +26,28 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 
 受け取ったメッセージは、渡してから `ack` する。つなぎ直したときに同じ番号が来たら、渡さずに `ack` だけする（`TunnelSettings.lastSeq`。サーバーを変えると 0 に戻す）。
 
-## クリップの画面（Android）
+## クリップの画面
 
-下の「クリップ」のタブ（`Clips.svelte`）。サーバーにつながっているときだけ使える。
+下の（PC は左の）「クリップ」のタブ（`Clips.svelte`）。サーバーにつながっているときだけ使える。
 
 - 送る: 宛先（サーバーの利用者。選ばなければ自分のデバイスだけ。自分のデバイスには、いつも届く）を選び、テキストかファイルを送る。ファイルは Android のファイルの選択から選び、そのまま流して送る（大きさの制限は無い）
 - 履歴: 送った・受け取ったもの（新しい順、50 件ずつ）。テキストはコピー、どれも「ダウンロード/pinohub」へ保存。送ったものは消せる（相手の履歴からも消える）
 - 共有メニュー: ほかのアプリの「共有」で pinohub を選ぶと、テキストかファイル（いくつでも）が「クリップ」のタブで待つ。宛先を選んで「送る」か「やめる」。ファイルは共有を受けたときに pinohub のキャッシュへ写す（共有した側の読む許可は、そのあと消えるため）。次の共有が来ると、前のものは捨てる（`push/ShareRequest.kt`）
 - サーバーとのやり取りは Kotlin（`push/Clips.kt`）が、通知の接続と同じプロキシを通して行う（画面の WebView からは、サーバーに届かないことがあるため）
+- PC: 共有メニューの代わりに、ファイルをウィンドウにドロップして送る。保存先は「ダウンロード/pinohub」（Linux は XDG の設定、なければ `~/Downloads`）で、保存したら「開く」でファイルマネージャーに出す。コピーは OS のクリップボードへ
+
+## PC（`app/src-tauri/src/server/`）
+
+デスクトップ版も、同じ決まりで 1 本の WebSocket をつなぐ。Android との違いだけを書く。
+
+- アドレスとデバイスの ID は、`<設定のフォルダ>/pinohub/config.json` の `server_url`・`device_id`（[link.md](link.md) の PC。アプリが読むのと同じファイル）。「設定」→「サーバー」で保存すると、すぐにつなぎ直す
+- プロキシは通さない。tailnet には OS の Tailscale でつながっている前提（サーバーの「探す」は Android だけ）
+- pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
+- 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）
+- `hello` の `platform` は `linux` か `windows`、`name` はホスト名
+- `pinohub` 宛て: クリップとテストは、OS の通知にする（ボタンは無い。コピーと保存は画面で）。自分の PC から送ったものは出さない。クリップが来た・消えたときは、画面に `pinohub://clips` を送り、開いている履歴を読み直す
+- ほかのアプリ宛て: `ack` だけして渡さない（渡す口は未決。下の「これから」）
+- 受け取った番号は覚えない（サーバーが、デバイスごとに `ack` の位置を持つ）
 
 ## まだ確かめていないこと
 
@@ -47,6 +61,8 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
   - 通知を出すのは、いつもアプリ。pinohub は出さない
 
 ## これから
+
+- PC で、起動しているアプリにメッセージを渡す口（Unix ドメインソケット・名前付きパイプ）。名前と形式は未決
 
 - offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
 - Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

@@ -13,7 +13,7 @@
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type ReportProgress } from '../lib/native';
+  import { isAndroid, native, type ReportProgress, type ServerStatus } from '../lib/native';
   import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -21,6 +21,7 @@
   import ServiceStatus from './ServiceStatus.svelte';
 
   const status = $derived(hub.status);
+  const server = $derived(hub.server);
   const running = $derived(status?.state === 'running');
   const ts = $derived(status?.tailscale ?? null);
 
@@ -74,10 +75,35 @@
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
+{#snippet serverRow(s: ServerStatus, serviceRunning: boolean)}
+  {#if !s.url}
+    <SettingRow name="サーバーを設定してください" icon={CircleAlert} class="check-warn">
+      {#snippet control()}
+        <Button variant="primary" onclick={() => ui.openSettings('server')}>設定</Button>
+      {/snippet}
+    </SettingRow>
+  {:else}
+    <SettingRow
+      name={serverLabel(s, serviceRunning)}
+      description={s.state === 'connected' ? undefined : s.error || undefined}
+      icon={s.state === 'connected' ? CircleCheck : undefined}
+      class={s.state === 'connected' ? 'service-ok' : ''}
+      onclick={() => ui.openSettings('server')}
+    />
+  {/if}
+{/snippet}
+
 <Page title="ホーム" header={false}>
   {#if !isAndroid}
+    <Section title="サーバー">
+      {#if !server}
+        <StatusLine busy>読み込み中</StatusLine>
+      {:else}
+        {@render serverRow(server, true)}
+      {/if}
+    </Section>
     <Section title="pinohub">
-      <p class="empty">デスクトップ版は準備中です。</p>
+      <p class="empty">ウィンドウを閉じても、トレイに常駐して通知を受け取ります。終了は、トレイのメニューから。</p>
     </Section>
   {:else if !status}
     {#if hub.error}
@@ -91,21 +117,7 @@
     </Section>
 
     <Section title="サーバー">
-      {#if !status.server.url}
-        <SettingRow name="サーバーを設定してください" icon={CircleAlert} class="check-warn">
-          {#snippet control()}
-            <Button variant="primary" onclick={() => ui.openSettings('server')}>設定</Button>
-          {/snippet}
-        </SettingRow>
-      {:else}
-        <SettingRow
-          name={serverLabel(status.server, running)}
-          description={status.server.state === 'connected' ? undefined : status.server.error || undefined}
-          icon={status.server.state === 'connected' ? CircleCheck : undefined}
-          class={status.server.state === 'connected' ? 'service-ok' : ''}
-          onclick={() => ui.openSettings('server')}
-        />
-      {/if}
+      {@render serverRow(status.server, running)}
     </Section>
 
     {#if running}

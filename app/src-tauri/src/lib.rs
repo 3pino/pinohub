@@ -1,6 +1,12 @@
 // Installing and updating the 3pino Works apps on a PC (Android does it in the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod apps;
+// The link to 3Pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
+#[cfg(any(windows, target_os = "linux"))]
+mod server;
+// The tray icon and the window that hides instead of closing (a PC).
+#[cfg(any(windows, target_os = "linux"))]
+mod tray;
 
 use tauri_kit::{
     platform::{PlatformInfo, DEFAULT_GLOBAL_NAME},
@@ -18,13 +24,43 @@ pub fn run() {
         .with_updater();
 
     #[cfg(any(windows, target_os = "linux"))]
-    let builder = builder.invoke_handler(tauri::generate_handler![
-        tauri_kit::commands::open_devtools,
-        apps::catalog,
-        apps::set_beta,
-        apps::install_app,
-        apps::open_catalog_app,
-    ]);
+    let builder = builder
+        .plugin(tauri_plugin_notification::init())
+        .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_clipboard_manager::init())
+        // Started at login: in the tray, without the window
+        .plugin(
+            tauri_plugin_autostart::Builder::new()
+                .args([tray::HIDDEN_ARG])
+                .build(),
+        )
+        .on_window_event(tray::on_window_event)
+        .setup(|app| {
+            use tauri::Manager;
+            app.manage(server::ServerLink::start(app.handle()));
+            tray::setup(app);
+            Ok(())
+        })
+        .invoke_handler(tauri::generate_handler![
+            tauri_kit::commands::open_devtools,
+            apps::catalog,
+            apps::set_beta,
+            apps::install_app,
+            apps::open_catalog_app,
+            server::server_status,
+            server::set_server,
+            server::server_test,
+            server::autostart_enabled,
+            server::set_autostart,
+            server::clips_list,
+            server::clips_users,
+            server::clip_send_text,
+            server::clip_send_file,
+            server::clip_send_paths,
+            server::clip_copy,
+            server::clip_save,
+            server::clip_delete,
+        ]);
     #[cfg(not(any(windows, target_os = "linux")))]
     let builder =
         builder.invoke_handler(tauri::generate_handler![tauri_kit::commands::open_devtools]);

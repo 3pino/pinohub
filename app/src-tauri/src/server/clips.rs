@@ -1,0 +1,379 @@
+//! The shared clipboard and files of the server's users (docs/push.md) on a PC: the screen's history,
+//! sending, copying and saving. The same commands and answers as Android (HubPlugin.kt, push/Clips.kt).
+
+use super::protocol::{self, api_url, clip_path};
+use super::ServerLink;
+use futures_util::StreamExt;
+use serde_json::{json, Value};
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+use tauri::{AppHandle, State};
+use tokio::io::AsyncWriteExt;
+
+/// For the small requests (the history, the users); sending and saving a file has no limit.
+const SHORT: Duration = Duration::from_secs(30);
+const GONE: &str = "サーバーにありません（30 日を過ぎたか、取り消されました）";
+
+impl ServerLink {
+    async fn get_json(&self, path: &str) -> Result<Value, String> {
+        let server = self.server()?;
+        let res = self
+            .http()
+            .get(api_url(&server, path))
+            .timeout(SHORT)
+            .send()
+            .await
+            .map_err(request_error)?;
+        read_json(res).await
+    }
+
+    pub(super) async fn post_empty(&self, path: &str) -> Result<(), String> {
+        let server = self.server()?;
+        let res = self
+            .http()
+            .post(api_url(&server, path))
+            .timeout(SHORT)
+            .send()
+            .await
+            .map_err(request_error)?;
+        read_json(res).await.map(|_| ())
+    }
+
+    async fn send_clip(
+        &self,
+        query: [(&str, String); 5],
+        content_type: &str,
+        body: reqwest::Body,
+        size: u64,
+    ) -> Result<Value, String> {
+        let server = self.server()?;
+        let req = self
+            .http()
+            .post(api_url(&server, "clips"))
+            .query(&query)
+            .header(reqwest::header::CONTENT_TYPE, content_type)
+            .header(reqwest::header::CONTENT_LENGTH, size)
+            .body(body);
+        read_json(req.send().await.map_err(request_error)?).await
+    }
+
+    async fn clip(&self, id: &str) -> Result<Value, String> {
+        let path = clip_path(id, false).ok_or("クリップの ID が不正です")?;
+        self.get_json(&path).await.map_err(|e| {
+            if e.contains("HTTP 404") {
+                GONE.into()
+            } else {
+                e
+            }
+        })
+    }
+
+    async fn data(&self, id: &str) -> Result<reqwest::Response, String> {
+        let server = self.server()?;
+        let path = clip_path(id, true).ok_or("クリップの ID が不正です")?;
+        let res = self
+            .http()
+            .get(api_url(&server, &path))
+            .send()
+            .await
+            .map_err(request_error)?;
+        if res.status().is_success() {
+            Ok(res)
+        } else {
+            Err(GONE.into())
+        }
+    }
+}
+
+fn request_error(e: reqwest::Error) -> String {
+    if e.is_timeout() {
+        "サーバーが応答しません".into()
+    } else {
+        format!("サーバーに接続できません（{e}）")
+    }
+}
+
+/// The body as JSON; for an error, the server's message (`{"code":"...","message":"..."}`) when it gave one.
+async fn read_json(res: reqwest::Response) -> Result<Value, String> {
+    let code = res.status();
+    let text = res.text().await.map_err(request_error)?;
+    if !code.is_success() {
+        let message = serde_json::from_str::<Value>(&text)
+            .ok()
+            .and_then(|v| v.get("message").and_then(Value::as_str).map(str::to_owned))
+            .filter(|m| !m.is_empty());
+        return Err(message
+            .unwrap_or_else(|| format!("サーバーがエラーを返しました（HTTP {}）", code.as_u16())));
+    }
+    if text.trim().is_empty() {
+        return Ok(Value::Null);
+    }
+    serde_json::from_str(&text).map_err(|e| format!("サーバーの返事を読めません（{e}）"))
+}
+
+/// The history (sent and received), newest first; `before`: older than this clip. Resolves `{ clips, login }`.
+#[tauri::command]
+pub async fn clips_list(
+    link: State<'_, ServerLink>,
+    before: Option<String>,
+) -> Result<Value, String> {
+    let mut path = "clips?limit=50".to_owned();
+    if let Some(b) = before.filter(|b| !b.is_empty()) {
+        if clip_path(&b, false).is_none() {
+            return Err("クリップの ID が不正です".into());
+        }
+        path.push_str(&format!("&before={b}"));
+    }
+    let clips = link.get_json(&path).await?;
+    Ok(json!({ "clips": clips, "login": link.status().login }))
+}
+
+/// The other users of the server (who a clip can go to). Resolves `{ users }`.
+#[tauri::command]
+pub async fn clips_users(link: State<'_, ServerLink>) -> Result<Value, String> {
+    Ok(json!({ "users": link.get_json("users").await? }))
+}
+
+/// Resolves `{ clip }`.
+#[tauri::command]
+pub async fn clip_send_text(
+    link: State<'_, ServerLink>,
+    text: String,
+    to: Vec<String>,
+) -> Result<Value, String> {
+    if text.is_empty() {
+        return Err("送るテキストがありません".into());
+    }
+    let query = protocol::create_query("text", &to, "", "text/plain", link.device());
+    let size = text.len() as u64;
+    let clip = link
+        .send_clip(query, "text/plain; charset=utf-8", text.into(), size)
+        .await?;
+    Ok(json!({ "clip": clip }))
+}
+
+/// Lets the user pick a file and sends it, streamed: there is no size limit. Resolves `{ cancelled }` or `{ clip }`.
+#[tauri::command]
+pub async fn clip_send_file(
+    app: AppHandle,
+    link: State<'_, ServerLink>,
+    to: Vec<String>,
+) -> Result<Value, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (tx, rx) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("送るファイル")
+        .pick_file(move |picked| {
+            let _ = tx.send(picked);
+        });
+    let Some(picked) = rx.await.ok().flatten() else {
+        return Ok(json!({ "cancelled": true }));
+    };
+    let path = picked.into_path().map_err(|e| e.to_string())?;
+    let clip = send_path(&link, &path, &to).await?;
+    Ok(json!({ "cancelled": false, "clip": clip }))
+}
+
+/// Sends files dropped on the window. Resolves `{ clips }`.
+#[tauri::command]
+pub async fn clip_send_paths(
+    link: State<'_, ServerLink>,
+    paths: Vec<String>,
+    to: Vec<String>,
+) -> Result<Value, String> {
+    let mut made = Vec::new();
+    for p in paths {
+        made.push(send_path(&link, Path::new(&p), &to).await?);
+    }
+    Ok(json!({ "clips": made }))
+}
+
+async fn send_path(link: &ServerLink, path: &Path, to: &[String]) -> Result<Value, String> {
+    let file = tokio::fs::File::open(path)
+        .await
+        .map_err(|e| format!("ファイルを開けません（{e}）"))?;
+    let meta = file.metadata().await.map_err(|e| e.to_string())?;
+    if !meta.is_file() {
+        return Err("フォルダーは送れません".into());
+    }
+    let name = path
+        .file_name()
+        .map(|n| n.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "file".into());
+    let mime = protocol::mime_of(&name);
+    let query = protocol::create_query(protocol::kind_of(mime), to, &name, mime, link.device());
+    link.send_clip(query, mime, file.into(), meta.len()).await
+}
+
+/// Puts a text clip on this PC's clipboard.
+#[tauri::command]
+pub async fn clip_copy(
+    app: AppHandle,
+    link: State<'_, ServerLink>,
+    id: String,
+) -> Result<(), String> {
+    use tauri_plugin_clipboard_manager::ClipboardExt;
+    let clip = link.clip(&id).await?;
+    let text = match clip.get("text").and_then(Value::as_str) {
+        Some(t) => t.to_owned(),
+        None => link.data(&id).await?.text().await.map_err(request_error)?,
+    };
+    app.clipboard()
+        .write_text(text)
+        .map_err(|e| format!("クリップボードに書けません（{e}）"))
+}
+
+/// Saves a clip to Downloads/pinohub (a new name when one is taken). Resolves `{ path }`; the screen offers to
+/// show it in the file manager (opener's `revealItemInDir`).
+#[tauri::command]
+pub async fn clip_save(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
+    let clip = link.clip(&id).await?;
+    let name = clip.get("name").and_then(Value::as_str).unwrap_or("");
+    let kind = clip.get("kind").and_then(Value::as_str).unwrap_or("");
+    let name = safe_name(name, &id, kind == "text");
+    // Without the desktop's own setting (XDG user dirs): ~/Downloads
+    let dir = dirs::download_dir()
+        .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
+        .ok_or("ダウンロードのフォルダーがありません")?
+        .join("pinohub");
+    tokio::fs::create_dir_all(&dir)
+        .await
+        .map_err(|e| format!("フォルダーを作れません（{e}）"))?;
+    let res = link.data(&id).await?;
+    let (path, mut file) = create_new(&dir, &name).await?;
+    let tmp_ok = async {
+        let mut body = res.bytes_stream();
+        while let Some(chunk) = body.next().await {
+            let chunk = chunk.map_err(request_error)?;
+            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+        }
+        file.flush().await.map_err(|e| e.to_string())
+    }
+    .await;
+    if let Err(e) = tmp_ok {
+        drop(file);
+        let _ = tokio::fs::remove_file(&path).await;
+        return Err(format!("受け取れませんでした（{e}）"));
+    }
+    Ok(json!({ "path": path.to_string_lossy() }))
+}
+
+/// Deletes a clip from everyone's history (only its sender may).
+#[tauri::command]
+pub async fn clip_delete(link: State<'_, ServerLink>, id: String) -> Result<(), String> {
+    let server = link.server()?;
+    let path = clip_path(&id, false).ok_or("クリップの ID が不正です")?;
+    let res = link
+        .http()
+        .delete(api_url(&server, &path))
+        .timeout(SHORT)
+        .send()
+        .await
+        .map_err(request_error)?;
+    read_json(res).await.map(|_| ())
+}
+
+/// A file name that stays in the folder: no separators or control characters, not empty, not too long.
+pub fn safe_name(name: &str, id: &str, text: bool) -> String {
+    let cleaned: String = name
+        .chars()
+        .map(|c| {
+            if c.is_control() || "/\\:*?\"<>|".contains(c) {
+                '_'
+            } else {
+                c
+            }
+        })
+        .collect();
+    let cleaned = cleaned.trim().trim_matches('.').trim();
+    let mut out: String = if cleaned.is_empty() {
+        if text {
+            format!("{id}.txt")
+        } else {
+            id.to_owned()
+        }
+    } else {
+        cleaned.to_owned()
+    };
+    if out.len() > 200 {
+        let (stem, ext) = split_ext(&out);
+        let ext = ext.to_owned();
+        let mut stem: String = stem.to_owned();
+        while stem.len() + ext.len() > 200 {
+            stem.pop();
+        }
+        out = stem + &ext;
+    }
+    out
+}
+
+/// `a.tar.gz` -> (`a.tar`, `.gz`); `noext` -> (`noext`, ``).
+fn split_ext(name: &str) -> (&str, &str) {
+    match name.rfind('.') {
+        Some(i) if i > 0 => (&name[..i], &name[i..]),
+        _ => (name, ""),
+    }
+}
+
+/// `name`, else `name (1)`, `name (2)`, ...: never over a file that is there.
+async fn create_new(dir: &Path, name: &str) -> Result<(PathBuf, tokio::fs::File), String> {
+    let (stem, ext) = split_ext(name);
+    for n in 0..1000 {
+        let candidate = if n == 0 {
+            name.to_owned()
+        } else {
+            format!("{stem} ({n}){ext}")
+        };
+        let path = dir.join(candidate);
+        match tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .await
+        {
+            Ok(f) => return Ok((path, f)),
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(format!("保存できません（{e}）")),
+        }
+    }
+    Err("保存できません（同じ名前のファイルが多すぎます）".into())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn saved_names_stay_in_the_folder() {
+        assert_eq!(safe_name("a.pdf", "01J", false), "a.pdf");
+        assert_eq!(safe_name("../x/y.txt", "01J", false), "_x_y.txt");
+        assert_eq!(safe_name("", "01J", true), "01J.txt");
+        assert_eq!(safe_name("  ", "01J", false), "01J");
+        assert_eq!(safe_name("..", "01J", false), "01J");
+        assert_eq!(safe_name("a\u{0}b", "01J", false), "a_b");
+        let long = format!("{}.png", "あ".repeat(100));
+        let out = safe_name(&long, "01J", false);
+        assert!(out.len() <= 200 && out.ends_with(".png"), "{out}");
+    }
+
+    #[test]
+    fn a_taken_name_gets_a_number() {
+        let dir = std::env::temp_dir().join(format!("pinohub-save-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let (a, _) = create_new(&dir, "a.txt").await.unwrap();
+            let (b, _) = create_new(&dir, "a.txt").await.unwrap();
+            let (c, _) = create_new(&dir, "noext").await.unwrap();
+            let (d, _) = create_new(&dir, "noext").await.unwrap();
+            assert_eq!(a.file_name().unwrap(), "a.txt");
+            assert_eq!(b.file_name().unwrap(), "a (1).txt");
+            assert_eq!(c.file_name().unwrap(), "noext");
+            assert_eq!(d.file_name().unwrap(), "noext (1)");
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+}
