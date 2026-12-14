@@ -15,7 +15,7 @@
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { canDelete, describe, merge, title, toggle, type Clip, type ClipUser } from '../lib/clips';
+  import { canDelete, describe, merge, sharedSummary, title, toggle, type Clip, type ClipUser } from '../lib/clips';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native } from '../lib/native';
@@ -120,6 +120,30 @@
     }
   }
 
+  async function sendShared() {
+    if (sending) return;
+    sending = true;
+    try {
+      const made = await native.sendShared(to);
+      clips = merge(clips, made);
+      ui.shared = null;
+      ui.toast(`${toWhom()}に送りました`);
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      sending = false;
+    }
+  }
+
+  async function discardShared() {
+    try {
+      await native.discardShared();
+      ui.shared = null;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
+  }
+
   async function run(clip: Clip, work: () => Promise<string | void>) {
     busy = clip.id;
     try {
@@ -180,6 +204,18 @@
           >
         {/each}
       </div>
+      {#if ui.shared}
+        <div class="shared">
+          <div class="setting-row-name">共有されたもの</div>
+          <div class="setting-row-description">{sharedSummary(ui.shared)}</div>
+          {#if ui.shared.text}<p class="shared-text">{ui.shared.text}</p>{/if}
+          <div class="row">
+            <Button disabled={sending} onclick={discardShared}>やめる</Button>
+            <span class="grow"></span>
+            <Button variant="primary" icon={Send} disabled={sending} onclick={sendShared}>{sending ? '送っています' : '送る'}</Button>
+          </div>
+        </div>
+      {/if}
       <textarea class="textarea" rows="3" placeholder="送るテキスト" aria-label="送るテキスト" bind:value={text}></textarea>
       <div class="row">
         <Button icon={Paperclip} disabled={sending} onclick={sendFile}>ファイル</Button>
@@ -244,6 +280,19 @@
   .textarea {
     width: 100%;
     margin-bottom: var(--space-3);
+  }
+  .shared {
+    margin-bottom: var(--space-4);
+    padding: var(--space-3);
+    border: 1px solid var(--border);
+    border-radius: var(--radius-sm);
+  }
+  .shared-text {
+    margin: var(--space-2) 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+    max-height: 8lh;
+    overflow: hidden;
   }
   .clip-title {
     overflow-wrap: anywhere;

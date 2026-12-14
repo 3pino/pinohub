@@ -35,6 +35,9 @@ const COMMANDS: &[&str] = &[
     "clip_copy",
     "clip_save",
     "clip_delete",
+    "pending_share",
+    "send_shared",
+    "discard_shared",
 ];
 
 fn main() {

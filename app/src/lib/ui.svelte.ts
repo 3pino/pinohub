@@ -1,4 +1,5 @@
 import { Shell } from '@3pino/app-kit-web/shell';
+import type { Shared } from './clips';
 
 export type Tab = 'home' | 'clips' | 'apps' | 'settings';
 /** Sub-pages inside the settings tab. */
@@ -21,6 +22,8 @@ class Ui {
   onboardingStep = $state<OnboardingStep | null>(null);
   /** A server address an app asked pinohub to use (`pinohub://setup`); it waits here until the user decides. */
   pendingServer = $state<string | null>(null);
+  /** What another app shared to pinohub; the clips screen asks who it goes to. */
+  shared = $state<Shared | null>(null);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;
   // Not reactive: pushing a layer from inside an $effect must not re-run that effect.

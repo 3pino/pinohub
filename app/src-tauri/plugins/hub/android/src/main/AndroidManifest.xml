@@ -62,6 +62,25 @@
             </intent-filter>
         </activity>
 
+        <!-- Another app's "share": the text or the files wait for the clips screen, which asks who they go to -->
+        <activity
+            android:name="dev.pinohub.hub.push.ShareActivity"
+            android:exported="true"
+            android:excludeFromRecents="true"
+            android:label="pinohub"
+            android:theme="@android:style/Theme.Translucent.NoTitleBar">
+            <intent-filter>
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+            <intent-filter>
+                <action android:name="android.intent.action.SEND_MULTIPLE" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
         <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
              Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
         <service

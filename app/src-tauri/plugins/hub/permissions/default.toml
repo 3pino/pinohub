@@ -38,4 +38,7 @@ permissions = [
   "allow-clip-copy",
   "allow-clip-save",
   "allow-clip-delete",
+  "allow-pending-share",
+  "allow-send-shared",
+  "allow-discard-shared",
 ]

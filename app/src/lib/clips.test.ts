@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { canDelete, describe, direction, formatSize, merge, title, toggle, when, type Clip, type ClipUser } from './clips';
+import { canDelete, describe, direction, formatSize, merge, sharedSummary, title, toggle, when, type Clip, type ClipUser } from './clips';
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const users: ClipUser[] = [
@@ -85,5 +85,21 @@ group('the rest', () => {
     expect(canDelete(clip({}), 'bob@github')).toBe(false);
     expect(toggle([], 'bob@github')).toEqual(['bob@github']);
     expect(toggle(['bob@github', 'carol@github'], 'bob@github')).toEqual(['carol@github']);
+  });
+});
+
+group('sharedSummary', () => {
+  it('a text, one file, several files', () => {
+    expect(sharedSummary({ text: 'x', files: [] })).toBe('テキスト');
+    expect(sharedSummary({ text: null, files: [{ name: '写真.jpg', mime: 'image/jpeg', size: 1536 }] })).toBe('写真.jpg（1.5 KB）');
+    expect(
+      sharedSummary({
+        text: 'https://example.com',
+        files: [
+          { name: 'a', mime: '', size: 1024 },
+          { name: 'b', mime: '', size: 1024 },
+        ],
+      }),
+    ).toBe('テキストとファイル 2 個（2.0 KB）');
   });
 });

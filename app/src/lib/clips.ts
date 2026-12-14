@@ -21,6 +21,21 @@ export interface Clip {
   to: string[];
 }
 
+/** What another app shared to pinohub, waiting to be sent. */
+export interface Shared {
+  text: string | null;
+  files: { name: string; mime: string; size: number }[];
+}
+
+/** One line for what was shared: 「テキスト」「写真.jpg（1.2 MB）」「ファイル 3 個（8.0 MB）」. */
+export function sharedSummary(s: Shared): string {
+  const parts: string[] = [];
+  if (s.text) parts.push('テキスト');
+  if (s.files.length === 1) parts.push(`${s.files[0].name}（${formatSize(s.files[0].size)}）`);
+  else if (s.files.length > 1) parts.push(`ファイル ${s.files.length} 個（${formatSize(s.files.reduce((n, f) => n + f.size, 0))}）`);
+  return parts.join('と');
+}
+
 /** Another user of the server (a clip can go to them). */
 export interface ClipUser {
   login: string;

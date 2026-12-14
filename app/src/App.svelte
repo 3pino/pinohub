@@ -54,6 +54,14 @@
     const check = () => {
       if (document.visibilityState !== 'visible') return;
       void native.pendingSetup().then((server) => server && ui.offerServer(server)).catch(() => {});
+      // Another app shared something to pinohub: the clips screen asks who it goes to
+      void native
+        .pendingShare()
+        .then((shared) => {
+          ui.shared = shared;
+          if (shared) ui.selectTab('clips');
+        })
+        .catch(() => {});
     };
     check();
     document.addEventListener('visibilitychange', check);

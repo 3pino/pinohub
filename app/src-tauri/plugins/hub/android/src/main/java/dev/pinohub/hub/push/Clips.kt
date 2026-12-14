@@ -38,7 +38,7 @@ object Clips {
         return post(ctx, path, text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaTypeOrNull()))
     }
 
-    /** Sends a file the user picked (or shared to pinohub), streamed: there is no size limit. */
+    /** Sends a file the user picked, streamed: there is no size limit. */
     fun sendFile(ctx: Context, uri: Uri, to: List<String>): JSONObject {
         val resolver = ctx.contentResolver
         val mime = resolver.getType(uri) ?: "application/octet-stream"
@@ -50,13 +50,28 @@ object Clips {
                 c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
             }
         }
-        val path = ClipRequests.createPath(ClipRequests.kindOf(mime), to, name.ifEmpty { "file" }, mime, TunnelSettings(ctx).deviceId)
+        return sendStream(ctx, name.ifEmpty { "file" }, mime, size, to) { resolver.openInputStream(uri) ?: error("ファイルを開けません") }
+    }
+
+    /** Sends what another app shared (ShareRequest), then forgets it. Returns the clips made. */
+    fun sendShared(ctx: Context, pending: ShareRequest.Pending, to: List<String>): JSONArray {
+        val made = JSONArray()
+        pending.text?.let { made.put(sendText(ctx, it, to)) }
+        for (f in pending.files) {
+            val file = java.io.File(f.path)
+            made.put(sendStream(ctx, f.name, f.mime, file.length(), to) { file.inputStream() })
+        }
+        ShareRequest.clear(ctx)
+        return made
+    }
+
+    private fun sendStream(ctx: Context, name: String, mime: String, size: Long, to: List<String>, open: () -> java.io.InputStream): JSONObject {
+        val path = ClipRequests.createPath(ClipRequests.kindOf(mime), to, name, mime, TunnelSettings(ctx).deviceId)
         val body = object : RequestBody() {
             override fun contentType(): MediaType? = mime.toMediaTypeOrNull()
             override fun contentLength(): Long = size
             override fun writeTo(sink: BufferedSink) {
-                val input = resolver.openInputStream(uri) ?: error("ファイルを開けません")
-                input.source().use { sink.writeAll(it) }
+                open().source().use { sink.writeAll(it) }
             }
         }
         return post(ctx, path, body)

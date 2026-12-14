@@ -32,6 +32,7 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 
 - 送る: 宛先（サーバーの利用者。選ばなければ自分のデバイスだけ。自分のデバイスには、いつも届く）を選び、テキストかファイルを送る。ファイルは Android のファイルの選択から選び、そのまま流して送る（大きさの制限は無い）
 - 履歴: 送った・受け取ったもの（新しい順、50 件ずつ）。テキストはコピー、どれも「ダウンロード/pinohub」へ保存。送ったものは消せる（相手の履歴からも消える）
+- 共有メニュー: ほかのアプリの「共有」で pinohub を選ぶと、テキストかファイル（いくつでも）が「クリップ」のタブで待つ。宛先を選んで「送る」か「やめる」。ファイルは共有を受けたときに pinohub のキャッシュへ写す（共有した側の読む許可は、そのあと消えるため）。次の共有が来ると、前のものは捨てる（`push/ShareRequest.kt`）
 - サーバーとのやり取りは Kotlin（`push/Clips.kt`）が、通知の接続と同じプロキシを通して行う（画面の WebView からは、サーバーに届かないことがあるため）
 
 ## まだ確かめていないこと
@@ -48,4 +49,4 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 ## これから
 
 - offsave のサーバーが `Pinohub::send` で送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
-- 共有メニューから送る（ほかのアプリの「共有」で pinohub を選ぶ）。Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる
+- Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

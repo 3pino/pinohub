@@ -26,6 +26,7 @@ import dev.pinohub.hub.installer.ShizukuShell
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.SetupRequest
 import dev.pinohub.hub.push.Clips
+import dev.pinohub.hub.push.ShareRequest
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -387,6 +388,35 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
         val to = pendingClipTo
         background(invoke) { JSObject().put("cancelled", false).put("clip", Clips.sendFile(activity, uri, to)) }
+    }
+
+    /** What another app shared to pinohub, waiting to be sent (it stays until sent or discarded). */
+    @Command
+    fun pendingShare(invoke: Invoke) {
+        val p = ShareRequest.peek(activity)
+        if (p == null) {
+            invoke.resolve(JSObject().put("share", JSONObject.NULL))
+            return
+        }
+        val files = JSArray()
+        for (f in p.files) files.put(JSObject().put("name", f.name).put("mime", f.mime).put("size", f.size))
+        invoke.resolve(JSObject().put("share", JSObject().put("text", p.text ?: JSONObject.NULL).put("files", files)))
+    }
+
+    /** Sends what was shared to [ClipToArgs.to] (and my own devices). Resolves `{ clips }`. */
+    @Command
+    fun sendShared(invoke: Invoke) {
+        val args = invoke.parseArgs(ClipToArgs::class.java)
+        background(invoke) {
+            val p = ShareRequest.peek(activity) ?: error("送るものがありません")
+            JSObject().put("clips", Clips.sendShared(activity, p, args.to.toList()))
+        }
+    }
+
+    @Command
+    fun discardShared(invoke: Invoke) {
+        ShareRequest.clear(activity)
+        invoke.resolve()
     }
 
     /** Puts a text clip on the clipboard. */

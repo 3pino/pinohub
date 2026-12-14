@@ -1,6 +1,6 @@
 // The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { invoke } from '@tauri-apps/api/core';
-import type { Clip, ClipUser } from './clips';
+import type { Clip, ClipUser, Shared } from './clips';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 
 export const isAndroid = detectAndroid();
@@ -229,4 +229,9 @@ export const native = {
   /** Saves to Download/pinohub; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),
+  /** What another app shared to pinohub (it waits until sent or discarded); null if none. */
+  pendingShare: async () => (await call<{ share: Shared | null }>('pending_share')).share,
+  /** Sends what was shared to `to` (and my own devices). */
+  sendShared: async (to: string[]) => (await call<{ clips: Clip[] }>('send_shared', { to })).clips,
+  discardShared: () => call<void>('discard_shared'),
 };
