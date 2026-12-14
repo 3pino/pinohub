@@ -6,10 +6,13 @@ use super::protocol::{self, Incoming};
 use super::ServerStatus;
 use crate::apps::store;
 use futures_util::{SinkExt, StreamExt};
+use super::handoff::Handoff;
+use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
-use tokio::sync::watch;
+use tokio::sync::{mpsc, watch};
 use tokio_tungstenite::tungstenite::{self, Message};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(2);
@@ -34,6 +37,12 @@ struct Inner {
     url: watch::Sender<String>,
     device: String,
     http: reqwest::Client,
+    /// The running apps on this PC (docs/link.md, "PC").
+    handoff: Handoff,
+    /// What to send on the connection, while there is one (the apps' `up`).
+    outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
+    /// The connected server takes `up`.
+    takes_up: AtomicBool,
 }
 
 impl ServerLink {
@@ -59,8 +68,12 @@ impl ServerLink {
                 url: tx,
                 device,
                 http,
+                handoff: Handoff::default(),
+                outbox: Mutex::new(None),
+                takes_up: AtomicBool::new(false),
             }),
         };
+        super::handoff::listen(link.clone());
         tauri::async_runtime::spawn(run(app.clone(), link.clone(), rx));
         link
     }
@@ -74,8 +87,17 @@ impl ServerLink {
     }
 
     fn update(&self, change: impl FnOnce(&mut ServerStatus)) {
-        if let Ok(mut s) = self.inner.status.lock() {
-            change(&mut s);
+        let changed = match self.inner.status.lock() {
+            Ok(mut s) => {
+                let before = (s.url.clone(), s.state, s.login.clone());
+                change(&mut s);
+                (before != (s.url.clone(), s.state, s.login.clone())).then(|| s.clone())
+            }
+            Err(_) => None,
+        };
+        // The running apps hear of it (outside the lock)
+        if let Some(s) = changed {
+            self.inner.handoff.server_changed(&s);
         }
     }
 
@@ -97,6 +119,23 @@ impl ServerLink {
 
     pub fn http(&self) -> &reqwest::Client {
         &self.inner.http
+    }
+
+    pub fn handoff(&self) -> &Handoff {
+        &self.inner.handoff
+    }
+
+    /// Sends an app's message to the server. Err: `not_connected` or `server_old`.
+    pub fn send_up(&self, app: &str, data: &Value) -> Result<(), &'static str> {
+        if self.status().state != "connected" {
+            return Err("not_connected");
+        }
+        if !self.inner.takes_up.load(Ordering::Relaxed) {
+            return Err("server_old");
+        }
+        let outbox = self.inner.outbox.lock().map_err(|_| "not_connected")?;
+        let tx = outbox.as_ref().ok_or("not_connected")?;
+        tx.send(protocol::up(app, data)).map_err(|_| "not_connected")
     }
 
     /// The server's address while connected; otherwise the reason it cannot be used.
@@ -177,6 +216,10 @@ async fn run(app: AppHandle, link: ServerLink, mut url: watch::Receiver<String>)
                 continue;
             }
         };
+        if let Ok(mut o) = link.inner.outbox.lock() {
+            *o = None;
+        }
+        link.inner.takes_up.store(false, Ordering::Relaxed);
         let was_connected = link.status().state == "connected";
         eprintln!("pinohub: server connection lost: {why}");
         link.update(|s| {
@@ -224,6 +267,12 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
     }
     let mut ping = tokio::time::interval(PING_EVERY);
     ping.tick().await;
+    let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
+    // The apps' messages go out on this connection only: a new one starts with an empty outbox
+    link.inner.takes_up.store(false, Ordering::Relaxed);
+    if let Ok(mut o) = link.inner.outbox.lock() {
+        *o = Some(out_tx);
+    }
     loop {
         tokio::select! {
             next = tokio::time::timeout(SILENCE, stream.next()) => {
@@ -235,16 +284,17 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
                     Ok(Some(Ok(_))) => continue,
                 };
                 match protocol::parse(&text) {
-                    Incoming::Ready { login } => {
+                    Incoming::Ready { login, up } => {
                         eprintln!("pinohub: connected to the server as {login}");
+                        link.inner.takes_up.store(up, Ordering::Relaxed);
                         link.update(|s| {
                             s.state = "connected";
                             s.login = login;
                             s.error.clear();
                         });
                     }
-                    Incoming::Msg { seq, app: to, data } => {
-                        deliver(app, link, &to, &data);
+                    Incoming::Msg { seq, app: to, at, data } => {
+                        deliver(app, link, seq, &to, at, &data);
                         if let Err(e) = sink.send(Message::text(protocol::ack(seq))).await {
                             return connect_error(&e);
                         }
@@ -256,6 +306,11 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
                     Incoming::Unknown => {}
                 }
             }
+            Some(text) = out_rx.recv() => {
+                if let Err(e) = sink.send(Message::text(text)).await {
+                    return connect_error(&e);
+                }
+            }
             _ = ping.tick() => {
                 if let Err(e) = sink.send(Message::Ping(Default::default())).await {
                     return connect_error(&e);
@@ -265,11 +320,14 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
     }
 }
 
-/// A message from the server: pinohub's own become notifications (and the clips screen reads again).
-fn deliver(app: &AppHandle, link: &ServerLink, to: &str, data: &serde_json::Value) {
+/// A message from the server: pinohub's own become notifications (and the clips screen reads again);
+/// another app's goes to that app when it runs (confirmed either way: the server does not keep it).
+fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data: &Value) {
     if to != "pinohub" {
-        // How a running app gets its messages on a PC is not decided yet: confirmed, not handed on
-        eprintln!("pinohub: a message for {to} (not handed on: no link to the apps on a PC yet)");
+        let n = link.handoff().deliver(to, seq, at, data);
+        if n == 0 {
+            eprintln!("pinohub: a message for {to} (not running: not handed on)");
+        }
         return;
     }
     let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("");

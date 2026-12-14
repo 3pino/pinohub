@@ -14,8 +14,9 @@ pub const WS_PATH: &str = "/pinohub/api/ws";
 
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
-    Ready { login: String },
-    Msg { seq: i64, app: String, data: Value },
+    /// `up`: the server takes `up` messages (servers before v0.3.3 do not).
+    Ready { login: String, up: bool },
+    Msg { seq: i64, app: String, at: i64, data: Value },
     Error { message: String },
     Unknown,
 }
@@ -110,6 +111,11 @@ pub fn ack(seq: i64) -> String {
     json!({"type": "ack", "seq": seq}).to_string()
 }
 
+/// An app's message to its part of the server, sent on the app's behalf.
+pub fn up(app: &str, data: &Value) -> String {
+    json!({"type": "up", "app": app, "data": data}).to_string()
+}
+
 pub fn parse(text: &str) -> Incoming {
     let Ok(v) = serde_json::from_str::<Value>(text) else {
         return Incoming::Unknown;
@@ -118,6 +124,7 @@ pub fn parse(text: &str) -> Incoming {
     match v.get("type").and_then(Value::as_str) {
         Some("ready") => Incoming::Ready {
             login: str_of("login"),
+            up: v.get("up").and_then(Value::as_bool).unwrap_or(false),
         },
         Some("msg") => {
             let seq = v.get("seq").and_then(Value::as_i64).unwrap_or(-1);
@@ -129,7 +136,8 @@ pub fn parse(text: &str) -> Incoming {
                 Some(d @ Value::Object(_)) => d.clone(),
                 _ => json!({}),
             };
-            Incoming::Msg { seq, app, data }
+            let at = v.get("at").and_then(Value::as_i64).unwrap_or(0);
+            Incoming::Msg { seq, app, at, data }
         }
         Some("error") => Incoming::Error {
             message: str_of("message"),
@@ -284,7 +292,15 @@ mod tests {
         assert_eq!(
             parse(r#"{"type":"ready","login":"alice@github","name":"alice"}"#),
             Incoming::Ready {
-                login: "alice@github".into()
+                login: "alice@github".into(),
+                up: false
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"ready","login":"alice@github","name":"alice","up":true}"#),
+            Incoming::Ready {
+                login: "alice@github".into(),
+                up: true
             }
         );
         assert_eq!(
@@ -292,6 +308,7 @@ mod tests {
             Incoming::Msg {
                 seq: 12,
                 app: "pinohub".into(),
+                at: 1,
                 data: json!({"type": "test"})
             }
         );
@@ -315,6 +332,10 @@ mod tests {
         assert_eq!(
             serde_json::from_str::<Value>(&ack(3)).unwrap(),
             json!({"type": "ack", "seq": 3})
+        );
+        assert_eq!(
+            serde_json::from_str::<Value>(&up("offsave", &json!({"n": 1}))).unwrap(),
+            json!({"type": "up", "app": "offsave", "data": {"n": 1}})
         );
     }
 

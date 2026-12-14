@@ -47,7 +47,8 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
 - 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）
 - `hello` の `platform` は `linux` か `windows`、`name` はホスト名
 - `pinohub` 宛て: クリップとテストは、OS の通知にする（ボタンは無い。コピーと保存は画面で）。自分の PC から送ったものは出さない。クリップが来た・消えたときは、画面に `pinohub://clips` を送り、開いている履歴を読み直す
-- ほかのアプリ宛て: `ack` だけして渡さない（渡す口は未決。下の「これから」）
+- ほかのアプリ宛て: 起動していれば、ローカルのソケット（Windows は名前付きパイプ）でそのアプリに渡す（[link.md](link.md) の「起動しているアプリとの受け渡し（PC）」）。起動していなければ渡さない。どちらも `ack` する
+- アプリの `up` は、この接続で送る（サーバーが `ready` で `"up": true` と言ったときだけ）
 - 受け取った番号は覚えない（サーバーが、デバイスごとに `ack` の位置を持つ）
 
 ## まだ確かめていないこと
@@ -62,8 +63,6 @@ pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pi
   - 通知を出すのは、いつもアプリ。pinohub は出さない
 
 ## これから
-
-- PC で、起動しているアプリにメッセージを渡す口（Unix ドメインソケット・名前付きパイプ）。名前と形式は未決
 
 - offsave: アプリは `up` でサーバーとやり取りする（ハートビート・使用時間など）。サーバーは、答えと方針の変更を、このデバイスだけに送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
 - Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる

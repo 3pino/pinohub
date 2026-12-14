@@ -4,11 +4,12 @@
 //! (`server_test`, `clips_list`, `clip_send_text`, ...), plus `server_status` and `set_server` here.
 //!
 //! The PC reaches the server through the tailnet of the OS's own Tailscale: no proxy of pinohub's.
-//! Messages for pinohub itself (clips, the test) become notifications. Messages for the other apps are
-//! confirmed (ack) and not handed on yet: how a running app gets them on a PC is still open
-//! (development/plan_server-link.md).
+//! Messages for pinohub itself (clips, the test) become notifications. Messages for the other apps go
+//! to them when they run, through a local socket or pipe (`handoff.rs`); they send theirs (`up`) back
+//! the same way.
 
 mod clips;
+mod handoff;
 mod link;
 mod messages;
 mod protocol;

@@ -87,3 +87,25 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 ## PC
 
 pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。同じファイルに、pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。
+
+### 起動しているアプリとの受け渡し（PC）
+
+起動しているアプリは、pinohub につないで、サーバーからのメッセージを受け、自分のメッセージ（`up`）を送れる（`app/src-tauri/src/server/handoff.rs`）。アプリ側は、tauri-kit の `tauri-plugin-pinohub`。
+
+- Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人だけ（0700）、ソケットは 0600
+- Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者（と SYSTEM）だけ。ほかの PC からは開けない
+- 形式: 1 行に 1 つの JSON（UTF-8、256 KiB まで）。最初の行で、アプリの名前（サーバーでの名前。`a-z`・`0-9`・`-`）を言う
+
+```text
+アプリ  -> {"type":"hello","app":"offsave"}
+pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github"}
+pinohub -> {"type":"push","v":1,"app":"offsave","seq":12,"at":1765400000000,"data":{…}}
+pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…}   （サーバーか接続の状態が変わったとき）
+アプリ  -> {"type":"up","id":1,"data":{…}}
+pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
+```
+
+- メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
+- `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）
+- Android と違い、相手の署名は確かめられない。つないできたのは本人のプロセスとして、名乗った名前をそのまま使う
+- Windows で、ほかの利用者が先に同じ名前のパイプを作ると、pinohub は受け口を開けない（そのときはログに出す）
