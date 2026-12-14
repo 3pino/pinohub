@@ -6,7 +6,7 @@
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import ServerPicker from './ServerPicker.svelte';
 
-  // 3Pino Works Server: where messages for the apps and the shared clips come from.
+  // 3pino Works Server: where messages for the apps and the shared clips come from.
   let { onback }: { onback: () => void } = $props();
 
   let picker = $state<ServerPicker>();

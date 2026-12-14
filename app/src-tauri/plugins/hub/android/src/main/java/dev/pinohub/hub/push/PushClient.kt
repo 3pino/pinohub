@@ -17,7 +17,7 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The one WebSocket to 3Pino Works Server, while the service runs. It goes through pinohub's own
+ * The one WebSocket to 3pino Works Server, while the service runs. It goes through pinohub's own
  * local proxy, so the server's tailnet name and address work in every mode (with or without
  * AdGuard). Messages are handed on by [Delivery], then confirmed (ack). Connects again by itself,
  * waiting longer after each failure (up to a minute).
@@ -168,7 +168,7 @@ object PushClient {
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
             val why = when {
                 response?.code == 401 -> "サーバーがこのデバイスを tailnet の利用者として確認できません"
-                response?.code == 404 -> "サーバーに pinohub の機能がありません（サーバーの更新が必要です）"
+                response?.code == 404 -> "サーバーに Pinohub の機能がありません（サーバーの更新が必要です）"
                 response != null -> "サーバーに接続できません（HTTP ${response.code}）"
                 else -> "サーバーに接続できません（${t.message ?: t.javaClass.simpleName}）"
             }

@@ -15,7 +15,7 @@ class HubState {
   private running = false;
   private inFlight = false;
 
-  /** The connection to 3Pino Works Server; null until read. */
+  /** The connection to 3pino Works Server; null until read. */
   get server(): ServerStatus | null {
     return isAndroid ? (this.status?.server ?? null) : this.pcServer;
   }

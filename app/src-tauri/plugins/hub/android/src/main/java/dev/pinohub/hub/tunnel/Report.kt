@@ -141,7 +141,7 @@ object Report {
         return sb.toString()
     }
 
-    /** The connection to 3Pino Works Server (the push client): address, state, why it failed. */
+    /** The connection to 3pino Works Server (the push client): address, state, why it failed. */
     private fun serverState(context: Context): String {
         val url = TunnelSettings(context).serverUrl
         if (url.isEmpty()) return "no server set"

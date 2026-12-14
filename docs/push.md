@@ -1,6 +1,6 @@
 # 通知の配達と Pinohub Clip（push）
 
-pinohub は 3Pino Works Server（[pino-works-server](https://github.com/3pino/pino-works-server) の `/pinohub`）に WebSocket を 1 本つなぎ、サーバーからのメッセージを受け取る。Google の FCM の代わり。サーバー側の決まりは、pino-works-server の `crates/pinohub/README.md`。
+pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pino-works-server) の `/pinohub`）に WebSocket を 1 本つなぎ、サーバーからのメッセージを受け取る。Google の FCM の代わり。サーバー側の決まりは、pino-works-server の `crates/pinohub/README.md`。
 
 ## つなぎ方（`push/PushClient.kt`）
 

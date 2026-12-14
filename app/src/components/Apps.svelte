@@ -75,7 +75,7 @@
   async function install(app: CatalogApp) {
     if (app.id === 'pinohub') {
       const ok = await ui.confirm({
-        title: 'pinohub を更新しますか？',
+        title: 'Pinohub を更新しますか？',
         body: 'アプリが一度閉じます。',
         okLabel: '更新する',
       });
@@ -106,7 +106,7 @@
   const selfBusy = $derived(selfUpdate.kind === 'downloading' || selfUpdate.kind === 'installing');
 
   async function updateSelf() {
-    const ok = await ui.confirm({ title: 'pinohub を更新しますか？', body: 'アプリが一度閉じます。', okLabel: '更新する' });
+    const ok = await ui.confirm({ title: 'Pinohub を更新しますか？', body: 'アプリが一度閉じます。', okLabel: '更新する' });
     if (ok) await updater.install();
   }
 

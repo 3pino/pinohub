@@ -140,15 +140,15 @@
   });
 
   const items = $derived<NavBarItem[]>([
-    { id: 'home', label: 'ホーム', icon: House, alert: homeAlert },
+    { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
-    { id: 'apps', label: 'アプリ', icon: LayoutGrid },
-    { id: 'settings', label: '設定', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
+    { id: 'apps', label: 'Apps', icon: LayoutGrid },
+    { id: 'settings', label: 'Settings', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
   ]);
 </script>
 
 {#if !isTauri()}
-  <p class="only-tauri">pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
+  <p class="only-tauri">Pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
 {:else if ui.onboarding}
   {#key ui.onboardingStep}
     <Onboarding mode={ui.onboarding} startAt={ui.onboardingStep} onclose={() => (ui.onboarding = null)} />

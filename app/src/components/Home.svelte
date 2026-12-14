@@ -163,7 +163,7 @@
         </SettingRow>
         {#if internet}
           <dl class="internet selectable">
-            <dt>pinohub 経由</dt>
+            <dt>Pinohub 経由</dt>
             <dd class:error-text={isFailure(internet.viaProxy)}>{internet.viaProxy}</dd>
             <dt>直接接続</dt>
             <dd class:error-text={isFailure(internet.direct)}>{internet.direct}</dd>

@@ -376,7 +376,7 @@ fn connect_error(e: &tungstenite::Error) -> String {
     match e {
         tungstenite::Error::Http(res) => match res.status().as_u16() {
             401 | 403 => "サーバーがこのデバイスを tailnet の利用者として確認できません".into(),
-            404 => "サーバーに pinohub の機能がありません（サーバーの更新が必要です）".into(),
+            404 => "サーバーに Pinohub の機能がありません（サーバーの更新が必要です）".into(),
             code => format!("サーバーに接続できません（HTTP {code}）"),
         },
         e => format!("サーバーに接続できません（{e}）"),

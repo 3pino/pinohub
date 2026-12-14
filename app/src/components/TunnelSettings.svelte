@@ -137,7 +137,7 @@
 
 {#if info === 'proxy'}
   <InfoDialog title="プロキシのポート" app="adguard" onclose={() => (info = null)}>
-    <p>pinohub が AdGuard からの通信を受け取るポートです。ほかのアプリと重ならなければ、そのままで構いません。</p>
+    <p>Pinohub が AdGuard からの通信を受け取るポートです。ほかのアプリと重ならなければ、そのままで構いません。</p>
     <p>AdGuard → 設定 → フィルタリング → ネットワーク → プロキシ → プロキシサーバー に、SOCKS5・127.0.0.1・このポートを追加します（ホームの［設定する］でも追加できます）。</p>
   </InfoDialog>
 {:else if info === 'vpn'}

@@ -134,7 +134,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             setState(CoreState.Running, "")
             AppLog.i(TAG, "core running")
             updateNotification()
-            // Messages and clips from 3Pino Works Server, through the proxy that just opened
+            // Messages and clips from 3pino Works Server, through the proxy that just opened
             PushClient.start(applicationContext, options.proxyPort)
         } catch (t: Throwable) {
             AppLog.e(TAG, "start failed", t)

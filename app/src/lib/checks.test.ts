@@ -52,20 +52,20 @@ describe('routeGroups', () => {
   const steps = (adguard: boolean, adguardVpn: boolean) => routeGroups({ adguard, adguardVpn }).map((g) => [g.name, g.steps]);
   it('lists the apps on the way, for all traffic and for the tailnet', () => {
     expect(steps(true, true)).toEqual([
-      ['全体', ['AdGuard', 'pinohub', 'AdGuard VPN']],
-      ['tailnet', ['AdGuard', 'pinohub']],
+      ['全体', ['AdGuard', 'Pinohub', 'AdGuard VPN']],
+      ['tailnet', ['AdGuard', 'Pinohub']],
     ]);
     expect(steps(false, true)).toEqual([
-      ['全体', ['pinohub（VPN）', 'AdGuard VPN']],
-      ['tailnet', ['pinohub（VPN）']],
+      ['全体', ['Pinohub（VPN）', 'AdGuard VPN']],
+      ['tailnet', ['Pinohub（VPN）']],
     ]);
     expect(steps(true, false)).toEqual([
-      ['全体', ['AdGuard', 'pinohub']],
-      ['tailnet', ['AdGuard', 'pinohub']],
+      ['全体', ['AdGuard', 'Pinohub']],
+      ['tailnet', ['AdGuard', 'Pinohub']],
     ]);
     expect(steps(false, false)).toEqual([
       ['全体', ['直接']],
-      ['tailnet', ['pinohub（VPN）']],
+      ['tailnet', ['Pinohub（VPN）']],
     ]);
   });
 });
@@ -93,7 +93,7 @@ describe('adguardWorking', () => {
   it('ignores AdGuard VPN problems only', () => {
     const vpn = item('bad', 'AdGuard VPN の SOCKS5（127.0.0.1:1080）が開いていません');
     expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), vpn]))).toBe(true);
-    const own = item('bad', 'pinohub の通信が VPN を経由しています');
+    const own = item('bad', 'Pinohub の通信が VPN を経由しています');
     expect(adguardWorking(status([item('ok', ADGUARD_ARRIVES), own]))).toBe(false);
   });
 });
@@ -103,7 +103,7 @@ describe('serverLabel', () => {
     expect(serverLabel({ state: 'connected', error: '' }, true)).toBe('接続済み');
     expect(serverLabel({ state: 'connecting', error: '' }, true)).toBe('接続中');
     expect(serverLabel({ state: 'connecting', error: 'x' }, true)).toBe('再接続中');
-    expect(serverLabel({ state: 'off', error: '' }, false)).toBe('pinohub が停止中です');
+    expect(serverLabel({ state: 'off', error: '' }, false)).toBe('Pinohub が停止中です');
   });
 });
 

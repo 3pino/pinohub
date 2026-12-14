@@ -310,7 +310,7 @@
     if (mode === 'first') {
       const ok = await ui.confirm({
         title: '必須ではありません。インストールしますか？',
-        body: `${app.name} は使わなくても pinohub は動作します。`,
+        body: `${app.name} は使わなくても Pinohub は動作します。`,
         okLabel: 'インストール',
       });
       if (!ok) return;
@@ -475,7 +475,7 @@
       {#if current.id === 'welcome'}
         <div class="ob-welcome">
           <img src="/icon.svg" alt="" width="96" height="96" />
-          <p class="ob-lead">pinohub へようこそ</p>
+          <p class="ob-lead">Pinohub へようこそ</p>
         </div>
       {:else if current.id === 'android'}
         {#if granting}

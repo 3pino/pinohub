@@ -43,7 +43,7 @@ export interface RouteGroup {
 }
 
 export function routeGroups(r: Routing): RouteGroup[] {
-  const head = r.adguard ? ['AdGuard', 'pinohub'] : ['pinohub（VPN）'];
+  const head = r.adguard ? ['AdGuard', 'Pinohub'] : ['Pinohub（VPN）'];
   const all = r.adguardVpn ? [...head, 'AdGuard VPN'] : r.adguard ? head : ['直接'];
   return [
     { name: '全体', steps: all },
@@ -52,7 +52,7 @@ export function routeGroups(r: Routing): RouteGroup[] {
 }
 
 /** Checks.kt's item when AdGuard's traffic arrives at pinohub. */
-export const ADGUARD_ARRIVES = 'AdGuard の通信が pinohub を経由しています';
+export const ADGUARD_ARRIVES = 'AdGuard の通信が Pinohub を経由しています';
 
 /**
  * AdGuard is set up and working with pinohub: its traffic arrives and nothing about AdGuard
@@ -64,11 +64,11 @@ export function adguardWorking(s: Pick<HubStatus, 'state' | 'routing' | 'checks'
   return !bad && s.checks.some((c) => c.level === 'ok' && c.what === ADGUARD_ARRIVES);
 }
 
-/** The state of the connection to 3Pino Works Server. */
+/** The state of the connection to 3pino Works Server. */
 export function serverLabel(s: Pick<ServerStatus, 'state' | 'error'>, serviceRunning: boolean): string {
   if (s.state === 'connected') return '接続済み';
   if (s.state === 'connecting') return s.error ? '再接続中' : '接続中';
-  return serviceRunning ? '未接続' : 'pinohub が停止中です';
+  return serviceRunning ? '未接続' : 'Pinohub が停止中です';
 }
 
 /** What to say about a server found on the tailnet; empty for one that can be used. */
