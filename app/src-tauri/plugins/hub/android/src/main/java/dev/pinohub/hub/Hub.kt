@@ -20,6 +20,8 @@ object Hub {
         val app = context.applicationContext
         ctx = app
         AppLog.init(app.filesDir)
+        // Why the process before this one ended (once per exit), beside the service's own lines
+        runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
     }
 
     val connectivity: ConnectivityManager by lazy {

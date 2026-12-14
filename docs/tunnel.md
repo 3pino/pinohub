@@ -84,6 +84,18 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 
 `core/patches/tailscale/0001-magicsock-power-profile.patch` が、`sagernet/tailscale` に `magicsock.PowerProfile`（ハートビート・直接の道の再試行・定期の STUN・netcheck のキャッシュ）を足す。`core/patches/sing-box-lx/0001-tailscale-power-policy.patch` が、endpoint の設定 `neptuel_power_mode`（`auto` | `stock` | `derp` | `relaxed`）を足し、既定のネットワークから方式を選ぶ（モバイル回線 → 中継（DERP）だけ）。設定の名前は neptuel で作ったときのまま。
 
+## 常駐が落ちるとき
+
+落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `hub.log` に書き、レポートの「why the process ended before」に新しい順に出す（理由・説明・重要度・メモリ）。理由の見方:
+
+- `LOW_MEMORY`: メモリ不足。大きいプロセスから止められる。pinohub は、Tauri の WebView と Go のコアが同じプロセスにいる
+- `CRASH_NATIVE`: コアなどのネイティブのクラッシュ（レポートの「core crash report」）
+- `USER_STOPPED`: 強制停止、またはタスクからのスワイプ
+- `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
+- 理由が無い停止: ほかのアプリが VPN を始めた（`onRevoke`。ログに `VPN revoked`）か、アプリから停止した
+
+システムがプロセスを止めたあとの復帰は、`START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
+
 ## コア（libbox.aar）
 
 - `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar` を作る。CI は `.github/workflows/core.yml`（タグ `core-*` でリリースに載せる）

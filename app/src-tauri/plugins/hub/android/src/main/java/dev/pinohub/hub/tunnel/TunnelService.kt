@@ -60,6 +60,14 @@ class TunnelService : VpnService(), CommandServerHandler {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        if (intent == null) {
+            // The system brought the service back after it killed the process (START_STICKY)
+            AppLog.i(TAG, "restarted by the system (want running: ${TunnelSettings(this).wantRunning})")
+            if (!TunnelSettings(this).wantRunning) {
+                stopSelf()
+                return START_NOT_STICKY
+            }
+        }
         when (intent?.action) {
             ACTION_STOP -> {
                 TunnelSettings(this).wantRunning = false
@@ -265,10 +273,16 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     private fun startForegroundCompat() {
         val notification = buildNotification(notificationText())
-        if (Build.VERSION.SDK_INT >= 34) {
-            startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
-        } else {
-            startForeground(NOTIFICATION_ID, notification)
+        // A restart from the background can be refused (Android 12+); an uncaught exception here
+        // would end the process, and the service would not come back at all
+        try {
+            if (Build.VERSION.SDK_INT >= 34) {
+                startForeground(NOTIFICATION_ID, notification, ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+            } else {
+                startForeground(NOTIFICATION_ID, notification)
+            }
+        } catch (t: Throwable) {
+            AppLog.e(TAG, "startForeground was refused", t)
         }
     }
 
