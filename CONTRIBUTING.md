@@ -1,14 +1,14 @@
 # 開発の手引き
 
-pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [docs/tunnel.md](docs/tunnel.md) にあります。
+Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [docs/tunnel.md](docs/tunnel.md) にあります。
 
 ## 構成
 
-- `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（disnans・offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
+- `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（Disnans・Offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
 - `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[docs/installer.md](docs/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[docs/push.md](docs/push.md)）、`link`（アプリがサーバーを尋ねる口。[docs/link.md](docs/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[docs/tunnel.md](docs/tunnel.md#プロセス)）。
-- `development`: 設計の文書。[サーバー連携を pinohub に集める計画](development/plan_server-link.md)。
+- `development`: 設計の文書。[サーバー連携を Pinohub に集める計画](development/plan_server-link.md)。
 - `core`: コア（`libbox.aar`）のビルド。[docs/tunnel.md](docs/tunnel.md#コアlibboxaar)。
-- 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（offsave と同じ）。
+- 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（Offsave と同じ）。
 - Android のアプリ更新（APK を取ってインストーラーを開く）は、共通の [3pino/tauri-kit](https://github.com/3pino/tauri-kit) の `apk-updater`。
 
 ## テスト

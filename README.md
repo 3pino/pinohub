@@ -6,7 +6,7 @@
 
 - 3pino Works の各アプリのインストールと更新。ベータ版を含む。
   - Android では Shizuku を使い、簡便にインストールする。
-  - 3pino Works の各アプリの「更新」も、pinohub が引き受ける（アプリにインストールの許可が要らない）。
+  - 3pino Works の各アプリの「更新」も、Pinohub が引き受ける（アプリにインストールの許可が要らない）。
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
@@ -24,13 +24,13 @@
 
 [最新のリリース](https://github.com/3pino/pinohub/releases/latest) からアプリをインストールして開くと、初期設定の画面が開きます。あとから「設定」→「初期設定」で、何度でも開けます。
 
-1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、pinohub を許可する
-2. **Android の設定**: 通知の許可・電池の最適化からの除外・自動起動。Shizuku が使えれば、pinohub がまとめて設定します（できなかったものは「直す」のボタンで、もう一度 Shizuku を通して付ける）
-3. **AdGuard VPN**（任意。使わない人はスキップ）: pinohub からインストールし、AdGuard VPN の初期設定を済ませる。動作モードを SOCKS5 にし、そのポート・ユーザー名・パスワードを pinohub で指定して、AdGuard VPN のホームで「接続する」
-4. **AdGuard**（任意）: pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを pinohub で選ぶ。直すところがあれば、pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始
+1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、Pinohub を許可する
+2. **Android の設定**: 通知の許可・電池の最適化からの除外・自動起動。Shizuku が使えれば、Pinohub がまとめて設定します（できなかったものは「直す」のボタンで、もう一度 Shizuku を通して付ける）
+3. **AdGuard VPN**（任意。使わない人はスキップ）: Pinohub からインストールし、AdGuard VPN の初期設定を済ませる。動作モードを SOCKS5 にし、そのポート・ユーザー名・パスワードを Pinohub で指定して、AdGuard VPN のホームで「接続する」
+4. **AdGuard**（任意）: Pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを Pinohub で選ぶ。直すところがあれば、Pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始
 5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
-6. **サーバー**: 3pino Works Server のアドレス（disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます（8100・保存してあるアドレスのポート・Tailscale Serve の https を試します。他のポートのときは、アドレスを直接入力します）
-7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
+6. **サーバー**: 3pino Works Server のアドレス（Disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます（8100・保存してあるアドレスのポート・Tailscale Serve の https を試します。他のポートのときは、アドレスを直接入力します）
+7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か Pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
 
 PC は、「設定」→「サーバー」でアドレスを指定するだけです。tailnet には、OS の Tailscale で接続します。「設定」→「ログイン時に起動」をオンにすると、ログインしたときにトレイだけで起動します。
 
@@ -42,4 +42,4 @@ AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/o
 
 GPL-3.0
 
-pinohub は非公式で、Tailscale Inc.・AdGuard・Shizuku とは関係ありません。
+Pinohub は非公式で、Tailscale Inc.・AdGuard・Shizuku とは関係ありません。

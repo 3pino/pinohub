@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
+Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
 
 ## 制約
@@ -9,14 +9,14 @@ Android で動かせる `VpnService` は 1 つだけ。AdGuard は VPN として
 
 AdGuard と AdGuard VPN は、どちらも任意。インストールされていないもの（と、設定で切ったもの）は使わない（`TunnelOptions.effective`）。
 
-| AdGuard | AdGuard VPN | VPN を持つの | pinohub の VPN が運ぶもの | tailnet 以外の行き先 |
+| AdGuard | AdGuard VPN | VPN を持つの | Pinohub の VPN が運ぶもの | tailnet 以外の行き先 |
 | --- | --- | --- | --- | --- |
 | あり | あり | AdGuard | （VPN なし。プロキシ） | AdGuard VPN |
 | あり | なし | AdGuard | （VPN なし。プロキシ） | direct |
-| なし | あり | pinohub | すべて（AdGuard VPN 自身と pinohub は除く） | AdGuard VPN |
-| なし | なし | pinohub | tailnet（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）と DNS だけ | ― |
+| なし | あり | Pinohub | すべて（AdGuard VPN 自身と Pinohub は除く） | AdGuard VPN |
+| なし | なし | Pinohub | tailnet（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）と DNS だけ | ― |
 
-AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に pinohub（`hijack-dns`）なので、tailnet の名前も引ける。pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。このため、tun の `stack` は `gvisor` にする。既定の TCP の処理（system）は、pinohub のソケットで応答するが、そのソケットは VPN の外なので、応答（172.19.0.2 宛て）がモバイル回線に出て行き、tun を通る TCP が全部止まる（ping と DNS は通る）。gvisor はコアの中で応答するので、ソケットを使わない。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。他のアプリが VPN を始めると、pinohub は停止する（`onRevoke`）。
+AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に Pinohub（`hijack-dns`）なので、tailnet の名前も引ける。Pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。このため、tun の `stack` は `gvisor` にする。既定の TCP の処理（system）は、Pinohub のソケットで応答するが、そのソケットは VPN の外なので、応答（172.19.0.2 宛て）がモバイル回線に出て行き、tun を通る TCP が全部止まる（ping と DNS は通る）。gvisor はコアの中で応答するので、ソケットを使わない。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。他のアプリが VPN を始めると、Pinohub は停止する（`onRevoke`）。
 
 他のアプリ（AdGuard など）が常時接続になっていると、Android は許可の画面をすぐ閉じる。一度も許可していないアプリは、Android の VPN の設定の一覧にも出ない。そのときは「VPN の常時接続が AdGuard になっているため、起動できません」と出し、VPN の設定を開くボタンを付ける。
 
@@ -36,8 +36,8 @@ tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ─�
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
 - 外向きの経由先を sing-box の `trusttunnel` にしないのは、AdGuard VPN のアカウントから TrustTunnel（`tt://`）の資格情報が取れないため。SOCKS5 モードが接続先になる
-- AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが pinohub
-- **ループを防ぐ**: pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに pinohub を入れる）。そうしないと、pinohub の通信が AdGuard → pinohub と回る
+- AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが Pinohub
+- **ループを防ぐ**: Pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに Pinohub を入れる）。そうしないと、Pinohub の通信が AdGuard → Pinohub と回る
 - Tailscale の公式アプリは要らない（アカウントだけ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない
 
 ## 層
@@ -74,7 +74,7 @@ route.rules（この順）:
 
 ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（exit）へ流れて、黙って失敗する。
 
-ルール 5: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
+ルール 5: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
 
 ## SOCKS5 の UDP（パッチ）
 
@@ -86,7 +86,7 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 
 ## プロセス
 
-pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分だけ。
+Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分だけ。
 
 | プロセス | 中身 | いつあるか |
 | --- | --- | --- |
@@ -142,14 +142,14 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 
 うまくいかなかったことと、直し方:
 
-1. **他の VPN アプリが枠を取っている・常時接続になっている**: AdGuard が始まらない（ログに `UserCanceledVpnProfileCreation`）、pinohub のソケットが `Network.bindSocket` で `EPERM`。止めて、常時接続を切る（`settings get secure always_on_vpn_app`）
-2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に pinohub の uid が無いことを確認する）
+1. **他の VPN アプリが枠を取っている・常時接続になっている**: AdGuard が始まらない（ログに `UserCanceledVpnProfileCreation`）、Pinohub のソケットが `Network.bindSocket` で `EPERM`。止めて、常時接続を切る（`settings get secure always_on_vpn_app`）
+2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、Pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に Pinohub の uid が無いことを確認する）
 3. **AdGuard VPN の SOCKS5 モードは、ユーザー名とパスワードが要る**（無いと `unsupported auth method: 255`）
 4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 設定 → 一般設定 → 詳細設定 → ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から消す
-5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを pinohub にする
+5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。Pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを Pinohub にする
 6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（自動化には切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
+画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、Pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
 
 レポートには、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートだけで読むためのもの:
 
@@ -159,11 +159,11 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 - 各テストは 5 秒で切り、全体でも 12 秒で打ち切るので、通信できなくても、レポートは出る。作っている間は、ホームに「レポートの作成中」と進み具合（プログレスバーと、いま何をしているか）を出す。進み具合は、`report_progress` で 250 ミリ秒ごとに読む（`tunnel/ReportProgress.kt`）。診断の長さは、テスト数（経路の数 × 5）で変わる
 - ホームの「診断」の「レポート」を押したときだけ試す（他の画面は試さない）
 
-AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」だけを出す（他の項目は、その結果でしかないので隠す）。
+AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、Pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・Pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」だけを出す（他の項目は、その結果でしかないので隠す）。
 
 ## AdGuard の設定ファイル
 
-AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。ただし、すべてエクスポートしても、一度も変えていない項目は `null` のことがある（入れたばかりの AdGuard の `HttpsFilteringEnabled` など）。そのため `null` も「直すもの」として扱い、ファイル自体が無いときだけ「分からない」とする。初期設定と「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
+AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。ただし、すべてエクスポートしても、一度も変えていない項目は `null` のことがある（入れたばかりの AdGuard の `HttpsFilteringEnabled` など）。そのため `null` も「直すもの」として扱い、ファイル自体が無いときだけ「分からない」とする。初期設定と「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、Pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
 
 | ファイル | キー | あるべき値 |
 | --- | --- | --- |
@@ -172,17 +172,17 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 | `protection_settings.json` | `ExcludedIPv4Routes`（1 行に 1 つ、`//` は注釈） | `100.64.0.0/10` に重なる範囲が無い |
 | `https_filtering_settings.json` | `HttpsFilteringEnabled` | `false` |
 | `integration_settings.json` | `IntegrationEnabled`（AdGuard VPN との連携） | `false` |
-| `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | `true`。パスワードを pinohub の設定に入れる。無効でも、AdGuard が作ったパスワードがあれば、それで有効にする |
+| `automation_settings.json` | `AutomationEnabled`・`AutomationPinCode` | `true`。パスワードを Pinohub の設定に入れる。無効でも、AdGuard が作ったパスワードがあれば、それで有効にする |
 
 AdGuard の zip には、圧縮しないエントリーで、大きさをデータの後ろに書いたもの（データディスクリプタ付きの STORED）がある。Java の `ZipInputStream` はここから先を読めない（Android では、エラーにならずに読み終わったことになる）。そのため、いったんファイルに写して `ZipFile`（末尾の目次から読む）で読む。
 
-違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
+違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して Pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
 
 ## まだ確認していないこと
 
 - 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
 - 画面を別のプロセスにしたあとの、実機でのメモリの量（レポートの「processes and memory」）と、画面とコアの間の呼び出し
 - AdGuard の画面の項目の名前（プロキシサーバーの道すじは、まだ日本語の画面と照らし合わせていない）
-- AdGuard がないときの pinohub の VPN（tun。DNS・常時接続・他の VPN に取られたとき）
+- AdGuard がないときの Pinohub の VPN（tun。DNS・常時接続・他の VPN に取られたとき）
 - AdGuard VPN を VPN モード（連携）にしたときの「接続確認」の見分け
 - 書き換えた設定ファイルを、AdGuard がインポートできるか（一部だけのエクスポートに値を足したときも）

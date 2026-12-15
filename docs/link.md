@@ -1,18 +1,18 @@
 # アプリとの連携（link）
 
-3pino Works のアプリ（disnans・Fixplor・offsave）は、サーバーのアドレスを自分では持たず、pinohub に尋ねる。pinohub は、サーバーとの接続（[docs/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。計画は [development/plan_server-link.md](../development/plan_server-link.md)。
+3pino Works のアプリ（Disnans・Fixplor・Offsave）は、サーバーのアドレスを自分では持たず、Pinohub に尋ねる。Pinohub は、サーバーとの接続（[docs/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。計画は [development/plan_server-link.md](../development/plan_server-link.md)。
 
-アプリ側は、tauri-kit の `tauri-plugin-pinohub` を使えば、この文書の中身を直接は扱わない。ここは、pinohub 側の決まり。
+アプリ側は、tauri-kit の `tauri-plugin-pinohub` を使えば、この文書の中身を直接は扱わない。ここは、Pinohub 側の決まり。
 
 ## 版
 
-答えとブロードキャストの `v`（整数）が、このインターフェースの版。いまは `1`。古い読み手が読み違えるような変更のときだけ上げる（項目を足すだけなら上げない）。pinohub は、古い版も受け付ける。
+答えとブロードキャストの `v`（整数）が、このインターフェースの版。いまは `1`。古い読み手が読み違えるような変更のときだけ上げる（項目を足すだけなら上げない）。Pinohub は、古い版も受け付ける。
 
 ## 相手の確認
 
-pinohub が答える相手と、渡す相手は、カタログ（`installer/Catalog.kt`）のアプリだけ。インストールされていて、署名の証明書がカタログの `certSha256` と一致するものに限る。
+Pinohub が答える相手と、渡す相手は、カタログ（`installer/Catalog.kt`）のアプリだけ。インストールされていて、署名の証明書がカタログの `certSha256` と一致するものに限る。
 
-逆に、アプリが pinohub を確認するときは、`dev.pinohub.app.link` を動かしているパッケージが `dev.pinohub.app` で、署名の証明書が pinohub のものであることを見る。
+逆に、アプリが Pinohub を確認するときは、`dev.pinohub.app.link` を動かしているパッケージが `dev.pinohub.app` で、署名の証明書が Pinohub のものであることを見る。
 
 ## サーバーを尋ねる（Android）
 
@@ -30,7 +30,7 @@ pinohub が答える相手と、渡す相手は、カタログ（`installer/Cata
 
 ## 変更の知らせ（Android）
 
-サーバーのアドレスか、サーバーでのログイン名が変わったとき、pinohub がカタログのアプリへ、明示的なブロードキャスト `dev.pinohub.action.SERVER_CHANGED` を出す。
+サーバーのアドレスか、サーバーでのログイン名が変わったとき、Pinohub がカタログのアプリへ、明示的なブロードキャスト `dev.pinohub.action.SERVER_CHANGED` を出す。
 
 | extra | 中身 |
 | --- | --- |
@@ -42,21 +42,21 @@ pinohub が答える相手と、渡す相手は、カタログ（`installer/Cata
 
 サーバーからのメッセージは、`dev.pinohub.action.PUSH`。extra は `v`・`app`・`seq`・`at`・`data`（JSON の文字列）。仕組みは [docs/push.md](push.md)。
 
-どちらのブロードキャストも、アプリのレシーバーを、署名レベルの権限 `dev.pinohub.permission.DELIVER`（pinohub が定める）で守る。pinohub と同じ鍵のアプリしかこの権限を持てないので、他のアプリは送れない。
+どちらのブロードキャストも、アプリのレシーバーを、署名レベルの権限 `dev.pinohub.permission.DELIVER`（Pinohub が定める）で守る。Pinohub と同じ鍵のアプリしかこの権限を持てないので、他のアプリは送れない。
 
-Android 14 以降は、受け取る側が「送り主のパッケージ」（`sentFromPackage`）も確認する。この値は、送る側が `BroadcastOptions.setShareIdentityEnabled(true)` で許したときしか入らない。pinohub は、すべてのブロードキャストを `Link.send` で、これを許して送る（許さないと、受け取る側は全部を無視する）。
+Android 14 以降は、受け取る側が「送り主のパッケージ」（`sentFromPackage`）も確認する。この値は、送る側が `BroadcastOptions.setShareIdentityEnabled(true)` で許したときしか入らない。Pinohub は、すべてのブロードキャストを `Link.send` で、これを許して送る（許さないと、受け取る側は全部を無視する）。
 
 ## アドレスを預かる（Android）
 
-「探す」（設定 → サーバー と、初期設定の「サーバー」）は、押したときだけ、tailnet のオンラインのデバイスに `/api/health` を問い合わせる（pinohub のプロキシ経由。3 秒で切り、同時に 8 台まで）。ポートはサーバーの設定なので、次の順に試す（デバイスごとに、答えた時点でやめる）。保存済みのアドレスのポート、既定の 8100、最後にデバイスの名前を https（Tailscale Serve、443）。`apps` に `pinohub` があり `ok` なら「使う」で設定できる。`pinohub` が無いものは「サーバーの更新が必要です」と出して選べない（v0.2.0 より前）。友達（ノードの共有）は、ACL で通るポートが限られる。閉じたポートは時間切れを待つことになるので、ポートはこれだけに絞る。見つからないとき（他のポート）は、アドレスを直接入力する（画面にポートの欄は置かない。`find_server` の `port` はまだ受け付ける）。
+「探す」（設定 → サーバー と、初期設定の「サーバー」）は、押したときだけ、tailnet のオンラインのデバイスに `/api/health` を問い合わせる（Pinohub のプロキシ経由。3 秒で切り、同時に 8 台まで）。ポートはサーバーの設定なので、次の順に試す（デバイスごとに、答えた時点でやめる）。保存済みのアドレスのポート、既定の 8100、最後にデバイスの名前を https（Tailscale Serve、443）。`apps` に `pinohub` があり `ok` なら「使う」で設定できる。`pinohub` が無いものは「サーバーの更新が必要です」と出して選べない（v0.2.0 より前）。友達（ノードの共有）は、ACL で通るポートが限られる。閉じたポートは時間切れを待つことになるので、ポートはこれだけに絞る。見つからないとき（他のポート）は、アドレスを直接入力する（画面にポートの欄は置かない。`find_server` の `port` はまだ受け付ける）。
 
 初期設定の「サーバー」は必須。アドレスを入れただけでは次へ進めず、接続（`connected`）になってから進める。初期設定を済ませた人のホームには、アドレスが無いとき「サーバーを設定してください」を出す。
 
-アプリが、pinohub に預ける前に自分で持っていたアドレスを、`pinohub://setup?server=<アドレス>` で渡せる。pinohub は、画面で「このアドレスを使いますか」と尋ね、使うと答えたときだけ設定する（リンクだけでは何も変えない）。
+アプリが、Pinohub に預ける前に自分で持っていたアドレスを、`pinohub://setup?server=<アドレス>` で渡せる。Pinohub は、画面で「このアドレスを使いますか」と尋ね、使うと答えたときだけ設定する（リンクだけでは何も変えない）。
 
 ## 更新を頼む（Android）
 
-アプリは、自分の更新を pinohub に頼める（tauri-kit の `apk-updater` が、pinohub があれば頼み、無ければ、これまでどおりシステムのインストーラーを開く）。pinohub が Shizuku で入れるので、アプリは「不明なアプリのインストール」の許可が要らず、インストーラーの画面も出ない。
+アプリは、自分の更新を Pinohub に頼める（tauri-kit の `apk-updater` が、Pinohub があれば頼み、無ければ、これまでどおりシステムのインストーラーを開く）。Pinohub が Shizuku で入れるので、アプリは「不明なアプリのインストール」の許可が要らず、インストーラーの画面も出ない。
 
 `ContentResolver.call(content://dev.pinohub.app.link, <メソッド>, <引数>, null)` で頼む。答えは `Bundle`（`v`・`ok`・`reason`）。
 
@@ -67,30 +67,30 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 | `update_status` | なし | `state`（`downloading`・`installing`・`done`・`failed`。無ければ空）・`tag`・`downloaded`・`total`（不明なら -1）・`error`（失敗の理由） |
 
 - 頼めるのは、カタログのアプリが**自分自身**の更新だけ（呼び出し元の署名を、[相手の確認](#相手の確認)と同じく確認する）。取るのはカタログのリポジトリのリリースだけで、署名の確認もふだんのインストールと同じ（[docs/installer.md](installer.md)）
-- 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（pinohub 自身は、自分の画面で更新する）・`busy`（他のタグを入れている途中）・`shizuku_<状態>`
+- 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（Pinohub 自身は、自分の画面で更新する）・`busy`（他のタグを入れている途中）・`shizuku_<状態>`
 - 同じタグをもう一度頼むと、入れている途中のものが続く
 - 入れ終わると、Android がアプリを入れ替える（アプリのプロセスは終わる）。アプリは `installing` になったところで待つのをやめる
-- 失敗したとき（`failed`）や pinohub が答えなくなったときは、アプリはシステムのインストーラーで入れ直す（許可があれば）
-- 古い pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおりに入れる
+- 失敗したとき（`failed`）や Pinohub が答えなくなったときは、アプリはシステムのインストーラーで入れ直す（許可があれば）
+- 古い Pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおりに入れる
 
 ## サーバーに送る（Android）
 
-アプリは、サーバーの自分の部分へのメッセージを、pinohub の接続に乗せて送れる（`up`）。アプリが自分でサーバーにつなぐ代わり。サーバーの答えは、ふつうのメッセージ（`dev.pinohub.action.PUSH`、そのアプリ宛て、このデバイスだけ）で届く。
+アプリは、サーバーの自分の部分へのメッセージを、Pinohub の接続に乗せて送れる（`up`）。アプリが自分でサーバーにつなぐ代わり。サーバーの答えは、ふつうのメッセージ（`dev.pinohub.action.PUSH`、そのアプリ宛て、このデバイスだけ）で届く。
 
 `ContentResolver.call(content://dev.pinohub.app.link, "up", <JSON のオブジェクト>, null)`。答えは `Bundle`（`v`・`ok`・`reason`）。
 
 - `ok`: サーバーへ送った（サーバーが受け取ったかは分からない。答えを待つなら、届かなければ送り直す）
-- 断る理由（`reason`）: `not_connected`（pinohub がサーバーにつながっていない）・`server_old`（サーバーが `up` を受けない。v0.3.3 より前）・`bad_json`（オブジェクトでない）・`too_large`（256 KiB を超える）
+- 断る理由（`reason`）: `not_connected`（Pinohub がサーバーにつながっていない）・`server_old`（サーバーが `up` を受けない。v0.3.3 より前）・`bad_json`（オブジェクトでない）・`too_large`（256 KiB を超える）
 - 宛先のアプリは、呼び出し元（カタログの `id`）。他のアプリの名前では送れない
-- 古い pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおり自分でつなぐ
+- 古い Pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおり自分でつなぐ
 
 ## PC
 
-pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（pinohub が動いていなくてもよい）。同じファイルに、pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。
+Pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（Pinohub が動いていなくてもよい）。同じファイルに、Pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。
 
 ### 起動しているアプリとの受け渡し（PC）
 
-起動しているアプリは、pinohub につないで、サーバーからのメッセージを受け、自分のメッセージ（`up`）を送れる（`app/src-tauri/src/server/handoff.rs`）。アプリ側は、tauri-kit の `tauri-plugin-pinohub`。
+起動しているアプリは、Pinohub につないで、サーバーからのメッセージを受け、自分のメッセージ（`up`）を送れる（`app/src-tauri/src/server/handoff.rs`）。アプリ側は、tauri-kit の `tauri-plugin-pinohub`。
 
 - Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人だけ（0700）、ソケットは 0600
 - Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者（と SYSTEM）だけ。他の PC からは開けない
@@ -108,4 +108,4 @@ pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 - メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
 - `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）
 - Android と違い、相手の署名は確認できない。つないできたのは本人のプロセスとして、名乗った名前をそのまま使う
-- Windows で、他の利用者が先に同じ名前のパイプを作ると、pinohub はパイプを開けない（そのときはログに出す）
+- Windows で、他の利用者が先に同じ名前のパイプを作ると、Pinohub はパイプを開けない（そのときはログに出す）

@@ -1,8 +1,8 @@
 # アプリのインストールと更新（installer）
 
-Android の開発者の認証の制度が始まると、認証の無いアプリは、ふつうのインストーラーでは入れにくくなる。ただし adb で入れるのは対象外。pinohub は [Shizuku](https://github.com/RikkaApps/Shizuku) を使って、adb と同じ権限（shell）で `pm install` する。
+Android の開発者の認証の制度が始まると、認証の無いアプリは、ふつうのインストーラーでは入れにくくなる。ただし adb で入れるのは対象外。Pinohub は [Shizuku](https://github.com/RikkaApps/Shizuku) を使って、adb と同じ権限（shell）で `pm install` する。
 
-pinohub 自身は、最初の 1 回だけ adb で入れる（`adb install pinohub_<版>_android-arm64.apk`）。
+Pinohub 自身は、最初の 1 回だけ adb で入れる（`adb install pinohub_<版>_android-arm64.apk`）。
 
 ## Shizuku
 
@@ -26,17 +26,17 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 3. Android 自身に APK を読ませて確認する: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
 4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
 
-pinohub 自身の更新では、Android が pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。
+Pinohub 自身の更新では、Android が Pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。
 
 ## カタログ（`installer/Catalog.kt`）
 
 | アプリ | パッケージ | リポジトリ |
 | --- | --- | --- |
-| pinohub | `dev.pinohub.app` | 3pino/pinohub |
-| disnans | `dev.disnans.app` | 3pino/disnans |
-| fixplor | `dev.fixplor.app` | 3pino/fixplor |
-| offsave | `dev.offsave.app` | 3pino/offsave |
-| widfull | `dev.widfull.app` | 3pino/widfull |
+| Pinohub | `dev.pinohub.app` | 3pino/pinohub |
+| Disnans | `dev.disnans.app` | 3pino/disnans |
+| Fixplor | `dev.fixplor.app` | 3pino/fixplor |
+| Offsave | `dev.offsave.app` | 3pino/offsave |
+| Widfull | `dev.widfull.app` | 3pino/widfull |
 
 `widfull` はベータ版がオンのときのみ一覧に出ます。
 
@@ -55,7 +55,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ## PC（Linux・Windows）
 
-デスクトップ版の「アプリ」の画面も、同じ 4 つの操作（一覧・ベータ版・インストール／更新・開く）を、Rust（`app/src-tauri/src/apps/`）で行う。Shizuku は要らない。pinohub 自身は、設定の画面の更新（updater）で更新するので、一覧に出ない。
+デスクトップ版の「アプリ」の画面も、同じ 4 つの操作（一覧・ベータ版・インストール／更新・開く）を、Rust（`app/src-tauri/src/apps/`）で行う。Shizuku は要らない。Pinohub 自身は、設定の画面の更新（updater）で更新するので、一覧に出ない。
 
 手順は Android と同じ形:
 
@@ -67,7 +67,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 | OS | 入っているかの見分け方 | 入れ方 |
 | --- | --- | --- |
 | Linux（deb） | `dpkg-query` | `pkexec dpkg -i`（パスワードを聞かれる） |
-| Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
+| Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（Pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
 | Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進み具合だけ見せる）で動かす |
 
 - deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる
@@ -78,6 +78,6 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ## これから
 
-- 3pino のアプリから pinohub に更新を頼む機能（[docs/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは pinohub だけにする）
+- 3pino のアプリから Pinohub に更新を頼む機能（[docs/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは Pinohub だけにする）
 - Shizuku 自身の更新（Shizuku 自身を Shizuku で入れ替えられるか）を確認する
-- 実機で: shell が `Android/data` のファイルを読めるか、pinohub 自身の更新が終わるまで進むか
+- 実機で: shell が `Android/data` のファイルを読めるか、Pinohub 自身の更新が終わるまで進むか
