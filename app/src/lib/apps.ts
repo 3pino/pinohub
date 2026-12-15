@@ -1,7 +1,7 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
 import { isNewer } from '@3pino/app-kit-web/core/semver';
-import { BRAND_ICONS } from '@3pino/ui-kit-web/brandIcons';
 import type { CatalogApp, ShizukuState } from './native';
+import { WORKS_APPS } from './worksApps';
 
 export type AppAction = 'install' | 'update' | 'none';
 
@@ -11,13 +11,10 @@ export interface WorksLogo {
   art: string;
 }
 
-/** The logos of the catalog apps (ui-kit-web's brand icons, the same line art as each app's icon.svg). */
-export const WORKS_LOGOS: Record<string, WorksLogo> = {
-  pinohub: { hue: 170, art: BRAND_ICONS['pinohub-logo'].body },
-  disnans: { hue: 248, art: BRAND_ICONS['disnans-logo'].body },
-  fixplor: { hue: 104, art: BRAND_ICONS['fixplor-logo'].body },
-  offsave: { hue: 144, art: BRAND_ICONS['offsave-logo'].body },
-};
+/** The logos of the 3pino Works apps (3pino/works apps.json, the same line art as each app's icon.svg). */
+export const WORKS_LOGOS: Record<string, WorksLogo> = Object.fromEntries(
+  Object.entries(WORKS_APPS).map(([id, a]) => [id, { hue: a.hue, art: a.art }]),
+);
 
 /** A pre-release (`0.2.0-beta.1`): shown as a beta. */
 export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.replace(/^v/, '').split('+', 1)[0].includes('-');

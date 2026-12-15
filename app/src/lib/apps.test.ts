@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appAction, cleanPassword, installErrorText, isPrerelease, keepLatest } from './apps';
+import { WORKS_LOGOS, appAction, cleanPassword, installErrorText, isPrerelease, keepLatest } from './apps';
 import type { CatalogApp } from './native';
 
 const app = (installed: string | null, latest: string | null): CatalogApp => ({
@@ -65,5 +65,13 @@ describe('installErrorText', () => {
     expect(installErrorText('shizuku_not_running', '')).toContain('停止しています');
     expect(installErrorText('bad_signature', '')).toContain('署名');
     expect(installErrorText('mystery', 'raw')).toBe('raw');
+  });
+});
+
+describe('WORKS_LOGOS', () => {
+  it('has the hue and line art of every app of 3pino/works apps.json', () => {
+    expect(Object.keys(WORKS_LOGOS)).toEqual(['pinohub', 'disnans', 'fixplor', 'kakiume', 'offsave', 'widfull']);
+    expect(WORKS_LOGOS.pinohub.hue).toBe(170);
+    expect(WORKS_LOGOS.disnans.art).toMatch(/^<path d="/);
   });
 });

@@ -15,33 +15,8 @@ pub struct Entry {
     pub description: &'static str,
 }
 
-/// pinohub itself is not here: it updates through its own updater (the settings).
-pub const ENTRIES: [Entry; 3] = [
-    Entry {
-        id: "disnans",
-        name: "Disnans",
-        identifier: "dev.disnans.app",
-        repo: "3pino/disnans",
-        pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM0Q0ZENDdBREMwM0E4NzUKUldSMXFBUGNldFRQeEE3THkzejBUQzZoTm0ySnBwNU5vWkRKenlpeUVKMGRiUkx4c0ZPWnZsNHMK",
-        description: "Discord の代わりの SNS",
-    },
-    Entry {
-        id: "fixplor",
-        name: "Fixplor",
-        identifier: "dev.fixplor.app",
-        repo: "3pino/fixplor",
-        pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZCMjI1MkMxNUZENDQ5NzcKUldSM1NkUmZ3VklpYS81MFBHL3JFZGVRZStlYVJHMVFLS2dMNVpSNFIxTHdRTWpTSEhRd3FrbTMK",
-        description: "ファイルエクスプローラー",
-    },
-    Entry {
-        id: "offsave",
-        name: "Offsave",
-        identifier: "dev.offsave.app",
-        repo: "3pino/offsave",
-        pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyQTY4NDc0NDdFOEZFNEMKUldSTS91aEhkSVNtb3YxdHlUU3lYb3NJYjI4RWJVZ1BpbnNsOHBkMjg2Y2tjSG1STzk2RlhFelcK",
-        description: "友達どうしで、スクリーンタイムを見守る",
-    },
-];
+// ENTRIES: from 3pino/works apps.json (written by scripts/works-apps.mjs)
+include!("catalog_entries.rs");
 
 pub fn by_id(id: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.id == id)

@@ -40,7 +40,7 @@ pinohub 自身の更新では、Android が pinohub を入れ替えるときに�
 
 `widfull` はベータ版がオンのときのみ一覧に出ます。
 
-証明書の SHA-256 は、各アプリの公開済みの APK（`apksigner verify --print-certs`）から取った。アプリの鍵を替えたら、ここも直す。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
+中身（名前・パッケージ・リポジトリ・証明書の SHA-256・説明・ベータ版か）は、[3pino/works の apps.json](https://github.com/3pino/works/blob/main/apps.json) から `scripts/works-apps.mjs` が書く `installer/CatalogEntries.kt`（手で直さない）。APK を出すアプリが全部入る。pinohub の説明だけ「このアプリ」にする。アプリの鍵や説明を変えるときは、apps.json を変えて works をリリースし、`scripts/works-apps.mjs` の固定を上げて実行する（CI の `--check` が、ずれを見つける）。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
 
 ## AdGuard と AdGuard VPN（`Companions.kt`、`Installer.installCompanion`）
 
@@ -61,7 +61,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`）
 2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` だけ。https のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
-3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（各アプリの `tauri.conf.json` の `plugins.updater.pubkey`）で確認する。合わなければ入れない。アプリの鍵を替えたら、`catalog.rs` も直す
+3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（apps.json の `updaterPubkey`。各アプリの `tauri.conf.json` の `plugins.updater.pubkey` と同じ）で確認する。合わなければ入れない。一覧は `apps/catalog_entries.rs`（`scripts/works-apps.mjs` が書く。どのアプリを載せるかは、そのスクリプトの `PC_APPS`）
 4. OS ごとに入れる
 
 | OS | 入っているかの見分け方 | 入れ方 |

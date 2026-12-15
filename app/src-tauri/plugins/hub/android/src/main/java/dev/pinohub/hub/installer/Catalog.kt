@@ -28,34 +28,8 @@ object Catalog {
         fun releasesUrl() = "https://github.com/$repo/releases"
     }
 
-    val ENTRIES = listOf(
-        Entry(
-            "pinohub", "Pinohub", "dev.pinohub.app", "3pino/pinohub",
-            "2b0856cd4386f55663dc70990758ed3e7ad82a8e59c2a1ef8b0e48983ce6ca96",
-            "このアプリ",
-        ),
-        Entry(
-            "disnans", "Disnans", "dev.disnans.app", "3pino/disnans",
-            "15771734dbc0a19dd55ea5d09e16593041533a4bf7c320bfc821eeb7d68fc540",
-            "Discord の代わりの SNS",
-        ),
-        Entry(
-            "fixplor", "Fixplor", "dev.fixplor.app", "3pino/fixplor",
-            "845172415d08d48f687383ff630f9fda4663090201574b378b1f66e9efbf9af6",
-            "ファイルエクスプローラー",
-        ),
-        Entry(
-            "offsave", "Offsave", "dev.offsave.app", "3pino/offsave",
-            "c8320a2ab0a5f898665a9ee64f3b285338293af4bc60c641b5392c31bb1ade0a",
-            "友達どうしで、スクリーンタイムを見守る",
-        ),
-        Entry(
-            "widfull", "Widfull", "dev.widfull.app", "3pino/widfull",
-            "702ec5db7b391964865458e3456b9b87348e3c33a499aafd2ac21a1680085d37",
-            "ロック画面・通知・ランチャーのカスタム",
-            betaOnly = true,
-        ),
-    )
+    /** From 3pino/works apps.json (CatalogEntries.kt, written by scripts/works-apps.mjs). */
+    val ENTRIES = CATALOG_ENTRIES
 
     fun entries(beta: Boolean): List<Entry> = if (beta) ENTRIES else ENTRIES.filterNot { it.betaOnly }
 
