@@ -2,10 +2,10 @@
 
 /** The name, --hue and line art (inside the 24-unit <svg>) of each 3pino Works app. */
 export const WORKS_APPS: Record<string, { name: string; hue: number; art: string }> = {
-  pinohub: { name: "pinohub", hue: 170, art: "<circle cx=\"8\" cy=\"7\" r=\"4\"/><circle cx=\"4\" cy=\"19\" r=\"2\"/><circle cx=\"12\" cy=\"19\" r=\"2\"/><circle cx=\"20\" cy=\"19\" r=\"2\"/><path d=\"M4 7v10\"/><path d=\"M10.53 14.59 11.37 17.1\"/><path d=\"M16 7a4 4 0 0 1 4 4v6\"/>" },
-  disnans: { name: "disnans", hue: 248, art: "<path d=\"m3.6 17.4-1.065 3.29a1 1 0 001.236 1.168l3.413-.998A10 10 0 103.6 6.4z\"/>" },
-  fixplor: { name: "fixplor", hue: 104, art: "<path d=\"M14 3H6a4 4 0 0 0-4 4V21\"/><path d=\"M3 11h7\"/><path d=\"M14 7v2a2 2 0 0 0 2 2H20a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6\"/>" },
-  kakiume: { name: "kakiume", hue: 8, art: "<path d=\"M3 5v14\"/><path d=\"M10 5L3 12l7 7\"/><path d=\"M14 5h6a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6\"/>" },
-  offsave: { name: "offsave", hue: 144, art: "<path d=\"M12 18h.01\"/><path d=\"M18 18v2a2 2 0 01-2 2H8a2 2 0 01-2-2V6\"/><path d=\"m2 2 20 20\"/><path d=\"M7.682 2.025A2 2 0 018 2h8a2 2 0 012 2v8.343\"/>" },
-  widfull: { name: "widfull", hue: 215, art: "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"4\"/><rect x=\"6.5\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"13\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"6.5\" y=\"13\" width=\"11\" height=\"4.5\" rx=\"1\"/>" },
+  pinohub: { name: "Pinohub", hue: 170, art: "<circle cx=\"8\" cy=\"7\" r=\"4\"/><circle cx=\"4\" cy=\"19\" r=\"2\"/><circle cx=\"12\" cy=\"19\" r=\"2\"/><circle cx=\"20\" cy=\"19\" r=\"2\"/><path d=\"M4 7v10\"/><path d=\"M10.53 14.59 11.37 17.1\"/><path d=\"M16 7a4 4 0 0 1 4 4v6\"/>" },
+  disnans: { name: "Disnans", hue: 248, art: "<path d=\"m3.6 17.4-1.065 3.29a1 1 0 001.236 1.168l3.413-.998A10 10 0 103.6 6.4z\"/>" },
+  fixplor: { name: "Fixplor", hue: 104, art: "<path d=\"M14 3H6a4 4 0 0 0-4 4V21\"/><path d=\"M3 11h7\"/><path d=\"M14 7v2a2 2 0 0 0 2 2H20a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6\"/>" },
+  kakiume: { name: "Kakiume", hue: 8, art: "<path d=\"M3 5v14\"/><path d=\"M10 5L3 12l7 7\"/><path d=\"M14 5h6a1 1 0 0 1 1 1v12a1 1 0 0 1-1 1h-6\"/>" },
+  offsave: { name: "Offsave", hue: 144, art: "<path d=\"M12 18h.01\"/><path d=\"M18 18v2a2 2 0 01-2 2H8a2 2 0 01-2-2V6\"/><path d=\"m2 2 20 20\"/><path d=\"M7.682 2.025A2 2 0 018 2h8a2 2 0 012 2v8.343\"/>" },
+  widfull: { name: "Widfull", hue: 215, art: "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"4\"/><rect x=\"6.5\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"13\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"6.5\" y=\"13\" width=\"11\" height=\"4.5\" rx=\"1\"/>" },
 };

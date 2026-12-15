@@ -8,14 +8,14 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "icons": "npx --yes -p github:3pino/works#v0.17.0 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
+    "icons": "npx --yes -p github:3pino/works#v0.17.1 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev"
   },
   "dependencies": {
     "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.13.0",
     "@3pino/design-system": "github:3pino/design-system#v0.5.0",
-    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.3.14",
+    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.3.15",
     "@lucide/svelte": "^1.53.0",
     "@tauri-apps/api": "^2.12.2",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",

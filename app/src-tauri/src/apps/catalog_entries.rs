@@ -4,7 +4,7 @@
 pub const ENTRIES: [Entry; 3] = [
     Entry {
         id: "disnans",
-        name: "disnans",
+        name: "Disnans",
         identifier: "dev.disnans.app",
         repo: "3pino/disnans",
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM0Q0ZENDdBREMwM0E4NzUKUldSMXFBUGNldFRQeEE3THkzejBUQzZoTm0ySnBwNU5vWkRKenlpeUVKMGRiUkx4c0ZPWnZsNHMK",
@@ -12,7 +12,7 @@ pub const ENTRIES: [Entry; 3] = [
     },
     Entry {
         id: "fixplor",
-        name: "fixplor",
+        name: "Fixplor",
         identifier: "dev.fixplor.app",
         repo: "3pino/fixplor",
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZCMjI1MkMxNUZENDQ5NzcKUldSM1NkUmZ3VklpYS81MFBHL3JFZGVRZStlYVJHMVFLS2dMNVpSNFIxTHdRTWpTSEhRd3FrbTMK",
@@ -20,7 +20,7 @@ pub const ENTRIES: [Entry; 3] = [
     },
     Entry {
         id: "offsave",
-        name: "offsave",
+        name: "Offsave",
         identifier: "dev.offsave.app",
         repo: "3pino/offsave",
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyQTY4NDc0NDdFOEZFNEMKUldSTS91aEhkSVNtb3YxdHlUU3lYb3NJYjI4RWJVZ1BpbnNsOHBkMjg2Y2tjSG1STzk2RlhFelcK",
