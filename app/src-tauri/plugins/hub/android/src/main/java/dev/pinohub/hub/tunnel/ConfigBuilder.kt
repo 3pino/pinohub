@@ -10,6 +10,12 @@ class TunnelPaths(filesDir: File) {
     val temp = File(base, "tmp")
     val log = File(base, "core.log")
     val prevLog = File(base, "core.prev.log")
+
+    /** Exists while a core runs; found at the next start, that run did not stop cleanly (see [CoreLogs]). */
+    val running = File(base, "core.running")
+
+    /** The log of a run that ended unexpectedly; 1 is the newest. */
+    fun lostLog(n: Int) = File(base, "core.lost.$n.log")
     val tailscaleState = File(base, "tailscale")
 
     /** The Go core's crash output of earlier runs, one folder each (libbox archives it at the next setup; see [CrashReports]). */

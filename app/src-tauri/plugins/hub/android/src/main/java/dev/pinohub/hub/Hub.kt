@@ -29,7 +29,10 @@ object Hub {
         ctx = app
         AppLog.init(app.filesDir, if (isCore(app)) "" else "[ui] ")
         // Why the core's process before this one ended (once per exit), beside the service's own lines
-        if (isCore(app)) runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
+        if (isCore(app)) {
+            runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
+            dev.pinohub.hub.tunnel.ExitTrace.install()
+        }
     }
 
     /** This process's name: the package for the core, `<package>:ui` for the screen. */

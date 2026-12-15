@@ -117,11 +117,9 @@ class TunnelService : VpnService(), CommandServerHandler {
             val useTun = options.ownVpn && allowVpn
             if (useTun && prepare(this) != null) error("VPN の許可がありません。アプリから起動してください")
             val config = ConfigBuilder.build(paths, options, Build.MODEL, allowTun = allowVpn)
-            // Keep the previous run's log for the report.
-            if (paths.log.length() > 0) {
-                paths.prevLog.delete()
-                paths.log.renameTo(paths.prevLog)
-            }
+            // Keep the previous run's log for the report (apart, when that run ended unexpectedly)
+            CoreLogs.archive(paths, ExitReasons.list(this).firstOrNull())
+            paths.running.writeText(System.currentTimeMillis().toString())
 
             DefaultNetworkMonitor.start {
                 AppLog.i(TAG, "default interface switched: resetNetwork()")
@@ -192,6 +190,8 @@ class TunnelService : VpnService(), CommandServerHandler {
         runningAllowVpn = true
         runningVpn = false
         DefaultNetworkMonitor.stop()
+        // Last: when something above hangs, the marker stays and the next start keeps this run's log
+        runCatching { TunnelPaths(filesDir).running.delete() }
     }
 
     // --- the VPN interface (only without AdGuard) -------------------------------------------

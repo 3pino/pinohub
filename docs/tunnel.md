@@ -116,6 +116,11 @@ pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 
 Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
 
+終了コード 0 の `EXIT_SELF`（コードが `exit(0)` を呼んだ）は、Go のクラッシュではない（Go の `fatal error` は終了コード 2 で、`crash_reports/` に残る）。誰が呼んだかは、2 つで調べる:
+
+- `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `hub.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
+- `CoreLogs`: コアが動いている間は、`files/tunnel/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
+
 システムがプロセスを止めたあとの復帰は、`START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
 
 ## コア（libbox.aar）

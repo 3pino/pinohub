@@ -143,6 +143,13 @@ object Report {
             section("core log: previous run")
             sb.append(tail(paths.prevLog, 16_000)).append('\n')
         }
+
+        // The last words of a run that was killed or ended itself (its time is the last line written)
+        val lostFmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
+        for (f in CoreLogs.lost(paths)) {
+            section("core log: a run that ended unexpectedly (last line written ${lostFmt.format(Date(f.lastModified()))})")
+            sb.append(tail(f, 12_000)).append('\n')
+        }
         return sb.toString()
     }
 
