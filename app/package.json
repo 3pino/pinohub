@@ -13,7 +13,7 @@
     "tauri:dev": "tauri dev"
   },
   "dependencies": {
-    "@3pino/app-kit-web": "github:3pino/app-kit-web#claude/shizuku",
+    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.13.0",
     "@3pino/design-system": "github:3pino/design-system#v0.5.0",
     "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.3.14",
     "@lucide/svelte": "^1.53.0",
