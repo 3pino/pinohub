@@ -28,26 +28,48 @@ object Installer {
      */
     fun latest(entry: Catalog.Entry, beta: Boolean): Latest? {
         val stable = stable(entry)
-        if (!beta) return stable
-        val pre = runCatching { newestInAtom(entry) }
+        val pre: List<String> = if (!beta) emptyList() else runCatching { tagsInAtom(entry) }
             .onFailure { AppLog.w(TAG, "releases.atom of ${entry.repo}: ${it.message}") }
-            .getOrNull()
-        return listOfNotNull(stable, pre).maxWithOrNull { a, b -> Catalog.compareVersions(a.version, b.version) }
+            .getOrDefault(emptyList())
+        // Newest first; the newest one that is really out (see [published]) is the answer
+        val tags = (listOfNotNull(stable?.tag) + pre).distinct().sortedWith { a, b -> Catalog.compareVersions(b, a) }
+        val tag = tags.take(3).firstOrNull { published(entry, it) } ?: return null
+        return Latest(tag, Catalog.versionOf(tag))
     }
 
-    /** The newest release in `releases.atom` (pre-releases included). */
-    private fun newestInAtom(entry: Catalog.Entry): Latest? {
+    /**
+     * Whether the release of [tag] is finished: its `latest.json` is there. The release action attaches it
+     * after every build has ended and publishes the release right after (3pino/works docs/release.md), so a tag
+     * that is seen while the builds still run (a draft, or a release without all its files) is not offered as an update.
+     */
+    private fun published(entry: Catalog.Entry, tag: String): Boolean {
+        val conn = URL("https://github.com/${entry.repo}/releases/download/$tag/latest.json").openConnection() as HttpURLConnection
+        // The first answer is enough: a redirect to the file when it is there, 404 when it is not
+        conn.instanceFollowRedirects = false
+        conn.connectTimeout = 10_000
+        conn.readTimeout = 10_000
+        conn.requestMethod = "HEAD"
+        try {
+            val code = conn.responseCode
+            if (code == 404) return false
+            if (code !in 200..399) throw IOException("HTTP $code from ${entry.repo}")
+            return true
+        } finally {
+            conn.disconnect()
+        }
+    }
+
+    /** The tags in `releases.atom` (pre-releases included). */
+    private fun tagsInAtom(entry: Catalog.Entry): List<String> {
         val conn = URL("https://github.com/${entry.repo}/releases.atom").openConnection() as HttpURLConnection
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
         try {
             val code = conn.responseCode
-            if (code == 404) return null
+            if (code == 404) return emptyList()
             if (code != 200) throw IOException("HTTP $code from ${entry.repo}")
             val text = conn.inputStream.use { it.readBytes().toString(Charsets.UTF_8) }
-            val tag = Catalog.tagsFromAtom(entry.repo, text)
-                .maxWithOrNull { a, b -> Catalog.compareVersions(a, b) } ?: return null
-            return Latest(tag, Catalog.versionOf(tag))
+            return Catalog.tagsFromAtom(entry.repo, text)
         } finally {
             conn.disconnect()
         }

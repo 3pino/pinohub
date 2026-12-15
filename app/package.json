@@ -1,7 +1,7 @@
 {
   "name": "pinohub-app",
   "private": true,
-  "version": "0.3.8",
+  "version": "0.3.9",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -15,7 +15,7 @@
   "dependencies": {
     "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.11.0",
     "@3pino/design-system": "github:3pino/design-system#v0.4.4",
-    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.3.12",
+    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.3.13",
     "@lucide/svelte": "^1.53.0",
     "@tauri-apps/api": "^2.12.2",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
