@@ -5,14 +5,11 @@
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Settings from '@lucide/svelte/icons/settings';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
-  import { isBackKey, startBackNav } from '@3pino/app-kit-web/core/backNav';
-  import { startContextMenuGuard } from '@3pino/app-kit-web/core/contextMenu';
-  import { externalLinkHref } from '@3pino/app-kit-web/core/externalLink';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
-  import { startViewportSync, startZoomGuard } from '@3pino/app-kit-web/core/viewport';
+  import { startAppShell } from '@3pino/app-kit-web/shell';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
   import Toasts from '@3pino/app-kit-web/shell/Toasts.svelte';
-  import { showUpdateBadge, startUpdateWatch, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
+  import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import Apps from './components/Apps.svelte';
   import Clips from './components/Clips.svelte';
   import Home from './components/Home.svelte';
@@ -25,27 +22,21 @@
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
 
-  onMount(() => {
-    // Keep the app as tall as the visible area (keyboard included); block pinch and Ctrl+wheel zoom.
-    const stopViewport = startViewportSync();
-    const stopZoom = startZoomGuard();
-    // No WebView context menu (reload, save, print, ...).
-    const stopMenu = startContextMenuGuard();
-    // Check for a new version in the background and tell the user.
-    const stopUpdate = startUpdateWatch({
+  onMount(() => hub.start());
+
+  // Viewport, zoom, context menu, update watch, external links (a failure shows a toast), developer tools (Ctrl+Shift+I / F12),
+  // back (Alt+Left and Android's back: close sub-pages one by one, then go home), and back cancelling a confirmation.
+  startAppShell({
+    nav: ui,
+    depthKey: 'pinohubDepth',
+    update: {
       updater,
       keyPrefix: 'pinohub',
       notify: (version) =>
         ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => ui.selectTab('settings') }),
-    });
-    const stopHub = hub.start();
-    return () => {
-      stopViewport();
-      stopZoom();
-      stopMenu();
-      stopUpdate();
-      stopHub();
-    };
+    },
+    openExternal,
+    confirmLayer: { request: () => ui.shell.confirmReq, pushLayer: (close) => ui.pushLayer(close) },
   });
 
   // An app can hand over the server address it used to keep (`pinohub://setup`): ask when pinohub comes to the front.
@@ -66,60 +57,6 @@
     check();
     document.addEventListener('visibilitychange', check);
     return () => document.removeEventListener('visibilitychange', check);
-  });
-
-  // External links open in the default browser.
-  onMount(() => {
-    const onClick = (e: MouseEvent) => {
-      const href = externalLinkHref(e, location.origin);
-      if (!href) return;
-      e.preventDefault();
-      void openExternal(href);
-    };
-    document.addEventListener('click', onClick);
-    return () => document.removeEventListener('click', onClick);
-  });
-
-  // Developer tools with Ctrl+Shift+I / F12, release builds included (desktop only).
-  onMount(() => {
-    if (!isTauri() || isAndroid) return;
-    const onKey = (e: KeyboardEvent) => {
-      const ctrlShiftI = e.ctrlKey && e.shiftKey && (e.key === 'I' || e.key === 'i');
-      if (!ctrlShiftI && e.key !== 'F12') return;
-      e.preventDefault();
-      void import('@tauri-apps/api/core').then(({ invoke }) => invoke('open_devtools'));
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-
-  // Alt+Left on a PC: same as Android's back.
-  onMount(() => {
-    if (isAndroid) return;
-    const onKey = (e: KeyboardEvent) => {
-      if (!isBackKey(e) || !ui.back()) return;
-      e.preventDefault();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  });
-
-  // An open confirmation is cancelled by back.
-  $effect(() => {
-    const req = ui.shell.confirmReq;
-    if (!req) return;
-    return ui.pushLayer(() => req.resolve(false));
-  });
-
-  // Android back: close sub-pages one by one, then go home; at home the app goes to the background.
-  $effect(() => {
-    if (!isAndroid) return;
-    const nav = startBackNav({ depth: () => ui.depth(), back: () => ui.back() }, history, window, { depthKey: 'pinohubDepth' });
-    $effect(() => {
-      void ui.depth();
-      untrack(() => nav.sync());
-    });
-    return () => nav.stop();
   });
 
   // The first-run setup opens by itself once, while it has not been finished.
