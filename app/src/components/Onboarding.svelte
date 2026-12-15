@@ -41,7 +41,7 @@
 
   type StepId = OnboardingStep;
   const STEPS: { id: StepId; title: string; skippable?: boolean; auto?: boolean }[] = [
-    { id: 'welcome', title: 'pinohub' },
+    { id: 'welcome', title: 'Pinohub' },
     // Shizuku first: with it, the Android settings are granted in one go (no system screens)
     { id: 'shizuku', title: 'Shizuku', auto: true },
     { id: 'android', title: 'Android の設定', auto: true },
@@ -421,7 +421,7 @@
   const agNo = (s: AgStep) => agSteps.indexOf(s) + 1;
 
   const levelIcon = (c: CheckItem) => (c.level === 'ok' ? CircleCheck : c.level === 'warn' ? CircleAlert : CircleX);
-  const vpnHolder = $derived(status?.routing.adguard ? 'AdGuard' : 'pinohub');
+  const vpnHolder = $derived(status?.routing.adguard ? 'AdGuard' : 'Pinohub');
 </script>
 
 {#snippet appRow(app: CompanionApp | undefined, id: CompanionApp['id'])}

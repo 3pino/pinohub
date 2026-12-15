@@ -208,7 +208,7 @@
       <div class="setting-row">
         <AppIcon icon={null} logo={WORKS_LOGOS.pinohub} />
         <div class="setting-row-info">
-          <div class="setting-row-name">pinohub</div>
+          <div class="setting-row-name">Pinohub</div>
           <div class="setting-row-description">
             {[updater.version ? `v${updater.version}` : '', selfUpdate.kind === 'available' ? `→ v${selfUpdate.version}` : '']
               .filter(Boolean)

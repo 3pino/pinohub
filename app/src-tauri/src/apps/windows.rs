@@ -45,9 +45,20 @@ pub fn package_for(_entry: &Entry) -> Package {
     Package::Setup
 }
 
-pub fn install(_entry: &Entry, _package: Package, file: &Path) -> Result<(), Failure> {
+/// The installer's arguments. `/P`: passive. `/UPDATE`: the app is already installed, so the installer does not
+/// make the desktop and Start menu shortcuts again (a passive install makes them; the Tauri updater passes `/UPDATE`
+/// for the same reason), and does not ask about reinstalling.
+fn installer_args(already_installed: bool) -> &'static [&'static str] {
+    if already_installed {
+        &["/P", "/UPDATE"]
+    } else {
+        &["/P"]
+    }
+}
+
+pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Failure> {
     let status = Command::new(file)
-        .arg("/P")
+        .args(installer_args(installed(entry).is_some()))
         .stdin(Stdio::null())
         .status()
         .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
@@ -82,4 +93,15 @@ pub fn launch(entry: &Entry) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn an_update_does_not_make_the_shortcuts_again() {
+        assert_eq!(installer_args(false), ["/P"]);
+        assert_eq!(installer_args(true), ["/P", "/UPDATE"]);
+    }
 }

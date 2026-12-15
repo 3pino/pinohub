@@ -69,6 +69,19 @@ pub fn device_id_in(dir: &Path, make: impl FnOnce() -> String) -> Result<String,
     Ok(id)
 }
 
+/// Records that this version has started, and says whether the last start was another version (or the
+/// file did not know one yet): the first start after an update (or after the first install of a version that
+/// records this).
+pub fn first_start_of_version_in(dir: &Path, current: &str) -> bool {
+    if read(dir).get("started_version").and_then(Value::as_str) == Some(current) {
+        return false;
+    }
+    let _ = update(dir, |map| {
+        map.insert("started_version".into(), json!(current));
+    });
+    true
+}
+
 /// Rewrites the file with `change` applied, keeping every key it does not touch.
 fn update(dir: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let mut map = read(dir);
@@ -101,6 +114,11 @@ pub fn device_id(make: impl FnOnce() -> String) -> Result<String, String> {
     device_id_in(&config_dir().ok_or("no config folder")?, make)
 }
 
+/// See [`first_start_of_version_in`]. `false` when there is no config folder.
+pub fn first_start_of_version(current: &str) -> bool {
+    config_dir().is_some_and(|d| first_start_of_version_in(&d, current))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -109,6 +127,18 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pinohub-store-{name}-{}", std::process::id()));
         let _ = std::fs::remove_dir_all(&dir);
         dir
+    }
+
+    #[test]
+    fn the_first_start_of_a_version_is_told_once_and_other_keys_survive() {
+        let dir = temp("started");
+        set_server_url_in(&dir, "http://s:8100").unwrap();
+        assert!(first_start_of_version_in(&dir, "0.3.9"));
+        assert!(!first_start_of_version_in(&dir, "0.3.9"));
+        assert!(first_start_of_version_in(&dir, "0.3.10"));
+        assert!(!first_start_of_version_in(&dir, "0.3.10"));
+        assert_eq!(server_url_in(&dir), "http://s:8100");
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

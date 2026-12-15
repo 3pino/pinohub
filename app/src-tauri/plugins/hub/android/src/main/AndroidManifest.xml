@@ -66,7 +66,7 @@
             android:name="dev.pinohub.hub.push.ShareActivity"
             android:exported="true"
             android:excludeFromRecents="true"
-            android:label="pinohub"
+            android:label="Pinohub"
             android:theme="@android:style/Theme.Translucent.NoTitleBar">
             <intent-filter>
                 <action android:name="android.intent.action.SEND" />

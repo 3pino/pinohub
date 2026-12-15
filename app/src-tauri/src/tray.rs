@@ -66,9 +66,12 @@ pub fn present() -> bool {
     TRAY.load(Ordering::SeqCst)
 }
 
-/// The window at start: not made when started at login with a tray (only the icon appears).
+/// The window at start: not made when started at login with a tray (only the icon appears). The first start
+/// of a new version is the exception: an update restarts pinohub with the arguments it had (`--hidden`, when it
+/// was started at login), and without a window there is no sign that the update finished.
 pub fn open_first_window(app: &App) {
-    if present() && std::env::args().any(|a| a == HIDDEN_ARG) {
+    let first_of_version = crate::apps::store::first_start_of_version(env!("CARGO_PKG_VERSION"));
+    if present() && std::env::args().any(|a| a == HIDDEN_ARG) && !first_of_version {
         return;
     }
     open_window(app.handle());

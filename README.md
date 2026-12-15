@@ -1,4 +1,4 @@
-# pinohub
+# Pinohub
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 

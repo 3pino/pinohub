@@ -1,4 +1,4 @@
-# PC でも、pinohub が tailnet に接続する計画
+# PC でも、Pinohub が tailnet に接続する計画
 
 Android の pinohub は、自前のコア（sing-box の fork の tailscale endpoint）で tailnet に接続する。PC でも同じことができるか。この文書は、その見立てと段階。優先度は低い。実装の前の設計で、決まっていないところは「未決」に書く。
 
