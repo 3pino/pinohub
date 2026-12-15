@@ -23,7 +23,7 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 
 1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）
 2. APK を取る: 名前は works の `android-apk` アクションの決まり（`<アプリ>_<版>_android-arm64.apk`）。取ってよいのは `github.com` と、その資産の置き場（`*.githubusercontent.com`）だけ。アプリの外部ファイルの置き場（`Android/data/dev.pinohub.app/files/apks`）に置き、入れたら消す
-3. Android 自身に APK を読ませて確かめる: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
+3. Android 自身に APK を読ませて確認する: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
 4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
 
 pinohub 自身の更新では、Android が pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。
@@ -61,7 +61,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`）
 2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` だけ。https のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
-3. **署名を確かめる**: `.sig`（minisign）を、カタログに固定した公開鍵（各アプリの `tauri.conf.json` の `plugins.updater.pubkey`）で確かめる。合わなければ入れない。アプリの鍵を替えたら、`catalog.rs` も直す
+3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（各アプリの `tauri.conf.json` の `plugins.updater.pubkey`）で確認する。合わなければ入れない。アプリの鍵を替えたら、`catalog.rs` も直す
 4. OS ごとに入れる
 
 | OS | 入っているかの見分け方 | 入れ方 |
@@ -78,6 +78,6 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ## これから
 
-- 3pino のアプリから pinohub に更新を頼む口（[docs/link.md](link.md#更新を頼むandroid)）は入った。実機で確かめる: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは pinohub だけにする）
+- 3pino のアプリから pinohub に更新を頼む機能（[docs/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは pinohub だけにする）
 - Shizuku 自身の更新（Shizuku 自身を Shizuku で入れ替えられるか）を確認する
 - 実機で: shell が `Android/data` のファイルを読めるか、pinohub 自身の更新が終わるまで進むか

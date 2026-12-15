@@ -35,7 +35,7 @@ tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ─�
 ```
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
-- 出口を sing-box の `trusttunnel` にしないのは、AdGuard VPN のアカウントから TrustTunnel（`tt://`）の資格情報が取れないため。SOCKS5 モードが入り口になる
+- 外向きの経由先を sing-box の `trusttunnel` にしないのは、AdGuard VPN のアカウントから TrustTunnel（`tt://`）の資格情報が取れないため。SOCKS5 モードが接続先になる
 - AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが pinohub
 - **ループを防ぐ**: pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに pinohub を入れる）。そうしないと、pinohub の通信が AdGuard → pinohub と回る
 - Tailscale の公式アプリは要らない（アカウントだけ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない
@@ -48,7 +48,7 @@ Tauri アプリ（Svelte の画面）                        app/src
        └─ TunnelService（フォアグラウンドサービス）
             └─ libbox.aar = sing-box-lx + パッチ        core/
                  ├─ tailscale endpoint（sagernet/tailscale + 電池のパッチ）
-                 └─ 出口への outbound（socks → AdGuard VPN）
+                 └─ 外向きの outbound（socks → AdGuard VPN）
 ```
 
 設定（sing-box の config）は、決まった形に、利用者の設定をいくつか入れて作る（`ConfigBuilder.kt`）。
@@ -59,7 +59,7 @@ Tauri アプリ（Svelte の画面）                        app/src
 inbounds:   mixed 127.0.0.1:<port>、tun（AdGuard がないときだけ）
 endpoints:  tailscale（認証キー・名前・状態の保存先・電池の方式）
 outbounds:  exit（socks 127.0.0.1:1080）, direct
-dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。出口があるときだけ）
+dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。exit があるときだけ）
 dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以外 -> local
 route.rules（この順）:
   1. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
@@ -69,10 +69,10 @@ route.rules（この順）:
   4. プライベートなアドレス                      -> direct
   5. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
   6. 除外するドメイン                            -> direct
-  route.final                                  -> exit（出口を切っていれば direct）
+  route.final                                  -> exit（AdGuard VPN を切っていれば direct）
 ```
 
-ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（出口）へ流れて、黙って失敗する。
+ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（exit）へ流れて、黙って失敗する。
 
 ルール 5: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
 
@@ -90,16 +90,16 @@ pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 
 | プロセス | 中身 | いつあるか |
 | --- | --- | --- |
-| `dev.pinohub.app`（コア） | `TunnelService`（libbox・Go のコア）、サーバーとの接続（`PushClient`）、通知、`LinkProvider`・`CoreProvider`・Shizuku の受け口、起動時の受信 | 常駐サービスが動いている間。画面から呼ばれたときも |
+| `dev.pinohub.app`（コア） | `TunnelService`（libbox・Go のコア）、サーバーとの接続（`PushClient`）、通知、`LinkProvider`・`CoreProvider`・Shizuku の連携、起動時の受信 | 常駐サービスが動いている間。画面から呼ばれたときも |
 | `dev.pinohub.app:ui`（画面） | `MainActivity`（Tauri の WebView と Rust）と `HubPlugin` | 画面を開いている間。閉じたあとは、Android がメモリを空けるときに終わらせる（タスクから消すと、すぐ終わる） |
 
 - 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（レポート・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
 - 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報だけで済むもの（アプリの版とアイコン）
 - 設定（`TunnelSettings`）はコアのプロセスだけが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
-- Shizuku の binder は、Shizuku の受け口があるコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
+- Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
 - `hub.log` には両方のプロセスが書く。画面の行には `[ui]` が付く。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
-- 画面のプロセスでは、androidx.startup の受け口（`InitializationProvider`）が動かない（既定のプロセスにだけ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
+- 画面のプロセスでは、androidx.startup のプロバイダ（`InitializationProvider`）が動かない（既定のプロセスにだけ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
 - 「why the process ended before」は、コアのプロセスの終了だけを出す（画面のプロセスが終わるのは、ふつうのこと）
 
 ## 常駐が落ちるとき
@@ -120,18 +120,18 @@ pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 - アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar` を使う（`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
 - コアを作り直したら、タグ `core-<番号>` を push し、`core.yml` がリリースを出したあとで `core/core.release` の `TAG` を上げる
 
-## 実機で確かめたこと（neptuel、Pixel 9a・Android 17）
+## 実機で確認したこと（neptuel、Pixel 9a・Android 17）
 
 うまくいかなかったことと、直し方:
 
 1. **他の VPN アプリが枠を取っている・常時接続になっている**: AdGuard が始まらない（ログに `UserCanceledVpnProfileCreation`）、pinohub のソケットが `Network.bindSocket` で `EPERM`。止めて、常時接続を切る（`settings get secure always_on_vpn_app`）
-2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に pinohub の uid が無いことを確かめる）
+2. **バイパスできない VPN（AdGuard も）の中では、物理ネットワークへの bind が許されない**: `autoDetectInterfaceControl` は bind を試し、だめなら既定の経路を使う。ループを防ぐのは、pinohub を AdGuard の VPN から除外すること（`dumpsys connectivity` で、VPN の `Uids` に pinohub の uid が無いことを確認する）
 3. **AdGuard VPN の SOCKS5 モードは、ユーザー名とパスワードが要る**（無いと `unsupported auth method: 255`）
 4. **AdGuard は既定で `100.64.0.0/10`（CGNAT = tailnet）を VPN から除外する**: tailnet への通信がプロキシに届かない。AdGuard → 設定 → 一般設定 → 詳細設定 → ローレベル設定 →「フィルタリング対象外の IPv4 範囲」から消す
 5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを pinohub にする
 6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（自動化には切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確かめられるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
+画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
 
 レポートには、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートだけで読むためのもの:
 
@@ -158,9 +158,9 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 
 AdGuard の zip には、圧縮しないエントリーで、大きさをデータの後ろに書いたもの（データディスクリプタ付きの STORED）がある。Java の `ZipInputStream` はここから先を読めない（Android では、エラーにならずに読み終わったことになる）。そのため、いったんファイルに写して `ZipFile`（末尾の目次から読む）で読む。
 
-違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確かめたのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
+違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
 
-## まだ確かめていないこと
+## まだ確認していないこと
 
 - 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
 - 画面を別のプロセスにしたあとの、実機でのメモリの量（レポートの「processes and memory」）と、画面とコアの間の呼び出し

@@ -10,7 +10,7 @@ pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pi
 - 利用者は、サーバーから見た接続元（pinohub の tailnet のノード）の Tailscale のアカウント。パスワードやトークンは無い
 - デバイスの ID は、最初に作る乱数（32 文字）。サーバーは、デバイスごとに「どこまで受け取ったか」を持つ
 - 切れたら、2 秒から 1 分まで、待つ時間を倍にしながらつなぎ直す
-- サーバーが `ready` で `"up": true` と言えば、アプリのメッセージをサーバーへ送る（`{"type":"up","app":…,"data":…}`）。アプリからの受け口は [docs/link.md](link.md) の「サーバーに送る」
+- サーバーが `ready` で `"up": true` と言えば、アプリのメッセージをサーバーへ送る（`{"type":"up","app":…,"data":…}`）。アプリからの送信インターフェースは [docs/link.md](link.md) の「サーバーに送る」
 
 ## 受け取ったメッセージ（`push/Delivery.kt`）
 
@@ -58,7 +58,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 - アプリの `up` は、この接続で送る（サーバーが `ready` で `"up": true` と言ったときだけ）
 - 受け取った番号は覚えない（サーバーが、デバイスごとに `ack` の位置を持つ）
 
-## まだ確かめていないこと
+## まだ確認していないこと
 
 - Tailscale Serve（https）のアドレスでつながるか
 - 止まっているアプリにブロードキャストが届くか（`FLAG_INCLUDE_STOPPED_PACKAGES`）
@@ -71,5 +71,5 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 ## これから
 
-- offsave: アプリは `up` でサーバーとやり取りする（ハートビート・使用時間など）。サーバーは、答えと方針の変更を、このデバイスだけに送る。アプリ側の受け口（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
+- offsave: アプリは `up` でサーバーとやり取りする（ハートビート・使用時間など）。サーバーは、答えと方針の変更を、このデバイスだけに送る。アプリ側の受信ハンドラー（`PushReceiver` → `PinohubHandler`）は、tauri-kit の `tauri-plugin-pinohub`（[docs/link.md](link.md)）
 - Android のクリップボードの変化を、ユーザー補助で検知して「送る？」と尋ねる
