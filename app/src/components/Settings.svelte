@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import BatteryCharging from '@lucide/svelte/icons/battery-charging';
-  import Bell from '@lucide/svelte/icons/bell';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import Network from '@lucide/svelte/icons/network';
   import Power from '@lucide/svelte/icons/power';
@@ -13,11 +11,12 @@
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
+  import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native } from '../lib/native';
+  import { ANDROID_SETTINGS, hubSettings, isAndroid, native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -110,24 +109,12 @@
               <Button onclick={() => act(() => native.runAction('vpn_settings'))}>開く</Button>
             {/snippet}
           </SettingRow>
-          <SettingRow name="通知" icon={Bell}>
-            {#snippet control()}
-              {#if status.notifications}
-                <span class="pill pill-ok">許可済み</span>
-              {:else}
-                <Button variant="primary" onclick={() => act(native.requestNotifications)}>許可する</Button>
-              {/if}
-            {/snippet}
-          </SettingRow>
-          <SettingRow name="電池の最適化から除外" icon={BatteryCharging}>
-            {#snippet control()}
-              {#if status.batteryUnrestricted}
-                <span class="pill pill-ok">除外済み</span>
-              {:else}
-                <Button variant="primary" onclick={() => act(() => native.runAction('battery'))}>許可する</Button>
-              {/if}
-            {/snippet}
-          </SettingRow>
+          <SettingChecks
+            items={ANDROID_SETTINGS}
+            backend={hubSettings}
+            notify={(text, kind) => ui.toast(text, kind)}
+            onchange={() => void hub.refresh()}
+          />
         </Section>
       {/if}
     {:else}

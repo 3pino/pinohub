@@ -1,7 +1,5 @@
 <script lang="ts">
   import { onMount } from 'svelte';
-  import BatteryCharging from '@lucide/svelte/icons/battery-charging';
-  import Bell from '@lucide/svelte/icons/bell';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import CircleX from '@lucide/svelte/icons/circle-x';
@@ -11,6 +9,7 @@
   import Power from '@lucide/svelte/icons/power';
   import ShieldCheck from '@lucide/svelte/icons/shield-check';
   import X from '@lucide/svelte/icons/x';
+  import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
@@ -21,7 +20,7 @@
   import { ADGUARD_ARRIVES, adguardWorking, parsePort, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { native, type CheckItem, type CompanionApp, type ShizukuStatus } from '../lib/native';
+  import { ANDROID_SETTINGS, hubSettings, native, type CheckItem, type CompanionApp, type ShizukuStatus } from '../lib/native';
   import { openExternal } from '../lib/open';
   import { settings } from '../lib/settings.svelte';
   import { showError } from '../lib/showError';
@@ -483,24 +482,12 @@
         {/if}
         {#if status}
           <Section title="必須">
-            <SettingRow name="通知" icon={Bell}>
-              {#snippet control()}
-                {#if status.notifications}
-                  <span class="pill pill-ok">許可済み</span>
-                {:else}
-                  <Button variant="primary" onclick={() => act(native.requestNotifications)}>許可する</Button>
-                {/if}
-              {/snippet}
-            </SettingRow>
-            <SettingRow name="電池の最適化から除外" icon={BatteryCharging}>
-              {#snippet control()}
-                {#if status.batteryUnrestricted}
-                  <span class="pill pill-ok">除外済み</span>
-                {:else}
-                  <Button variant="primary" onclick={() => act(() => native.runAction('battery'))}>許可する</Button>
-                {/if}
-              {/snippet}
-            </SettingRow>
+            <SettingChecks
+              items={ANDROID_SETTINGS}
+              backend={hubSettings}
+              notify={(text, kind) => ui.toast(text, kind)}
+              onchange={() => void hub.refresh()}
+            />
             {#if settings.value}
               {@const value = settings.value}
               <SettingRow name="自動起動" icon={Power}>

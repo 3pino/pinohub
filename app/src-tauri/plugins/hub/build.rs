@@ -14,6 +14,8 @@ const COMMANDS: &[&str] = &[
     "open_app",
     "request_notifications",
     "grant_with_shizuku",
+    "settings_check",
+    "settings_fix",
     "shizuku_status",
     "shizuku_request",
     "catalog",

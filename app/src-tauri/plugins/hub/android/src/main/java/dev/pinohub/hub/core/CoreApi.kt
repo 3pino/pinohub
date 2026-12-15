@@ -12,7 +12,6 @@ import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.Installer
-import dev.pinohub.hub.installer.ShizukuShell
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.ServerFinder
 import dev.pinohub.hub.link.SetupRequest
@@ -30,15 +29,15 @@ import dev.pinohub.hub.tunnel.ReportProgress
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.shizuku.SettingChecks
+import dev.threepino.shizuku.ShizukuShell
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
-import java.util.concurrent.CountDownLatch
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * What the screen asks the core (through [CoreProvider]), run in the core's process, where the
@@ -105,8 +104,10 @@ object CoreApi {
         "install_app" -> installApp(ctx, a.getString("id"))
         "install_companion" -> installCompanion(ctx, a.getString("id"))
         "shizuku_status" -> JSONObject().put("state", ShizukuShell.state(ctx).code)
-        "shizuku_request" -> JSONObject().put("state", shizukuRequest(ctx).code)
+        "shizuku_request" -> JSONObject().put("state", ShizukuShell.awaitPermission(ctx, SHIZUKU_WAIT_S).code)
         "grant_with_shizuku" -> grantWithShizuku(ctx)
+        "settings_check" -> settingsJson(ctx, SettingChecks.check(ctx, items(a)))
+        "settings_fix" -> SettingChecks.fix(ctx, items(a)).let { settingsJson(ctx, it.items, it.shizuku) }
         else -> throw IllegalArgumentException("unknown method: $method")
     }
 
@@ -372,38 +373,34 @@ object CoreApi {
     }
 
     /**
-     * Asks Shizuku for the permission and waits for the answer (Shizuku shows its own dialog). Shizuku's
-     * binder comes to the core's process (its provider lives there), so the request is made here.
-     */
-    private fun shizukuRequest(ctx: Context): ShizukuShell.State {
-        val latch = CountDownLatch(1)
-        var result = ShizukuShell.State.NO_PERMISSION
-        ShizukuShell.requestPermission(ctx) {
-            result = it
-            latch.countDown()
-        }
-        if (!latch.await(SHIZUKU_WAIT_S, TimeUnit.SECONDS)) return ShizukuShell.state(ctx)
-        return result
-    }
-
-    /**
-     * The Android settings of the setup, granted through Shizuku: the notifications and the exception
-     * from battery optimization; also turns on start-on-boot. Answers `{ notifications, battery }`.
+     * The Android settings of the setup, granted through Shizuku (tauri-kit's SettingChecks): the
+     * notifications and the exception from battery optimization; also turns on start-on-boot.
+     * Answers `{ notifications, battery }`. Shizuku's binder comes to the core's process (its provider
+     * lives here), so this runs here.
      */
     private fun grantWithShizuku(ctx: Context): JSONObject {
-        val pkg = ctx.packageName
         if (ShizukuShell.state(ctx) == ShizukuShell.State.READY) {
-            if (!notificationsAllowed(ctx)) {
-                val r = runCatching { ShizukuShell.exec(listOf("pm", "grant", pkg, Manifest.permission.POST_NOTIFICATIONS), 15) }
-                AppLog.i(TAG, "grant notifications: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
-            }
-            if (!batteryUnrestricted(ctx)) {
-                val r = runCatching { ShizukuShell.exec(listOf("cmd", "deviceidle", "whitelist", "+$pkg"), 15) }
-                AppLog.i(TAG, "battery exception: ${r.getOrNull()?.exitCode ?: r.exceptionOrNull()?.message}")
-            }
+            val r = SettingChecks.fix(ctx, listOf("notifications", "battery"))
+            r.items.filter { !it.ok }.forEach { AppLog.i(TAG, "grant ${it.id}: ${it.error}") }
         }
         TunnelSettings(ctx).startOnBoot = true
         return JSONObject().put("notifications", notificationsAllowed(ctx)).put("battery", batteryUnrestricted(ctx))
+    }
+
+    private fun items(a: JSONObject): List<String> {
+        val arr = a.getJSONArray("items")
+        return (0 until arr.length()).map { arr.getString(it) }
+    }
+
+    /** `{ state, items: [{ id, ok, error }] }` (the screen adds the installed Shizuku app). */
+    private fun settingsJson(
+        ctx: Context,
+        items: List<SettingChecks.Outcome>,
+        state: ShizukuShell.State = ShizukuShell.state(ctx),
+    ): JSONObject {
+        val list = JSONArray()
+        items.forEach { list.put(JSONObject().put("id", it.id).put("ok", it.ok).put("error", it.error ?: JSONObject.NULL)) }
+        return JSONObject().put("state", state.code).put("items", list)
     }
 
     private fun notificationsAllowed(ctx: Context): Boolean =

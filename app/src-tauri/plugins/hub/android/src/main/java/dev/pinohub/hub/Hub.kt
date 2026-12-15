@@ -28,6 +28,8 @@ object Hub {
         val app = context.applicationContext
         ctx = app
         AppLog.init(app.filesDir, if (isCore(app)) "" else "[ui] ")
+        // tauri-kit's Shizuku library writes its warnings to pinohub's log
+        dev.threepino.shizuku.ShizukuShell.warn = { msg, t -> AppLog.w("ShizukuShell", msg, t) }
         // Why the core's process before this one ended (once per exit), beside the service's own lines
         if (isCore(app)) {
             runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }

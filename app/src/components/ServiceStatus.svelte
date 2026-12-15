@@ -61,7 +61,9 @@
   async function runNative(action: string) {
     await run(async () => {
       const { ok } = await native.runAction(action);
-      if (!ok) {
+      if (!ok && action === 'battery') {
+        ui.toast('直せませんでした。Shizuku が動作中かを確認してください', 'error');
+      } else if (!ok) {
         ui.toast('自動化のパスワードが必要です', 'error', {
           label: '設定する',
           run: () => ui.openSettings('adguard'),

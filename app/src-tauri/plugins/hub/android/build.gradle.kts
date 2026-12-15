@@ -39,9 +39,9 @@ dependencies {
     // The core (sing-box-lx's libbox, scripts/fetch-core.sh). Only compiled against here: a library
     // cannot bundle a local .aar, so the app module packages it (gen/android/app/build.gradle.kts).
     compileOnly(files("../../../libs/libbox.aar"))
-    // Installs and updates with the shell's rights (installer/)
-    implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")
-    implementation("dev.rikka.shizuku:provider:${versions.getProperty("shizuku")}")
+    // Installs and updates with the shell's rights (installer/) and the Android settings' fixes:
+    // Shizuku through tauri-kit's tauri-plugin-shizuku
+    implementation(project(":tauri-plugin-shizuku"))
     // The WebSocket to 3pino Works Server and the clips' downloads (push/)
     implementation("com.squareup.okhttp3:okhttp:${versions.getProperty("okhttp")}")
     implementation(project(":tauri-android"))

@@ -6,7 +6,7 @@ import android.os.PowerManager
 import android.provider.Settings as AndroidSettings
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
-import dev.pinohub.hub.installer.ShizukuShell
+import dev.threepino.shizuku.ShizukuShell
 import java.io.File
 import java.io.InputStream
 import java.io.RandomAccessFile
@@ -76,7 +76,7 @@ object Checks {
         if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
             out += Item(
                 Level.WARN, "電池の最適化がオンです",
-                action = "battery", actionLabel = "許可する",
+                action = "battery", actionLabel = "直す",
             )
         }
         return out

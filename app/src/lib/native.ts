@@ -1,6 +1,7 @@
 // The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
+import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 
 export const isAndroid = detectAndroid();
@@ -195,6 +196,10 @@ export const native = {
   requestNotifications: () => call<void>('request_notifications'),
   /** Android: notifications, the battery exception and start-on-boot at once, through Shizuku. */
   grantWithShizuku: () => call<{ notifications: boolean; battery: boolean }>('grant_with_shizuku'),
+  /** The Android settings (tauri-kit's SettingChecks ids), checked in the core's process (Shizuku is there). */
+  settingsCheck: (items: SettingId[]) => call<ChecksResult>('settings_check', { items }),
+  /** Grants what is missing through Shizuku (its permission dialog first, when needed), then checks again. */
+  settingsFix: (items: SettingId[]) => call<ChecksResult>('settings_fix', { items }),
   shizukuStatus: () => call<ShizukuStatus>('shizuku_status'),
   /** Shows Shizuku's permission dialog; resolves with the state after the answer. */
   shizukuRequest: () => call<ShizukuStatus>('shizuku_request'),
@@ -250,4 +255,17 @@ export const native = {
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),
   /** Sends files dropped on the window. */
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
+};
+
+/** The Android settings the setup needs (on the setup's Android step and in the settings). */
+export const ANDROID_SETTINGS: { id: SettingId; name: string }[] = [
+  { id: 'notifications', name: '通知' },
+  { id: 'battery', name: '電池の最適化から除外' },
+];
+
+/** app-kit-web's SettingChecks through the hub's core (the screen's process has no Shizuku binder). */
+export const hubSettings: SettingsBackend = {
+  check: (items) => native.settingsCheck(items),
+  fix: (items) => native.settingsFix(items),
+  openShizuku: async () => (await native.runAction('shizuku_open')).ok,
 };

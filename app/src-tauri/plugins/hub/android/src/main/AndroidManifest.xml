@@ -21,9 +21,6 @@
         <package android:name="com.adguard.android" />
         <package android:name="com.adguard.vpn" />
         <package android:name="com.tailscale.ipn" />
-        <!-- Shizuku and the forks that answer its API (installs and updates through the shell) -->
-        <package android:name="moe.shizuku.privileged.api" />
-        <package android:name="af.shizuku.plus.api" />
         <!-- The apps pinohub installs and updates (installer/Catalog.kt) -->
         <package android:name="dev.disnans.app" />
         <package android:name="dev.fixplor.app" />
@@ -32,14 +29,8 @@
     </queries>
 
     <application>
-        <!-- Where Shizuku hands its binder to pinohub -->
-        <provider
-            android:name="rikka.shizuku.ShizukuProvider"
-            android:authorities="${applicationId}.shizuku"
-            android:enabled="true"
-            android:exported="true"
-            android:multiprocess="false"
-            android:permission="android.permission.INTERACT_ACROSS_USERS_FULL" />
+        <!-- Shizuku's queries and its provider (where it hands its binder: the core's process, the default one)
+             come from tauri-kit's tauri-plugin-shizuku -->
 
         <!-- What the 3pino Works apps ask: the server, the login on it, the connection (link/Link.kt, docs/link.md).
              Open to every app; the provider refuses all but the catalog's apps itself. -->

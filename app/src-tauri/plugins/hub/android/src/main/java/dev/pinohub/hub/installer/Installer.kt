@@ -3,6 +3,7 @@ package dev.pinohub.hub.installer
 import android.content.Context
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
+import dev.threepino.shizuku.ShizukuShell
 import java.io.File
 import java.io.IOException
 import java.net.HttpURLConnection

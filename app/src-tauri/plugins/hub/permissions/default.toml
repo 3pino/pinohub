@@ -17,6 +17,8 @@ permissions = [
   "allow-open-app",
   "allow-request-notifications",
   "allow-grant-with-shizuku",
+  "allow-settings-check",
+  "allow-settings-fix",
   "allow-shizuku-status",
   "allow-shizuku-request",
   "allow-catalog",

@@ -21,7 +21,7 @@ import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.installer.Catalog
-import dev.pinohub.hub.installer.ShizukuShell
+import dev.threepino.shizuku.ShizukuShell
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -55,6 +55,11 @@ class ActionArgs {
 @InvokeArg
 class AppArgs {
     lateinit var id: String
+}
+
+@InvokeArg
+class ItemsArgs {
+    var items: Array<String> = emptyArray()
 }
 
 @InvokeArg
@@ -441,12 +446,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         val ok = when (action) {
             "adguard_start", "adguard_proxy", "vpn_connect" ->
                 return core(invoke, "automation", JSONObject().put("action", action))
-            "battery" -> {
-                activity.startActivity(
-                    Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS)
-                        .setData(Uri.parse("package:${activity.packageName}")),
-                )
-                true
+            // Through Shizuku in the core (the settings screen is not opened)
+            "battery" -> return background(invoke) {
+                val r = Core.call(activity, "settings_fix", JSONObject().put("items", JSONArray(listOf("battery"))))
+                JSONObject().put("ok", r.getJSONArray("items").getJSONObject(0).getBoolean("ok"))
             }
             "adguard_download" -> openDownload("adguard")
             "adguard_vpn_download" -> openDownload("adguardVpn")
@@ -522,6 +525,23 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     /** Asks Shizuku for the permission (its dialog). Resolves like shizukuStatus once answered. */
     @Command
     fun shizukuRequest(invoke: Invoke) = background(invoke) { shizukuJson(Core.call(activity, "shizuku_request")) }
+
+    /**
+     * The Android settings (tauri-kit's SettingChecks ids), checked in the core's process, where Shizuku's
+     * binder is. Resolves `{ state, manager, items: [{ id, ok, error }] }` (app-kit-web's ChecksResult).
+     */
+    @Command
+    fun settingsCheck(invoke: Invoke) {
+        val items = JSONArray(invoke.parseArgs(ItemsArgs::class.java).items.toList())
+        background(invoke) { shizukuJson(Core.call(activity, "settings_check", JSONObject().put("items", items))) }
+    }
+
+    /** Grants what is missing through Shizuku (asks for its permission first), then checks again. */
+    @Command
+    fun settingsFix(invoke: Invoke) {
+        val items = JSONArray(invoke.parseArgs(ItemsArgs::class.java).items.toList())
+        background(invoke) { shizukuJson(Core.call(activity, "settings_fix", JSONObject().put("items", items))) }
+    }
 
     /** Adds the installed Shizuku app and its icon to the core's answer (`{ state }`). */
     private fun shizukuJson(core: JSONObject): JSONObject {
