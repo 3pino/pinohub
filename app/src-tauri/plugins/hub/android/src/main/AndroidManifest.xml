@@ -105,6 +105,12 @@
                 android:value="local proxy, VPN and tailnet node" />
         </service>
 
+        <!-- Every 15 minutes: starts the service again when it should run and does not (tunnel/Recovery.kt) -->
+        <service
+            android:name="dev.pinohub.hub.tunnel.RecoveryJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver
             android:name="dev.pinohub.hub.push.ClipActions"

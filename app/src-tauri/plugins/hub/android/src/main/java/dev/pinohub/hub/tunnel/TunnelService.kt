@@ -71,11 +71,13 @@ class TunnelService : VpnService(), CommandServerHandler {
         when (intent?.action) {
             ACTION_STOP -> {
                 TunnelSettings(this).wantRunning = false
+                Recovery.cancel(this)
                 worker.execute { stopCore(); stopSelf() }
             }
             ACTION_RESTART -> {
                 val allowVpn = intent.getBooleanExtra(EXTRA_ALLOW_VPN, true)
                 TunnelSettings(this).wantRunning = allowVpn
+                if (allowVpn) Recovery.schedule(this)
                 startForegroundCompat()
                 worker.execute {
                     if (state != CoreState.Stopped) {
@@ -91,9 +93,12 @@ class TunnelService : VpnService(), CommandServerHandler {
                 // Set here, in the core's process, not by the caller: the screen runs in a process of
                 // its own, and the core's copy of the settings would not see its write.
                 if (intent != null) TunnelSettings(this).wantRunning = allowVpn
+                if (allowVpn) Recovery.schedule(this)
                 startForegroundCompat()
                 if (state == CoreState.Stopped) {
-                    worker.execute { startCore(allowVpn) }
+                    // Checked again on the worker: two starts in a row (the system's restart and the
+                    // recovery job, say) must not start the core twice
+                    worker.execute { if (state == CoreState.Stopped) startCore(allowVpn) }
                 }
             }
         }

@@ -32,6 +32,10 @@ object Hub {
         if (isCore(app)) {
             runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
             dev.pinohub.hub.tunnel.ExitTrace.install()
+            // The recovery job is cancelled by an update or a force stop: put it back while the service is wanted
+            runCatching {
+                if (dev.pinohub.hub.tunnel.TunnelSettings(app).wantRunning) dev.pinohub.hub.tunnel.Recovery.schedule(app)
+            }
         }
     }
 

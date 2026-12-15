@@ -121,7 +121,16 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 - `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `hub.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
 - `CoreLogs`: コアが動いている間は、`files/tunnel/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
 
-システムがプロセスを止めたあとの復帰は、`START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
+システムがプロセスを止めたあとの復帰は、まず `START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
+
+それでも戻らないことがある（`EXIT_SELF` のあと、アプリを開くまで数時間止まったことがあった）ので、その下に定期ジョブ（`Recovery`。実行は `RecoveryJob`）を置く:
+
+- 15 分おき（`JobScheduler` の最短）。登録するのは、サービスを動かすとき（`wantRunning` を true にするとき）と、コアのプロセスの起動時（`wantRunning` が true のとき。更新や強制停止でジョブが消えていても戻る）。デバイスを再起動しても残る（`setPersisted`）
+- ジョブは、`wantRunning` が true でコアが停止中なら、サービスを起動する。動作中・起動中・停止処理中は何もしない。`wantRunning` が false（ユーザーの停止、他のアプリの VPN、停止の打ち切り）なら、ジョブ自身を消す
+- 起動しても動作中にならないとき、同じことを繰り返さない。起動の失敗をこのプロセスが見ていれば再試行しない（ユーザーが直すもの）。ジョブが起動した回数が、間に動作中を一度も見ずに 3 回になったら、それ以上は起動しない
+- バックグラウンドからフォアグラウンドサービスを起動できるのは、電池の最適化から外したアプリだけ（Android 12 以上）。外していないと、システムが拒むことがある。拒まれたときは `hub.log` に残る
+- レポートの「settings」の「recovery job」行に、登録の有無・最後に動いた時刻と結果・最後に起動した時刻・電池の最適化が出る
+- サービスの起動を続けて 2 回受けても、コアが 2 つ動かないように、ワーカーの中でも「停止中」を確認してから起動する
 
 ## コア（libbox.aar）
 

@@ -76,6 +76,7 @@ object Report {
         sb.append("power mode: ${o.powerMode}\n")
         sb.append("excluded domains: ${o.excludedDomainList().joinToString(", ").ifEmpty { "(none)" }}\n")
         sb.append("start on boot: ${settings.startOnBoot}, want running: ${settings.wantRunning}\n")
+        sb.append(recoveryState(context))
 
         ReportProgress.advance("デバイスとネットワークの状態を読んでいます")
         section("device and networks")
@@ -152,6 +153,20 @@ object Report {
         }
         return sb.toString()
     }
+
+    /** The job that starts the service again when it should run and does not ([Recovery]). */
+    private fun recoveryState(context: Context): String {
+        val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
+        val store = Recovery.Prefs(context)
+        val sb = StringBuilder("recovery job: ${if (Recovery.isScheduled(context)) "scheduled, every ${Recovery.PERIOD_MS / 60_000} min" else "not scheduled"}")
+        sb.append(if (store.lastRunAt > 0) "; last run ${fmt.format(Date(store.lastRunAt))}: ${store.lastRun}" else "; has not run yet")
+        if (store.lastStartAt > 0) sb.append("; last start by it ${fmt.format(Date(store.lastStartAt))}")
+        sb.append("; battery optimization ${if (batteryOptimized(context)) "ON (the system may refuse a start from the background)" else "off"}\n")
+        return sb.toString()
+    }
+
+    private fun batteryOptimized(context: Context): Boolean =
+        runCatching { !context.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
 
     /** The connection to 3pino Works Server (the push client): address, state, why it failed. */
     private fun serverState(context: Context): String {
