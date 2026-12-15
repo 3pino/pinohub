@@ -1,4 +1,5 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
+import { isNewer } from '@3pino/app-kit-web/core/semver';
 import { BRAND_ICONS } from '@3pino/ui-kit-web/brandIcons';
 import type { CatalogApp, ShizukuState } from './native';
 
@@ -18,38 +19,6 @@ export const WORKS_LOGOS: Record<string, WorksLogo> = {
   offsave: { hue: 144, art: BRAND_ICONS['offsave-logo'].body },
 };
 
-/**
- * Compares dotted versions (`0.2.10` > `0.2.9`); a pre-release sorts before its release, and
- * pre-releases compare part by part as semver does (`beta.10` > `beta.9`). Same as Catalog.kt.
- */
-export function compareVersions(a: string, b: string): number {
-  const split = (v: string) => {
-    const s = v.replace(/^v/, '').split('+', 1)[0];
-    const dash = s.indexOf('-');
-    const core = dash >= 0 ? s.slice(0, dash) : s;
-    return { nums: core.split('.').map((x) => Number.parseInt(x, 10) || 0), pre: dash >= 0 ? s.slice(dash + 1) : '' };
-  };
-  const x = split(a);
-  const y = split(b);
-  for (let i = 0; i < Math.max(x.nums.length, y.nums.length); i++) {
-    const d = (x.nums[i] ?? 0) - (y.nums[i] ?? 0);
-    if (d !== 0) return Math.sign(d);
-  }
-  if (!x.pre && y.pre) return 1;
-  if (x.pre && !y.pre) return -1;
-  const px = x.pre.split('.');
-  const py = y.pre.split('.');
-  for (let i = 0; i < Math.max(px.length, py.length); i++) {
-    if (px[i] === undefined) return -1;
-    if (py[i] === undefined) return 1;
-    const nx = /^\d+$/.test(px[i]);
-    const ny = /^\d+$/.test(py[i]);
-    const d = nx && ny ? Number(px[i]) - Number(py[i]) : nx ? -1 : ny ? 1 : px[i] < py[i] ? -1 : px[i] > py[i] ? 1 : 0;
-    if (d !== 0) return Math.sign(d);
-  }
-  return 0;
-}
-
 /** A pre-release (`0.2.0-beta.1`): shown as a beta. */
 export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.replace(/^v/, '').split('+', 1)[0].includes('-');
 
@@ -57,7 +26,7 @@ export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.
 export function appAction(app: CatalogApp): AppAction {
   if (!app.installed) return app.latest ? 'install' : 'none';
   if (!app.latest) return 'none';
-  return compareVersions(app.latest, app.installed) > 0 ? 'update' : 'none';
+  return isNewer(app.latest, app.installed) ? 'update' : 'none';
 }
 
 export const SHIZUKU_TEXT: Record<ShizukuState, string> = {

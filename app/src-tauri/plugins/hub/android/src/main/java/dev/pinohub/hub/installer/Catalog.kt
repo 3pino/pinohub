@@ -84,7 +84,8 @@ object Catalog {
     /**
      * Compares dotted versions (`0.2.10` > `0.2.9`). A pre-release suffix sorts before the
      * release, and pre-releases compare part by part as semver does (`beta.10` > `beta.9`).
-     * Unparsable parts count as 0. Same as compareVersions in the screen's lib/apps.ts.
+     * Unparsable parts count as 0. For vX.Y.Z, the same order as compareVersions of
+     * app-kit-web's core/semver, which the screen uses.
      */
     fun compareVersions(a: String, b: String): Int {
         fun split(v: String): Pair<List<Int>, String> {

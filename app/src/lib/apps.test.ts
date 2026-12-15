@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { appAction, cleanPassword, compareVersions, installErrorText, isPrerelease, keepLatest } from './apps';
+import { appAction, cleanPassword, installErrorText, isPrerelease, keepLatest } from './apps';
 import type { CatalogApp } from './native';
 
 const app = (installed: string | null, latest: string | null): CatalogApp => ({
@@ -14,21 +14,7 @@ const app = (installed: string | null, latest: string | null): CatalogApp => ({
   icon: null,
 });
 
-describe('compareVersions', () => {
-  it('compares numerically, like Catalog.kt', () => {
-    expect(compareVersions('0.2.10', '0.2.9')).toBe(1);
-    expect(compareVersions('v1.0.0', '1.0.0')).toBe(0);
-    expect(compareVersions('1.0', '1.0.0')).toBe(0);
-    expect(compareVersions('1.0.0-beta', '1.0.0')).toBe(-1);
-    expect(compareVersions('0.3.0', '0.10.0')).toBe(-1);
-  });
-  it('orders pre-releases like semver', () => {
-    expect(compareVersions('0.2.0-beta.10', '0.2.0-beta.9')).toBe(1);
-    expect(compareVersions('0.2.0-beta.1', '0.2.0-beta')).toBe(1);
-    expect(compareVersions('0.2.0-alpha.1', '0.2.0-beta.1')).toBe(-1);
-    expect(compareVersions('0.2.0-1', '0.2.0-beta')).toBe(-1);
-    expect(compareVersions('0.2.0-beta.1', '0.1.9')).toBe(1);
-  });
+describe('isPrerelease', () => {
   it('tells a pre-release', () => {
     expect(isPrerelease('0.2.0-beta.1')).toBe(true);
     expect(isPrerelease('v0.2.0')).toBe(false);
@@ -44,6 +30,13 @@ describe('appAction', () => {
     expect(appAction(app('1.0.1', '1.0.1'))).toBe('none');
     expect(appAction(app('1.0.2', '1.0.1'))).toBe('none');
     expect(appAction(app('1.0.0', null))).toBe('none');
+  });
+  it('compares versions numerically, pre-releases before their release (app-kit-web core/semver)', () => {
+    expect(appAction(app('0.2.9', 'v0.2.10'))).toBe('update');
+    expect(appAction(app('0.10.0', '0.3.0'))).toBe('none');
+    expect(appAction(app('0.2.0-beta.9', '0.2.0-beta.10'))).toBe('update');
+    expect(appAction(app('0.2.0-beta.1', '0.2.0'))).toBe('update');
+    expect(appAction(app('0.2.0', '0.2.0-beta.1'))).toBe('none');
   });
 });
 
