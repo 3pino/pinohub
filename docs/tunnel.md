@@ -104,13 +104,17 @@ pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 
 ## 常駐が落ちるとき
 
-落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `hub.log` に書き、レポートの「why the process ended before」に新しい順に出す（理由・説明・重要度・メモリ）。理由の見方:
+落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `hub.log` に書き、レポートの「why the process ended before」に新しい順に出す（理由・終了コードかシグナル・説明・重要度・メモリ）。理由の見方:
 
 - `LOW_MEMORY`: メモリ不足。大きいプロセスから止められる。画面（Tauri の WebView）は別のプロセスなので、コアのプロセスは小さい（「プロセス」）
-- `CRASH_NATIVE`: コアなどのネイティブのクラッシュ（レポートの「core crash report」）
+- `EXIT_SELF`: プロセスが自分で `exit()` した（Java の例外でもシグナルでもない）。Go のコアが回復できないエラー（`fatal error`、受け止められなかった `panic`）で終わると、終了コード 2 でこうなる。理由はレポートの「core crash reports」
+- `SIGNALED`: シグナルで止められた。停止が 10 秒で終わらなかったときの自分の打ち切り（`hub.log` に `did not finish` とスレッドの一覧が残る）か、システム
+- `CRASH_NATIVE`: コアなどのネイティブのクラッシュ（レポートの「core crash reports」）
 - `USER_STOPPED`: 強制停止、またはタスクからのスワイプ
 - `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
 - 理由が無い停止: 他のアプリが VPN を始めた（`onRevoke`。ログに `VPN revoked`）か、アプリから停止した
+
+Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
 
 システムがプロセスを止めたあとの復帰は、`START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
 

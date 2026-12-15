@@ -12,8 +12,8 @@ class TunnelPaths(filesDir: File) {
     val prevLog = File(base, "core.prev.log")
     val tailscaleState = File(base, "tailscale")
 
-    /** Go crashes and panics (Libbox.setup's crashReportSource). */
-    val crashReport = File(base, "CrashReport-pinohub.log")
+    /** The Go core's crash output of earlier runs, one folder each (libbox archives it at the next setup; see [CrashReports]). */
+    val crashReports = File(base, "crash_reports")
 }
 
 /**

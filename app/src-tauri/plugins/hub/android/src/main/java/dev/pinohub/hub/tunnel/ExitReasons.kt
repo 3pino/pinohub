@@ -39,8 +39,10 @@ object ExitReasons {
 
     /** What the user can do about it, for the reasons that are in our reach; null when nothing. */
     fun hint(reason: Int): String? = when (reason) {
+        1 -> "the process called exit() itself (no Java exception, no signal): a Go core fatal error ends this way (exit code 2); see 'core crash reports' in this report"
+        2 -> "killed by a signal: our stop watchdog (the hub log has 'did not finish') or the system"
         3 -> "memory pressure: the system kills the biggest background processes first"
-        5 -> "a native crash: see 'core crash report' in this report"
+        5 -> "a native crash: see 'core crash reports' in this report"
         9, 13, 14 -> "the system's background limits (battery, standby bucket, freezer)"
         else -> null
     }
@@ -52,11 +54,17 @@ object ExitReasons {
         val importance: Int,
         val pssKb: Long,
         val rssKb: Long,
+        /** EXIT_SELF: the exit code; SIGNALED: the signal number. */
+        val status: Int = 0,
     )
 
     /** One line of the report. */
     fun render(e: Entry, fmt: SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)): String {
         val sb = StringBuilder("${fmt.format(Date(e.time))}  ${reasonName(e.reason)}")
+        when (e.reason) {
+            1 -> sb.append(" exit code ${e.status}")
+            2 -> sb.append(" signal ${e.status}")
+        }
         if (e.description.isNotBlank()) sb.append(" \"${e.description}\"")
         sb.append("  importance=${importanceName(e.importance)}  pss=${e.pssKb / 1024}MB rss=${e.rssKb / 1024}MB")
         hint(e.reason)?.let { sb.append("\n    => $it") }
@@ -84,7 +92,7 @@ object ExitReasons {
     }
 
     private fun ApplicationExitInfo.toEntry() =
-        Entry(timestamp, reason, description ?: "", importance, pss, rss)
+        Entry(timestamp, reason, description ?: "", importance, pss, rss, status)
 
     /** Writes the exits that happened since the last call into the hub log (so they sit beside the service's own lines). */
     fun logNew(context: Context) {

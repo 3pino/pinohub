@@ -32,4 +32,20 @@ class StopWatchdogTest {
     fun theDumpNamesThisThread() {
         assertTrue(StopWatchdog.threadDump().contains("\"${Thread.currentThread().name}\""))
     }
+
+    @Test
+    fun theDumpShowsABlockedThreadButOnlyCountsIdlePoolWorkers() {
+        val never = CountDownLatch(1)
+        val blocked = Thread({ never.await() }, "blocked-in-core").apply { isDaemon = true; start() }
+        val pool = java.util.concurrent.Executors.newFixedThreadPool(2) { Thread(it, "idle-worker").apply { isDaemon = true } }
+        repeat(2) { pool.execute { } }
+        Thread.sleep(300)
+        val dump = StopWatchdog.threadDump()
+        assertTrue(dump, dump.contains("\"blocked-in-core\" WAITING"))
+        assertFalse(dump, dump.contains("\"idle-worker\""))
+        assertTrue(dump, dump.contains("idle threads left out"))
+        never.countDown()
+        pool.shutdownNow()
+        blocked.join(1_000)
+    }
 }

@@ -32,6 +32,21 @@ class ExitReasonsTest {
     @Test
     fun noHintForTheUsersOwnStop() {
         assertNull(ExitReasons.hint(10))
-        assertNull(ExitReasons.hint(1))
+        assertNull(ExitReasons.hint(11))
+    }
+
+    @Test
+    fun showsTheExitCodeOfAProcessThatEndedItself() {
+        val s = ExitReasons.render(ExitReasons.Entry(0, 1, "", 125, 0, 164 * 1024, status = 2), fmt)
+        assertTrue(s, s.contains("EXIT_SELF (the app ended itself) exit code 2"))
+        assertTrue(s, s.contains("=> the process called exit() itself"))
+        assertTrue(s, s.contains("core crash reports"))
+    }
+
+    @Test
+    fun showsTheSignalOfAKilledProcess() {
+        val s = ExitReasons.render(ExitReasons.Entry(0, 2, "", 125, 0, 0, status = 9), fmt)
+        assertTrue(s, s.contains("SIGNALED (killed by a signal) signal 9"))
+        assertTrue(s, s.contains("stop watchdog"))
     }
 }

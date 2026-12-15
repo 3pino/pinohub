@@ -128,9 +128,9 @@ object Report {
                 .getOrElse { "failed: ${it.message}" },
         ).append('\n')
 
-        if (paths.crashReport.length() > 0) {
-            section("core crash report")
-            sb.append(tail(paths.crashReport, 16_000)).append('\n')
+        CrashReports.render(paths.crashReports)?.let {
+            section("core crash reports (the Go core's last words, newest first)")
+            sb.append(it).append('\n')
         }
 
         section("hub log (newest last)")
