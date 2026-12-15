@@ -20,13 +20,13 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - run: npx --yes -p github:3pino/works#v0.17.2 check-docs
-      - run: npx --yes -p github:3pino/works#v0.17.2 check-typos
-      - run: npx --yes -p github:3pino/works#v0.17.2 release-version check
+      - run: npx --yes -p github:3pino/works#v0.17.3 check-docs
+      - run: npx --yes -p github:3pino/works#v0.17.3 check-typos
+      - run: npx --yes -p github:3pino/works#v0.17.3 release-version check
       - run: ./scripts/check-wording.sh
       # The apps' tables (scripts/works-apps.mjs) and this app (icon, hue, keys) against 3pino/works apps.json
       - run: node scripts/works-apps.mjs --check
-      - run: npx --yes -p github:3pino/works#v0.17.2 check-app pinohub
+      - run: npx --yes -p github:3pino/works#v0.17.3 check-app pinohub
       - uses: actions/setup-node@v7
         with:
           node-version: 24
