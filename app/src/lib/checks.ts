@@ -1,5 +1,16 @@
 // Small pure helpers for the status screen (tested in checks.test.ts).
-import type { CheckItem, CheckLevel, FoundServer, FoundServers, HubStatus, Routing, ServerStatus, ServiceState, TailscaleStatus } from './native';
+import type {
+  CheckItem,
+  CheckLevel,
+  FoundServer,
+  FoundServers,
+  HubStatus,
+  Routing,
+  ServerStatus,
+  ServiceState,
+  TailscaleStatus,
+  TunnelStatus,
+} from './native';
 
 /** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
@@ -94,6 +105,27 @@ export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (ts.state === 'NeedsLogin') return 'ログインが必要です';
   if (ts.state === 'NeedsMachineAuth') return '管理者の承認待ち';
   return ts.stateText || ts.state;
+}
+
+/** A PC: the tailnet core's line (what the user reads under "tailnet"). */
+export function pcTunnelLabel(t: TunnelStatus | null): string {
+  if (!t) return '';
+  switch (t.state) {
+    case 'off':
+      return 'オフ（この PC のネットワークを使います）';
+    case 'missing':
+      return 'この版には tailnet の接続がありません';
+    case 'starting':
+      return '接続しています';
+    case 'login':
+      return 'ログインが必要です';
+    case 'approval':
+      return '管理者の承認待ち';
+    case 'running':
+      return '接続済み';
+    default:
+      return t.error ? `止まりました（${t.error}）` : '止まりました';
+  }
 }
 
 /** Parses a port typed by the user; null when it is not a whole number in range. */

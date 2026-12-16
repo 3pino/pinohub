@@ -21,6 +21,7 @@
   import AdGuardSettings from './AdGuardSettings.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import ServerSettings from './ServerSettings.svelte';
+  import PcTunnelSettings from './PcTunnelSettings.svelte';
   import TunnelSettings from './TunnelSettings.svelte';
 
   let { updater }: { updater: Updater } = $props();
@@ -67,7 +68,11 @@
 </script>
 
 {#if ui.settingsSub === 'tunnel'}
-  <TunnelSettings onback={closeSub} />
+  {#if isAndroid}
+    <TunnelSettings onback={closeSub} />
+  {:else}
+    <PcTunnelSettings onback={closeSub} />
+  {/if}
 {:else if ui.settingsSub === 'adguard'}
   <AdGuardSettings onback={closeSub} />
 {:else if ui.settingsSub === 'server'}
@@ -119,6 +124,7 @@
       {/if}
     {:else}
       <Section title="接続">
+        <SettingRow name="tailnet" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
 

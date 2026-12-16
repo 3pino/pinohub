@@ -132,10 +132,34 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 - レポートの「settings」の「recovery job」行に、登録の有無・最後に動いた時刻と結果・最後に起動した時刻・電池の最適化が出る
 - サービスの起動を続けて 2 回受けても、コアが 2 つ動かないように、ワーカーの中でも「停止中」を確認してから起動する
 
+## PC
+
+PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](../development/plan_desktop-tailnet.md)。Android との違いは、AdGuard・AdGuard VPN・tun が無いこと。
+
+```
+Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel
+  └─ pinohub-core（sing-box-lx + パッチ。子プロセス）     core/build.sh desktop
+       ├─ mixed inbound 127.0.0.1:<ポート>（SOCKS5・HTTP）
+       ├─ tailscale endpoint（ユーザー空間。管理者の権限は要らない）
+       └─ api サービス 127.0.0.1:<ポート>（状態を尋ねる API）
+
+サーバーとの接続 ──> SOCKS5（名前もコアに解かせる） ──> tailnet
+他のアプリ        ──> Pinohub が渡すプロキシ（docs/link.md の `proxy`）
+```
+
+- **設定**: Android の `ConfigBuilder.kt` と同じ形で、使わないものを除いたもの。`tunnel/config.rs` が作る。`core/desktop-sample.json` は、決まった入力でのその出力で、Rust の試験が一致を確認し、`core.yml` が `sing-box check` に通す（コアが拒む設定を CI で見つける）。ポートと `api` の秘密は、起動のたびに作る。設定のファイルは認証キーを含むので、本人だけが読める（0600）
+- **起動と停止**: Pinohub が動く間だけ。アプリと同じフォルダの `pinohub-core`（Tauri の `externalBin`。deb・AppImage・NSIS に同梱）。落ちたら、2 秒から 1 分まで待ちを延ばして起動し直す（1 分動いたら戻す）。「設定」→「tailnet」の保存でも起動し直す。Pinohub が終わるとき（`RunEvent::Exit`）に止める。Pinohub が強制終了されて残ったプロセスは、次の起動で `core.pid` から止める（`pinohub-core` のときだけ）
+- **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 30 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
+- **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
+- **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）か、**オフ**なら、この PC のネットワークでつなぐ（OS の Tailscale がそのまま使える）
+- **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
+- **作らないもの**: tun（OS 全体を tailnet にする。管理者の権限・wintun が要るため、プロキシだけにした）。**まだ**: 他の 3pino のアプリがプロキシを使うのは、tauri-kit の `tauri-plugin-pinohub` の対応を待つ。Windows の実機での確認
+- **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
+
 ## コア（libbox.aar）
 
-- `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar` を作る。CI は `.github/workflows/core.yml`（タグ `core-*` でリリースに載せる）
-- アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar` を使う（`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
+- `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar`（`core/build.sh android`）と、PC の `pinohub-core-x86_64-unknown-linux-gnu`・`pinohub-core-x86_64-pc-windows-msvc.exe`（`core/build.sh desktop`。cgo なしの Go で、Linux 上で両方作る。タグは `with_gvisor,with_quic,with_utls,with_tailscale,with_lx_command` など）を作る。CI は `.github/workflows/core.yml`（タグ `core-*` で、3 つを 1 つのリリースに載せる）
+- アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar`（Android。`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）と `pinohub-core-*`（PC。`scripts/fetch-core.sh --desktop` が `app/src-tauri/binaries/` に置く）を使う。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
 - コアを作り直したら、タグ `core-<番号>` を push し、`core.yml` がリリースを出したあとで `core/core.release` の `TAG` を上げる
 
 ## 実機で確認したこと（neptuel、Pixel 9a・Android 17）

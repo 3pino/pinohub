@@ -31,14 +31,17 @@ tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.8.0" }
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-# 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream"] }
+# 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls。socks: コアのプロキシ（tailnet）経由でサーバーにつなぐ
+reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks"] }
 minisign-verify = "0.2"
 base64 = "0.22"
 dirs = "6"
 # 3pino Works Server との接続（WebSocket。TLS は rustls）。stream: ファイルのクリップを読みながら送る
-tokio = { version = "1", features = ["macros", "time", "sync", "fs", "net", "io-util", "rt"] }
+# process: tailnet のコア（子プロセス）の起動と、状態の問い合わせ
+tokio = { version = "1", features = ["macros", "time", "sync", "fs", "net", "io-util", "rt", "process"] }
 tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# WebSocket をコアの SOCKS5 プロキシ経由でつなぐ
+tokio-socks = "0.5"
 futures-util = { version = "0.3", default-features = false, features = ["sink", "std"] }
 # この PC の ID（サーバーでの名前）を作る
 getrandom = "0.3"

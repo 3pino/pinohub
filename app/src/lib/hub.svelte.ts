@@ -1,7 +1,7 @@
 // The resident service's live state, polled while the screen is visible. A PC has no service to show: only the
 // connection to the server.
 import { errorText } from './errors';
-import { isAndroid, native, type CompanionApp, type HubStatus, type ServerStatus } from './native';
+import { isAndroid, native, type CompanionApp, type HubStatus, type ServerStatus, type TunnelStatus } from './native';
 
 const POLL_MS = 3000;
 
@@ -11,6 +11,8 @@ class HubState {
   error = $state<string | null>(null);
   /** A PC: the connection to the server (Android has it in `status`). */
   private pcServer = $state<ServerStatus | null>(null);
+  /** A PC: the tailnet core pinohub runs (Android has it in `status`). */
+  pcTunnel = $state<TunnelStatus | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private inFlight = false;
@@ -47,7 +49,7 @@ class HubState {
         this.status = status;
         this.apps = apps;
       } else {
-        this.pcServer = await native.serverStatus();
+        [this.pcServer, this.pcTunnel] = await Promise.all([native.serverStatus(), native.tunnelStatus()]);
       }
       this.error = null;
     } catch (e) {

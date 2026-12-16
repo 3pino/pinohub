@@ -110,6 +110,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libgtk-3-dev libsoup-3.0-dev patchelf
+      # PC の tailnet のコア（子プロセス）。Tauri の externalBin は、ビルドしているときにもこのファイルを要る
+      - name: コア（デスクトップ用のバイナリ）を取る
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh --desktop
       - run: npm ci
         working-directory: app
       # 署名の鍵（Secrets）が要らないよう、バンドルは作らない

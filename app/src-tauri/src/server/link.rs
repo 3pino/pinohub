@@ -6,14 +6,19 @@ use super::messages::{is_synced_text, notice};
 use super::protocol::{self, Incoming};
 use super::ServerStatus;
 use crate::apps::store;
+use crate::tunnel::{proxy_url, Route};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
+use tokio::io::{AsyncRead, AsyncWrite};
+use tokio::net::TcpStream;
 use tokio::sync::{mpsc, watch};
+use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
+use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
 
 const MIN_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
@@ -36,7 +41,11 @@ struct Inner {
     status: Mutex<ServerStatus>,
     url: watch::Sender<String>,
     device: String,
+    /// The HTTP client for the OS's network; [`ServerLink::http`] gives the one for the proxy while the route is one.
     http: reqwest::Client,
+    proxied: Mutex<Option<(u16, reqwest::Client)>>,
+    /// How the server is reached (the tailnet core's proxy, or the OS's network).
+    route: watch::Receiver<Route>,
     /// The running apps on this PC (docs/link.md, "PC").
     handoff: Handoff,
     /// What to send on the connection, while there is one (the apps' `up`).
@@ -47,17 +56,14 @@ struct Inner {
 
 impl ServerLink {
     /// Reads the saved server and starts the connection (also when none is set: it waits for one).
-    pub fn start(app: &AppHandle) -> Self {
+    pub fn start(app: &AppHandle, route: watch::Receiver<Route>) -> Self {
         let url = store::server_url();
         let device = store::device_id(new_device_id).unwrap_or_else(|e| {
             eprintln!("pinohub: cannot keep the device ID ({e}); using one for this run");
             new_device_id()
         });
         let (tx, rx) = watch::channel(url.clone());
-        let http = reqwest::Client::builder()
-            .connect_timeout(CONNECT_TIMEOUT)
-            .build()
-            .unwrap_or_default();
+        let http = http_client(None);
         let link = Self {
             inner: Arc::new(Inner {
                 status: Mutex::new(ServerStatus {
@@ -68,13 +74,15 @@ impl ServerLink {
                 url: tx,
                 device,
                 http,
+                proxied: Mutex::new(None),
+                route: route.clone(),
                 handoff: Handoff::default(),
                 outbox: Mutex::new(None),
                 takes_up: AtomicBool::new(false),
             }),
         };
         super::handoff::listen(link.clone());
-        tauri::async_runtime::spawn(run(app.clone(), link.clone(), rx));
+        tauri::async_runtime::spawn(run(app.clone(), link.clone(), rx, route));
         link
     }
 
@@ -97,7 +105,7 @@ impl ServerLink {
         };
         // The running apps hear of it (outside the lock)
         if let Some(s) = changed {
-            self.inner.handoff.server_changed(&s);
+            self.inner.handoff.server_changed(&s, self.proxy_url());
         }
     }
 
@@ -117,8 +125,30 @@ impl ServerLink {
         &self.inner.device
     }
 
-    pub fn http(&self) -> &reqwest::Client {
-        &self.inner.http
+    /// The client for the server's HTTP API: through the core's proxy while that carries the traffic.
+    pub fn http(&self) -> reqwest::Client {
+        let Route::Proxy(port) = *self.inner.route.borrow() else {
+            return self.inner.http.clone();
+        };
+        let Ok(mut cached) = self.inner.proxied.lock() else {
+            return http_client(Some(port));
+        };
+        match &*cached {
+            Some((p, client)) if *p == port => client.clone(),
+            _ => {
+                let client = http_client(Some(port));
+                *cached = Some((port, client.clone()));
+                client
+            }
+        }
+    }
+
+    /// The SOCKS5 proxy of the tailnet core while it carries the traffic (what the apps are told).
+    pub fn proxy_url(&self) -> Option<String> {
+        match *self.inner.route.borrow() {
+            Route::Proxy(port) => Some(proxy_url(port)),
+            _ => None,
+        }
     }
 
     pub fn handoff(&self) -> &Handoff {
@@ -150,6 +180,14 @@ impl ServerLink {
     }
 }
 
+fn http_client(proxy: Option<u16>) -> reqwest::Client {
+    let mut builder = reqwest::Client::builder().connect_timeout(CONNECT_TIMEOUT);
+    if let Some(url) = proxy.and_then(|port| reqwest::Proxy::all(proxy_url(port)).ok()) {
+        builder = builder.proxy(url);
+    }
+    builder.build().unwrap_or_default()
+}
+
 fn new_device_id() -> String {
     let mut bytes = [0u8; 32];
     if getrandom::fill(&mut bytes).is_err() {
@@ -172,7 +210,7 @@ fn new_device_id() -> String {
 }
 
 /// The name the server shows for this PC (its host name).
-fn device_name() -> String {
+pub(crate) fn device_name() -> String {
     #[cfg(target_os = "linux")]
     let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
     #[cfg(windows)]
@@ -187,7 +225,12 @@ fn device_name() -> String {
 
 const PLATFORM: &str = if cfg!(windows) { "windows" } else { "linux" };
 
-async fn run(app: AppHandle, link: ServerLink, mut url: watch::Receiver<String>) {
+async fn run(
+    app: AppHandle,
+    link: ServerLink,
+    mut url: watch::Receiver<String>,
+    mut route: watch::Receiver<Route>,
+) {
     let mut backoff = MIN_BACKOFF;
     loop {
         let server = url.borrow_and_update().clone();
@@ -203,16 +246,52 @@ async fn run(app: AppHandle, link: ServerLink, mut url: watch::Receiver<String>)
             }
             continue;
         }
+        let via = route.borrow_and_update().clone();
         link.update(|s| {
             s.url = server.clone();
             s.state = "connecting";
         });
+        // The tailnet core carries the traffic but cannot yet (it starts, or needs the user): wait for it
+        // instead of trying and failing
+        if let Route::Waiting(why) = &via {
+            link.update(|s| s.error = why.clone());
+            tokio::select! {
+                changed = url.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+                changed = route.changed() => {
+                    if changed.is_err() {
+                        return;
+                    }
+                }
+            }
+            backoff = MIN_BACKOFF;
+            continue;
+        }
         let why = tokio::select! {
-            why = session(&app, &link, &server) => why,
+            why = session(&app, &link, &server, &via) => why,
             changed = url.changed() => {
                 if changed.is_err() {
                     return;
                 }
+                backoff = MIN_BACKOFF;
+                continue;
+            }
+            changed = route.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                // The way to the server changed: the connection starts over by the new one
+                if let Ok(mut o) = link.inner.outbox.lock() {
+                    *o = None;
+                }
+                link.inner.takes_up.store(false, Ordering::Relaxed);
+                link.update(|s| {
+                    s.state = "connecting";
+                    s.login.clear();
+                });
                 backoff = MIN_BACKOFF;
                 continue;
             }
@@ -228,7 +307,8 @@ async fn run(app: AppHandle, link: ServerLink, mut url: watch::Receiver<String>)
             s.login.clear();
             // A connection that worked and then closed is not an error to show; a server that said
             // why before closing keeps its own words
-            if !was_connected && !(why == CLOSED && !s.error.is_empty()) {
+            let server_said_why = why == CLOSED && !s.error.is_empty();
+            if !was_connected && !server_said_why {
                 s.error = why;
             }
         });
@@ -250,16 +330,11 @@ async fn run(app: AppHandle, link: ServerLink, mut url: watch::Receiver<String>)
 }
 
 /// One connection, until it is lost; returns why.
-async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
-    let ws = match tokio::time::timeout(
-        CONNECT_TIMEOUT,
-        tokio_tungstenite::connect_async(protocol::ws_url(server)),
-    )
-    .await
-    {
+async fn session(app: &AppHandle, link: &ServerLink, server: &str, via: &Route) -> String {
+    let ws = match tokio::time::timeout(CONNECT_TIMEOUT, open(server, via)).await {
         Err(_) => return "サーバーに接続できません（時間切れ）".into(),
-        Ok(Err(e)) => return connect_error(&e),
-        Ok(Ok((ws, _))) => ws,
+        Ok(Err(why)) => return why,
+        Ok(Ok(ws)) => ws,
     };
     let (mut sink, mut stream) = ws.split();
     let hello = protocol::hello(link.device(), &device_name(), PLATFORM);
@@ -321,6 +396,45 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str) -> String {
     }
 }
 
+trait Io: AsyncRead + AsyncWrite + Unpin + Send {}
+impl<T: AsyncRead + AsyncWrite + Unpin + Send> Io for T {}
+
+/// The WebSocket to the server: straight, or through the tailnet core's SOCKS5 proxy (which also finds the
+/// tailnet's names, so the host goes to it as a name).
+async fn open(
+    server: &str,
+    via: &Route,
+) -> Result<WebSocketStream<MaybeTlsStream<Box<dyn Io>>>, String> {
+    let request = protocol::ws_url(server)
+        .into_client_request()
+        .map_err(|e| connect_error(&e))?;
+    let uri = request.uri().clone();
+    let host = uri
+        .host()
+        .ok_or("サーバーのアドレスにホスト名がありません")?
+        .trim_matches(['[', ']'])
+        .to_owned();
+    let port = uri
+        .port_u16()
+        .unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
+    let stream: Box<dyn Io> = match via {
+        Route::Proxy(proxy) => Box::new(
+            tokio_socks::tcp::Socks5Stream::connect(("127.0.0.1", *proxy), (host.as_str(), port))
+                .await
+                .map_err(|e| format!("tailnet のプロキシ経由で接続できません（{e}）"))?,
+        ),
+        _ => Box::new(
+            TcpStream::connect((host.as_str(), port))
+                .await
+                .map_err(|e| format!("サーバーに接続できません（{e}）"))?,
+        ),
+    };
+    let (ws, _) = tokio_tungstenite::client_async_tls(request, stream)
+        .await
+        .map_err(|e| connect_error(&e))?;
+    Ok(ws)
+}
+
 /// A message from the server: pinohub's own become notifications (and the clips screen reads again);
 /// another app's goes to that app when it runs (confirmed either way: the server does not keep it).
 fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data: &Value) {
@@ -380,5 +494,79 @@ fn connect_error(e: &tungstenite::Error) -> String {
             code => format!("サーバーに接続できません（HTTP {code}）"),
         },
         e => format!("サーバーに接続できません（{e}）"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    use tokio::net::TcpListener;
+
+    /// The proxy of the tailnet core is a SOCKS5 proxy that finds the names itself: the server's name must reach it
+    /// as a name (`socks5h`), and the WebSocket must work over the tunnel it makes.
+    #[tokio::test]
+    async fn the_websocket_goes_through_the_socks_proxy_with_the_name() {
+        let ws_server = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let ws_port = ws_server.local_addr().unwrap().port();
+        tokio::spawn(async move {
+            let (stream, _) = ws_server.accept().await.unwrap();
+            let mut ws = tokio_tungstenite::accept_async(stream).await.unwrap();
+            ws.send(Message::text("hello")).await.unwrap();
+            let _ = ws.next().await;
+        });
+
+        let socks = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let socks_port = socks.local_addr().unwrap().port();
+        let asked = tokio::spawn(async move {
+            let (mut c, _) = socks.accept().await.unwrap();
+            let mut head = [0u8; 2];
+            c.read_exact(&mut head).await.unwrap();
+            let mut methods = vec![0u8; head[1] as usize];
+            c.read_exact(&mut methods).await.unwrap();
+            c.write_all(&[5, 0]).await.unwrap();
+            let mut req = [0u8; 4];
+            c.read_exact(&mut req).await.unwrap();
+            assert_eq!(req[3], 3, "the address is a name");
+            let mut len = [0u8; 1];
+            c.read_exact(&mut len).await.unwrap();
+            let mut name = vec![0u8; len[0] as usize];
+            c.read_exact(&mut name).await.unwrap();
+            let mut port = [0u8; 2];
+            c.read_exact(&mut port).await.unwrap();
+            let mut onward = TcpStream::connect(("127.0.0.1", ws_port)).await.unwrap();
+            c.write_all(&[5, 0, 0, 1, 0, 0, 0, 0, 0, 0]).await.unwrap();
+            let _ = tokio::io::copy_bidirectional(&mut c, &mut onward).await;
+            (String::from_utf8(name).unwrap(), u16::from_be_bytes(port))
+        });
+
+        let server = format!("http://pc.tailnet.example:{ws_port}");
+        let mut ws = open(&server, &Route::Proxy(socks_port))
+            .await
+            .expect("connected through the proxy");
+        match ws.next().await {
+            Some(Ok(Message::Text(t))) => assert_eq!(t.as_str(), "hello"),
+            other => panic!("{other:?}"),
+        }
+        drop(ws);
+        let (name, port) = asked.await.unwrap();
+        assert_eq!((name.as_str(), port), ("pc.tailnet.example", ws_port));
+    }
+
+    #[tokio::test]
+    async fn without_the_proxy_the_connection_is_direct_and_a_refusal_says_so() {
+        let free = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let port = free.local_addr().unwrap().port();
+        drop(free);
+        let err = open(&format!("http://127.0.0.1:{port}"), &Route::Direct)
+            .await
+            .err()
+            .expect("nothing listens");
+        assert!(err.starts_with("サーバーに接続できません"), "{err}");
+        let err = open(&format!("http://pc:{port}"), &Route::Proxy(port))
+            .await
+            .err()
+            .expect("no proxy");
+        assert!(err.contains("プロキシ"), "{err}");
     }
 }

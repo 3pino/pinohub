@@ -7,6 +7,9 @@ mod server;
 // The tray icon and the window that hides instead of closing (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
+// The tailnet on a PC: the core (sing-box) as a child process, a local proxy (Android: the Kotlin plugin).
+#[cfg(any(windows, target_os = "linux"))]
+mod tunnel;
 
 use tauri_kit::{
     platform::{PlatformInfo, DEFAULT_GLOBAL_NAME},
@@ -43,7 +46,10 @@ pub fn run() {
         )
         .setup(|app| {
             use tauri::Manager;
-            let link = server::ServerLink::start(app.handle());
+            // The tailnet core first: the connection to the server goes through it
+            let tunnel = tunnel::Tunnel::start();
+            let link = server::ServerLink::start(app.handle(), tunnel.route());
+            app.manage(tunnel);
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
@@ -57,6 +63,9 @@ pub fn run() {
             apps::set_beta,
             apps::install_app,
             apps::open_catalog_app,
+            tunnel::tunnel_status,
+            tunnel::tunnel_options,
+            tunnel::set_tunnel_options,
             server::server_status,
             server::set_server,
             server::server_test,
@@ -85,6 +94,14 @@ pub fn run() {
         .build(tauri::generate_context!())
         .expect("failed to start pinohub");
     app.run(|_app, _event| {
+        // The core is a child process: it ends with pinohub
+        #[cfg(any(windows, target_os = "linux"))]
+        if let tauri::RunEvent::Exit = &_event {
+            use tauri::Manager;
+            if let Some(tunnel) = _app.try_state::<tunnel::Tunnel>() {
+                tunnel.stop_now();
+            }
+        }
         // The last window closing does not end pinohub while the tray is there (the window and its
         // WebView are gone, the link to the server stays). The tray's 終了 exits with a code.
         #[cfg(any(windows, target_os = "linux"))]

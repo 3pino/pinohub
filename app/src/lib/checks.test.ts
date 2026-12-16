@@ -5,6 +5,7 @@ import {
   checkSummary,
   foundNote,
   parsePort,
+  pcTunnelLabel,
   routeGroups,
   searchNothing,
   serverLabel,
@@ -13,7 +14,7 @@ import {
   sortChecks,
   tailnetLabel,
 } from './checks';
-import type { CheckItem, TailscaleStatus } from './native';
+import type { CheckItem, TailscaleStatus, TunnelStatus } from './native';
 
 const item = (level: CheckItem['level'], what: string = level): CheckItem => ({ level, what, fix: '', action: '', actionLabel: '' });
 
@@ -128,6 +129,25 @@ describe('tailnetLabel', () => {
     expect(tailnetLabel(ts({ state: 'NeedsLogin' }))).toBe('ログインが必要です');
     expect(tailnetLabel(ts({ state: '' }))).toBe('起動中');
     expect(tailnetLabel(ts({ error: 'boom' }))).toBe('状態を取得できません（boom）');
+  });
+});
+
+describe('pcTunnelLabel', () => {
+  const tunnel = (over: Partial<TunnelStatus>): TunnelStatus => ({
+    enabled: true,
+    state: 'running',
+    hostname: 'pinohub-pc',
+    network: '',
+    authUrl: '',
+    error: '',
+    ...over,
+  });
+  it('describes the states', () => {
+    expect(pcTunnelLabel(null)).toBe('');
+    expect(pcTunnelLabel(tunnel({}))).toBe('接続済み');
+    expect(pcTunnelLabel(tunnel({ state: 'login' }))).toBe('ログインが必要です');
+    expect(pcTunnelLabel(tunnel({ state: 'off', enabled: false }))).toContain('オフ');
+    expect(pcTunnelLabel(tunnel({ state: 'error', error: '終了コード 1' }))).toBe('止まりました（終了コード 1）');
   });
 });
 

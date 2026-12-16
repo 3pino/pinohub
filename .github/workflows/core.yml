@@ -1,7 +1,9 @@
-# Builds sing-box-lx's libbox.aar with the patches in core/patches/** (core/build.sh).
-# The AAR is uploaded as an artifact; a tag `core-*` also publishes it as a release, which
-# core/core.release can then name for the app builds.
-name: Core (libbox.aar)
+# Builds the core with the patches in core/patches/** (core/build.sh):
+#   aar     Android: sing-box-lx's libbox.aar
+#   desktop a PC: sing-box itself (linux/amd64 and windows/amd64), which the app runs as a child process
+# Both are uploaded as artifacts; a tag `core-*` also publishes them as one release, which core/core.release can
+# then name for the app builds (scripts/fetch-core.sh).
+name: Core (libbox.aar and the desktop binaries)
 
 on:
   push:
@@ -10,6 +12,7 @@ on:
       - "core/build.sh"
       - "core/core.pin"
       - "core/patches/**"
+      - "core/desktop-sample.json"
       - ".github/workflows/core.yml"
     tags:
       - "core-*"
@@ -18,6 +21,7 @@ on:
       - "core/build.sh"
       - "core/core.pin"
       - "core/patches/**"
+      - "core/desktop-sample.json"
   workflow_dispatch:
 
 permissions:
@@ -53,7 +57,7 @@ jobs:
           java-version: 17
 
       - name: Build libbox.aar
-        run: core/build.sh
+        run: core/build.sh android
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
 
@@ -63,10 +67,58 @@ jobs:
           path: core/out/libbox.aar
           if-no-files-found: error
 
+  desktop:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Resolve Go version
+        id: go_pin
+        run: |
+          . core/core.pin
+          v=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${SING_BOX_LX_TAG}/go.version" | tr -d '[:space:]' | sed 's/^go//')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go_pin.outputs.version }}
+
+      - name: Build the desktop binaries
+        run: core/build.sh desktop
+
+      # The linux binary runs here: it must start, know the `api` command the app asks the tailnet's state with, and
+      # accept the config the app makes (core/desktop-sample.json; the app's own test keeps it equal to the code)
+      - name: Check the linux binary
+        run: |
+          core=core/out/pinohub-core-x86_64-unknown-linux-gnu
+          "$core" version
+          "$core" api tailscale status --help
+          mkdir -p /tmp/pinohub-sample
+          "$core" check -c core/desktop-sample.json
+          ls -l core/out
+
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-core
+          path: |
+            core/out/pinohub-core-x86_64-unknown-linux-gnu
+            core/out/pinohub-core-x86_64-pc-windows-msvc.exe
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/core-')
+    needs: [aar, desktop]
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: assets
+          merge-multiple: true
       - name: Publish the core release
-        if: startsWith(github.ref, 'refs/tags/core-')
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" core/out/libbox.aar --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" --notes "libbox.aar built from core/core.pin and core/patches at this tag."
+          ls -l assets
+          gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
+            --title "$GITHUB_REF_NAME" \
+            --notes "libbox.aar (Android) and pinohub-core-* (Linux and Windows PCs), built from core/core.pin and core/patches at this tag."

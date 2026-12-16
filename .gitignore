@@ -14,6 +14,7 @@ local.properties
 
 # The core (libbox.aar): scripts/fetch-core.sh downloads it; core/build.sh builds it
 /app/src-tauri/libs/
+/app/src-tauri/binaries/
 /core/work/
 /core/out/
 *.aar

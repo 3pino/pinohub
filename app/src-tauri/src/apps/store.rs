@@ -55,6 +55,17 @@ pub fn set_server_url_in(dir: &Path, url: &str) -> Result<(), String> {
     })
 }
 
+/// A key of the file as it is (a section of its own, like the tunnel's options); `None` when there is none.
+pub fn section_in(dir: &Path, key: &str) -> Option<Value> {
+    read(dir).get(key).cloned()
+}
+
+pub fn set_section_in(dir: &Path, key: &str, value: Value) -> Result<(), String> {
+    update(dir, |map| {
+        map.insert(key.into(), value);
+    })
+}
+
 /// This PC's ID for the server (made once: 32 characters of `A-Za-z0-9_-`, like Android's).
 pub fn device_id_in(dir: &Path, make: impl FnOnce() -> String) -> Result<String, String> {
     if let Some(id) = read(dir).get("device_id").and_then(Value::as_str) {
@@ -108,6 +119,14 @@ pub fn server_url() -> String {
 
 pub fn set_server_url(url: &str) -> Result<(), String> {
     set_server_url_in(&config_dir().ok_or("no config folder")?, url)
+}
+
+pub fn section(key: &str) -> Option<Value> {
+    config_dir().and_then(|d| section_in(&d, key))
+}
+
+pub fn set_section(key: &str, value: Value) -> Result<(), String> {
+    set_section_in(&config_dir().ok_or("no config folder")?, key, value)
 }
 
 pub fn device_id(make: impl FnOnce() -> String) -> Result<String, String> {

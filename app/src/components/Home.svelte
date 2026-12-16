@@ -9,7 +9,8 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
-  import { serverLabel, tailnetLabel } from '../lib/checks';
+  import { pcTunnelLabel, serverLabel, tailnetLabel } from '../lib/checks';
+  import { openExternal } from '../lib/open';
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
@@ -102,6 +103,25 @@
         {@render serverRow(server, true)}
       {/if}
     </Section>
+    {#if hub.pcTunnel && hub.pcTunnel.state !== 'missing'}
+      {@const t = hub.pcTunnel}
+      <Section title="tailnet">
+        <SettingRow
+          name={pcTunnelLabel(t)}
+          description={t.state === 'off' ? undefined : [t.hostname, t.network].filter(Boolean).join('  ')}
+          icon={t.state === 'running' ? CircleCheck : undefined}
+          class={t.state === 'running' ? 'service-ok' : ''}
+          onclick={() => ui.openSettings('tunnel')}
+        >
+          {#snippet control()}
+            {#if t.state === 'login' && t.authUrl}
+              {@const url = t.authUrl}
+              <Button variant="primary" icon={LogIn} onclick={() => void openExternal(url)}>ログイン</Button>
+            {/if}
+          {/snippet}
+        </SettingRow>
+      </Section>
+    {/if}
   {:else if !status}
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>

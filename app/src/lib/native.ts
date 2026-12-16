@@ -64,6 +64,29 @@ export interface HubStatus {
   server: ServerStatus;
 }
 
+/** A PC: the tailnet core that pinohub runs (the Rust side, `tunnel/`). */
+export interface TunnelStatus {
+  enabled: boolean;
+  /** `off`, `missing` (no core in this build), `starting`, `login`, `approval`, `running`, `error`. */
+  state: 'off' | 'missing' | 'starting' | 'login' | 'approval' | 'running' | 'error';
+  /** The node's name on the tailnet. */
+  hostname: string;
+  network: string;
+  /** Where to sign in (state `login`). */
+  authUrl: string;
+  /** Why the core stopped (state `error`). */
+  error: string;
+}
+
+export interface TunnelOptions {
+  enabled: boolean;
+  /** Empty: `pinohub-<this PC's name>`. */
+  hostname: string;
+  authKey: string;
+  /** Another control server (Headscale); empty: Tailscale's. */
+  controlUrl: string;
+}
+
 export interface ReportProgress {
   running: boolean;
   done: number;
@@ -250,6 +273,11 @@ export const native = {
   serverStatus: () => call<ServerStatus>('server_status'),
   /** Saves the address (as typed) and connects; resolves it normalized. */
   setServer: async (url: string) => (await call<{ url: string }>('set_server', { url })).url,
+  /** The tailnet core on this PC. */
+  tunnelStatus: () => call<TunnelStatus>('tunnel_status'),
+  tunnelOptions: () => call<TunnelOptions>('tunnel_options'),
+  /** Saves the options; the core starts again with them. */
+  setTunnelOptions: (options: TunnelOptions) => call<void>('set_tunnel_options', { options }),
   /** pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),

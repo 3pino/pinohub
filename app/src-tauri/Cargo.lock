@@ -921,6 +921,12 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "d0881ea181b1df73ff77ffaaf9c7544ecc11e82fba9b5f27b262a3c73a332555"
 
 [[package]]
+name = "either"
+version = "1.19.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "0e9c71c2167ca323c882b99918929403426e2373ea17242ff5653e0d5e1058be"
+
+[[package]]
 name = "embed-resource"
 version = "3.0.12"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2948,6 +2954,7 @@ dependencies = [
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
  "tokio",
+ "tokio-socks",
  "tokio-tungstenite",
  "windows-sys 0.61.2",
 ]
@@ -4253,7 +4260,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.7.0#151d8f2bd82412f541d91e648ffdba49e7858092"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.8.0#cb4c0d6fc9ac6eec65293f62b4fae8e47cc87a02"
 dependencies = [
  "serde",
  "serde_json",
@@ -4261,6 +4268,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-single-instance",
  "tauri-plugin-updater",
+ "tauri-plugin-window-state",
 ]
 
 [[package]]
@@ -4296,7 +4304,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-apk-updater"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.7.0#151d8f2bd82412f541d91e648ffdba49e7858092"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.8.0#cb4c0d6fc9ac6eec65293f62b4fae8e47cc87a02"
 dependencies = [
  "serde",
  "tauri",
@@ -4437,7 +4445,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-shizuku"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.7.0#151d8f2bd82412f541d91e648ffdba49e7858092"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.8.0#cb4c0d6fc9ac6eec65293f62b4fae8e47cc87a02"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -4750,6 +4758,7 @@ dependencies = [
  "libc",
  "mio",
  "pin-project-lite",
+ "signal-hook-registry",
  "socket2",
  "tokio-macros",
  "windows-sys 0.61.2",
@@ -4773,6 +4782,18 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "c9cc2678c2cdd569ef8215e2afd7954ada2ae20b4fdd2c5fe6139a3b02d105db"
 dependencies = [
  "rustls",
+ "tokio",
+]
+
+[[package]]
+name = "tokio-socks"
+version = "0.5.3"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "a7e2948f60dbe26b35f2c7fb74ac2854c1fddded0fe9d7548fcc674a246f7615"
+dependencies = [
+ "either",
+ "futures-util",
+ "thiserror 1.0.69",
  "tokio",
 ]
 

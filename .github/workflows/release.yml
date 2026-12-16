@@ -54,6 +54,12 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+      # tailnet のコア（子プロセス）。deb・AppImage・NSIS に同梱する（tauri.*.conf.json の externalBin）
+      - name: コア（デスクトップ用のバイナリ）を取る
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh --desktop
       - run: npm ci
         working-directory: app
       - uses: tauri-apps/tauri-action@v0

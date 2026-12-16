@@ -3,7 +3,9 @@
 //! Android side is the Kotlin plugin (push/); the screen calls the same commands on both
 //! (`server_test`, `clips_list`, `clip_send_text`, ...), plus `server_status` and `set_server` here.
 //!
-//! The PC reaches the server through the tailnet of the OS's own Tailscale: no proxy of pinohub's.
+//! The PC reaches the server through pinohub's own tailnet core (`tunnel/`: a local proxy, so no Tailscale is
+//! needed on the PC). The core switched off or missing, it is the OS's network, and so the OS's Tailscale (the
+//! connection waits while the core carries the traffic but is not up yet, `link.rs`).
 //! Messages for pinohub itself (clips, the test) become notifications. Messages for the other apps go
 //! to them when they run, through a local socket or pipe (`handoff.rs`); they send theirs (`up`) back
 //! the same way.
@@ -16,6 +18,7 @@ mod messages;
 mod protocol;
 
 pub use clips::*;
+pub(crate) use link::device_name;
 pub use link::ServerLink;
 
 use crate::apps::store;

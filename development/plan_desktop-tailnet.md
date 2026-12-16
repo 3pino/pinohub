@@ -12,8 +12,8 @@ Android の Pinohub は、自前のコア（sing-box の fork の tailscale endp
 Android と同じコアを、PC のプロセスとして動かす。Pinohub が子プロセスとして起動し、トレイに常駐する間だけ動かす。
 
 1. **プロキシだけ**（SOCKS5 を `127.0.0.1` で待つ）。管理者の権限は要らない。Pinohub 自身のサーバー接続と、他の 3pino のアプリの tailnet 宛の通信が、これを通る。Android のログイン用のコア（`allowVpn=false`）と同じ形
-2. **tun**。OS 全体から tailnet に接続する。Linux は `CAP_NET_ADMIN` の付与、Windows は wintun と管理者の許可が要る。OS の Tailscale の代わりになるのは、ここから
-3. **OS の Tailscale との切り替え**。両方が動くと、同じ tailnet に 2 台のデバイスとして出る。設定で、どちらを使うかを選ぶ
+2. ~~**tun**。OS 全体から tailnet に接続する。Linux は `CAP_NET_ADMIN` の付与、Windows は wintun と管理者の許可が要る~~ **作らない**（決定。プロキシだけでよい。管理者の権限・wintun を避ける）
+3. **OS の Tailscale との切り替え**（作った: 「設定」→「tailnet」のオン/オフ）。両方が動くと、同じ tailnet に 2 台のデバイスとして出る
 
 AdGuard との共存は Android 固有なので、PC では扱わない。
 
@@ -25,13 +25,35 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 - ログイン: Android と同じ。認証の URL を開き、終わったら切り替える
 - 配布: deb・AppImage・NSIS にコアを同梱する。署名と、サイズの増え方
 
-## 未決
+## 未決: 回答済み
 
-- 子プロセス（sidecar）にするか、Go を C のライブラリとしてリンクするか。子プロセスのほうが、落ちても Pinohub に響かず、作りも単純
-- Windows の tun は、サービスとして常駐する管理者のプロセスが要るか
-- 同じ PC に OS の Tailscale が入っているとき、自動で検出して案内するか
-- 測ること: コアのバイナリのサイズ、常駐したときのメモリ、プロキシだけの形で足りる範囲（Pinohub 自身と 3pino のアプリは、これで足りるはず）
+- 子プロセス（sidecar）にする
+- Windows の tun は、サービスとして常駐する管理者のプロセスが要るか: 任せる。
+- 同じ PC に OS の Tailscale が入っているとき、自動で検出して案内するか: 不要
 
 ## 進め方
 
-先にプロキシだけを作る。Pinohub のサーバー接続が OS の Tailscale なしで動けば、一番の利点（何も入れずに使える）は得られる。tun は、そのあとで要るかを決める。
+先にプロキシだけを作る。Pinohub のサーバー接続が OS の Tailscale なしで動けば、一番の利点（何も入れずに使える）は得られる。tun は作らない（決定）。
+
+## 決めたこと（実装の前に）
+
+- 内蔵のコアは **既定でオン**。OS の Tailscale の上位互換にして、併用しなくてよい形にする。オフにすると、いまどおり OS のネットワーク（OS の Tailscale）でつなぐ。コアが無いビルド（開発）も同じ
+- 設定の生成は Rust（`app/src-tauri/src/tunnel/config.rs`）に別に書く。PC には AdGuard・exit・tun が無く、中身が小さいので、Kotlin と共有しない。形は `core/desktop-sample.json` が固定し、CI（`core.yml`）が `sing-box check` に通す
+- コアのビルドは GitHub Actions。手元に Go をインストールしない
+- Pinohub 自身のサーバー接続は、コアの SOCKS5 を通す（名前もコアに解かせる）。他の 3pino のアプリへは、受け渡しの `proxy`（[docs/link.md](../docs/link.md)）で知らせる
+
+## 実装（段階 1: プロキシだけ）
+
+作った: `core/build.sh desktop`（Linux・Windows の amd64）、`core.yml`（作る・動かして確認する・リリースに載せる）、`scripts/fetch-core.sh --desktop`、`tunnel/`（子プロセスの起動・再起動・状態の問い合わせ・設定）、`server/link.rs`（プロキシ経由の WebSocket と HTTP）、画面（ホームの tailnet・「設定」→「tailnet」）。仕組みは [docs/tunnel.md](../docs/tunnel.md#pc)。
+
+確認した: Rust の試験（偽のコアで、起動→状態→ルートの切り替え→オフ。偽の SOCKS5 で、WebSocket が名前のまま通る）・画面の試験・clippy。
+
+確認していない（コアを作ってから）:
+
+- コアのビルドが通ること（タグの組み合わせ）、`sing-box check` が `desktop-sample.json` を受け付けること、`api tailscale status` の出力の形（`State:`・`Network:`・`Log in:` の行を読んでいる）
+- 実際の tailnet への接続とログイン、Windows（コンソールの窓が出ないこと・`taskkill`）
+- バイナリのサイズと、常駐したときのメモリ
+
+リリースの順番: この変更を main に入れる → タグ `core-3` を push（`core.yml` が `libbox.aar` と `pinohub-core-*` を 1 つのリリースに載せる）→ `core/core.release` の `TAG` を `core-3` に上げる。**上げるまで、デスクトップの CI とリリース（`fetch-core.sh --desktop`）は、`core-2` に PC 用のファイルが無いので失敗する**。
+
+残り: 他のアプリがプロキシを使うこと（tauri-kit の `tauri-plugin-pinohub`）、OS の Tailscale が動いているときの名前の重なり（`pinohub-<PC の名前>` にしてある）。

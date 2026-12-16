@@ -98,13 +98,14 @@ Pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.j
 
 ```text
 アプリ  -> {"type":"hello","app":"offsave"}
-pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github"}
+pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234"}
 pinohub -> {"type":"push","v":1,"app":"offsave","seq":12,"at":1765400000000,"data":{…}}
-pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…}   （サーバーか接続の状態が変わったとき）
+pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…,"proxy":…}   （サーバーか接続の状態が変わったとき）
 アプリ  -> {"type":"up","id":1,"data":{…}}
 pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 ```
 
+- `proxy`: Pinohub のコアが tailnet を引き受けているときの SOCKS5 プロキシ（[docs/tunnel.md](tunnel.md#pc)）。tailnet のアドレス（`url` など）には、これを通ってつなぐ（名前もプロキシに解かせる `socks5h`）。ポートは、Pinohub が起動するたびに変わる。`null`: この PC のネットワーク（OS の Tailscale）でつなぐ。`proxy` を知らない古い読み手は、直接つなぐ（OS の Tailscale があれば通る）
 - メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
 - `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）
 - Android と違い、相手の署名は確認できない。つないできたのは本人のプロセスとして、名乗った名前をそのまま使う
