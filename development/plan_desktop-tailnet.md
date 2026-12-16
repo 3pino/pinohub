@@ -13,7 +13,7 @@ Android と同じコアを、PC のプロセスとして動かす。Pinohub が�
 
 1. **プロキシだけ**（SOCKS5 を `127.0.0.1` で待つ）。管理者の権限は要らない。Pinohub 自身のサーバー接続が、これを通る（他のアプリは tun を前提にする。下の残り 3）。Android のログイン用のコア（`allowVpn=false`）と同じ形
 2. **tun**。OS 全体から tailnet に接続する（段階 2）。いったん「作らない」と決めたが、実機で、SSH や SMB を使えないと困ると分かって**作る**。tailnet のアドレスだけを tun に入れ、インターネットは OS のまま。Linux は `.deb` の postinst でコアに `CAP_NET_ADMIN`（AppImage はサポート外）、Windows は管理者の許可を 1 回だけ求めて、最上位の特権で動くタスクを登録する（以降は確認なしで起動）。wintun.dll はコアに内蔵されている
-3. **OS の Tailscale との切り替え**（作った: 「設定」→「tailnet」のオン/オフ）。両方が動くと、同じ tailnet に 2 台のデバイスとして出る
+3. **OS の Tailscale との切り替え**（いったん「設定」→「tailnet」のオン/オフを作ったが、beta.8 でなくした：内蔵コアは常にオン。OS の Tailscale は終了しないと使えない）。両方が動くと、同じ tailnet に 2 台のデバイスとして出る
 
 AdGuard との共存は Android 固有なので、PC では扱わない。
 
@@ -37,7 +37,7 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 
 ## 決めたこと（実装の前に）
 
-- 内蔵のコアは **既定でオン**。OS の Tailscale の上位互換にして、併用しなくてよい形にする。オフにすると、いまどおり OS のネットワーク（OS の Tailscale）でつなぐ。コアが無いビルド（開発）も同じ
+- 内蔵のコアは **既定でオン**。OS の Tailscale の上位互換にして、併用しなくてよい形にする。オフにする設定は無い（beta.8）。コアが無いビルド（開発）は、OS のネットワークでつなぐ
 - 設定の生成は Rust（`app/src-tauri/src/tunnel/config.rs`）に別に書く。PC には AdGuard・exit・tun が無く、中身が小さいので、Kotlin と共有しない。形は `core/desktop-sample.json` が固定し、CI（`core.yml`）が `sing-box check` に通す
 - コアのビルドは GitHub Actions。手元に Go をインストールしない
 - Pinohub 自身のサーバー接続は、コアの SOCKS5 を通す（名前もコアに解かせる）。受け渡しの `proxy`（[docs/link.md](../docs/link.md)）でも知らせるが、使うアプリはまだ無い

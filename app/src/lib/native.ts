@@ -85,7 +85,6 @@ export interface TunnelStatus {
 }
 
 export interface TunnelOptions {
-  enabled: boolean;
   /** Empty: `pinohub-<this PC's name>`. */
   hostname: string;
   authKey: string;

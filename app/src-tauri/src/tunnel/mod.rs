@@ -58,7 +58,9 @@ pub enum Route {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
-    /// Use the core. A PC with the OS's Tailscale can switch it off (the OS's network is used then).
+    /// Use the core. Always on for the user (no switch, not stored: an old `enabled: false` in the file is
+    /// ignored); the tests turn it off to keep the loop idle.
+    #[serde(skip)]
     pub enabled: bool,
     /// The node's name on the tailnet. Empty: `pinohub-<this PC's name>`.
     pub hostname: String,
@@ -1427,5 +1429,9 @@ mod tests {
         let part: Options = serde_json::from_str(r#"{"hostname":"x"}"#).unwrap();
         assert!(part.enabled);
         assert_eq!(part.hostname, "x");
+        // There is no switch any more: what an older version stored is ignored, and not written again
+        let old: Options = serde_json::from_str(r#"{"enabled":false,"tun":true}"#).unwrap();
+        assert!(old.enabled && old.tun);
+        assert!(serde_json::to_value(&old).unwrap().get("enabled").is_none());
     }
 }
