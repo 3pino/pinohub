@@ -90,17 +90,17 @@
             同時には使えません。Tailscale を終了しないと、Pinohub の接続は起動しません（いまは OS の Tailscale で通信しています）。
             Tailscale が止まると、自動で起動します。
           </p>
+          <div class="row">
+            <Button variant="primary" disabled={working} onclick={() => admin('disableTailscale')}>
+              Tailscale を終了して無効にする
+            </Button>
+          </div>
           {#if isLinuxDesktop()}
             <p class="small muted">
-              停止のしかた: <code>sudo systemctl disable --now tailscaled</code>（snap なら
-              <code>sudo snap stop --disable tailscale</code>）
+              管理者のパスワードを求めます。元に戻すには <code>sudo systemctl enable --now tailscaled</code>（snap なら
+              <code>sudo snap start --enable tailscale</code>）
             </p>
           {:else}
-            <div class="row">
-              <Button variant="primary" disabled={working} onclick={() => admin('disableTailscale')}>
-                Tailscale を終了して無効にする
-              </Button>
-            </div>
             <p class="small muted">
               管理者の許可が必要です。元に戻すには、管理者の PowerShell で
               <code>Set-Service Tailscale -StartupType Automatic; Start-Service Tailscale</code>

@@ -331,9 +331,36 @@ fn disable_os_tailscale() -> Result<(), String> {
     elevated::run_elevated(&elevated::disable_os_tailscale_script())
 }
 
-#[cfg(not(windows))]
+/// Linux: `pkexec` asks for the administrator's password in a dialog. The .deb's service, or the snap.
+#[cfg(target_os = "linux")]
 fn disable_os_tailscale() -> Result<(), String> {
-    Err("Windows だけです".into())
+    let unit = [
+        "/usr/lib/systemd/system/tailscaled.service",
+        "/lib/systemd/system/tailscaled.service",
+        "/etc/systemd/system/tailscaled.service",
+    ]
+    .iter()
+    .any(|p| Path::new(p).exists());
+    let args: &[&str] = if !unit && Path::new("/snap/tailscale").exists() {
+        &["snap", "stop", "--disable", "tailscale"]
+    } else {
+        &["systemctl", "disable", "--now", "tailscaled"]
+    };
+    let out = std::process::Command::new("pkexec")
+        .args(args)
+        .output()
+        .map_err(|e| format!("pkexec を実行できません（{e}）。コマンドを自分で実行してください"))?;
+    match out.status.code() {
+        Some(0) => Ok(()),
+        Some(126) => Err("管理者の認証が取り消されました".into()),
+        Some(127) => Err("管理者の認証に失敗しました".into()),
+        _ => Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(240).collect()),
+    }
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn disable_os_tailscale() -> Result<(), String> {
+    Err("この OS では使えません".into())
 }
 
 /// Windows: takes the elevated core's setup away (the administrator's approval is asked).
