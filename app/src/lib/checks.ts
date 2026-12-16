@@ -103,7 +103,7 @@ export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts.state) return '起動中';
   if (ts.state === 'Running') return '接続済み';
   if (ts.state === 'NeedsLogin') return 'ログインが必要です';
-  if (ts.state === 'NeedsMachineAuth') return '管理者の承認待ち';
+  if (ts.state === 'NeedsMachineAuth') return 'サーバーの管理者にお問い合わせください';
   return ts.stateText || ts.state;
 }
 
@@ -120,7 +120,7 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
     case 'login':
       return 'ログインが必要です';
     case 'approval':
-      return '管理者の承認待ち';
+      return 'サーバーの管理者にお問い合わせください';
     case 'running':
       return '接続済み';
     case 'conflict':

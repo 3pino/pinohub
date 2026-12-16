@@ -29,7 +29,6 @@
     "license": "GPL-3.0-only",
     "targets": [
       "deb",
-      "appimage",
       "nsis"
     ],
     "icon": [

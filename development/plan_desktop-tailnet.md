@@ -12,7 +12,7 @@ Android の Pinohub は、自前のコア（sing-box の fork の tailscale endp
 Android と同じコアを、PC のプロセスとして動かす。Pinohub が子プロセスとして起動し、トレイに常駐する間だけ動かす。
 
 1. **プロキシだけ**（SOCKS5 を `127.0.0.1` で待つ）。管理者の権限は要らない。Pinohub 自身のサーバー接続が、これを通る（他のアプリは tun を前提にする。下の残り 3）。Android のログイン用のコア（`allowVpn=false`）と同じ形
-2. **tun**。OS 全体から tailnet に接続する（段階 2）。いったん「作らない」と決めたが、実機で、SSH や SMB を使えないと困ると分かって**作る**。tailnet のアドレスだけを tun に入れ、インターネットは OS のまま。Linux は `.deb` の postinst でコアに `CAP_NET_ADMIN`（AppImage はサポート外）、Windows は管理者の許可を 1 回だけ求めて、最上位の特権で動くタスクを登録する（以降は確認なしで起動）。wintun.dll はコアに内蔵されている
+2. **tun**。OS 全体から tailnet に接続する（段階 2）。いったん「作らない」と決めたが、実機で、SSH や SMB を使えないと困ると分かって**作る**。tailnet のアドレスだけを tun に入れ、インターネットは OS のまま。Linux は `.deb` の postinst でコアに `CAP_NET_ADMIN`（AppImage は出さない）、Windows は管理者の許可を 1 回だけ求めて、最上位の特権で動くタスクを登録する（以降は確認なしで起動）。wintun.dll はコアに内蔵されている
 3. **OS の Tailscale との切り替え**（いったん「設定」→「tailnet」のオン/オフを作ったが、beta.8 でなくした：内蔵コアは常にオン。OS の Tailscale は終了しないと使えない）。両方が動くと、同じ tailnet に 2 台のデバイスとして出る
 
 AdGuard との共存は Android 固有なので、PC では扱わない。
@@ -23,7 +23,7 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 - 設定の生成: `ConfigBuilder.kt`（Kotlin）と同じ内容を、PC でも作る。Rust に移すか、共通の部分だけ JSON の雛形にして共有するか
 - 起動と停止: 子プロセスの管理、ログ、異常終了のときの再起動、ウィンドウを閉じても動かし続けること（`tray.rs`）
 - ログイン: Android と同じ。認証の URL を開き、終わったら切り替える
-- 配布: deb・AppImage・NSIS にコアを同梱する。署名と、サイズの増え方
+- 配布: deb・NSIS にコアを同梱する（AppImage はやめた）。署名と、サイズの増え方
 
 ## 未決: 回答済み
 
@@ -67,7 +67,7 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 決めたこと（実機で SSH・SMB が必要と分かった。v0.3.11-beta.1 のあと）:
 
 - tun に入れるのは tailnet のアドレス（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけ。インターネットの通信は OS のまま（DNS は、コアの `auto_route` が OS の DNS を tun に向けるので、そうはならなかった。後述）。デバイス自身のアドレスは `198.19.0.1/30`（Android の `172.19` は Docker と重なるので避ける）
-- Linux: **.deb だけ**。postinst が `setcap cap_net_admin+ep /usr/bin/pinohub-core` を付ける。AppImage はサポート外（tun は使えず、プロキシだけ）。権限が無いときは、コアが tun で即終了するので、プロキシだけに戻して理由を画面に出す
+- Linux: **.deb だけ**。postinst が `setcap cap_net_admin+ep /usr/bin/pinohub-core` を付ける。AppImage は出さない。権限が無いときは、コアが tun で即終了するので、プロキシだけに戻して理由を画面に出す
 - Windows（B 案）: 管理者の許可を 1 回だけ求め、`%ProgramData%\Pinohub\core\` にコアのコピー・設定・ノードの状態を置いて、タスク `Pinohub Core`（最上位の特権・S4U）と `Pinohub Core Stop` を登録する。利用者はタスクを「始める」だけでき、変えられない（変えられると、確認なしの管理者権限になる）。名前・認証キー・コントロールサーバー・コアを変えると、許可をもう一度求める（指紋。それまではプロキシだけ）。詳しくは `tunnel/elevated.rs`
 - Windows のノードの状態は、初回の設定で利用者側の状態をコピーする（同じデバイスのまま）
 
@@ -93,7 +93,7 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 1. **tun の実機確認**（Windows・Linux .deb）。上の「確認していない」。うまくいかないときは、`%ProgramData%\Pinohub\core\core.log`、`%TEMP%\pinohub-setup.log`（設定の失敗）
 2. **名前の解決（MagicDNS）**。完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun の DNS に向け、`hijack-dns` で受けて解決できる（Linux・Windows の実機で確認、beta.5）。短い名前（`host`）は、Linux は `resolvectl domain pinohub ~. <tailnet>` を Pinohub が実行して対応した（beta.7）。Windows は、検索サフィックスに管理者が要るので、完全な名前だけ（優先度は低い）。当初の案: tailnet の DNS（`100.100.100.100`）を tun に入れてコアに答えさせ（`hijack-dns` は入れてある）、OS 側を「このドメインをこの DNS に」と設定する。Windows は NRPT（`Add-DnsClientNrptRule -Namespace .<tailnet>.ts.net -NameServers 100.100.100.100`）と検索ドメイン（短い名前用）、Linux は systemd-resolved（`resolvectl dns/domain pinohub`）。どちらも管理者の権限が要る（Windows は設定のスクリプトに足す。Linux はコアにやらせるか、`resolvectl` の polkit）。tailnet の名前（`Network:`）はログイン後に分かる
 3. ~~他のアプリがプロキシを使うこと（tauri-kit の `tauri-plugin-pinohub`）~~ やらない。**PC の他のアプリは tun を前提にする**（決めた）。アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できず、Rust 側で中継する作りにするのは大きい変更になる。tun があればプロキシなしで tailnet に届く。受け渡しの `proxy` は、Pinohub 自身のサーバー接続だけが使う（プラグインに `Server.proxy` を足す案も、使うアプリがないのでやめた）
-4. ~~Linux の自動更新~~ **いまのままでよい**（実機で確認）。tauri-plugin-updater 2.13 は `.deb` のアプリを、`latest.json` の `linux-x86_64-deb` で見つけ、`pkexec dpkg -i` で入れ直す。`latest.json` にはすでにある。この PC では、beta.2 → beta.4 をアプリから更新でき、アプリも自動で再起動し、postinst の `setcap` も残った（tun が動いた）。AppImage のビルドをやめるかは、まだ決めていない（いまは作っている。tun は使えないと画面に出す）
+4. ~~Linux の自動更新~~ **いまのままでよい**（実機で確認）。tauri-plugin-updater 2.13 は `.deb` のアプリを、`latest.json` の `linux-x86_64-deb` で見つけ、`pkexec dpkg -i` で入れ直す。`latest.json` にはすでにある。この PC では、beta.2 → beta.4 をアプリから更新でき、アプリも自動で再起動し、postinst の `setcap` も残った（tun が動いた）。AppImage は beta.9 から出さない（`release.yml` の `bundles: deb nsis`、`tauri.conf.json` の targets）。AppImage の利用者は、`latest.json` に自分の形式が無くなるので、.deb に入れ直す
 5. ~~管理者の設定の掃除~~ 作った（beta.6）。NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` ではない）、UAC の承認を得てタスクと `%ProgramData%\Pinohub` を消す。makensis がローカルに無いので、CI のビルドと実機で確認する
 6. Pinohub が強制終了されたとき、Windows の管理者のコアが残る（次の起動で引き継ぐ）。**残してよいとする**：残ったコアは tailnet を保っているだけで害が無く、終わらせる手段はある（アプリの「管理者の設定を削除する」、アンインストール、タスクスケジューラーの `Pinohub Core Stop`）
 7. ~~OS の Tailscale と同時に動かすと、tailnet のアドレス範囲のルートと DNS が重なる~~ 作った（v0.3.11-beta.4）。当初は「tun だけ作らない」としたが、「OS の Tailscale は終了しないと使えない」に決め直した：OS の Tailscale を検出したら、内蔵コアを起動せず（状態 `conflict`）、Tailscale が止まると自動で起動する。Windows は終了・無効化のボタン、Linux はコマンドを表示。Android は、すでにアプリを検出して警告している

@@ -8,7 +8,7 @@
 //!
 //! With the option `tun`, the tailnet's addresses are also routed into a tun device, so any program (ssh, SMB, ...)
 //! reaches the tailnet. That needs a privilege: on Linux the core has CAP_NET_ADMIN (the .deb's postinst gives it;
-//! an AppImage cannot have it), and the core is a child process as before; on Windows the core runs elevated as a
+//! Pinohub is shipped as a .deb only), and the core is a child process as before; on Windows the core runs elevated as a
 //! scheduled task that the user approved once (`elevated.rs`). Without the privilege the core runs as the proxy
 //! only, and the status says why.
 //!
@@ -287,7 +287,7 @@ fn initial_route(options: &Options, core: bool) -> Route {
 
 const MSG_STARTING: &str = "tailnet に接続中";
 const MSG_LOGIN: &str = "tailnet のログイン待ち";
-const MSG_APPROVAL: &str = "tailnet の承認待ち";
+const MSG_APPROVAL: &str = "サーバーの管理者にお問い合わせください";
 const MSG_RESTART: &str = "tailnet を再起動中";
 
 #[tauri::command]
@@ -757,9 +757,6 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     #[cfg(target_os = "linux")]
     {
         let _ = (core, node);
-        if std::env::var_os("APPIMAGE").is_some() {
-            return unavailable("AppImage では使えません。.deb でインストールしてください".into());
-        }
         let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
         if let Some(why) = failed {
             return unavailable(format!("他のアプリケーションでは使えません（{why}）"));
@@ -792,7 +789,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         };
         let hash = elevated::file_hash(core).unwrap_or_default();
         if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
-            return setup("もう一度、管理者権限が必要");
+            return setup("管理者権限が必要");
         }
         (
             Plan::Elevated(installed),
@@ -1291,7 +1288,6 @@ mod tests {
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("PINOHUB_CORE", &core);
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
-        std::env::remove_var("APPIMAGE");
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
         store::set_section(
             SECTION,
@@ -1358,7 +1354,6 @@ mod tests {
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
         std::env::set_var("PINOHUB_CORE", &core);
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
-        std::env::remove_var("APPIMAGE");
         std::env::set_var("PINOHUB_OS_TAILSCALE", "1");
         store::set_section(SECTION, serde_json::to_value(Options::default()).unwrap()).unwrap();
 

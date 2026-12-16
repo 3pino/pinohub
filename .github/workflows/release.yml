@@ -54,7 +54,7 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
-      # tailnet のコア（子プロセス）。deb・AppImage・NSIS に同梱する（tauri.*.conf.json の externalBin）
+      # tailnet のコア（子プロセス）。deb・NSIS に同梱する（tauri.*.conf.json の externalBin）
       - name: コア（デスクトップ用のバイナリ）を取る
         shell: bash
         env:
@@ -119,4 +119,5 @@ jobs:
       - uses: 3pino/works/.github/actions/release-publish@v0.17.3
         with:
           app: pinohub
+          bundles: deb nsis   # AppImage は出さない（tailnet のコアに権限を付けられない）
           version: ${{ needs.create-release.outputs.version }}
