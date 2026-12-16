@@ -5,12 +5,12 @@
   import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
   import LoginDialog from './LoginDialog.svelte';
+  import PcLoginDialog from './PcLoginDialog.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { pcTunnelLabel, serverLabel, tailnetLabel } from '../lib/checks';
-  import { openExternal } from '../lib/open';
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
@@ -31,6 +31,7 @@
   let testing = $state(false);
   let showPeers = $state(false);
   let loginUrl = $state<string | null>(null);
+  let pcLoginUrl = $state<string | null>(null);
 
   async function testInternet() {
     testing = true;
@@ -116,7 +117,7 @@
           {#snippet control()}
             {#if t.state === 'login' && t.authUrl}
               {@const url = t.authUrl}
-              <Button variant="primary" icon={LogIn} onclick={() => void openExternal(url)}>ログイン</Button>
+              <Button variant="primary" icon={LogIn} onclick={() => (pcLoginUrl = url)}>ログイン</Button>
             {/if}
           {/snippet}
         </SettingRow>
@@ -205,6 +206,10 @@
     </Section>
   {/if}
 </Page>
+
+{#if pcLoginUrl && hub.pcTunnel}
+  <PcLoginDialog authUrl={pcLoginUrl} hostname={hub.pcTunnel.hostname} onclose={() => (pcLoginUrl = null)} />
+{/if}
 
 {#if loginUrl && status}
   <LoginDialog authUrl={loginUrl} hostname={status.hostname} onclose={() => (loginUrl = null)} />

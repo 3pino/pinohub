@@ -4,6 +4,9 @@ mod apps;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
+// The first-run setup on a PC (whether it is over).
+#[cfg(any(windows, target_os = "linux"))]
+mod onboarding;
 // The tray icon and the window that hides instead of closing (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
@@ -63,6 +66,8 @@ pub fn run() {
             apps::set_beta,
             apps::install_app,
             apps::open_catalog_app,
+            onboarding::pc_onboarded,
+            onboarding::set_pc_onboarded,
             tunnel::tunnel_status,
             tunnel::tunnel_options,
             tunnel::set_tunnel_options,

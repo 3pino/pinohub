@@ -32,7 +32,7 @@
 6. **サーバー**: 3pino Works Server のアドレス（Disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます（8100・保存してあるアドレスのポート・Tailscale Serve の https を試します。他のポートのときは、アドレスを直接入力します）
 7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か Pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
 
-PC は、「設定」→「サーバー」でアドレスを指定します。tailnet には、Pinohub が自分で接続します（Tailscale を別にインストールする必要はありません。ホームの「ログイン」でブラウザから認証します）。「設定」→「tailnet」の「他のアプリケーションでも使えるようにする」をオンにすると、SSH・SMB など、Pinohub 以外のアプリケーションも tailnet に接続できます（Linux は .deb のみ。Windows は管理者権限を 1 回だけ求めます）。Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません（「設定」→「tailnet」の「Tailscale を終了」で終了できます）。「設定」→「ログイン時に起動」をオンにすると、ログインしたときにトレイだけで起動します。
+PC は、初回の起動で初期設定（tailnet のログイン、サーバーのアドレス、ログイン時の起動）が開きます。あとから、「設定」→「初期設定」でも開けます。サーバーのアドレスは、「設定」→「サーバー」でも指定できます。tailnet には、Pinohub が自分で接続します（Tailscale を別にインストールする必要はありません。ホームの「ログイン」でブラウザから認証します）。「設定」→「tailnet」の「他のアプリケーションでも使えるようにする」をオンにすると、SSH・SMB など、Pinohub 以外のアプリケーションも tailnet に接続できます（Linux は .deb のみ。Windows は管理者権限を 1 回だけ求めます）。Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません（「設定」→「tailnet」の「Tailscale を終了」で終了できます）。「設定」→「ログイン時に起動」をオンにすると、ログインしたときにトレイだけで起動します。
 
 AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします（署名も確認します）。インストールしたあとの更新は、それぞれのアプリが行います。
 

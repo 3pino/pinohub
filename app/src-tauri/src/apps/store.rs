@@ -55,6 +55,21 @@ pub fn set_server_url_in(dir: &Path, url: &str) -> Result<(), String> {
     })
 }
 
+/// Whether the first-run setup is over: it was finished, or the server was set already (a version before it).
+pub fn onboarded_in(dir: &Path) -> bool {
+    read(dir)
+        .get("onboarded")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+        || !server_url_in(dir).is_empty()
+}
+
+pub fn set_onboarded_in(dir: &Path, value: bool) -> Result<(), String> {
+    update(dir, |map| {
+        map.insert("onboarded".into(), json!(value));
+    })
+}
+
 /// A key of the file as it is (a section of its own, like the tunnel's options); `None` when there is none.
 pub fn section_in(dir: &Path, key: &str) -> Option<Value> {
     read(dir).get(key).cloned()
@@ -109,6 +124,14 @@ pub fn beta() -> bool {
     config_dir().is_some_and(|d| beta_in(&d))
 }
 
+pub fn onboarded() -> bool {
+    config_dir().is_some_and(|d| onboarded_in(&d))
+}
+
+pub fn set_onboarded(value: bool) -> Result<(), String> {
+    set_onboarded_in(&config_dir().ok_or("no config folder")?, value)
+}
+
 pub fn set_beta(value: bool) -> Result<(), String> {
     set_beta_in(&config_dir().ok_or("no config folder")?, value)
 }
@@ -157,6 +180,20 @@ mod tests {
         assert!(first_start_of_version_in(&dir, "0.3.10"));
         assert!(!first_start_of_version_in(&dir, "0.3.10"));
         assert_eq!(server_url_in(&dir), "http://s:8100");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_first_run_setup_is_over_when_finished_or_the_server_is_set() {
+        let dir = temp("onboarded");
+        assert!(!onboarded_in(&dir));
+        set_onboarded_in(&dir, true).unwrap();
+        assert!(onboarded_in(&dir));
+        set_onboarded_in(&dir, false).unwrap();
+        assert!(!onboarded_in(&dir));
+        // A version before the first-run setup: the server is set, so there is nothing to show
+        set_server_url_in(&dir, "http://s:8100").unwrap();
+        assert!(onboarded_in(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

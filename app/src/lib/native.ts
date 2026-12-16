@@ -292,6 +292,9 @@ export const native = {
   /** Windows: stops the OS's Tailscale and keeps it from starting again (the administrator's approval is asked). */
   tunnelStopOsTailscale: () => call<void>('tunnel_stop_os_tailscale'),
   /** pinohub starts in the tray when the user logs in. */
+  /** Whether the first-run setup is over (finished, or the server was set before it existed). */
+  pcOnboarded: () => call<boolean>('pc_onboarded'),
+  setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),
   /** Sends files dropped on the window. */

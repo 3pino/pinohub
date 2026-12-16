@@ -123,6 +123,14 @@
         </Section>
       {/if}
     {:else}
+      <Section title="はじめに">
+        <SettingRow name="初期設定" icon={ListChecks}>
+          {#snippet control()}
+            <Button onclick={() => ui.openOnboarding()}>開く</Button>
+          {/snippet}
+        </SettingRow>
+      </Section>
+
       <Section title="接続">
         <SettingRow name="tailnet" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />

@@ -14,6 +14,7 @@
   import Clips from './components/Clips.svelte';
   import Home from './components/Home.svelte';
   import Onboarding from './components/Onboarding.svelte';
+  import PcOnboarding from './components/PcOnboarding.svelte';
   import Settings_ from './components/Settings.svelte';
   import { checkSummary } from './lib/checks';
   import { hub } from './lib/hub.svelte';
@@ -70,6 +71,20 @@
     });
   });
 
+  // A PC: the same, once, for a new install (an old one with the server set has nothing to do)
+  onMount(() => {
+    if (isAndroid || !isTauri() || ui.onboardingOpened) return;
+    ui.onboardingOpened = true;
+    void native
+      .pcOnboarded()
+      .then((done) => {
+        if (done) return;
+        ui.onboardingStep = null;
+        ui.onboarding = 'first';
+      })
+      .catch(() => {});
+  });
+
   const homeAlert = $derived.by(() => {
     const s = hub.status;
     if (!s || s.state !== 'running' || s.settling) return null;
@@ -87,9 +102,13 @@
 {#if !isTauri()}
   <p class="only-tauri">Pinohub は Tauri 版（Android・Windows・Linux）でのみ動作します。</p>
 {:else if ui.onboarding}
-  {#key ui.onboardingStep}
-    <Onboarding mode={ui.onboarding} startAt={ui.onboardingStep} onclose={() => (ui.onboarding = null)} />
-  {/key}
+  {#if isAndroid}
+    {#key ui.onboardingStep}
+      <Onboarding mode={ui.onboarding} startAt={ui.onboardingStep} onclose={() => (ui.onboarding = null)} />
+    {/key}
+  {:else}
+    <PcOnboarding mode={ui.onboarding} onclose={() => (ui.onboarding = null)} />
+  {/if}
 {:else}
   <div class="shell" class:shell-mobile={ui.isMobile}>
     <main class="shell-main">

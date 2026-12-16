@@ -20,7 +20,8 @@
 .service-warn > .setting-row-icon {
   color: var(--warning);
 }
-/* The service state with nothing to fix: the check mark in the ok color (as .pill-ok). */
+/* Nothing to fix: the check mark in the ok color (as .pill-ok). */
+.check-ok > .setting-row-icon,
 .service-ok > .setting-row-icon {
   color: var(--success);
 }
