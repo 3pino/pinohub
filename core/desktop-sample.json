@@ -1,51 +1,104 @@
 {
-  "log": { "level": "info", "timestamp": true, "output": "/tmp/pinohub-sample/core.log" },
   "dns": {
-    "servers": [
-      { "type": "local", "tag": "local" },
-      { "type": "tailscale", "tag": "ts-dns", "endpoint": "ts" }
-    ],
+    "final": "local",
     "rules": [
-      { "preferred_by": ["ts-dns"], "server": "ts-dns" }
+      {
+        "preferred_by": [
+          "ts-dns"
+        ],
+        "server": "ts-dns"
+      }
     ],
-    "final": "local"
+    "servers": [
+      {
+        "tag": "local",
+        "type": "local"
+      },
+      {
+        "endpoint": "ts",
+        "tag": "ts-dns",
+        "type": "tailscale"
+      }
+    ]
   },
-  "inbounds": [
-    { "type": "mixed", "tag": "in", "listen": "127.0.0.1", "listen_port": 18081 }
-  ],
   "endpoints": [
     {
-      "type": "tailscale",
-      "tag": "ts",
-      "state_directory": "/tmp/pinohub-sample/tailscale",
-      "hostname": "pinohub-sample",
       "disable_taildrop": true,
-      "neptuel_power_mode": "stock"
+      "hostname": "pinohub-sample",
+      "neptuel_power_mode": "stock",
+      "state_directory": "/tmp/pinohub-sample/tailscale",
+      "tag": "ts",
+      "type": "tailscale"
     }
   ],
-  "outbounds": [
-    { "type": "direct", "tag": "direct" }
-  ],
-  "services": [
+  "inbounds": [
     {
-      "type": "api",
-      "tag": "api",
       "listen": "127.0.0.1",
-      "listen_port": 18082,
-      "secret": "sample-secret",
-      "dashboard": false
+      "listen_port": 18081,
+      "tag": "in",
+      "type": "mixed"
+    }
+  ],
+  "log": {
+    "level": "info",
+    "output": "/tmp/pinohub-sample/core.log",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "tag": "direct",
+      "type": "direct"
     }
   ],
   "route": {
-    "rules": [
-      { "inbound": ["ts"], "action": "route", "outbound": "direct" },
-      { "preferred_by": ["ts"], "action": "resolve", "server": "ts-dns" },
-      { "preferred_by": ["ts"], "action": "route", "outbound": "ts" },
-      { "ip_cidr": ["100.64.0.0/10", "fd7a:115c:a1e0::/48"], "action": "route", "outbound": "ts" },
-      { "ip_is_private": true, "action": "route", "outbound": "direct" }
-    ],
-    "final": "direct",
     "auto_detect_interface": true,
-    "default_domain_resolver": "local"
-  }
+    "default_domain_resolver": "local",
+    "final": "direct",
+    "rules": [
+      {
+        "action": "route",
+        "inbound": [
+          "ts"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "action": "resolve",
+        "preferred_by": [
+          "ts"
+        ],
+        "server": "ts-dns"
+      },
+      {
+        "action": "route",
+        "outbound": "ts",
+        "preferred_by": [
+          "ts"
+        ]
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "100.64.0.0/10",
+          "fd7a:115c:a1e0::/48"
+        ],
+        "outbound": "ts"
+      },
+      {
+        "action": "route",
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ]
+  },
+  "services": [
+    {
+      "dashboard": false,
+      "listen": "127.0.0.1",
+      "listen_port": 18082,
+      "secret": "sample-secret",
+      "tag": "api",
+      "type": "api"
+    }
+  ]
 }

@@ -1,0 +1,134 @@
+{
+  "dns": {
+    "final": "local",
+    "rules": [
+      {
+        "preferred_by": [
+          "ts-dns"
+        ],
+        "server": "ts-dns"
+      }
+    ],
+    "servers": [
+      {
+        "tag": "local",
+        "type": "local"
+      },
+      {
+        "endpoint": "ts",
+        "tag": "ts-dns",
+        "type": "tailscale"
+      }
+    ]
+  },
+  "endpoints": [
+    {
+      "disable_taildrop": true,
+      "hostname": "pinohub-sample",
+      "neptuel_power_mode": "stock",
+      "state_directory": "/tmp/pinohub-sample/tailscale",
+      "tag": "ts",
+      "type": "tailscale"
+    }
+  ],
+  "inbounds": [
+    {
+      "listen": "127.0.0.1",
+      "listen_port": 18081,
+      "tag": "in",
+      "type": "mixed"
+    },
+    {
+      "address": [
+        "198.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "auto_route": true,
+      "interface_name": "pinohub",
+      "route_address": [
+        "100.64.0.0/10",
+        "fd7a:115c:a1e0::/48",
+        "198.19.0.0/30",
+        "fdfe:dcba:9876::/126"
+      ],
+      "stack": "gvisor",
+      "tag": "tun",
+      "type": "tun"
+    }
+  ],
+  "log": {
+    "level": "info",
+    "output": "/tmp/pinohub-sample/core.log",
+    "timestamp": true
+  },
+  "outbounds": [
+    {
+      "tag": "direct",
+      "type": "direct"
+    }
+  ],
+  "route": {
+    "auto_detect_interface": true,
+    "default_domain_resolver": "local",
+    "final": "direct",
+    "rules": [
+      {
+        "action": "route",
+        "inbound": [
+          "ts"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "action": "sniff",
+        "inbound": [
+          "tun"
+        ]
+      },
+      {
+        "action": "hijack-dns",
+        "inbound": [
+          "tun"
+        ],
+        "protocol": "dns"
+      },
+      {
+        "action": "resolve",
+        "preferred_by": [
+          "ts"
+        ],
+        "server": "ts-dns"
+      },
+      {
+        "action": "route",
+        "outbound": "ts",
+        "preferred_by": [
+          "ts"
+        ]
+      },
+      {
+        "action": "route",
+        "ip_cidr": [
+          "100.64.0.0/10",
+          "fd7a:115c:a1e0::/48"
+        ],
+        "outbound": "ts"
+      },
+      {
+        "action": "route",
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ]
+  },
+  "services": [
+    {
+      "dashboard": false,
+      "listen": "127.0.0.1",
+      "listen_port": 18082,
+      "secret": "sample-secret",
+      "tag": "api",
+      "type": "api"
+    }
+  ]
+}

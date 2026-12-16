@@ -128,6 +128,21 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
   }
 }
 
+/** A PC: what to say of the tun device (the line under its switch). */
+export function pcTunLabel(t: TunnelStatus | null): string {
+  if (!t) return '';
+  switch (t.tun) {
+    case 'on':
+      return '有効（SSH・SMB など、すべてのプログラムから tailnet を使えます）';
+    case 'setup':
+      return t.tunNote || '管理者の許可で設定してください';
+    case 'unavailable':
+      return t.tunNote || '使えません';
+    default:
+      return '';
+  }
+}
+
 /** Parses a port typed by the user; null when it is not a whole number in range. */
 export function parsePort(text: string, min = 1): number | null {
   if (!/^\d{1,5}$/.test(text.trim())) return null;

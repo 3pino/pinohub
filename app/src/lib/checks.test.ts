@@ -5,6 +5,7 @@ import {
   checkSummary,
   foundNote,
   parsePort,
+  pcTunLabel,
   pcTunnelLabel,
   routeGroups,
   searchNothing,
@@ -140,7 +141,16 @@ describe('pcTunnelLabel', () => {
     network: '',
     authUrl: '',
     error: '',
+    tun: 'off',
+    tunNote: '',
     ...over,
+  });
+  it('says what the tun device is', () => {
+    expect(pcTunLabel(null)).toBe('');
+    expect(pcTunLabel(tunnel({}))).toBe('');
+    expect(pcTunLabel(tunnel({ tun: 'on' }))).toContain('SSH');
+    expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者の許可が要ります' }))).toBe('管理者の許可が要ります');
+    expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: 'AppImage' }))).toBe('AppImage');
   });
   it('describes the states', () => {
     expect(pcTunnelLabel(null)).toBe('');

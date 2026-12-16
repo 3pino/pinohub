@@ -12,7 +12,7 @@ Android の Pinohub は、自前のコア（sing-box の fork の tailscale endp
 Android と同じコアを、PC のプロセスとして動かす。Pinohub が子プロセスとして起動し、トレイに常駐する間だけ動かす。
 
 1. **プロキシだけ**（SOCKS5 を `127.0.0.1` で待つ）。管理者の権限は要らない。Pinohub 自身のサーバー接続と、他の 3pino のアプリの tailnet 宛の通信が、これを通る。Android のログイン用のコア（`allowVpn=false`）と同じ形
-2. ~~**tun**。OS 全体から tailnet に接続する。Linux は `CAP_NET_ADMIN` の付与、Windows は wintun と管理者の許可が要る~~ **作らない**（決定。プロキシだけでよい。管理者の権限・wintun を避ける）
+2. **tun**。OS 全体から tailnet に接続する（段階 2）。いったん「作らない」と決めたが、実機で、SSH や SMB を使えないと困ると分かって**作る**。tailnet のアドレスだけを tun に入れ、インターネットは OS のまま。Linux は `.deb` の postinst でコアに `CAP_NET_ADMIN`（AppImage はサポート外）、Windows は管理者の許可を 1 回だけ求めて、最上位の特権で動くタスクを登録する（以降は確認なしで起動）。wintun.dll はコアに内蔵されている
 3. **OS の Tailscale との切り替え**（作った: 「設定」→「tailnet」のオン/オフ）。両方が動くと、同じ tailnet に 2 台のデバイスとして出る
 
 AdGuard との共存は Android 固有なので、PC では扱わない。
@@ -33,7 +33,7 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 
 ## 進め方
 
-先にプロキシだけを作る。Pinohub のサーバー接続が OS の Tailscale なしで動けば、一番の利点（何も入れずに使える）は得られる。tun は作らない（決定）。
+先にプロキシだけを作る。Pinohub のサーバー接続が OS の Tailscale なしで動けば、一番の利点（何も入れずに使える）は得られる。tun は、そのあとの段階 2（下の「進捗と残り」）。
 
 ## 決めたこと（実装の前に）
 
@@ -62,4 +62,40 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 
 リリースの状況: タグ `core-3` を公開し、`core/core.release` を `core-3` に上げた。残りは、ブランチ `desktop-tailnet` を main に入れて、アプリのリリース（タグ `v*`）を作ること。
 
-残り: 他のアプリがプロキシを使うこと（tauri-kit の `tauri-plugin-pinohub`）、OS の Tailscale が動いているときの名前の重なり（`pinohub-<PC の名前>` にしてある）。
+## 段階 2: tun（OS 全体から tailnet）
+
+決めたこと（実機で SSH・SMB が必要と分かった。v0.3.11-beta.1 のあと）:
+
+- tun に入れるのは tailnet のアドレス（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけ。インターネットの通信と DNS は OS のまま。デバイス自身のアドレスは `198.19.0.1/30`（Android の `172.19` は Docker と重なるので避ける）
+- Linux: **.deb だけ**。postinst が `setcap cap_net_admin+ep /usr/bin/pinohub-core` を付ける。AppImage はサポート外（tun は使えず、プロキシだけ）。権限が無いときは、コアが tun で即終了するので、プロキシだけに戻して理由を画面に出す
+- Windows（B 案）: 管理者の許可を 1 回だけ求め、`%ProgramData%\Pinohub\core\` にコアのコピー・設定・ノードの状態を置いて、タスク `Pinohub Core`（最上位の特権・S4U）と `Pinohub Core Stop` を登録する。利用者はタスクを「始める」だけでき、変えられない（変えられると、確認なしの管理者権限になる）。名前・認証キー・コントロールサーバー・コアを変えると、許可をもう一度求める（指紋。それまではプロキシだけ）。詳しくは `tunnel/elevated.rs`
+- Windows のノードの状態は、初回の設定で利用者側の状態をコピーする（同じデバイスのまま）
+
+作った（v0.3.11-beta.2）: 上のとおり。設定の生成に tun、`tunnel/elevated.rs`（Windows）、Linux の即終了でのフォールバック、「設定」→「tailnet」のスイッチと「管理者の許可で設定する」ボタン、.deb の postinst、`core/desktop-sample-tun.json`（CI が `sing-box check`）。
+
+確認した: Rust の試験（設定の形、PowerShell のスクリプトの中身、偋のコアでのフォールバック）・実際のコアで tun の設定を `check` で受け付けること・権限が無いときに `operation not permitted` で即終了すること・Windows 向けのコードがクロスチェックを通ること。
+
+確認していない（実機で確認してもらう）:
+
+- Windows: UAC → タスクの登録 → 確認なしでの起動・停止（利用者に「始める」だけ許す ACL で動くか。`Pinohub Core Stop` のとおりに終わるか）、コンソールの窓が出ないこと、tun デバイスができて `100.x.y.z` へ SSH・SMB が通ること
+- Linux の .deb: postinst で権限が付くこと、tun で `100.x.y.z` へ通ること
+- コアが動いているときの、OS のネットワーク（インターネット・LAN・他の VPN）への影響が無いこと
+
+## 進捗と残り（引き継ぎメモ）
+
+やった:
+
+- 段階 1（プロキシ）: v0.3.11-beta.1 で公開・実機で確認済み（Windows。ログイン・tailnet のデバイスとの通信・サーバー接続）
+- 段階 2（tun）: 実装して v0.3.11-beta.2 で公開（実機の確認待ち）
+
+残り:
+
+1. **tun の実機確認**（Windows・Linux .deb）。上の「確認していない」。うまくいかないときは、`%ProgramData%\Pinohub\core\core.log`、`%TEMP%\pinohub-setup.log`（設定の失敗）
+2. **名前の解決（MagicDNS）**。tun だけでは OS が `host.tailnet.ts.net` や短い名前を解決できない（いまは IP アドレスだけ）。今は不要だが、あとで必要になる。方針の案: tailnet の DNS（`100.100.100.100`）を tun に入れてコアに答えさせ（`hijack-dns` は入れてある）、OS 側を「このドメインをこの DNS に」と設定する。Windows は NRPT（`Add-DnsClientNrptRule -Namespace .<tailnet>.ts.net -NameServers 100.100.100.100`）と検索ドメイン（短い名前用）、Linux は systemd-resolved（`resolvectl dns/domain pinohub`）。どちらも管理者の権限が要る（Windows は設定のスクリプトに足す。Linux はコアにやらせるか、`resolvectl` の polkit）。tailnet の名前（`Network:`）はログイン後に分かる
+3. **他のアプリがプロキシを使うこと**（tauri-kit の `tauri-plugin-pinohub`）。tun があると、プロキシを使わなくても通るので、必要性は下がった
+4. Linux の自動更新: Tauri のアップデーターは Linux では AppImage を更新する。AppImage をサポート外にするなら、`.deb` の更新の仕組み（このリポジトリの apt リポジトリ、またはアプリ内で .deb を取って入れ直す）を決める必要がある。AppImage のビルドをやめるのもこのあと
+5. 管理者の設定の掃除: NSIS のアンインストーラーがタスクと `%ProgramData%\Pinohub` を消さない（いまは「設定」→「tailnet」の「管理者の設定を削除する」で消す）。アンインストーラーのフックで消す
+6. Pinohub が強制終了されたとき、Windows の管理者のコアが残る（次の起動で引き継ぐ）。残してよいか、自分で終わらせる仕掛けが要るか
+7. OS の Tailscale と同時に動かすと、tailnet のアドレス範囲のルートが重なる（tun をオンにするときは、OS の Tailscale を止める。画面の注意書き）
+8. 名前の重なり（同じ PC で OS の Tailscale と両方を登録すると、デバイスが 2 台出る。`pinohub-<PC の名前>` にしてある）
+9. バイナリのサイズ（約 60 MB）を減らすか（使わない機能はタグで外してある）

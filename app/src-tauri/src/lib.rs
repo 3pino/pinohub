@@ -66,6 +66,8 @@ pub fn run() {
             tunnel::tunnel_status,
             tunnel::tunnel_options,
             tunnel::set_tunnel_options,
+            tunnel::tunnel_setup,
+            tunnel::tunnel_cleanup,
             server::server_status,
             server::set_server,
             server::server_test,

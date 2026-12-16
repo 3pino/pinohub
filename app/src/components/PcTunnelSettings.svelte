@@ -1,11 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import { isLinuxDesktop } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
-  import { pcTunnelLabel } from '../lib/checks';
+  import { pcTunLabel, pcTunnelLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native, type TunnelOptions } from '../lib/native';
@@ -26,6 +27,23 @@
   });
 
   const status = $derived(hub.pcTunnel);
+  let working = $state(false);
+
+  // Windows: the administrator's approval (asked once; the core then starts without asking again)
+  async function admin(what: 'setup' | 'cleanup') {
+    working = true;
+    try {
+      // The options as typed first: the setup is made for them
+      if (what === 'setup' && draft) await native.setTunnelOptions(draft);
+      await (what === 'setup' ? native.tunnelSetup() : native.tunnelCleanup());
+      ui.toast(what === 'setup' ? '設定しました' : '設定を削除しました');
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      working = false;
+      void hub.refresh();
+    }
+  }
 
   async function save() {
     if (!draft) return;
@@ -57,6 +75,28 @@
     </Section>
 
     {#if draft.enabled}
+      <Section title="OS 全体で使う（tun）">
+        <SettingRow name="すべてのプログラムから tailnet を使う" description={pcTunLabel(status) || undefined}>
+          {#snippet control()}
+            <Toggle label="すべてのプログラムから tailnet を使う" bind:checked={draft!.tun} />
+          {/snippet}
+        </SettingRow>
+        <p class="small muted">
+          SSH・SMB・ブラウザなど、Pinohub 以外のプログラムからも tailnet のアドレス（100.x.y.z）に接続できます。インターネットへの通信はこれまでどおりです。
+          名前（MagicDNS）での接続には、まだ対応していません。OS の Tailscale とは同時に使えません（どちらかを停止してください）。
+          Linux は .deb で入れたときだけ使えます（AppImage は使えません）。Windows は、管理者の許可を 1 回だけ求めます。
+        </p>
+        {#if status?.tun === 'setup'}
+          <div class="row">
+            <Button variant="primary" disabled={working} onclick={() => admin('setup')}>管理者の許可で設定する</Button>
+          </div>
+        {:else if status?.tun === 'on' && !isLinuxDesktop()}
+          <div class="row">
+            <Button disabled={working} onclick={() => admin('cleanup')}>管理者の設定を削除する</Button>
+          </div>
+        {/if}
+      </Section>
+
       <Section title="このデバイス">
         <label class="field">
           <span class="field-label">名前</span>

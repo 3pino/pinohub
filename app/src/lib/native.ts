@@ -76,6 +76,12 @@ export interface TunnelStatus {
   authUrl: string;
   /** Why the core stopped (state `error`). */
   error: string;
+  /**
+   * The tun device (every program reaches the tailnet): `off` (not asked for), `on`, `setup` (Windows: the
+   * administrator's approval is needed, or needed again), `unavailable` (see `tunNote`).
+   */
+  tun: 'off' | 'on' | 'setup' | 'unavailable';
+  tunNote: string;
 }
 
 export interface TunnelOptions {
@@ -85,6 +91,8 @@ export interface TunnelOptions {
   authKey: string;
   /** Another control server (Headscale); empty: Tailscale's. */
   controlUrl: string;
+  /** Also route the tailnet into a tun device (needs a privilege). */
+  tun: boolean;
 }
 
 export interface ReportProgress {
@@ -278,6 +286,10 @@ export const native = {
   tunnelOptions: () => call<TunnelOptions>('tunnel_options'),
   /** Saves the options; the core starts again with them. */
   setTunnelOptions: (options: TunnelOptions) => call<void>('set_tunnel_options', { options }),
+  /** Windows: sets the elevated core up (the administrator's approval is asked once). */
+  tunnelSetup: () => call<void>('tunnel_setup'),
+  /** Windows: takes that setup away (the administrator's approval is asked). */
+  tunnelCleanup: () => call<void>('tunnel_cleanup'),
   /** pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),

@@ -140,7 +140,8 @@ PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動�
 Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel
   └─ pinohub-core（sing-box-lx + パッチ。子プロセス）     core/build.sh desktop
        ├─ mixed inbound 127.0.0.1:<ポート>（SOCKS5・HTTP）
-       ├─ tailscale endpoint（ユーザー空間。管理者の権限は要らない）
+       ├─ tailscale endpoint（ユーザー空間）
+       ├─ tun inbound（設定でオンのとき。tailnet のアドレスだけを入れる。権限が要る）
        └─ api サービス 127.0.0.1:<ポート>（状態を尋ねる API）
 
 サーバーとの接続 ──> SOCKS5（名前もコアに解かせる） ──> tailnet
@@ -153,7 +154,11 @@ Pinohub（Rust。トレイに常駐する間だけ）               app/src-taur
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）か、**オフ**なら、この PC のネットワークでつなぐ（OS の Tailscale がそのまま使える）
 - **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
-- **作らないもの**: tun（OS 全体を tailnet にする。管理者の権限・wintun が要るため、プロキシだけにした）。**まだ**: 他の 3pino のアプリがプロキシを使うのは、tauri-kit の `tauri-plugin-pinohub` の対応を待つ。Windows の実機での確認
+- **tun**（「設定」→「tailnet」→「すべてのプログラムから tailnet を使う」）: tailnet のアドレス（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけを tun に入れる。インターネットの通信と DNS は OS のまま。SSH・SMB など、プロキシを使えないプログラムから `100.x.y.z` に接続できる。デバイス自身のアドレスは `198.19.0.1/30`（Android の `172.19` は Docker のネットワークと重なりやすい）、stack は Android と同じ `gvisor`。OS の Tailscale とは同時に使えない（どちらも `100.64.0.0/10` を取る）。**名前（MagicDNS）の解決はまだ**（IP アドレスだけ）。権限:
+  - **Linux**: `.deb` だけ。postinst（`app/src-tauri/linux/postinst.sh`）が `setcap cap_net_admin+ep /usr/bin/pinohub-core` を付ける。コアはこれまでどおり子プロセス。AppImage はサポート外（起動のたびにパスが変わり、権限を付けられない）。権限が無いときは、コアが tun で 20 秒以内に終わる（`operation not permitted`）ので、プロキシだけで起動し直して、理由を画面に出す
+  - **Windows**: 管理者の許可（UAC）を 1 回だけ求める（「管理者の許可で設定する」）。`%ProgramData%\Pinohub\core\`（管理者だけが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」だけで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」だけにし、タスクが動かすコアと設定も管理者だけが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアが更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシだけ）。ポートと `api` の秘密は、設定のときに決めて固定する。「管理者の設定を削除する」で全部消せる
+  - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `schtasks /End`）。強制終了されて残ったコアは、次の起動で引き継ぐ
+- **まだ**: 他の 3pino のアプリがプロキシを使うのは、tauri-kit の `tauri-plugin-pinohub` の対応を待つ。Windows の実機での確認
 - **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
 
 ## コア（libbox.aar）

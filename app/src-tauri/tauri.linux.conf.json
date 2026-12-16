@@ -13,6 +13,12 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/pinohub-core"]
+    "externalBin": ["binaries/pinohub-core"],
+    "linux": {
+      "deb": {
+        "depends": ["libcap2-bin"],
+        "postInstallScript": "linux/postinst.sh"
+      }
+    }
   }
 }
