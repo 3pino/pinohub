@@ -24,7 +24,7 @@ pub const TAG_TUN: &str = "tun";
 /// The tun device's own addresses (nothing is routed to them but the DNS queries the OS may send there). Not
 /// 172.16/12, which Docker's networks use.
 const TUN_ADDRESSES: [&str; 2] = ["198.19.0.1/30", "fdfe:dcba:9876::1/126"];
-const TUN_NAME: &str = "pinohub";
+pub const TUN_NAME: &str = "pinohub";
 
 const TAILNET_CIDRS: [&str; 2] = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
 /// The device's own subnets: routed into it so the OS's DNS queries to its address arrive.

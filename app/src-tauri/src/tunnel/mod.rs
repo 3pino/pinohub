@@ -354,7 +354,11 @@ fn disable_os_tailscale() -> Result<(), String> {
         Some(0) => Ok(()),
         Some(126) => Err("管理者の認証が取り消されました".into()),
         Some(127) => Err("管理者の認証に失敗しました".into()),
-        _ => Err(String::from_utf8_lossy(&out.stderr).trim().chars().take(240).collect()),
+        _ => Err(String::from_utf8_lossy(&out.stderr)
+            .trim()
+            .chars()
+            .take(240)
+            .collect()),
     }
 }
 
@@ -958,11 +962,72 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
         s.error.clear();
     });
     tunnel.set_route(route);
+    if state == "running" {
+        search_domain(&backend.network);
+    }
     match state {
         "running" => POLL_RUNNING,
         "login" | "approval" => POLL_LOGIN,
         _ => POLL_STARTING,
     }
+}
+
+/// Linux: the tailnet's name becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`
+/// (what the OS's Tailscale does). Best effort, in the background: without the device (no tun) or without
+/// `resolvectl` it does nothing. The core's own setting of the device (`~.`, the DNS) is kept. Windows: the full
+/// names only (a search suffix needs the administrator).
+#[cfg(target_os = "linux")]
+fn search_domain(network: &str) {
+    if !is_domain(network) {
+        return;
+    }
+    let network = network.to_owned();
+    tauri::async_runtime::spawn_blocking(move || {
+        let resolvectl = |args: &[&str]| {
+            std::process::Command::new("resolvectl")
+                .args(args)
+                .stdin(Stdio::null())
+                .output()
+                .ok()
+                .filter(|o| o.status.success())
+        };
+        let Some(now) = resolvectl(&["domain", config::TUN_NAME]) else {
+            return;
+        };
+        let Some(domains) = with_domain(&String::from_utf8_lossy(&now.stdout), &network) else {
+            return;
+        };
+        let mut args = vec!["domain", config::TUN_NAME];
+        args.extend(domains.iter().map(String::as_str));
+        let _ = resolvectl(&args);
+    });
+}
+
+#[cfg(not(target_os = "linux"))]
+fn search_domain(_network: &str) {}
+
+/// A DNS name the tailnet could have (what `Network:` says; `-` before the login).
+#[cfg(any(target_os = "linux", test))]
+fn is_domain(name: &str) -> bool {
+    !name.is_empty()
+        && name.len() <= 253
+        && !name.starts_with(['-', '.'])
+        && name
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
+}
+
+/// The device's domains (`resolvectl domain <device>` prints `Link 9 (pinohub): ~.`) with [network] added; None
+/// when it is there already.
+#[cfg(any(target_os = "linux", test))]
+fn with_domain(printed: &str, network: &str) -> Option<Vec<String>> {
+    let list = printed.split_once(':').map_or("", |(_, d)| d);
+    let mut domains: Vec<String> = list.split_whitespace().map(str::to_owned).collect();
+    if domains.iter().any(|d| d == network) {
+        return None;
+    }
+    domains.push(network.to_owned());
+    Some(domains)
 }
 
 // ---------------------------------------------------------------------------------------------- the core's answer
@@ -1331,6 +1396,26 @@ mod tests {
             .unwrap();
         std::env::remove_var("PINOHUB_OS_TAILSCALE");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_tailnet_becomes_a_search_domain_once() {
+        assert!(is_domain("tail695e9a.ts.net"));
+        assert!(!is_domain("-") && !is_domain("") && !is_domain("a b") && !is_domain("-x.net"));
+        let printed = "Link 9 (pinohub): ~.\n";
+        assert_eq!(
+            with_domain(printed, "t.ts.net"),
+            Some(vec!["~.".to_string(), "t.ts.net".to_string()])
+        );
+        assert_eq!(
+            with_domain("Link 9 (pinohub): ~. t.ts.net\n", "t.ts.net"),
+            None
+        );
+        // Nothing printed yet: only the tailnet
+        assert_eq!(
+            with_domain("Link 9 (pinohub):\n", "t.ts.net"),
+            Some(vec!["t.ts.net".to_string()])
+        );
     }
 
     #[test]
