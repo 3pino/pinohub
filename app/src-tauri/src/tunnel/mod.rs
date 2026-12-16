@@ -277,7 +277,7 @@ struct Paths {
 impl Paths {
     fn new() -> Result<Self, String> {
         let dir = store::config_dir()
-            .ok_or("設定のフォルダーがありません")?
+            .ok_or("設定のフォルダがありません")?
             .join("tunnel");
         Ok(Self {
             config: dir.join("config.json"),

@@ -70,7 +70,7 @@
         </label>
         <label class="field">
           <span class="field-label">認証キー</span>
-          <input class="input" type="password" autocomplete="off" spellcheck="false" placeholder="空ならブラウザーでログイン" bind:value={draft.authKey} />
+          <input class="input" type="password" autocomplete="off" spellcheck="false" placeholder="空ならブラウザでログイン" bind:value={draft.authKey} />
         </label>
         <label class="field">
           <span class="field-label">コントロールサーバー</span>
