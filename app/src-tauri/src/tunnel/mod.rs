@@ -305,23 +305,34 @@ pub fn set_tunnel_options(tunnel: State<'_, Tunnel>, options: Options) -> Result
     tunnel.set_options(options)
 }
 
-/// Windows: sets the elevated core up (the administrator's approval, asked once) for the options as they are now.
+/// Windows: sets the elevated core up (administrator rights, asked once) for the options as they are now. Nothing
+/// is asked when it is set up for them already (the switch was off and on again).
 #[tauri::command]
 pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
     let options = t.options();
-    tauri::async_runtime::spawn_blocking(move || setup(&options))
-        .await
+    let inner = t.clone();
+    tauri::async_runtime::spawn_blocking(move || {
+        if let Some(core) = core_path() {
+            let node = options.node_name();
+            if decide(&inner, &options, &core, &node).1.state != "setup" {
+                return Ok(());
+            }
+        }
+        setup(&options)
+    })
+    .await
         .map_err(|e| e.to_string())??;
     t.kick();
     Ok(())
 }
 
-/// Windows: stops the OS's Tailscale and keeps it from starting again (the administrator's approval is asked).
+/// Stops the OS's Tailscale (administrator rights are asked). It is not disabled: it starts again at the next boot,
+/// and the core waits for it to stop again.
 #[tauri::command]
-pub async fn tunnel_disable_os_tailscale(tunnel: State<'_, Tunnel>) -> Result<(), String> {
+pub async fn tunnel_stop_os_tailscale(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
-    tauri::async_runtime::spawn_blocking(disable_os_tailscale)
+    tauri::async_runtime::spawn_blocking(stop_os_tailscale)
         .await
         .map_err(|e| e.to_string())??;
     t.kick();
@@ -329,13 +340,13 @@ pub async fn tunnel_disable_os_tailscale(tunnel: State<'_, Tunnel>) -> Result<()
 }
 
 #[cfg(windows)]
-fn disable_os_tailscale() -> Result<(), String> {
-    elevated::run_elevated(&elevated::disable_os_tailscale_script())
+fn stop_os_tailscale() -> Result<(), String> {
+    elevated::run_elevated(&elevated::stop_os_tailscale_script())
 }
 
 /// Linux: `pkexec` asks for the administrator's password in a dialog. The .deb's service, or the snap.
 #[cfg(target_os = "linux")]
-fn disable_os_tailscale() -> Result<(), String> {
+fn stop_os_tailscale() -> Result<(), String> {
     let unit = [
         "/usr/lib/systemd/system/tailscaled.service",
         "/lib/systemd/system/tailscaled.service",
@@ -344,9 +355,9 @@ fn disable_os_tailscale() -> Result<(), String> {
     .iter()
     .any(|p| Path::new(p).exists());
     let args: &[&str] = if !unit && Path::new("/snap/tailscale").exists() {
-        &["snap", "stop", "--disable", "tailscale"]
+        &["snap", "stop", "tailscale"]
     } else {
-        &["systemctl", "disable", "--now", "tailscaled"]
+        &["systemctl", "stop", "tailscaled"]
     };
     let out = std::process::Command::new("pkexec")
         .args(args)
@@ -354,8 +365,8 @@ fn disable_os_tailscale() -> Result<(), String> {
         .map_err(|e| format!("pkexec を実行できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(126) => Err("管理者の認証が取り消されました".into()),
-        Some(127) => Err("管理者の認証に失敗しました".into()),
+        Some(126) => Err("管理者権限の認証が取り消されました".into()),
+        Some(127) => Err("管理者権限の認証に失敗しました".into()),
         _ => Err(String::from_utf8_lossy(&out.stderr)
             .trim()
             .chars()
@@ -365,8 +376,8 @@ fn disable_os_tailscale() -> Result<(), String> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn disable_os_tailscale() -> Result<(), String> {
-    Err("この OS では使えません".into())
+fn stop_os_tailscale() -> Result<(), String> {
+    Err("この OS は未対応".into())
 }
 
 /// Windows: takes the elevated core's setup away (the administrator's approval is asked).
@@ -382,7 +393,7 @@ pub async fn tunnel_cleanup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
 
 #[cfg(windows)]
 fn setup(o: &Options) -> Result<(), String> {
-    let core = core_path().ok_or("コアがありません")?;
+    let core = core_path().ok_or("この版は未対応")?;
     let layout = elevated::Layout::current().ok_or("ProgramData がありません")?;
     let (user, sid) = elevated::identity()?;
     let node = o.node_name();
@@ -751,7 +762,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         }
         let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
         if let Some(why) = failed {
-            return unavailable(format!("tun を作れませんでした（{why}）"));
+            return unavailable(format!("他のアプリケーションでは使えません（{why}）"));
         }
         (
             Plan::ChildTun,
@@ -777,11 +788,11 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             )
         };
         let Some(installed) = elevated::installed(&layout) else {
-            return setup("管理者の許可が必要");
+            return setup("管理者権限が必要");
         };
         let hash = elevated::file_hash(core).unwrap_or_default();
         if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
-            return setup("もう一度、管理者の許可が必要");
+            return setup("もう一度、管理者権限が必要");
         }
         (
             Plan::Elevated(installed),
@@ -822,7 +833,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
     let secret = secret();
     let tun = *plan == Plan::ChildTun;
     if let Err(e) = prepare(&paths, o, proxy_port, api_port, &secret, tun) {
-        return format!("コアの設定を書けません（{e}）");
+        return format!("設定を書けません（{e}）");
     }
     let stderr = match std::fs::File::create(&paths.stderr) {
         Ok(f) => Stdio::from(f),
@@ -841,7 +852,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
     no_window(&mut cmd);
     let mut child = match cmd.spawn() {
         Ok(c) => c,
-        Err(e) => return format!("コアを起動できません（{e}）"),
+        Err(e) => return format!("tailnet の接続を起動できません（{e}）"),
     };
     if let Some(pid) = child.id() {
         if let Ok(mut p) = tunnel.inner.pid.lock() {
@@ -881,7 +892,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
     };
     match tauri::async_runtime::spawn_blocking(elevated::start).await {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => return format!("管理者のコアを起動できません（{e}）"),
+        Ok(Err(e)) => return format!("tailnet の接続を起動できません（{e}）"),
         Err(e) => return e.to_string(),
     }
     tunnel.inner.elevated.store(true, Ordering::Relaxed);
@@ -903,7 +914,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
                 // It had time to start, and the task is not running: the core ended
                 if state != "Running" && started.elapsed() > Duration::from_secs(3) {
                     let said = last_line(&layout.log).unwrap_or(e);
-                    return format!("コアが止まりました（タスクの状態 {state}）: {said}");
+                    return format!("tailnet の接続が停止しました（タスクの状態 {state}）: {said}");
                 }
             }
         }
@@ -912,7 +923,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
 
 #[cfg(not(windows))]
 async fn session_elevated(_: &Tunnel, _: &Path, _: &elevated::Installed) -> String {
-    "この OS に管理者のコアはありません".into()
+    "この OS は未対応".into()
 }
 
 /// Makes the folder and the config, and moves the last run's log aside.

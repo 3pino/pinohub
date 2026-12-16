@@ -12,7 +12,7 @@
   import { native, type TunnelOptions } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
 
-  // A PC: the tailnet core pinohub runs (no Tailscale of its own is needed). Saving starts the core again.
+  // A PC: the tailnet connection pinohub makes itself (no Tailscale app is needed). Saving starts it again.
   let { onback }: { onback: () => void } = $props();
 
   let draft = $state<TunnelOptions | null>(null);
@@ -31,19 +31,37 @@
   // What went wrong last (the toast goes away; this stays until the next try)
   let adminError = $state('');
 
-  // Windows: the administrator's approval (asked once; the core then starts without asking again)
-  async function admin(what: 'setup' | 'cleanup' | 'disableTailscale') {
+  // The switch shows what works: on while administrator rights are still to be given (Windows) it shows off
+  let tunChecked = $state(false);
+  $effect(() => {
+    tunChecked = !!draft?.tun && status?.tun !== 'setup';
+  });
+
+  // The switch acts at once: it saves, and on Windows asks for the administrator rights (once)
+  async function useByOtherApps(on: boolean) {
+    if (!draft) return;
+    working = true;
+    adminError = '';
+    draft.tun = on;
+    try {
+      await native.setTunnelOptions(draft);
+      if (on && !isLinuxDesktop()) await native.tunnelSetup();
+    } catch (e) {
+      adminError = errorText(e);
+      ui.toast(adminError, 'error');
+    } finally {
+      working = false;
+      await hub.refresh();
+      tunChecked = !!draft?.tun && status?.tun !== 'setup';
+    }
+  }
+
+  async function stopTailscale() {
     working = true;
     adminError = '';
     try {
-      // The options as typed first: the setup is made for them
-      if (what === 'setup' && draft) await native.setTunnelOptions(draft);
-      if (what === 'setup') await native.tunnelSetup();
-      else if (what === 'cleanup') await native.tunnelCleanup();
-      else await native.tunnelDisableOsTailscale();
-      ui.toast(
-        what === 'setup' ? '設定しました' : what === 'cleanup' ? '設定を削除しました' : 'Tailscale を終了しました',
-      );
+      await native.tunnelStopOsTailscale();
+      ui.toast('Tailscale を終了しました');
     } catch (e) {
       adminError = errorText(e);
       ui.toast(adminError, 'error');
@@ -72,37 +90,22 @@
   {#if draft}
     <Section title="接続">
       <SettingRow name="tailnet" description={status ? pcTunnelLabel(status) : undefined} />
-    </Section>
-
-    {#if status?.state === 'conflict'}
-      <Section title="OS の Tailscale">
+      {#if status?.state === 'conflict'}
         <div class="row">
-          <Button variant="primary" disabled={working} onclick={() => admin('disableTailscale')}>
-            Tailscale を終了して無効にする
-          </Button>
-        </div>
-        {#if adminError}
-          <p class="small" role="alert"><strong>失敗:</strong> {adminError}</p>
-        {/if}
-      </Section>
-    {/if}
-
-    <Section title="tun">
-      <SettingRow name="すべてのプログラムから tailnet を使う" description={pcTunLabel(status) || undefined}>
-        {#snippet control()}
-          <Toggle label="すべてのプログラムから tailnet を使う" bind:checked={draft!.tun} />
-        {/snippet}
-      </SettingRow>
-      {#if status?.tun === 'setup'}
-        <div class="row">
-          <Button variant="primary" disabled={working} onclick={() => admin('setup')}>管理者の許可で設定する</Button>
-        </div>
-      {:else if status?.tun === 'on' && !isLinuxDesktop()}
-        <div class="row">
-          <Button disabled={working} onclick={() => admin('cleanup')}>管理者の設定を削除する</Button>
+          <Button variant="primary" disabled={working} onclick={stopTailscale}>Tailscale を終了</Button>
         </div>
       {/if}
-      {#if adminError && status?.state !== 'conflict'}
+      <SettingRow name="他のアプリケーションでも使えるようにする" description={pcTunLabel(status) || undefined}>
+        {#snippet control()}
+          <Toggle
+            label="他のアプリケーションでも使えるようにする"
+            disabled={working}
+            bind:checked={tunChecked}
+            onchange={useByOtherApps}
+          />
+        {/snippet}
+      </SettingRow>
+      {#if adminError}
         <p class="small" role="alert"><strong>失敗:</strong> {adminError}</p>
       {/if}
     </Section>

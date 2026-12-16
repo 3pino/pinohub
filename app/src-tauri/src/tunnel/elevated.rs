@@ -247,15 +247,13 @@ exit 0
     out
 }
 
-/// Stops the OS's Tailscale and keeps it from starting again. What the user does to get it back: `Set-Service
-/// Tailscale -StartupType Automatic; Start-Service Tailscale`.
-pub fn disable_os_tailscale_script() -> String {
+/// Stops the OS's Tailscale (it is not disabled: it starts again at the next boot).
+pub fn stop_os_tailscale_script() -> String {
     String::from(
         r"$ErrorActionPreference = 'Stop'
 $log = Join-Path $env:TEMP 'pinohub-setup.log'
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
 try {
-  Set-Service -Name 'Tailscale' -StartupType Disabled
   Stop-Service -Name 'Tailscale' -Force
 } catch {
   ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
@@ -359,7 +357,7 @@ pub fn run_elevated(inner: &str) -> Result<(), String> {
         .map_err(|e| format!("PowerShell を起動できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(2) => Err("管理者の許可が得られませんでした".into()),
+        Some(2) => Err("管理者権限が得られませんでした".into()),
         code => {
             let said = std::fs::read_to_string(std::env::temp_dir().join("pinohub-setup.log"))
                 .unwrap_or_default();
@@ -529,9 +527,9 @@ mod tests {
     }
 
     #[test]
-    fn the_os_tailscale_is_disabled_and_stopped() {
-        let s = disable_os_tailscale_script();
-        assert!(s.contains("-StartupType Disabled"));
+    fn the_os_tailscale_is_stopped_not_disabled() {
+        let s = stop_os_tailscale_script();
+        assert!(!s.contains("Disabled"));
         assert!(s.contains("Stop-Service -Name 'Tailscale'"));
         // The reason for a failure is left where run_elevated reads it
         assert!(s.contains("pinohub-setup.log"));

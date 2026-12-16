@@ -124,7 +124,7 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
     case 'running':
       return '接続済み';
     case 'conflict':
-      return 'OS の Tailscale が動作中';
+      return 'Tailscale アプリが動作中';
     default:
       return t.error ? `停止中（${t.error}）` : '停止中';
   }
@@ -134,10 +134,8 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
 export function pcTunLabel(t: TunnelStatus | null): string {
   if (!t) return '';
   switch (t.tun) {
-    case 'on':
-      return '有効';
     case 'setup':
-      return t.tunNote || '管理者の許可が必要';
+      return t.tunNote || '管理者権限が必要';
     case 'unavailable':
       return t.tunNote || '未対応';
     default:

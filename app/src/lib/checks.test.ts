@@ -148,11 +148,11 @@ describe('pcTunnelLabel', () => {
   it('says what the tun device is', () => {
     expect(pcTunLabel(null)).toBe('');
     expect(pcTunLabel(tunnel({}))).toBe('');
-    expect(pcTunLabel(tunnel({ tun: 'on' }))).toBe('有効');
-    expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者の許可が要ります' }))).toBe('管理者の許可が要ります');
-    expect(pcTunLabel(tunnel({ tun: 'setup' }))).toBe('管理者の許可が必要');
+    expect(pcTunLabel(tunnel({ tun: 'on' }))).toBe('');
+    expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者権限が必要' }))).toBe('管理者権限が必要');
+    expect(pcTunLabel(tunnel({ tun: 'setup' }))).toBe('管理者権限が必要');
     expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: 'AppImage' }))).toBe('AppImage');
-    expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toBe('OS の Tailscale が動作中');
+    expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toBe('Tailscale アプリが動作中');
   });
   it('describes the states', () => {
     expect(pcTunnelLabel(null)).toBe('');
