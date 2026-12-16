@@ -83,21 +83,12 @@
     </Section>
 
     {#if draft.enabled}
-      <Section title="OS 全体で使う（tun）">
-        <SettingRow name="すべてのプログラムから tailnet を使う" description={pcTunLabel(status) || undefined}>
-          {#snippet control()}
-            <Toggle label="すべてのプログラムから tailnet を使う" bind:checked={draft!.tun} />
-          {/snippet}
-        </SettingRow>
-        <p class="small muted">
-          SSH・SMB・ブラウザなど、Pinohub 以外のプログラムからも tailnet のアドレス（100.x.y.z）に接続できます。インターネットへの通信はこれまでどおりです。
-          名前（MagicDNS）での接続には、まだ対応していません。OS の Tailscale とは同時に使えません（どちらかを停止してください）。
-          Linux は .deb で入れたときだけ使えます（AppImage は使えません）。Windows は、管理者の許可を 1 回だけ求めます。
-        </p>
-        {#if status?.tun === 'conflict'}
+      {#if status?.state === 'conflict'}
+        <Section title="OS の Tailscale">
           <p class="small">
-            <strong>OS の Tailscale が動作しています。</strong>同じ tailnet のアドレス（100.x.y.z）を両方が取り合うため、
-            tun は作りません（Pinohub のプロキシだけで動きます）。Tailscale を停止すると、自動で tun を作ります。
+            <strong>OS の Tailscale が動作しています。</strong>Tailscale と Pinohub の接続は、同じ tailnet のアドレス（100.x.y.z）と DNS を取り合うため、
+            同時には使えません。Tailscale を終了しないと、Pinohub の接続は起動しません（いまは OS の Tailscale で通信しています）。
+            Tailscale が止まると、自動で起動します。
           </p>
           {#if isLinuxDesktop()}
             <p class="small muted">
@@ -107,7 +98,7 @@
           {:else}
             <div class="row">
               <Button variant="primary" disabled={working} onclick={() => admin('disableTailscale')}>
-                Tailscale を停止して無効にする
+                Tailscale を終了して無効にする
               </Button>
             </div>
             <p class="small muted">
@@ -115,7 +106,24 @@
               <code>Set-Service Tailscale -StartupType Automatic; Start-Service Tailscale</code>
             </p>
           {/if}
-        {:else if status?.tun === 'setup'}
+          {#if adminError}
+            <p class="small" role="alert"><strong>失敗:</strong> {adminError}</p>
+          {/if}
+        </Section>
+      {/if}
+
+      <Section title="OS 全体で使う（tun）">
+        <SettingRow name="すべてのプログラムから tailnet を使う" description={pcTunLabel(status) || undefined}>
+          {#snippet control()}
+            <Toggle label="すべてのプログラムから tailnet を使う" bind:checked={draft!.tun} />
+          {/snippet}
+        </SettingRow>
+        <p class="small muted">
+          SSH・SMB・ブラウザなど、Pinohub 以外のプログラムからも tailnet のアドレス（100.x.y.z）に接続できます。インターネットへの通信はこれまでどおりです。
+          名前（MagicDNS）での接続には、まだ対応していません。
+          Linux は .deb で入れたときだけ使えます（AppImage は使えません）。Windows は、管理者の許可を 1 回だけ求めます。
+        </p>
+        {#if status?.tun === 'setup'}
           <div class="row">
             <Button variant="primary" disabled={working} onclick={() => admin('setup')}>管理者の許可で設定する</Button>
           </div>
@@ -124,7 +132,7 @@
             <Button disabled={working} onclick={() => admin('cleanup')}>管理者の設定を削除する</Button>
           </div>
         {/if}
-        {#if adminError}
+        {#if adminError && status?.state !== 'conflict'}
           <p class="small" role="alert"><strong>失敗:</strong> {adminError}</p>
         {/if}
       </Section>

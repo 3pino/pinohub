@@ -68,7 +68,7 @@ export interface HubStatus {
 export interface TunnelStatus {
   enabled: boolean;
   /** `off`, `missing` (no core in this build), `starting`, `login`, `approval`, `running`, `error`. */
-  state: 'off' | 'missing' | 'starting' | 'login' | 'approval' | 'running' | 'error';
+  state: 'off' | 'missing' | 'starting' | 'login' | 'approval' | 'running' | 'error' | 'conflict';
   /** The node's name on the tailnet. */
   hostname: string;
   network: string;
@@ -78,10 +78,9 @@ export interface TunnelStatus {
   error: string;
   /**
    * The tun device (every program reaches the tailnet): `off` (not asked for), `on`, `setup` (Windows: the
-   * administrator's approval is needed, or needed again), `conflict` (the OS's Tailscale is running), `unavailable`
-   * (see `tunNote`).
+   * administrator's approval is needed, or needed again), `unavailable` (see `tunNote`).
    */
-  tun: 'off' | 'on' | 'setup' | 'conflict' | 'unavailable';
+  tun: 'off' | 'on' | 'setup' | 'unavailable';
   tunNote: string;
 }
 

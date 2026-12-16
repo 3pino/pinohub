@@ -123,6 +123,8 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
       return '管理者の承認待ち';
     case 'running':
       return '接続済み';
+    case 'conflict':
+      return 'OS の Tailscale を終了すると、Pinohub で接続します（いまは OS の Tailscale で通信しています）';
     default:
       return t.error ? `止まりました（${t.error}）` : '止まりました';
   }
@@ -134,8 +136,6 @@ export function pcTunLabel(t: TunnelStatus | null): string {
   switch (t.tun) {
     case 'on':
       return '有効（SSH・SMB など、すべてのプログラムから tailnet を使えます）';
-    case 'conflict':
-      return 'OS の Tailscale が動作しているため、tun は作っていません';
     case 'setup':
       return t.tunNote || '管理者の許可で設定してください';
     case 'unavailable':
