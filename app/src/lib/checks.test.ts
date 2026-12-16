@@ -148,17 +148,18 @@ describe('pcTunnelLabel', () => {
   it('says what the tun device is', () => {
     expect(pcTunLabel(null)).toBe('');
     expect(pcTunLabel(tunnel({}))).toBe('');
-    expect(pcTunLabel(tunnel({ tun: 'on' }))).toContain('SSH');
+    expect(pcTunLabel(tunnel({ tun: 'on' }))).toBe('有効');
     expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者の許可が要ります' }))).toBe('管理者の許可が要ります');
+    expect(pcTunLabel(tunnel({ tun: 'setup' }))).toBe('管理者の許可が必要');
     expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: 'AppImage' }))).toBe('AppImage');
-    expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toContain('Tailscale');
+    expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toBe('OS の Tailscale が動作中');
   });
   it('describes the states', () => {
     expect(pcTunnelLabel(null)).toBe('');
     expect(pcTunnelLabel(tunnel({}))).toBe('接続済み');
     expect(pcTunnelLabel(tunnel({ state: 'login' }))).toBe('ログインが必要です');
-    expect(pcTunnelLabel(tunnel({ state: 'off', enabled: false }))).toContain('オフ');
-    expect(pcTunnelLabel(tunnel({ state: 'error', error: '終了コード 1' }))).toBe('止まりました（終了コード 1）');
+    expect(pcTunnelLabel(tunnel({ state: 'off', enabled: false }))).toBe('停止中');
+    expect(pcTunnelLabel(tunnel({ state: 'error', error: '終了コード 1' }))).toBe('停止中（終了コード 1）');
   });
 });
 

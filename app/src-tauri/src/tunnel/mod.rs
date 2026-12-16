@@ -285,10 +285,10 @@ fn initial_route(options: &Options, core: bool) -> Route {
     }
 }
 
-const MSG_STARTING: &str = "tailnet に接続しています";
-const MSG_LOGIN: &str = "tailnet にログインしてください（ホームの「ログイン」）";
-const MSG_APPROVAL: &str = "tailnet の管理者の承認を待っています";
-const MSG_RESTART: &str = "tailnet のコアが止まりました。起動し直します";
+const MSG_STARTING: &str = "tailnet に接続中";
+const MSG_LOGIN: &str = "tailnet のログイン待ち";
+const MSG_APPROVAL: &str = "tailnet の承認待ち";
+const MSG_RESTART: &str = "tailnet を再起動中";
 
 #[tauri::command]
 pub fn tunnel_status(tunnel: State<'_, Tunnel>) -> TunnelStatus {
@@ -351,7 +351,7 @@ fn disable_os_tailscale() -> Result<(), String> {
     let out = std::process::Command::new("pkexec")
         .args(args)
         .output()
-        .map_err(|e| format!("pkexec を実行できません（{e}）。コマンドを自分で実行してください"))?;
+        .map_err(|e| format!("pkexec を実行できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),
         Some(126) => Err("管理者の認証が取り消されました".into()),
@@ -747,13 +747,11 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     {
         let _ = (core, node);
         if std::env::var_os("APPIMAGE").is_some() {
-            return unavailable("AppImage では tun を作れません。.deb で入れてください".into());
+            return unavailable("AppImage では使えません。.deb でインストールしてください".into());
         }
         let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
         if let Some(why) = failed {
-            return unavailable(format!(
-                "tun を作れませんでした（{why}）。.deb で入れ直すと、コアに権限が付きます"
-            ));
+            return unavailable(format!("tun を作れませんでした（{why}）"));
         }
         (
             Plan::ChildTun,
@@ -779,11 +777,11 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             )
         };
         let Some(installed) = elevated::installed(&layout) else {
-            return setup("管理者の許可で設定してください（最初の 1 回だけ）");
+            return setup("管理者の許可が必要");
         };
         let hash = elevated::file_hash(core).unwrap_or_default();
         if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
-            return setup("設定やコアが変わったので、管理者の許可で設定し直してください");
+            return setup("もう一度、管理者の許可が必要");
         }
         (
             Plan::Elevated(installed),
@@ -796,7 +794,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     #[cfg(not(any(target_os = "linux", windows)))]
     {
         let _ = (tunnel, core, node);
-        unavailable("この OS では tun を作れません".into())
+        unavailable("この OS は未対応".into())
     }
 }
 
@@ -883,7 +881,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
     };
     match tauri::async_runtime::spawn_blocking(elevated::start).await {
         Ok(Ok(())) => {}
-        Ok(Err(e)) => return format!("管理者のコアを始められません（{e}）"),
+        Ok(Err(e)) => return format!("管理者のコアを起動できません（{e}）"),
         Err(e) => return e.to_string(),
     }
     tunnel.inner.elevated.store(true, Ordering::Relaxed);

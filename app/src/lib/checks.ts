@@ -112,11 +112,11 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
   if (!t) return '';
   switch (t.state) {
     case 'off':
-      return 'オフ（この PC のネットワークを使います）';
+      return '停止中';
     case 'missing':
-      return 'この版には tailnet の接続がありません';
+      return '未対応';
     case 'starting':
-      return '接続しています';
+      return '接続中';
     case 'login':
       return 'ログインが必要です';
     case 'approval':
@@ -124,9 +124,9 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
     case 'running':
       return '接続済み';
     case 'conflict':
-      return 'OS の Tailscale を終了すると、Pinohub で接続します（いまは OS の Tailscale で通信しています）';
+      return 'OS の Tailscale が動作中';
     default:
-      return t.error ? `止まりました（${t.error}）` : '止まりました';
+      return t.error ? `停止中（${t.error}）` : '停止中';
   }
 }
 
@@ -135,11 +135,11 @@ export function pcTunLabel(t: TunnelStatus | null): string {
   if (!t) return '';
   switch (t.tun) {
     case 'on':
-      return '有効（SSH・SMB など、すべてのプログラムから tailnet を使えます）';
+      return '有効';
     case 'setup':
-      return t.tunNote || '管理者の許可で設定してください';
+      return t.tunNote || '管理者の許可が必要';
     case 'unavailable':
-      return t.tunNote || '使えません';
+      return t.tunNote || '未対応';
     default:
       return '';
   }

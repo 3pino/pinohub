@@ -382,7 +382,7 @@ pub fn run_elevated(inner: &str) -> Result<(), String> {
 pub fn identity() -> Result<(String, String), String> {
     let out = run::whoami().map_err(|e| e.to_string())?;
     parse_whoami(&String::from_utf8_lossy(&out.stdout))
-        .ok_or_else(|| "利用者を調べられません".to_owned())
+        .ok_or_else(|| "利用者を確認できません".to_owned())
 }
 
 /// Whether the service of that name is running (`sc query` needs no privilege).
