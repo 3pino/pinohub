@@ -11,6 +11,7 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use tauri::{AppHandle, Manager};
 
 fn apps_dir() -> Option<PathBuf> {
     dirs::data_dir().map(|d| d.join("pinohub").join("apps"))
@@ -78,6 +79,20 @@ pub fn install(entry: &Entry, package: Package, file: &Path) -> Result<(), Failu
     }
 }
 
+/// Pinohub itself: the deb goes in, then the app starts again (the core is ended first, as when the app exits).
+pub fn install_self(
+    entry: &Entry,
+    package: Package,
+    file: &Path,
+    app: &AppHandle,
+) -> Result<(), Failure> {
+    install(entry, package, file)?;
+    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
+        tunnel.stop_now();
+    }
+    app.restart()
+}
+
 fn install_deb(file: &Path) -> Result<(), Failure> {
     let out = Command::new("pkexec")
         .args(["dpkg", "-i"])
@@ -90,7 +105,7 @@ fn install_deb(file: &Path) -> Result<(), Failure> {
     }
     // pkexec: 126 = the password dialog was dismissed, 127 = not authorized
     match out.status.code() {
-        Some(126) | Some(127) => Err(Failure::install("認証が取り消されました".into())),
+        Some(126) | Some(127) => Err(Failure::install("管理者権限の認証が取り消されました".into())),
         _ => {
             let text = String::from_utf8_lossy(&out.stderr);
             let last = text

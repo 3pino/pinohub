@@ -23,7 +23,6 @@
   import { catalog } from '../lib/catalog.svelte';
   import { isAndroid, native, type CatalogApp, type CompanionApp } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
-  import { updater } from '../lib/updater.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
 
   const shizuku = $derived(catalog.shizuku);
@@ -35,10 +34,6 @@
     void catalog.loadShizuku();
     void catalog.loadApps(true);
     void hub.refresh();
-    if (!isAndroid) {
-      void updater.loadVersion();
-      void updater.check({ quiet: true });
-    }
     // Shizuku stops and starts outside pinohub (reboots, its own app): read it again now and then.
     const timer = setInterval(() => {
       if (document.visibilityState === 'visible') void catalog.loadShizuku();
@@ -94,20 +89,9 @@
 
   const openUrl = (url: string) => openExternal(url);
 
-  /** The 確認 button: the catalog's latest versions, and on a PC pinohub's own (its updater). */
+  /** The 確認 button: the catalog's latest versions. */
   function checkAll() {
     void catalog.loadApps(true);
-    if (!isAndroid) void updater.check({ quiet: true });
-  }
-
-  // A PC: pinohub itself is not in the catalog (it updates through its own updater, as in the settings),
-  // but it is listed here too so that it can be updated with the others.
-  const selfUpdate = $derived(updater.state);
-  const selfBusy = $derived(selfUpdate.kind === 'downloading' || selfUpdate.kind === 'installing');
-
-  async function updateSelf() {
-    const ok = await ui.confirm({ title: 'Pinohub を更新しますか？', body: 'アプリが一度閉じます。', okLabel: '更新する' });
-    if (ok) await updater.install();
   }
 
   // AdGuard and AdGuard VPN need setting up after the install: the setup's step does both.
@@ -204,29 +188,7 @@
         {checking ? '確認中' : '確認'}
       </Button>
     </div>
-    {#if !isAndroid && updater.supported}
-      <div class="setting-row">
-        <AppIcon icon={null} logo={WORKS_LOGOS.pinohub} />
-        <div class="setting-row-info">
-          <div class="setting-row-name">Pinohub</div>
-          <div class="setting-row-description">
-            {[updater.version ? `v${updater.version}` : '', selfUpdate.kind === 'available' ? `→ v${selfUpdate.version}` : '']
-              .filter(Boolean)
-              .join('・')}
-          </div>
-        </div>
-        <div class="setting-row-control">
-          {#if selfBusy}
-            <StatusLine busy>インストール中</StatusLine>
-          {:else if selfUpdate.kind === 'available'}
-            <Button variant="primary" icon={Download} disabled={installing !== null} onclick={updateSelf}>更新</Button>
-          {:else if selfUpdate.kind === 'latest'}
-            <span class="pill pill-ok">最新</span>
-          {/if}
-        </div>
-      </div>
-    {/if}
-    {#each apps.filter((a) => isAndroid || a.id !== 'pinohub') as app (app.id)}
+    {#each apps as app (app.id)}
       {@const action = appAction(app)}
       <div class="setting-row">
         <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />

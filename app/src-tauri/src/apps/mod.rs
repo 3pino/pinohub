@@ -28,6 +28,7 @@ use std::{
     path::PathBuf,
     sync::atomic::{AtomicBool, Ordering},
 };
+use tauri::AppHandle;
 
 /// What is installed on this PC.
 pub struct Installed {
@@ -77,12 +78,18 @@ pub struct CatalogReply {
     beta: bool,
 }
 
+/// The app's own entry: it updates here too, and what is installed is the version that is running.
+const SELF_ID: &str = "pinohub";
+
 async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App {
-    let installed =
+    let installed = if entry.id == SELF_ID {
+        Some(env!("CARGO_PKG_VERSION").to_string())
+    } else {
         tauri::async_runtime::spawn_blocking(move || platform::installed(entry).map(|i| i.version))
             .await
             .ok()
-            .flatten();
+            .flatten()
+    };
     let (latest, latest_error) = if check_latest {
         match release::latest_tag(entry, beta).await {
             Ok(tag) => (tag.map(|t| catalog::version_of(&t).to_string()), None),
@@ -160,7 +167,7 @@ fn downloads_dir() -> Result<PathBuf, String> {
     Ok(dir)
 }
 
-async fn run_install(id: &str) -> Result<String, Failure> {
+async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     let entry = catalog::by_id(id)
         .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
     let _busy = Busy::take().ok_or_else(|| Failure::new("busy", "別のインストールを実行中です"))?;
@@ -184,6 +191,7 @@ async fn run_install(id: &str) -> Result<String, Failure> {
         .map_err(|e| Failure::new("download_failed", format!("署名: {e}")))?;
 
     let pubkey = entry.pubkey;
+    let is_self = entry.id == SELF_ID;
     let installed = {
         let file = file.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
@@ -191,11 +199,19 @@ async fn run_install(id: &str) -> Result<String, Failure> {
                 std::fs::read(&file).map_err(|e| Failure::new("download_failed", e.to_string()))?;
             signature::verify(pubkey, &sig, &data).map_err(|e| Failure::new("bad_signature", e))?;
             drop(data);
+            if is_self {
+                // The app ends and starts again (what is left of the file is cleared by the next download)
+                return platform::install_self(entry, package, &file, &app);
+            }
             platform::install(entry, package, &file)
         })
         .await
         .map_err(|e| Failure::install(e.to_string()))?
     };
+    if is_self {
+        installed?;
+        return Ok(version);
+    }
     let _ = std::fs::remove_dir_all(&dir);
     installed?;
     Ok(version)
@@ -203,8 +219,8 @@ async fn run_install(id: &str) -> Result<String, Failure> {
 
 /// Downloads the latest version of the app, checks its signature and installs it.
 #[tauri::command]
-pub async fn install_app(id: String) -> Value {
-    match run_install(&id).await {
+pub async fn install_app(app: AppHandle, id: String) -> Value {
+    match run_install(app, &id).await {
         Ok(version) => json!({ "ok": true, "version": version }),
         Err(f) => json!({ "ok": false, "code": f.code, "message": f.message }),
     }
@@ -230,7 +246,7 @@ mod tests {
     fn the_catalog_lists_what_is_installed_and_the_latest() {
         let reply = tauri::async_runtime::block_on(super::catalog(true));
         println!("{}", serde_json::to_string_pretty(&reply).unwrap());
-        assert_eq!(reply.apps.len(), 3);
+        assert_eq!(reply.apps.len(), 4);
         assert!(reply.apps.iter().all(|a| a.latest.is_some()));
     }
 }

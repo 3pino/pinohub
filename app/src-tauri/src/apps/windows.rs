@@ -11,8 +11,11 @@ use std::{
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
+use tauri::{AppHandle, Manager};
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+const DETACHED_PROCESS: u32 = 0x0000_0008;
+const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
 /// The text `reg query` prints for the app's key, from HKCU or else HKLM.
 fn registry(entry: &Entry) -> Option<String> {
@@ -70,6 +73,29 @@ pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Fail
             status.code().unwrap_or(-1)
         )))
     }
+}
+
+/// Pinohub itself: the installer runs on its own (`/R`: it starts the new version when it is done) while this app
+/// ends, core included (its file is replaced). The installer ends what is still running, as the Tauri updater's does.
+pub fn install_self(
+    _entry: &Entry,
+    _package: Package,
+    file: &Path,
+    app: &AppHandle,
+) -> Result<(), Failure> {
+    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
+        tunnel.stop_now();
+    }
+    Command::new(file)
+        .args(["/P", "/UPDATE", "/R"])
+        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
+    app.exit(0);
+    Ok(())
 }
 
 fn exe_path(entry: &Entry) -> Option<PathBuf> {
