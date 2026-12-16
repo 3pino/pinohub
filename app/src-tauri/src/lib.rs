@@ -4,6 +4,9 @@ mod apps;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
+// Start at login: kept across updates (a PC).
+#[cfg(any(windows, target_os = "linux"))]
+mod autostart;
 // The first-run setup on a PC (whether it is over).
 #[cfg(any(windows, target_os = "linux"))]
 mod onboarding;
@@ -57,6 +60,7 @@ pub fn run() {
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
             tray::setup(app);
+            autostart::keep(app.handle());
             tray::open_first_window(app);
             Ok(())
         })

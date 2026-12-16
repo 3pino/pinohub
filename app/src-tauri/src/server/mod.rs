@@ -71,10 +71,12 @@ pub fn autostart_enabled(app: AppHandle) -> bool {
 pub fn set_autostart(app: AppHandle, value: bool) -> Result<(), String> {
     use tauri_plugin_autostart::ManagerExt;
     let launcher = app.autolaunch();
-    if value {
+    let done = if value {
         launcher.enable()
     } else {
         launcher.disable()
-    }
-    .map_err(|e| e.to_string())
+    };
+    done.map_err(|e| e.to_string())?;
+    // Kept in the config file too (`autostart.rs`)
+    store::set_autostart_wanted(value)
 }

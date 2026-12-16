@@ -108,6 +108,26 @@ pub fn first_start_of_version_in(dir: &Path, current: &str) -> bool {
     true
 }
 
+/// Whether the user turned the start at login on (kept here too: an update can lose the OS's entry, see `autostart.rs`).
+pub fn autostart_wanted_in(dir: &Path) -> bool {
+    read(dir)
+        .get("autostart")
+        .and_then(Value::as_bool)
+        .unwrap_or(false)
+}
+
+pub fn set_autostart_wanted_in(dir: &Path, value: bool) -> Result<(), String> {
+    update(dir, |map| {
+        map.insert("autostart".into(), json!(value));
+    })
+}
+
+/// Whether the last start was another version (or the file did not know one). Does not record anything: that is
+/// [`first_start_of_version_in`], later in the start.
+pub fn started_other_version_in(dir: &Path, current: &str) -> bool {
+    read(dir).get("started_version").and_then(Value::as_str) != Some(current)
+}
+
 /// Rewrites the file with `change` applied, keeping every key it does not touch.
 fn update(dir: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let mut map = read(dir);
@@ -122,6 +142,18 @@ fn update(dir: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<()
 
 pub fn beta() -> bool {
     config_dir().is_some_and(|d| beta_in(&d))
+}
+
+pub fn autostart_wanted() -> bool {
+    config_dir().is_some_and(|d| autostart_wanted_in(&d))
+}
+
+pub fn set_autostart_wanted(value: bool) -> Result<(), String> {
+    set_autostart_wanted_in(&config_dir().ok_or("no config folder")?, value)
+}
+
+pub fn started_other_version(current: &str) -> bool {
+    config_dir().is_some_and(|d| started_other_version_in(&d, current))
 }
 
 pub fn onboarded() -> bool {
@@ -180,6 +212,24 @@ mod tests {
         assert!(first_start_of_version_in(&dir, "0.3.10"));
         assert!(!first_start_of_version_in(&dir, "0.3.10"));
         assert_eq!(server_url_in(&dir), "http://s:8100");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn the_wish_to_start_at_login_and_the_version_check_do_not_disturb_each_other() {
+        let dir = temp("autostart");
+        assert!(!autostart_wanted_in(&dir));
+        assert!(started_other_version_in(&dir, "0.3.11"));
+        set_autostart_wanted_in(&dir, true).unwrap();
+        assert!(autostart_wanted_in(&dir));
+        // Asking does not record the version: the first start of it is still told later
+        assert!(started_other_version_in(&dir, "0.3.11"));
+        assert!(first_start_of_version_in(&dir, "0.3.11"));
+        assert!(!started_other_version_in(&dir, "0.3.11"));
+        assert!(started_other_version_in(&dir, "0.3.12"));
+        assert!(autostart_wanted_in(&dir));
+        set_autostart_wanted_in(&dir, false).unwrap();
+        assert!(!autostart_wanted_in(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 
