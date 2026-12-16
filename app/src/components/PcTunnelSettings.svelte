@@ -1,7 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import { isLinuxDesktop } from '@3pino/app-kit-web/core/platform';
+  import Info from '@lucide/svelte/icons/info';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -31,16 +34,20 @@
   // What went wrong last (the toast goes away; this stays until the next try)
   let adminError = $state('');
 
-  // The switch shows what works: on while administrator rights are still to be given (Windows) it shows off
+  // The switch shows what works (off while administrator rights are still to be given on Windows). While it is
+  // being applied it stays where the user put it and says so; it follows the status again afterwards.
   let tunChecked = $state(false);
+  let applying = $state(false);
   $effect(() => {
-    tunChecked = !!draft?.tun && status?.tun !== 'setup';
+    const on = !!draft?.tun && status?.tun !== 'setup';
+    if (!applying) tunChecked = on;
   });
+  let info = $state(false);
 
   // The switch acts at once: it saves, and on Windows asks for the administrator rights (once)
   async function useByOtherApps(on: boolean) {
     if (!draft) return;
-    working = true;
+    applying = true;
     adminError = '';
     draft.tun = on;
     try {
@@ -50,9 +57,8 @@
       adminError = errorText(e);
       ui.toast(adminError, 'error');
     } finally {
-      working = false;
       await hub.refresh();
-      tunChecked = !!draft?.tun && status?.tun !== 'setup';
+      applying = false;
     }
   }
 
@@ -95,11 +101,12 @@
           <Button variant="primary" disabled={working} onclick={stopTailscale}>Tailscale を終了</Button>
         </div>
       {/if}
-      <SettingRow name="他のアプリケーションでも使えるようにする" description={pcTunLabel(status) || undefined}>
+      <SettingRow name="他のアプリケーションでも使えるようにする" description={applying ? '設定中' : pcTunLabel(status) || undefined}>
         {#snippet control()}
+          <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = true)} />
           <Toggle
             label="他のアプリケーションでも使えるようにする"
-            disabled={working}
+            disabled={applying}
             bind:checked={tunChecked}
             onchange={useByOtherApps}
           />
@@ -137,3 +144,12 @@
     </div>
   {/if}
 </Page>
+
+{#if info}
+  <Modal title="他のアプリケーションでも使えるようにする" onclose={() => (info = false)}>
+    <p class="small">SSHやファイル共有（SMB）など、Pinohub 以外のアプリケーションも、tailnet のデバイスに接続できます。</p>
+    <div class="modal-actions">
+      <Button variant="primary" onclick={() => (info = false)}>閉じる</Button>
+    </div>
+  </Modal>
+{/if}
