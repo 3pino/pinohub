@@ -48,12 +48,18 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 
 確認した: Rust の試験（偽のコアで、起動→状態→ルートの切り替え→オフ。偽の SOCKS5 で、WebSocket が名前のまま通る）・画面の試験・clippy。
 
-確認していない（コアを作ってから）:
+コアを CI で作って確認した（`core-3`）:
 
-- コアのビルドが通ること（タグの組み合わせ）、`sing-box check` が `desktop-sample.json` を受け付けること、`api tailscale status` の出力の形（`State:`・`Network:`・`Log in:` の行を読んでいる）
-- 実際の tailnet への接続とログイン、Windows（コンソールの窓が出ないこと・`taskkill`）
-- バイナリのサイズと、常駐したときのメモリ
+- ビルドが通ること、`sing-box check` が `desktop-sample.json` を受け付けること
+- Linux のバイナリを手元で動かした。`api tailscale status` は `State:`・`Log in:` の行を出し（`Network:` は空のとき出さない）、`mixed` のプロキシ経由で外部につながる。メモリはログイン待ちで約 65 MB
+- サイズは Linux 約 60 MB・Windows 約 60 MB（インストーラーにそのまま入る。圧縮で小さくなる）
+- ブランチの CI（test・android・desktop の Linux と Windows）が通る
 
-リリースの順番: この変更を main に入れる → タグ `core-3` を push（`core.yml` が `libbox.aar` と `pinohub-core-*` を 1 つのリリースに載せる）→ `core/core.release` の `TAG` を `core-3` に上げる。**上げるまで、デスクトップの CI とリリース（`fetch-core.sh --desktop`）は、`core-2` に PC 用のファイルが無いので失敗する**。
+確認していない:
+
+- 実際の tailnet へのログインと接続（`Running` のときの出力はソースでの確認だけ）
+- Windows の実機（コンソールの窓が出ないこと・`taskkill`）
+
+リリースの状況: タグ `core-3` を公開し、`core/core.release` を `core-3` に上げた。残りは、ブランチ `desktop-tailnet` を main に入れて、アプリのリリース（タグ `v*`）を作ること。
 
 残り: 他のアプリがプロキシを使うこと（tauri-kit の `tauri-plugin-pinohub`）、OS の Tailscale が動いているときの名前の重なり（`pinohub-<PC の名前>` にしてある）。
