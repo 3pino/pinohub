@@ -20,12 +20,12 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - run: npx --yes -p github:3pino/works#claude/ci-release check-docs
-      - run: npx --yes -p github:3pino/works#claude/ci-release check-typos
-      - run: npx --yes -p github:3pino/works#claude/ci-release release-version check
+      - run: npx --yes -p github:3pino/works#v0.18.0 check-docs
+      - run: npx --yes -p github:3pino/works#v0.18.0 check-typos
+      - run: npx --yes -p github:3pino/works#v0.18.0 release-version check
       # The apps' tables (scripts/works-apps.mjs) and this app (icon, hue, keys) against 3pino/works apps.json
       - run: node scripts/works-apps.mjs --check
-      - run: npx --yes -p github:3pino/works#claude/ci-release check-app pinohub
+      - run: npx --yes -p github:3pino/works#v0.18.0 check-app pinohub
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -47,7 +47,7 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
-      - uses: 3pino/works/.github/actions/tauri-build@claude/ci-release
+      - uses: 3pino/works/.github/actions/tauri-build@v0.18.0
         with:
           job: android-debug
           app: pinohub
@@ -64,7 +64,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
-      - uses: 3pino/works/.github/actions/tauri-build@claude/ci-release
+      - uses: 3pino/works/.github/actions/tauri-build@v0.18.0
         with:
           job: desktop-check
           app: pinohub

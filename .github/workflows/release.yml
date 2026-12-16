@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.17.3
+        uses: 3pino/works/.github/actions/release-create@v0.18.0
         with:
           app: pinohub
 
@@ -40,7 +40,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       # Node・Rust・依存ライブラリ・npm ci・tauri-action（latest.json は publish でまとめて作る）（3pino/works の tauri-build）
-      - uses: 3pino/works/.github/actions/tauri-build@claude/ci-release
+      - uses: 3pino/works/.github/actions/tauri-build@v0.18.0
         with:
           job: desktop-release
           app: pinohub
@@ -61,7 +61,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
       # Node・Java・Rust・NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の tauri-build）
-      - uses: 3pino/works/.github/actions/tauri-build@claude/ci-release
+      - uses: 3pino/works/.github/actions/tauri-build@v0.18.0
         with:
           job: android-release
           app: pinohub
@@ -77,7 +77,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.17.3
+      - uses: 3pino/works/.github/actions/release-publish@v0.18.0
         with:
           app: pinohub
           version: ${{ needs.create-release.outputs.version }}
