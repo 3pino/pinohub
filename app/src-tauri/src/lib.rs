@@ -68,6 +68,7 @@ pub fn run() {
             tunnel::set_tunnel_options,
             tunnel::tunnel_setup,
             tunnel::tunnel_cleanup,
+            tunnel::tunnel_disable_os_tailscale,
             server::server_status,
             server::set_server,
             server::server_test,

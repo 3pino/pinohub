@@ -28,17 +28,25 @@
 
   const status = $derived(hub.pcTunnel);
   let working = $state(false);
+  // What went wrong last (the toast goes away; this stays until the next try)
+  let adminError = $state('');
 
   // Windows: the administrator's approval (asked once; the core then starts without asking again)
-  async function admin(what: 'setup' | 'cleanup') {
+  async function admin(what: 'setup' | 'cleanup' | 'disableTailscale') {
     working = true;
+    adminError = '';
     try {
       // The options as typed first: the setup is made for them
       if (what === 'setup' && draft) await native.setTunnelOptions(draft);
-      await (what === 'setup' ? native.tunnelSetup() : native.tunnelCleanup());
-      ui.toast(what === 'setup' ? '設定しました' : '設定を削除しました');
+      if (what === 'setup') await native.tunnelSetup();
+      else if (what === 'cleanup') await native.tunnelCleanup();
+      else await native.tunnelDisableOsTailscale();
+      ui.toast(
+        what === 'setup' ? '設定しました' : what === 'cleanup' ? '設定を削除しました' : 'Tailscale を停止しました',
+      );
     } catch (e) {
-      ui.toast(errorText(e), 'error');
+      adminError = errorText(e);
+      ui.toast(adminError, 'error');
     } finally {
       working = false;
       void hub.refresh();
@@ -86,7 +94,28 @@
           名前（MagicDNS）での接続には、まだ対応していません。OS の Tailscale とは同時に使えません（どちらかを停止してください）。
           Linux は .deb で入れたときだけ使えます（AppImage は使えません）。Windows は、管理者の許可を 1 回だけ求めます。
         </p>
-        {#if status?.tun === 'setup'}
+        {#if status?.tun === 'conflict'}
+          <p class="small">
+            <strong>OS の Tailscale が動作しています。</strong>同じ tailnet のアドレス（100.x.y.z）を両方が取り合うため、
+            tun は作りません（Pinohub のプロキシだけで動きます）。Tailscale を停止すると、自動で tun を作ります。
+          </p>
+          {#if isLinuxDesktop()}
+            <p class="small muted">
+              停止のしかた: <code>sudo systemctl disable --now tailscaled</code>（snap なら
+              <code>sudo snap stop --disable tailscale</code>）
+            </p>
+          {:else}
+            <div class="row">
+              <Button variant="primary" disabled={working} onclick={() => admin('disableTailscale')}>
+                Tailscale を停止して無効にする
+              </Button>
+            </div>
+            <p class="small muted">
+              管理者の許可が必要です。元に戻すには、管理者の PowerShell で
+              <code>Set-Service Tailscale -StartupType Automatic; Start-Service Tailscale</code>
+            </p>
+          {/if}
+        {:else if status?.tun === 'setup'}
           <div class="row">
             <Button variant="primary" disabled={working} onclick={() => admin('setup')}>管理者の許可で設定する</Button>
           </div>
@@ -94,6 +123,9 @@
           <div class="row">
             <Button disabled={working} onclick={() => admin('cleanup')}>管理者の設定を削除する</Button>
           </div>
+        {/if}
+        {#if adminError}
+          <p class="small" role="alert"><strong>失敗:</strong> {adminError}</p>
         {/if}
       </Section>
 

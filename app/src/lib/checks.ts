@@ -134,6 +134,8 @@ export function pcTunLabel(t: TunnelStatus | null): string {
   switch (t.tun) {
     case 'on':
       return '有効（SSH・SMB など、すべてのプログラムから tailnet を使えます）';
+    case 'conflict':
+      return 'OS の Tailscale が動作しているため、tun は作っていません';
     case 'setup':
       return t.tunNote || '管理者の許可で設定してください';
     case 'unavailable':

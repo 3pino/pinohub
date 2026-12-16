@@ -151,6 +151,7 @@ describe('pcTunnelLabel', () => {
     expect(pcTunLabel(tunnel({ tun: 'on' }))).toContain('SSH');
     expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者の許可が要ります' }))).toBe('管理者の許可が要ります');
     expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: 'AppImage' }))).toBe('AppImage');
+    expect(pcTunLabel(tunnel({ tun: 'conflict', tunNote: 'x' }))).toContain('Tailscale');
   });
   it('describes the states', () => {
     expect(pcTunnelLabel(null)).toBe('');

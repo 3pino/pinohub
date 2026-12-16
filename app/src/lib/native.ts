@@ -78,9 +78,10 @@ export interface TunnelStatus {
   error: string;
   /**
    * The tun device (every program reaches the tailnet): `off` (not asked for), `on`, `setup` (Windows: the
-   * administrator's approval is needed, or needed again), `unavailable` (see `tunNote`).
+   * administrator's approval is needed, or needed again), `conflict` (the OS's Tailscale is running), `unavailable`
+   * (see `tunNote`).
    */
-  tun: 'off' | 'on' | 'setup' | 'unavailable';
+  tun: 'off' | 'on' | 'setup' | 'conflict' | 'unavailable';
   tunNote: string;
 }
 
@@ -290,6 +291,8 @@ export const native = {
   tunnelSetup: () => call<void>('tunnel_setup'),
   /** Windows: takes that setup away (the administrator's approval is asked). */
   tunnelCleanup: () => call<void>('tunnel_cleanup'),
+  /** Windows: stops the OS's Tailscale and keeps it from starting again (the administrator's approval is asked). */
+  tunnelDisableOsTailscale: () => call<void>('tunnel_disable_os_tailscale'),
   /** pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),

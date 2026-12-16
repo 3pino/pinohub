@@ -145,10 +145,22 @@ $dir = {dir}
 $exe = {exe}
 $name = {task}
 $stopName = {stop}
+# The file of a process that ended is let go a little later: wait until none of the core runs
 function Stop-Core {{
   Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
-  Get-Process -Name 'pinohub-core' -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq $exe }} | Stop-Process -Force -ErrorAction SilentlyContinue
-  Start-Sleep -Milliseconds 800
+  for ($i = 0; $i -lt 30; $i++) {{
+    $running = @(Get-Process -Name 'pinohub-core' -ErrorAction SilentlyContinue | Where-Object {{ $_.Path -eq $exe }})
+    if ($running.Count -eq 0) {{ Start-Sleep -Milliseconds 500; return }}
+    $running | Stop-Process -Force -ErrorAction SilentlyContinue
+    Start-Sleep -Milliseconds 500
+  }}
+  throw 'the core did not stop'
+}}
+function Copy-Retry($from, $to) {{
+  for ($i = 0; ; $i++) {{
+    try {{ Copy-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return }}
+    catch {{ if ($i -ge 20) {{ throw }}; Start-Sleep -Milliseconds 500 }}
+  }}
 }}
 function Lock($path, $extra) {{
   $args2 = @($path, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F') + $extra
@@ -177,7 +189,7 @@ try {{
   New-Item -ItemType Directory -Force -Path $dir | Out-Null
   Lock $parent @("*${{sid}}:(OI)(CI)RX")
   Lock $dir @("*${{sid}}:(OI)(CI)RX")
-  Copy-Item -LiteralPath $source -Destination $exe -Force
+  Copy-Retry $source $exe
   $state = Join-Path $dir 'state'
   if (-not (Test-Path -LiteralPath $state)) {{
     New-Item -ItemType Directory -Path $state | Out-Null
@@ -233,6 +245,25 @@ exit 0
 ",
     );
     out
+}
+
+/// Stops the OS's Tailscale and keeps it from starting again. What the user does to get it back: `Set-Service
+/// Tailscale -StartupType Automatic; Start-Service Tailscale`.
+pub fn disable_os_tailscale_script() -> String {
+    String::from(
+        r"$ErrorActionPreference = 'Stop'
+$log = Join-Path $env:TEMP 'pinohub-setup.log'
+Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+try {
+  Set-Service -Name 'Tailscale' -StartupType Disabled
+  Stop-Service -Name 'Tailscale' -Force
+} catch {
+  ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
+  exit 1
+}
+exit 0
+",
+    )
 }
 
 /// A script as UTF-16 base64: what `powershell -EncodedCommand` reads.
@@ -354,6 +385,20 @@ pub fn identity() -> Result<(String, String), String> {
         .ok_or_else(|| "利用者を調べられません".to_owned())
 }
 
+/// Whether the service of that name is running (`sc query` needs no privilege).
+#[cfg(windows)]
+pub fn service_running(name: &str) -> bool {
+    let mut cmd = std::process::Command::new("sc.exe");
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000);
+    }
+    cmd.args(["query", name])
+        .output()
+        .map(|o| String::from_utf8_lossy(&o.stdout).contains("RUNNING"))
+        .unwrap_or(false)
+}
+
 /// Starts the task (the core runs elevated).
 #[cfg(windows)]
 pub fn start() -> Result<(), String> {
@@ -463,6 +508,33 @@ mod tests {
         // The config reaches the script as base64, not as text to be quoted
         assert!(script.contains(&b64(br#"{"a":1}"#)));
         assert!(!script.contains(r#"{"a":1}"#));
+    }
+
+    #[test]
+    fn the_scripts_wait_for_the_core_to_let_go_of_its_file() {
+        let l = layout();
+        let script = install_script(&Setup {
+            layout: &l,
+            user: r"PC\u",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\a\pinohub-core.exe"),
+            old_state: Path::new(r"C:\a\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        });
+        // Not a bare Copy-Item: the copy is tried again while the file is still held
+        assert!(script.contains("Copy-Retry $source $exe"));
+        assert!(!script.contains("  Copy-Item -LiteralPath $source"));
+        assert!(script.contains("throw 'the core did not stop'"));
+    }
+
+    #[test]
+    fn the_os_tailscale_is_disabled_and_stopped() {
+        let s = disable_os_tailscale_script();
+        assert!(s.contains("-StartupType Disabled"));
+        assert!(s.contains("Stop-Service -Name 'Tailscale'"));
+        // The reason for a failure is left where run_elevated reads it
+        assert!(s.contains("pinohub-setup.log"));
     }
 
     #[test]

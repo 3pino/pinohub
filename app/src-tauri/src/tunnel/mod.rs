@@ -129,7 +129,7 @@ pub struct TunnelStatus {
     /// Why the core stopped (state `error`).
     pub error: String,
     /// The tun device: `off` (not asked for), `on`, `setup` (Windows: the administrator's approval is needed, or
-    /// needed again), `unavailable` (see `tun_note`).
+    /// needed again), `conflict` (the OS's Tailscale is running), `unavailable` (see `tun_note`).
     pub tun: &'static str,
     pub tun_note: String,
 }
@@ -311,6 +311,27 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
         .map_err(|e| e.to_string())??;
     t.kick();
     Ok(())
+}
+
+/// Windows: stops the OS's Tailscale and keeps it from starting again (the administrator's approval is asked).
+#[tauri::command]
+pub async fn tunnel_disable_os_tailscale(tunnel: State<'_, Tunnel>) -> Result<(), String> {
+    let t = tunnel.inner().clone();
+    tauri::async_runtime::spawn_blocking(disable_os_tailscale)
+        .await
+        .map_err(|e| e.to_string())??;
+    t.kick();
+    Ok(())
+}
+
+#[cfg(windows)]
+fn disable_os_tailscale() -> Result<(), String> {
+    elevated::run_elevated(&elevated::disable_os_tailscale_script())
+}
+
+#[cfg(not(windows))]
+fn disable_os_tailscale() -> Result<(), String> {
+    Err("Windows だけです".into())
 }
 
 /// Windows: takes the elevated core's setup away (the administrator's approval is asked).
@@ -540,6 +561,7 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
             }
         };
         let (plan, tun) = decide(&tunnel, &o, &core, &node);
+        let conflict = tun.state == "conflict";
         if !matches!(plan, Plan::Elevated(_)) {
             end_leftover_task().await;
         }
@@ -557,6 +579,11 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
         let started = Instant::now();
         let why = tokio::select! {
             why = session(&tunnel, &core, &o, &plan) => why,
+            // The OS's Tailscale started (the tun device would clash with it) or stopped (the device can be made)
+            _ = os_tailscale_changes(o.tun, conflict) => {
+                backoff = MIN_BACKOFF;
+                continue;
+            }
             changed = options.changed() => {
                 // The core is ended with the dropped session
                 if changed.is_err() {
@@ -598,6 +625,43 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
     }
 }
 
+/// Whether the OS's own Tailscale is running (a tun device of ours would take the same addresses). The tests set
+/// `PINOHUB_OS_TAILSCALE` (`1` or `0`).
+fn os_tailscale() -> bool {
+    if let Ok(v) = std::env::var("PINOHUB_OS_TAILSCALE") {
+        return v == "1";
+    }
+    #[cfg(target_os = "linux")]
+    {
+        // tailscaled's device (the .deb's and the snap's alike)
+        Path::new("/sys/class/net/tailscale0").exists()
+    }
+    #[cfg(windows)]
+    {
+        elevated::service_running("Tailscale")
+    }
+    #[cfg(not(any(target_os = "linux", windows)))]
+    {
+        false
+    }
+}
+
+/// Returns when the OS's Tailscale is no longer as it was (`before`). Never, when the tun device is not asked for.
+async fn os_tailscale_changes(asked: bool, before: bool) {
+    if !asked {
+        std::future::pending::<()>().await;
+    }
+    loop {
+        tokio::time::sleep(Duration::from_secs(5)).await;
+        let now = tauri::async_runtime::spawn_blocking(os_tailscale)
+            .await
+            .unwrap_or(before);
+        if now != before {
+            return;
+        }
+    }
+}
+
 /// A core that ends this soon after it started with the tun device had none to use.
 const TUN_GRACE: Duration = Duration::from_secs(20);
 
@@ -612,6 +676,15 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     );
     if !o.tun {
         return off;
+    }
+    if os_tailscale() {
+        return (
+            Plan::Proxy,
+            Tun {
+                state: "conflict",
+                note: "OS の Tailscale が動作しているため、tun を作りません。同じ tailnet のアドレスを両方が取り合い、通信と名前解決が壊れます。Tailscale を停止してください。停止すると、自動で tun を作ります".into(),
+            },
+        );
     }
     let unavailable = |note: String| {
         (
@@ -1100,6 +1173,7 @@ mod tests {
         std::env::set_var("PINOHUB_CORE", &core);
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
         std::env::remove_var("APPIMAGE");
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
         store::set_section(
             SECTION,
             serde_json::to_value(Options {
@@ -1142,6 +1216,76 @@ mod tests {
             })
             .unwrap();
         assert!(tunnel.inner.tun_failed.lock().unwrap().is_none());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The OS's Tailscale is running: no tun device (it would take the same addresses); when it stops, the device
+    /// is tried by itself.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn no_tun_device_while_the_os_tailscale_runs() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = ENV.lock().await;
+        let dir =
+            std::env::temp_dir().join(format!("pinohub-conflict-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("fake-core");
+        std::fs::write(
+            &core,
+            "#!/bin/sh\ncase \"$1\" in\n run) if grep -q '\"tun\"' \"$3\"; then echo 'configure tun interface: operation not permitted' >&2; exit 1; fi; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PINOHUB_CORE", &core);
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::remove_var("APPIMAGE");
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "1");
+        store::set_section(
+            SECTION,
+            serde_json::to_value(Options {
+                tun: true,
+                ..Default::default()
+            })
+            .unwrap(),
+        )
+        .unwrap();
+
+        let tunnel = Tunnel::start();
+        let mut route = tunnel.route();
+        let wait = async {
+            loop {
+                if let Route::Proxy(port) = *route.borrow_and_update() {
+                    return port;
+                }
+                route.changed().await.unwrap();
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(10), wait)
+            .await
+            .expect("the proxy is up (no tun in its config)");
+        assert_eq!(tunnel.status().tun, "conflict");
+        assert!(tunnel.status().tun_note.contains("Tailscale"));
+        // The OS's Tailscale stops: the loop looks again and tries the device (the fake core has no right to it)
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let tried = async {
+            loop {
+                if tunnel.status().tun == "unavailable" {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(20), tried)
+            .await
+            .expect("the device was tried after the OS's Tailscale stopped");
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                tun: true,
+                ..Default::default()
+            })
+            .unwrap();
+        std::env::remove_var("PINOHUB_OS_TAILSCALE");
         let _ = std::fs::remove_dir_all(&dir);
     }
 
