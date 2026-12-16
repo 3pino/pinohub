@@ -6,7 +6,7 @@
 
 - 3pino Works の各アプリのインストールと更新。ベータ版を含む。
   - Android では Shizuku を使い、簡便にインストールする。
-  - 3pino Works の各アプリの「更新」も、Pinohub が引き受ける（アプリにインストールの許可が要らない）。
+  - 3pino Works の各アプリの「更新」も、Pinohub が引き受ける。
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
@@ -22,7 +22,9 @@
 
 ## インストールと初期設定
 
-[最新のリリース](https://github.com/3pino/pinohub/releases/latest) からアプリをインストールして開くと、初期設定の画面が開きます。あとから「設定」→「初期設定」で、何度でも開けます。
+[最新のリリース](https://github.com/3pino/pinohub/releases/latest) からアプリをインストールして開くと、初期設定の画面が開きます。あとから「設定」→「初期設定」でも開けます。
+
+### Android
 
 1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、Pinohub を許可する
 2. **Android の設定**: 通知の許可・電池の最適化からの除外・自動起動。Shizuku が使えれば、Pinohub がまとめて設定します（できなかったものは「直す」のボタンで、もう一度 Shizuku を通して付ける）
@@ -32,9 +34,20 @@
 6. **サーバー**: 3pino Works Server のアドレス（Disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます（8100・保存してあるアドレスのポート・Tailscale Serve の https を試します。他のポートのときは、アドレスを直接入力します）
 7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か Pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
 
-PC は、初回の起動で初期設定（tailnet のログイン、サーバーのアドレス、ログイン時の起動）が開きます。あとから、「設定」→「初期設定」でも開けます。サーバーのアドレスは、「設定」→「サーバー」でも指定できます。tailnet には、Pinohub が自分で接続します（Tailscale を別にインストールする必要はありません。ホームの「ログイン」でブラウザから認証します）。「設定」→「tailnet」の「他のアプリケーションでも使えるようにする」をオンにすると、SSH・SMB など、Pinohub 以外のアプリケーションも tailnet に接続できます（Linux は .deb のみ。Windows は管理者権限を 1 回だけ求めます）。Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません（「設定」→「tailnet」の「Tailscale を終了」で終了できます）。「設定」→「ログイン時に起動」をオンにすると、ログインしたときにトレイだけで起動します。
+AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします。更新は、それぞれのアプリが行います。
 
-AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします（署名も確認します）。インストールしたあとの更新は、それぞれのアプリが行います。
+### PC（Linux・Windows）
+
+Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。
+
+1. **tailnet にログイン**: デバイスの名前を決めて、ブラウザでログイン。Pinohub が自分で tailnet に接続するので、Tailscale アプリは不要です
+2. **サーバー**: 3pino Works Server のアドレスを指定し、接続できると次へ進めます
+3. **他のアプリケーションでも使えるようにする**: オンにすると、SSH・SMB など、Pinohub 以外のアプリケーションも tailnet に接続できます。Windows は管理者権限を 1 回だけ求めます
+4. **ログイン時に起動**: オンにすると、ログインしたときにトレイだけで起動します
+
+これらは、あとから「設定」の「tailnet」「サーバー」「ログイン時に起動」でも変えられます。
+
+Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません。「設定」→「tailnet」の「Tailscale を終了」で終了できます。
 
 仕組みと、実機でつまずいたところは [docs/tunnel.md](docs/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
 
