@@ -91,11 +91,11 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 残り:
 
 1. **tun の実機確認**（Windows・Linux .deb）。上の「確認していない」。うまくいかないときは、`%ProgramData%\Pinohub\core\core.log`、`%TEMP%\pinohub-setup.log`（設定の失敗）
-2. **名前の解決（MagicDNS）**。tun だけでは OS が `host.tailnet.ts.net` や短い名前を解決できない（いまは IP アドレスだけ）。今は不要だが、あとで必要になる。方針の案: tailnet の DNS（`100.100.100.100`）を tun に入れてコアに答えさせ（`hijack-dns` は入れてある）、OS 側を「このドメインをこの DNS に」と設定する。Windows は NRPT（`Add-DnsClientNrptRule -Namespace .<tailnet>.ts.net -NameServers 100.100.100.100`）と検索ドメイン（短い名前用）、Linux は systemd-resolved（`resolvectl dns/domain pinohub`）。どちらも管理者の権限が要る（Windows は設定のスクリプトに足す。Linux はコアにやらせるか、`resolvectl` の polkit）。tailnet の名前（`Network:`）はログイン後に分かる
+2. **名前の解決（MagicDNS）**。完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun の DNS に向け、`hijack-dns` で受けて解決できる（Linux・Windows の実機で確認、beta.5）。残りは**短い名前**（`host`）だけ。OS の検索ドメインに tailnet 名を足す必要がある（下の案。優先度は低い）。当初の案: tailnet の DNS（`100.100.100.100`）を tun に入れてコアに答えさせ（`hijack-dns` は入れてある）、OS 側を「このドメインをこの DNS に」と設定する。Windows は NRPT（`Add-DnsClientNrptRule -Namespace .<tailnet>.ts.net -NameServers 100.100.100.100`）と検索ドメイン（短い名前用）、Linux は systemd-resolved（`resolvectl dns/domain pinohub`）。どちらも管理者の権限が要る（Windows は設定のスクリプトに足す。Linux はコアにやらせるか、`resolvectl` の polkit）。tailnet の名前（`Network:`）はログイン後に分かる
 3. **他のアプリがプロキシを使うこと**（tauri-kit の `tauri-plugin-pinohub`）。tun があると、プロキシを使わなくても通るので、必要性は下がった
 4. Linux の自動更新: Tauri のアップデーターは Linux では AppImage を更新する。AppImage をサポート外にするなら、`.deb` の更新の仕組み（このリポジトリの apt リポジトリ、またはアプリ内で .deb を取って入れ直す）を決める必要がある。AppImage のビルドをやめるのもこのあと
-5. 管理者の設定の掃除: NSIS のアンインストーラーがタスクと `%ProgramData%\Pinohub` を消さない（いまは「設定」→「tailnet」の「管理者の設定を削除する」で消す）。アンインストーラーのフックで消す
-6. Pinohub が強制終了されたとき、Windows の管理者のコアが残る（次の起動で引き継ぐ）。残してよいか、自分で終わらせる仕掛けが要るか
+5. ~~管理者の設定の掃除~~ 作った（beta.6）。NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` ではない）、UAC の承認を得てタスクと `%ProgramData%\Pinohub` を消す。makensis がローカルに無いので、CI のビルドと実機で確認する
+6. Pinohub が強制終了されたとき、Windows の管理者のコアが残る（次の起動で引き継ぐ）。**残してよいとする**：残ったコアは tailnet を保っているだけで害が無く、終わらせる手段はある（アプリの「管理者の設定を削除する」、アンインストール、タスクスケジューラーの `Pinohub Core Stop`）
 7. ~~OS の Tailscale と同時に動かすと、tailnet のアドレス範囲のルートと DNS が重なる~~ 作った（v0.3.11-beta.4）。当初は「tun だけ作らない」としたが、「OS の Tailscale は終了しないと使えない」に決め直した：OS の Tailscale を検出したら、内蔵コアを起動せず（状態 `conflict`）、Tailscale が止まると自動で起動する。Windows は終了・無効化のボタン、Linux はコマンドを表示。Android は、すでにアプリを検出して警告している
 7b. 実機で、管理者の設定のやり直しが「コアのファイルが使用中」で失敗した（`%TEMP%\pinohub-setup.log`）。コアを止めてからファイルが解放されるまで待ち、コピーをやり直すようにした（beta.3）。失敗の理由は、設定の画面に残す
 7c. 実機（Linux）で、Linux 側の Tailscale がログイン切れ（`NeedsLogin`）になり、Clip と SSH が通らなくなった。Pinohub の tun とは別の原因と見ているが、beta.2 を入れたときと時期が近く、完全には切り分けていない。Windows も、同じときに通らなくなり、PC の再起動で直った（原因は不明）

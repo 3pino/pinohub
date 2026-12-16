@@ -120,7 +120,7 @@
         </SettingRow>
         <p class="small muted">
           SSH・SMB・ブラウザなど、Pinohub 以外のプログラムからも tailnet のアドレス（100.x.y.z）に接続できます。インターネットへの通信はこれまでどおりです。
-          名前（MagicDNS）での接続には、まだ対応していません。
+          名前（MagicDNS）は、完全な名前（host.tailnet.ts.net）で接続できます。短い名前（host）は、まだ対応していません。
           Linux は .deb で入れたときだけ使えます（AppImage は使えません）。Windows は、管理者の許可を 1 回だけ求めます。
         </p>
         {#if status?.tun === 'setup'}

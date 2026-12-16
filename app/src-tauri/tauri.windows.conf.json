@@ -13,6 +13,11 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/pinohub-core"]
+    "externalBin": ["binaries/pinohub-core"],
+    "windows": {
+      "nsis": {
+        "installerHooks": "windows/hooks.nsh"
+      }
+    }
   }
 }
