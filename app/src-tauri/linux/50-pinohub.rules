@@ -1,0 +1,21 @@
+// Pinohub's tailnet core sets the DNS of its tun device (the tailnet's names) through systemd-resolved at every
+// login. Without this rule the desktop asks for the administrator's password each time (five times, and nobody
+// is there when the PC starts by itself). Like NetworkManager's rule: only a local, active session of a user in
+// the `sudo` group, and only for the settings of a link's DNS.
+polkit.addRule(function(action, subject) {
+    var ids = [
+        "org.freedesktop.resolve1.set-dns-servers",
+        "org.freedesktop.resolve1.set-domains",
+        "org.freedesktop.resolve1.set-default-route",
+        "org.freedesktop.resolve1.set-dns-over-tls",
+        "org.freedesktop.resolve1.set-llmnr",
+        "org.freedesktop.resolve1.set-mdns",
+        "org.freedesktop.resolve1.set-dnssec",
+        "org.freedesktop.resolve1.revert"
+    ];
+    if (ids.indexOf(action.id) >= 0 &&
+        subject.local && subject.active &&
+        subject.isInGroup("sudo")) {
+        return polkit.Result.YES;
+    }
+});

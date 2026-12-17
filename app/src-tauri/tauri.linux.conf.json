@@ -17,6 +17,9 @@
     "linux": {
       "deb": {
         "depends": ["libcap2-bin"],
+        "files": {
+          "/usr/share/polkit-1/rules.d/50-pinohub.rules": "linux/50-pinohub.rules"
+        },
         "postInstallScript": "linux/postinst.sh"
       }
     }
