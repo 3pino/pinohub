@@ -123,5 +123,5 @@ jobs:
         run: |
           ls -l assets
           gh release create "$GITHUB_REF_NAME" assets/* --repo "$GITHUB_REPOSITORY" \
-            --title "$GITHUB_REF_NAME" \
+            --title "$GITHUB_REF_NAME" --latest=false \
             --notes "libbox.aar (Android) and pinohub-core-* (Linux and Windows PCs), built from core/core.pin and core/patches at this tag."
