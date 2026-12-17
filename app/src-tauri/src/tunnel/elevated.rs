@@ -11,8 +11,11 @@
 //!   from. The user cannot change them either; a changed option (the node's name, the auth key, ...) or a new core
 //!   needs the approval again (`fingerprint`).
 //! - `state\`: the node's state (the node's key): administrators only.
-//! - the tasks `Pinohub Core` (runs the core; no trigger) and `Pinohub Core Stop` (ends it). The user may only
-//!   start them (read and execute), never change them: that is what keeps the privilege from being the user's.
+//! - the tasks `Pinohub Core` (runs the core; no trigger), `Pinohub Core Stop` (ends it) and `Pinohub Core Dns`
+//!   (runs `dns.ps1`: the tailnet's name becomes the DNS suffix of the tun device, so that a short name such as
+//!   `host` finds `host.<tailnet>`; the script asks the core for the name itself, it takes nothing from the user).
+//!   The user may only start them (read and execute), never change them: that is what keeps the privilege from
+//!   being the user's.
 //!
 //! The scripts here are text for PowerShell, made on every OS so that they are tested everywhere; only running them
 //! is Windows.
@@ -27,8 +30,30 @@ use std::path::{Path, PathBuf};
 
 pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
+pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 1;
+const SETUP_VERSION: u32 = 2;
+
+/// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The name comes from the peers the core lists (the one
+/// most of them share), and must look like a DNS name.
+const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$setup = Get-Content -LiteralPath (Join-Path $dir 'setup.json') -Raw | ConvertFrom-Json
+$env:BOX_API_URL = '127.0.0.1:' + $setup.apiPort
+$env:BOX_API_SECRET = $setup.secret
+$exe = Join-Path $dir 'pinohub-core.exe'
+for ($i = 0; $i -lt 10; $i++) {
+  $names = @(& $exe api tailscale peer list 2>$null | ForEach-Object { ($_ -split "\t")[0] } | Where-Object { $_ -match '^[a-z0-9-]+(\.[a-z0-9-]+)+$' })
+  $suffix = $names | ForEach-Object { $_.Substring($_.IndexOf('.') + 1) } | Where-Object { $_.Contains('.') } | Group-Object | Sort-Object Count -Descending | Select-Object -First 1 -ExpandProperty Name
+  $found = Get-DnsClient -InterfaceAlias 'pinohub' -ErrorAction SilentlyContinue
+  if ($suffix -and $found) {
+    if ($found.ConnectionSpecificSuffix -ne $suffix) { Set-DnsClient -InterfaceAlias 'pinohub' -ConnectionSpecificSuffix $suffix }
+    exit 0
+  }
+  Start-Sleep -Seconds 2
+}
+exit 1
+"#;
 
 /// The folder the approval sets up.
 #[derive(Debug, Clone)]
@@ -145,6 +170,7 @@ $dir = {dir}
 $exe = {exe}
 $name = {task}
 $stopName = {stop}
+$dnsName = {dns}
 # The file of a process that ended is let go a little later: wait until none of the core runs
 function Stop-Core {{
   Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
@@ -172,6 +198,7 @@ function Lock($path, $extra) {{
         exe = quote(&layout.exe.to_string_lossy()),
         task = quote(TASK),
         stop = quote(TASK_STOP),
+        dns = quote(TASK_DNS),
     )
 }
 
@@ -183,6 +210,7 @@ pub fn install_script(s: &Setup) -> String {
 $sid = {sid}
 $source = {source}
 $oldState = {old}
+$dnsScript = {dns_script}
 $parent = Split-Path -Parent $dir
 try {{
   Stop-Core
@@ -198,6 +226,7 @@ try {{
   }}
   [IO.File]::WriteAllBytes((Join-Path $dir 'config.json'), [Convert]::FromBase64String({config}))
   [IO.File]::WriteAllBytes((Join-Path $dir 'setup.json'), [Convert]::FromBase64String({setup}))
+  [IO.File]::WriteAllBytes((Join-Path $dir 'dns.ps1'), [Convert]::FromBase64String($dnsScript))
   $args1 = 'run -c "' + (Join-Path $dir 'config.json') + '" -D "' + $dir + '"'
   $action = New-ScheduledTaskAction -Execute $exe -Argument $args1 -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Highest
@@ -207,9 +236,12 @@ try {{
   $stopAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\schtasks.exe') -Argument ('/End /TN "' + $name + '"')
   $stopPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   Register-ScheduledTask -TaskName $stopName -Action $stopAction -Principal $stopPrincipal -Settings $settings -Force | Out-Null
+  # What sets the tun device's DNS suffix: the system runs the script of the folder the user cannot write
+  $dnsAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'dns.ps1') + '"')
+  Register-ScheduledTask -TaskName $dnsName -Action $dnsAction -Principal $stopPrincipal -Settings $settings -Force | Out-Null
   $service = New-Object -ComObject 'Schedule.Service'
   $service.Connect()
-  foreach ($n in @($name, $stopName)) {{
+  foreach ($n in @($name, $stopName, $dnsName)) {{
     $service.GetFolder('\').GetTask($n).SetSecurityDescriptor("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;$sid)", 0)
   }}
 }} catch {{
@@ -222,6 +254,7 @@ exit 0
         sid = quote(s.sid),
         source = quote(&s.source.to_string_lossy()),
         old = quote(&s.old_state.to_string_lossy()),
+        dns_script = quote(&b64(DNS_SCRIPT.as_bytes())),
         config = quote(&b64(s.config_json.as_bytes())),
         setup = quote(&b64(s.setup_json.as_bytes())),
     ));
@@ -236,6 +269,7 @@ pub fn remove_script(layout: &Layout) -> String {
   Stop-Core
   Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
   Unregister-ScheduledTask -TaskName $stopName -Confirm:$false -ErrorAction SilentlyContinue
+  Unregister-ScheduledTask -TaskName $dnsName -Confirm:$false -ErrorAction SilentlyContinue
   if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
 } catch {
   ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
@@ -296,6 +330,10 @@ pub fn start_script() -> String {
 
 pub fn stop_script() -> String {
     format!("Start-ScheduledTask -TaskName {}", quote(TASK_STOP))
+}
+
+pub fn dns_script() -> String {
+    format!("Start-ScheduledTask -TaskName {}", quote(TASK_DNS))
 }
 
 pub fn state_script() -> String {
@@ -412,6 +450,12 @@ pub fn start() -> Result<(), String> {
     }
 }
 
+/// Asks the dns task to set the DNS suffix of the tun device (it runs in the background and ends by itself).
+#[cfg(windows)]
+pub fn set_dns_suffix() {
+    let _ = run::powershell(&dns_script());
+}
+
 /// Asks the stop task to end the core. Does not wait for it.
 #[cfg(windows)]
 pub fn stop() {
@@ -506,6 +550,30 @@ mod tests {
         // The config reaches the script as base64, not as text to be quoted
         assert!(script.contains(&b64(br#"{"a":1}"#)));
         assert!(!script.contains(r#"{"a":1}"#));
+    }
+
+    #[test]
+    fn the_dns_task_is_set_up_and_takes_nothing_from_the_user() {
+        let l = layout();
+        let script = install_script(&Setup {
+            layout: &l,
+            user: r"PC\u",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\a\pinohub-core.exe"),
+            old_state: Path::new(r"C:\a\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        });
+        assert!(script.contains(&b64(DNS_SCRIPT.as_bytes())));
+        assert!(script.contains("Register-ScheduledTask -TaskName $dnsName"));
+        assert!(script.contains("@($name, $stopName, $dnsName)"));
+        assert!(remove_script(&l).contains("Unregister-ScheduledTask -TaskName $dnsName"));
+        assert!(dns_script().contains("Pinohub Core Dns"));
+        // Only what the core lists, and a name that looks like a DNS name; nothing comes in from outside
+        assert!(DNS_SCRIPT.is_ascii());
+        assert!(DNS_SCRIPT.contains("peer list"));
+        assert!(DNS_SCRIPT.contains("Set-DnsClient -InterfaceAlias 'pinohub'"));
+        assert!(!DNS_SCRIPT.contains("$args"));
     }
 
     #[test]

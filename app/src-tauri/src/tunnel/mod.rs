@@ -955,6 +955,7 @@ fn prepare(
 fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> Duration {
     // Not answering (the core is still starting) is not a state: what is known stays
     let Ok(backend) = backend else {
+        forget_dns_suffix();
         return POLL_STARTING;
     };
     let before = tunnel.inner.route.borrow().clone();
@@ -971,7 +972,9 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     });
     tunnel.set_route(route);
     if state == "running" {
-        search_domain(&backend.network);
+        search_domain(tunnel, &backend.suffix);
+    } else {
+        forget_dns_suffix();
     }
     match state {
         "running" => POLL_RUNNING,
@@ -980,16 +983,18 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     }
 }
 
-/// Linux: the tailnet's name becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`
-/// (what the OS's Tailscale does). Best effort, in the background: without the device (no tun) or without
-/// `resolvectl` it does nothing. The core's own setting of the device (`~.`, the DNS) is kept. Windows: the full
-/// names only (a search suffix needs the administrator).
+/// The tailnet's DNS suffix becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`
+/// (what the OS's Tailscale does). Not the tailnet's own name (`Network:`): that can be another one
+/// (`example.github`); the suffix is what the peers' names end with.
+///
+/// Linux: best effort, in the background; without the device (no tun) or without `resolvectl` it does nothing.
+/// The core's own setting of the device (`~.`, the DNS) is kept.
 #[cfg(target_os = "linux")]
-fn search_domain(network: &str) {
-    if !is_domain(network) {
+fn search_domain(_: &Tunnel, suffix: &str) {
+    if !is_domain(suffix) {
         return;
     }
-    let network = network.to_owned();
+    let network = suffix.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let resolvectl = |args: &[&str]| {
             std::process::Command::new("resolvectl")
@@ -1011,8 +1016,28 @@ fn search_domain(network: &str) {
     });
 }
 
-#[cfg(not(target_os = "linux"))]
-fn search_domain(_network: &str) {}
+#[cfg(not(windows))]
+fn forget_dns_suffix() {}
+
+/// Windows: the task that sets the suffix (the administrator's setup made it) runs once for each run of the core: the
+/// tun device is made again with the core.
+#[cfg(windows)]
+fn search_domain(tunnel: &Tunnel, _suffix: &str) {
+    if tunnel.inner.elevated.load(Ordering::Relaxed) && !DNS_SUFFIX_ASKED.swap(true, Ordering::SeqCst) {
+        tauri::async_runtime::spawn_blocking(elevated::set_dns_suffix);
+    }
+}
+
+#[cfg(windows)]
+static DNS_SUFFIX_ASKED: AtomicBool = AtomicBool::new(false);
+
+#[cfg(windows)]
+fn forget_dns_suffix() {
+    DNS_SUFFIX_ASKED.store(false, Ordering::SeqCst);
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn search_domain(_: &Tunnel, _: &str) {}
 
 /// A DNS name the tailnet could have (what `Network:` says; `-` before the login).
 #[cfg(any(target_os = "linux", test))]
@@ -1047,6 +1072,52 @@ struct Backend {
     state: String,
     network: String,
     auth_url: String,
+    /// The DNS suffix of the tailnet (`example.ts.net`), when running (Linux; Windows asks in its own task).
+    suffix: String,
+}
+
+/// The suffix most of the listed peers' names end with (`api tailscale peer list`: `name.suffix<TAB>address<TAB>...`).
+/// A peer shared from another tailnet has its own; the one of the most peers is ours.
+#[cfg(any(target_os = "linux", test))]
+fn suffix_of_peers(text: &str) -> String {
+    let mut count: Vec<(String, usize)> = Vec::new();
+    for line in text.lines() {
+        let name = line.split('\t').next().unwrap_or("").trim_end_matches('.');
+        let Some((host, suffix)) = name.split_once('.') else {
+            continue;
+        };
+        if host.is_empty() || !suffix.contains('.') || !is_domain(suffix) {
+            continue;
+        }
+        match count.iter_mut().find(|(s, _)| s == suffix) {
+            Some(c) => c.1 += 1,
+            None => count.push((suffix.to_owned(), 1)),
+        }
+    }
+    // The first one with the most (the list has the order the core gave)
+    let most = count.iter().map(|c| c.1).max().unwrap_or(0);
+    count
+        .into_iter()
+        .find(|c| c.1 == most)
+        .map(|c| c.0)
+        .unwrap_or_default()
+}
+
+#[cfg(target_os = "linux")]
+async fn ask_suffix(core: &Path, api_port: u16, secret: &str) -> String {
+    let mut cmd = Command::new(core);
+    cmd.args(["api", "tailscale", "peer", "list"])
+        .env("BOX_API_URL", format!("127.0.0.1:{api_port}"))
+        .env("BOX_API_SECRET", secret)
+        .stdin(Stdio::null())
+        .kill_on_drop(true);
+    no_window(&mut cmd);
+    match tokio::time::timeout(POLL_TIMEOUT, cmd.output()).await {
+        Ok(Ok(out)) if out.status.success() => {
+            suffix_of_peers(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => String::new(),
+    }
 }
 
 async fn ask(core: &Path, api_port: u16, secret: &str) -> Result<Backend, String> {
@@ -1064,7 +1135,13 @@ async fn ask(core: &Path, api_port: u16, secret: &str) -> Result<Backend, String
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    Ok(parse_status(&String::from_utf8_lossy(&out.stdout)))
+    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
+    let mut backend = parse_status(&String::from_utf8_lossy(&out.stdout));
+    #[cfg(target_os = "linux")]
+    if backend.state == "Running" {
+        backend.suffix = ask_suffix(core, api_port, secret).await;
+    }
+    Ok(backend)
 }
 
 /// The lines are `  Label:   value` under the endpoint's tag (`-` for an empty value).
@@ -1121,6 +1198,7 @@ mod tests {
                 state: "NeedsLogin".into(),
                 network: String::new(),
                 auth_url: "https://login.tailscale.com/a/abc123".into(),
+                suffix: String::new(),
             }
         );
         let running = parse_status(
@@ -1402,6 +1480,19 @@ mod tests {
             .unwrap();
         std::env::remove_var("PINOHUB_OS_TAILSCALE");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_suffix_is_the_one_most_peers_share() {
+        let list = "me.tail1.ts.net\t100.1.1.1\tyes\n\
+            a.tail1.ts.net\t100.1.1.2\tyes\n\
+            shared.other.ts.net\t100.2.2.2\tno\n\
+            b.tail1.ts.net.\t100.1.1.3\tno\n";
+        assert_eq!(suffix_of_peers(list), "tail1.ts.net");
+        // The network's own name (`3pino.github`) is not in it, and a line with no suffix does not count
+        assert_eq!(suffix_of_peers("pixei9\t100.1.1.1\tyes\n"), "");
+        assert_eq!(suffix_of_peers(""), "");
+        assert_eq!(suffix_of_peers("a.b c.d\t1\n"), "");
     }
 
     #[test]
