@@ -16,7 +16,7 @@
   import Onboarding from './components/Onboarding.svelte';
   import PcOnboarding from './components/PcOnboarding.svelte';
   import Settings_ from './components/Settings.svelte';
-  import { checkSummary } from './lib/checks';
+  import { checkSummary, pcTunLabel } from './lib/checks';
   import { hub } from './lib/hub.svelte';
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
@@ -93,11 +93,14 @@
     return checkSummary(s.checks).kind === 'error' ? '要対応' : null;
   });
 
+  const settingsAlert = $derived(
+    hub.pcTunnel?.tun === 'setup' ? pcTunLabel(hub.pcTunnel) : showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null,
+  );
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
     { id: 'apps', label: 'Apps', icon: LayoutGrid },
-    { id: 'settings', label: 'Settings', icon: Settings, alert: showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null },
+    { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },
   ]);
 </script>
 

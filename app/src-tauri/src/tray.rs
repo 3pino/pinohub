@@ -17,6 +17,12 @@ pub const HIDDEN_ARG: &str = "--hidden";
 static TRAY: AtomicBool = AtomicBool::new(false);
 
 pub fn setup(app: &App) {
+    #[cfg(windows)]
+    watch_approval_badge(
+        app.handle(),
+        app.state::<crate::tunnel::Tunnel>().approval_needed(),
+    );
+
     // The tray library panics when the system's is missing (Linux): pinohub works on without a tray
     let built = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| build(app)));
     match built {
@@ -61,6 +67,53 @@ fn build(app: &App) -> tauri::Result<()> {
     Ok(())
 }
 
+#[cfg(windows)]
+fn watch_approval_badge(app: &AppHandle, mut approval: tokio::sync::watch::Receiver<bool>) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        // A minimized window still has a taskbar button, even when its WebView has stopped polling.
+        while approval.changed().await.is_ok() {
+            refresh_approval_badge(&app);
+        }
+    });
+}
+
+#[cfg(windows)]
+fn refresh_approval_badge(app: &AppHandle) {
+    let handle = app.clone();
+    // Read the current state on the UI thread so window creation and status changes cannot apply stale badges.
+    let _ = app.run_on_main_thread(move || {
+        if let Some(window) = handle.get_webview_window(LABEL) {
+            let need = handle.state::<crate::tunnel::Tunnel>().approval_needed();
+            let icon = (*need.borrow()).then(approval_badge);
+            if let Err(e) = window.set_overlay_icon(icon) {
+                eprintln!("pinohub: cannot update the taskbar badge: {e}");
+            }
+        }
+    });
+}
+
+#[cfg(windows)]
+fn approval_badge() -> tauri::image::Image<'static> {
+    // Windows draws a 16 px overlay at the lower right of the taskbar icon.
+    let mut rgba = Vec::with_capacity(16 * 16 * 4);
+    for y in 0..16 {
+        for x in 0..16 {
+            let dx = 2 * x - 15;
+            let dy = 2 * y - 15;
+            let radius_sq = dx * dx + dy * dy;
+            let mark = (7..=8).contains(&x) && matches!(y, 4..=8 | 10..=11);
+            let pixel = match radius_sq {
+                0..=169 if !mark => [185, 28, 28, 255],
+                0..=240 => [255, 255, 255, 255],
+                _ => [0, 0, 0, 0],
+            };
+            rgba.extend_from_slice(&pixel);
+        }
+    }
+    tauri::image::Image::new_owned(rgba, 16, 16)
+}
+
 /// Whether the tray icon is there (then the last window closing does not end the app).
 pub fn present() -> bool {
     TRAY.load(Ordering::SeqCst)
@@ -101,6 +154,8 @@ pub fn open_window(app: &AppHandle) {
         match WebviewWindowBuilder::from_config(&app, &config).and_then(|b| b.build()) {
             Ok(w) => {
                 let _ = w.set_focus();
+                #[cfg(windows)]
+                refresh_approval_badge(&app);
             }
             // Two openings at once: the other one made it
             Err(e) => eprintln!("pinohub: the window could not be made ({e})"),

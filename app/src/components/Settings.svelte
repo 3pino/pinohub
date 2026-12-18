@@ -14,6 +14,7 @@
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
+  import { pcTunLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { ANDROID_SETTINGS, hubSettings, isAndroid, native } from '../lib/native';
@@ -132,7 +133,12 @@
       </Section>
 
       <Section title="接続">
-        <SettingRow name="tailnet" icon={Network} onclick={() => (ui.settingsSub = 'tunnel')} />
+        <SettingRow
+          name="tailnet"
+          icon={Network}
+          description={hub.pcTunnel?.tun === 'setup' ? pcTunLabel(hub.pcTunnel) : undefined}
+          onclick={() => (ui.settingsSub = 'tunnel')}
+        />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
 

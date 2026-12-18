@@ -168,6 +168,8 @@ pub struct Tunnel {
 
 struct Inner {
     status: Mutex<TunnelStatus>,
+    #[cfg(windows)]
+    approval_needed: watch::Sender<bool>,
     options: watch::Sender<Options>,
     route: watch::Sender<Route>,
     /// The running core's process ID, to end it when pinohub exits.
@@ -200,6 +202,8 @@ impl Tunnel {
         let tunnel = Self {
             inner: Arc::new(Inner {
                 status: Mutex::new(status),
+                #[cfg(windows)]
+                approval_needed: watch::channel(false).0,
                 options: options_tx,
                 route: watch::channel(route).0,
                 pid: Mutex::new(None),
@@ -217,6 +221,11 @@ impl Tunnel {
             .lock()
             .map(|s| s.clone())
             .unwrap_or_default()
+    }
+
+    #[cfg(windows)]
+    pub fn approval_needed(&self) -> watch::Receiver<bool> {
+        self.inner.approval_needed.subscribe()
     }
 
     /// How the server is reached now, and when that changes.
@@ -267,6 +276,12 @@ impl Tunnel {
     fn set_status(&self, change: impl FnOnce(&mut TunnelStatus)) {
         if let Ok(mut s) = self.inner.status.lock() {
             change(&mut s);
+            #[cfg(windows)]
+            self.inner.approval_needed.send_if_modified(|needed| {
+                let before = *needed;
+                *needed = s.tun == "setup";
+                *needed != before
+            });
         }
     }
 
