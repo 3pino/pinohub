@@ -28,24 +28,24 @@
     }
   });
 
-  // The switch shows what works (off while administrator rights are still to be given on Windows). While it is
-  // being applied it stays where the user put it and says so; it follows the status again afterwards.
+  // The switch is off when Windows needs approval, even if the preference is still saved as on.
   let checked = $state(false);
   let applying = $state(false);
   let error = $state('');
   let info = $state(false);
-  const description = $derived(applying ? '設定中' : pcTunLabel(status));
+  const description = $derived(applying ? '設定中' : tun ? pcTunLabel(status) : '');
   $effect(() => {
-    const on = !!tun && status?.tun !== 'setup';
-    if (!applying) checked = on;
+    if (!applying) checked = tun === true && status?.tun !== 'setup';
   });
 
   async function change(on: boolean) {
     applying = true;
     error = '';
     try {
-      await native.setTunnelOptions({ ...(await native.tunnelOptions()), tun: on });
-      tun = on;
+      if (on !== tun) {
+        await native.setTunnelOptions({ ...(await native.tunnelOptions()), tun: on });
+        tun = on;
+      }
       if (on && !isLinuxDesktop()) await native.tunnelSetup();
     } catch (e) {
       error = errorText(e);

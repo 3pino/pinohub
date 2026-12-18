@@ -179,8 +179,9 @@ struct Inner {
 }
 
 impl Tunnel {
-    pub fn start() -> Self {
+    pub fn start(on_setup_needed: impl FnOnce() + Send + 'static) -> Self {
         let options = Options::read();
+        let setup_notice = options.tun.then(|| (options.clone(), on_setup_needed));
         let core = core_path();
         let route = initial_route(&options, core.is_some());
         let status = TunnelStatus {
@@ -206,7 +207,7 @@ impl Tunnel {
                 tun_failed: Mutex::new(None),
             }),
         };
-        tauri::async_runtime::spawn(run(tunnel.clone(), options_rx));
+        tauri::async_runtime::spawn(run(tunnel.clone(), options_rx, setup_notice));
         tunnel
     }
 
@@ -294,6 +295,25 @@ const MSG_STARTING: &str = "tailnet に接続中";
 const MSG_LOGIN: &str = "tailnet のログイン待ち";
 const MSG_APPROVAL: &str = "サーバーの管理者にお問い合わせください";
 const MSG_RESTART: &str = "tailnet を再起動中";
+
+#[cfg(windows)]
+const MSG_SETUP: &str = "管理者権限が必要";
+
+#[cfg(windows)]
+pub fn notify_setup_needed(app: tauri::AppHandle) {
+    tauri::async_runtime::spawn_blocking(move || {
+        use tauri_plugin_notification::NotificationExt;
+        if let Err(e) = app
+            .notification()
+            .builder()
+            .title("他のアプリケーションでも使えるようにする")
+            .body(MSG_SETUP)
+            .show()
+        {
+            eprintln!("pinohub: cannot show the administrator approval notification: {e}");
+        }
+    });
+}
 
 #[tauri::command]
 pub fn tunnel_status(tunnel: State<'_, Tunnel>) -> TunnelStatus {
@@ -581,7 +601,11 @@ fn last_line(path: &Path) -> Option<String> {
 
 // ---------------------------------------------------------------------------------------------- the loop
 
-async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
+async fn run(
+    tunnel: Tunnel,
+    mut options: watch::Receiver<Options>,
+    mut setup_notice: Option<(Options, impl FnOnce() + Send + 'static)>,
+) {
     let mut backoff = MIN_BACKOFF;
     loop {
         let o = options.borrow_and_update().clone();
@@ -647,6 +671,13 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
                 ..Default::default()
             }
         });
+        // Only notify for an unchanged preference saved before launch, not for a switch the user just turned on.
+        if let Some((_, notify)) = setup_notice
+            .take()
+            .filter(|(saved, _)| *saved == o && tun.state == "setup")
+        {
+            notify();
+        }
         tunnel.set_route(Route::Waiting(MSG_STARTING.into()));
         let started = Instant::now();
         // Starting a scheduled task cannot be cancelled by dropping a future. Complete the start before
@@ -778,21 +809,21 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         let Some(layout) = elevated::Layout::current() else {
             return unavailable("ProgramData がありません".into());
         };
-        let setup = |note: &str| {
+        let setup = || {
             (
                 Plan::Proxy,
                 Tun {
                     state: "setup",
-                    note: note.into(),
+                    note: MSG_SETUP.into(),
                 },
             )
         };
         let Some(installed) = elevated::installed(&layout) else {
-            return setup("管理者権限が必要");
+            return setup();
         };
         let hash = elevated::file_hash(core).unwrap_or_default();
         if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
-            return setup("管理者権限が必要");
+            return setup();
         }
         (
             Plan::Elevated(installed),
@@ -1412,7 +1443,7 @@ mod tests {
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
 
-        let tunnel = Tunnel::start();
+        let tunnel = Tunnel::start(|| {});
         let mut route = tunnel.route();
         assert!(matches!(*route.borrow(), Route::Waiting(_)));
         let wait = async {
@@ -1492,7 +1523,7 @@ mod tests {
         )
         .unwrap();
 
-        let tunnel = Tunnel::start();
+        let tunnel = Tunnel::start(|| panic!("Linux never needs administrator approval"));
         let mut route = tunnel.route();
         let wait = async {
             loop {
@@ -1550,7 +1581,7 @@ mod tests {
         std::env::set_var("PINOHUB_OS_TAILSCALE", "1");
         store::set_section(SECTION, serde_json::to_value(Options::default()).unwrap()).unwrap();
 
-        let tunnel = Tunnel::start();
+        let tunnel = Tunnel::start(|| {});
         let until = |what: &'static str, ok: Box<dyn Fn(&Tunnel) -> bool>| {
             let tunnel = tunnel.clone();
             async move {

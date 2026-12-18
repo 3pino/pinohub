@@ -53,7 +53,12 @@ pub fn run() {
         .setup(|app| {
             use tauri::Manager;
             // The tailnet core first: the connection to the server goes through it
-            let tunnel = tunnel::Tunnel::start();
+            #[cfg(windows)]
+            let handle = app.handle().clone();
+            let tunnel = tunnel::Tunnel::start(move || {
+                #[cfg(windows)]
+                tunnel::notify_setup_needed(handle);
+            });
             let link = server::ServerLink::start(app.handle(), tunnel.route());
             app.manage(tunnel);
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)

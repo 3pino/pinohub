@@ -47,44 +47,53 @@
       {/if}
     {/snippet}
   </SettingRow>
-  <table class="devices selectable">
-    <tbody>
-      {#each devices as d (key(d))}
-        <tr class:muted={!d.online}>
-          <td class="name" class:self={d.self}>{d.name || d.ip}</td>
-          <td class="mono address">{d.ip}</td>
-          <td class="path muted">{d.path}</td>
-          <td class="copy">
-            <div class="device-copy">
-              <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} aria-haspopup="menu" aria-expanded={menuFor === key(d)} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
-              {#if menuFor === key(d)}
-                <Menu label="コピー" class="device-menu" onclose={() => (menuFor = null)}>
-                  {#each copyChoices(d) as text (text)}
-                    <MenuItem onclick={() => copy(text)}><span class="mono copy-text">{text}</span></MenuItem>
-                  {/each}
-                </Menu>
-              {/if}
-            </div>
-          </td>
-        </tr>
-      {/each}
-    </tbody>
-  </table>
+  <div class="device-list">
+    <table class="devices selectable">
+      <tbody>
+        {#each devices as d (key(d))}
+          <tr class:muted={!d.online}>
+            <td class="name" class:self={d.self}><span>{d.name || d.ip}</span></td>
+            <td class="mono address"><span title={d.ip || undefined}>{d.ip}</span></td>
+            <td class="path muted">{d.path}</td>
+            <td class="copy">
+              <div class="device-copy">
+                <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} aria-haspopup="menu" aria-expanded={menuFor === key(d)} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
+                {#if menuFor === key(d)}
+                  <Menu label="コピー" class="device-menu" onclose={() => (menuFor = null)}>
+                    {#each copyChoices(d) as text (text)}
+                      <MenuItem onclick={() => copy(text)}><span class="mono copy-text">{text}</span></MenuItem>
+                    {/each}
+                  </Menu>
+                {/if}
+              </div>
+            </td>
+          </tr>
+        {/each}
+      </tbody>
+    </table>
+  </div>
 {/if}
 
 <style>
-  /* One table: name, address, path and the copy button line up from row to row */
+  .device-list {
+    container-type: inline-size;
+  }
   .devices {
     width: 100%;
     border-collapse: collapse;
     font-size: var(--fs-body);
   }
   .devices td {
-    padding: var(--space-1) var(--space-5) var(--space-1) 0;
+    padding: var(--space-1) var(--space-3) var(--space-1) 0;
     vertical-align: middle;
   }
-  .name {
-    width: 100%;
+  .name span,
+  .address span {
+    display: block;
+    width: max-content;
+  }
+  .name span {
+    max-width: min(18ch, 28cqw);
     overflow-wrap: anywhere;
   }
   .name.self {
@@ -93,11 +102,16 @@
   .mono {
     font-family: var(--font-mono, monospace);
   }
-  .address {
-    min-width: 12ch;
-    overflow-wrap: anywhere;
+  .address span {
+    /* Leave room for the name and controls. The copy menu always shows the full address. */
+    max-width: max(15ch, calc(72cqw - 64px));
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
   }
   .path {
+    width: 100%;
+    overflow-wrap: anywhere;
     font-size: var(--fs-base);
   }
   .copy-text {
@@ -115,6 +129,6 @@
     top: calc(100% + 6px);
     right: 0;
     width: max-content;
-    max-width: min(26rem, calc(100vw - 32px));
+    max-width: min(26rem, 100cqw);
   }
 </style>
