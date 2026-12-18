@@ -16,7 +16,8 @@ describe('devices', () => {
   });
   it('offers what is known', () => {
     const [self] = devices('main', '100.1.1.1', 'main.t.ts.net', []);
-    expect(copyChoices(self).map((c) => c.text)).toEqual(['main', '100.1.1.1', 'main.t.ts.net']);
-    expect(copyChoices({ ...self, dns: '' }).map((c) => c.label)).toEqual(['名前', 'IP アドレス']);
+    expect(copyChoices(self)).toEqual(['main', '100.1.1.1', 'main.t.ts.net']);
+    expect(copyChoices({ ...self, dns: '' })).toEqual(['main', '100.1.1.1']);
+    expect(copyChoices({ ...self, dns: 'main' })).toEqual(['main', '100.1.1.1']);
   });
 });

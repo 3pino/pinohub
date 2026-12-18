@@ -47,65 +47,63 @@
       {/if}
     {/snippet}
   </SettingRow>
-  <ul class="devices">
-    {#each devices as d (key(d))}
-      <li class="device" class:muted={!d.online}>
-        <div class="device-info selectable">
-          <div class="device-name">{d.name || d.ip}</div>
-          <div class="device-sub">
-            <span class="mono">{d.ip}</span>
-            <span class="muted">{d.self ? 'このデバイス' : d.path}</span>
-          </div>
-        </div>
-        <div class="device-copy">
-          <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
-          {#if menuFor === key(d)}
-            <Menu label="コピー" class="device-menu" onclose={() => (menuFor = null)}>
-              {#each copyChoices(d) as c (c.label)}
-                <MenuItem onclick={() => copy(c.text)}>{c.label}</MenuItem>
-              {/each}
-            </Menu>
-          {/if}
-        </div>
-      </li>
-    {/each}
-  </ul>
+  <table class="devices selectable">
+    <tbody>
+      {#each devices as d (key(d))}
+        <tr class:muted={!d.online}>
+          <td class="name" class:self={d.self}>{d.name || d.ip}</td>
+          <td class="mono">{d.ip}</td>
+          <td class="path muted">{d.path}</td>
+          <td class="copy">
+            <div class="device-copy">
+              <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
+              {#if menuFor === key(d)}
+                <Menu label="コピー" class="device-menu" onclose={() => (menuFor = null)}>
+                  {#each copyChoices(d) as text (text)}
+                    <MenuItem onclick={() => copy(text)}><span class="mono">{text}</span></MenuItem>
+                  {/each}
+                </Menu>
+              {/if}
+            </div>
+          </td>
+        </tr>
+      {/each}
+    </tbody>
+  </table>
 {/if}
 
 <style>
+  /* One table: name, address, path and the copy button line up from row to row */
   .devices {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-4);
+    width: 100%;
+    border-collapse: collapse;
+    font-size: var(--fs-body);
   }
-  .device {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
+  .devices td {
+    padding: var(--space-1) var(--space-5) var(--space-1) 0;
+    vertical-align: middle;
   }
-  .device-info {
-    flex: 1;
-    min-width: 0;
-  }
-  .device-name {
-    font-size: var(--fs-lg);
+  .name {
+    width: 100%;
     overflow-wrap: anywhere;
   }
-  .device-sub {
-    display: flex;
-    flex-wrap: wrap;
-    gap: var(--space-1) var(--space-4);
-    font-size: var(--fs-base);
+  .name.self {
+    font-weight: var(--fw-bold, 700);
   }
   .mono {
     font-family: var(--font-mono, monospace);
+    white-space: nowrap;
+  }
+  .path {
+    white-space: nowrap;
+    font-size: var(--fs-base);
+  }
+  .devices td.copy {
+    padding-right: 0;
+    width: 1%;
   }
   .device-copy {
     position: relative;
-    flex: none;
   }
   .device-copy :global(.device-menu) {
     position: absolute;
