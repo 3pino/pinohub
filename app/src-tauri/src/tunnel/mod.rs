@@ -98,7 +98,7 @@ impl Options {
             self.control_url.starts_with("https://") || self.control_url.starts_with("http://");
         if !self.control_url.is_empty() && !is_url {
             return Err(
-                "コントロールサーバーのアドレスは http:// か https:// で始めてください".into(),
+                "コントロールサーバーには http:// または https:// の URL を入力してください".into(),
             );
         }
         Ok(self)

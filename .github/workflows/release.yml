@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.17.3
+        uses: 3pino/works/.github/actions/release-create@v0.18.0
         with:
           app: pinohub
 
@@ -39,6 +39,7 @@ jobs:
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v7
+      # works v0.18.0 の tauri-build は includeUpdaterJson を無効にできないため、デスクトップは直接ビルドする。
       - uses: actions/setup-node@v7
         with:
           node-version: 24
@@ -89,34 +90,18 @@ jobs:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 24
-          cache: npm
-          cache-dependency-path: app/package-lock.json
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 21
-      - uses: dtolnay/rust-toolchain@stable
-        with:
-          targets: aarch64-linux-android
-      - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: app/src-tauri -> target
-          shared-key: release-android
       - name: コア（libbox.aar）を取る
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
-      - run: npm ci
-        working-directory: app
-      # NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の android-apk）
-      - uses: 3pino/works/.github/actions/android-apk@v0.17.3
+      # Node・Java・Rust・NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の tauri-build）
+      - uses: 3pino/works/.github/actions/tauri-build@v0.18.0
         with:
+          job: android-release
           app: pinohub
           version: ${{ needs.create-release.outputs.version }}
           project-path: app
+          cache-key: release-android
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           keystore-base64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
           keystore-password: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
@@ -126,7 +111,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.17.3
+      - uses: 3pino/works/.github/actions/release-publish@v0.18.0
         with:
           app: pinohub
           bundles: deb nsis   # AppImage は出さない（tailnet のコアに権限を付けられない）

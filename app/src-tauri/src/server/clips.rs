@@ -117,7 +117,7 @@ async fn read_json(res: reqwest::Response) -> Result<Value, String> {
     if text.trim().is_empty() {
         return Ok(Value::Null);
     }
-    serde_json::from_str(&text).map_err(|e| format!("サーバーの返事を読めません（{e}）"))
+    serde_json::from_str(&text).map_err(|e| format!("サーバーの応答を解釈できません（{e}）"))
 }
 
 /// The history (sent and received), newest first; `before`: older than this clip. Resolves `{ clips, login }`.

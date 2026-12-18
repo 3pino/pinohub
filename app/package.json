@@ -1,14 +1,14 @@
 {
   "name": "pinohub-app",
   "private": true,
-  "version": "0.3.11-beta.18",
+  "version": "0.3.12",
   "type": "module",
   "scripts": {
     "dev": "vite",
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "icons": "npx --yes -p github:3pino/works#v0.17.3 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
+    "icons": "npx --yes -p github:3pino/works#v0.18.0 make-app-icons --hue 170 && tauri icon src-tauri/icons/icon-manifest.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev"
   },

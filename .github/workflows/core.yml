@@ -56,7 +56,8 @@ jobs:
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
-          java-version: 17
+          # sing-box の gomobile は openjdk 17 しか受け付けない（21 だと止まる）
+          java-version: 17  # check-pins:ignore（sing-box の gomobile は openjdk 17 だけ）
 
       - name: Build libbox.aar
         run: core/build.sh android
