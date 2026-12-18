@@ -73,22 +73,21 @@
     "final": "direct",
     "rules": [
       {
+        "action": "reject",
+        "inbound": [
+          "ts"
+        ],
+        "port": [
+          18081,
+          18082
+        ]
+      },
+      {
         "action": "route",
         "inbound": [
           "ts"
         ],
-        "network": "tcp",
-        "outbound": "direct",
-        "port": [
-          22,
-          445
-        ]
-      },
-      {
-        "action": "reject",
-        "inbound": [
-          "ts"
-        ]
+        "outbound": "direct"
       },
       {
         "action": "sniff",

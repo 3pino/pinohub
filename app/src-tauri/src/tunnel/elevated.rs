@@ -32,7 +32,7 @@ pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 3;
+const SETUP_VERSION: u32 = 4;
 
 /// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The first row from the running core is this device.
 const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'

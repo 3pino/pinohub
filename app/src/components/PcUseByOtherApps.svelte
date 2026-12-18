@@ -74,7 +74,7 @@
 
 {#if info}
   <Modal title={name} onclose={() => (info = false)}>
-    <p class="small">SSHやファイル共有（SMB）など、Pinohub 以外のアプリケーションも、tailnet のデバイスに接続できます。</p>
+    <p class="small">この PC のアプリと tailnet のデバイスは、双方向に接続できます。</p>
     <div class="modal-actions">
       <Button variant="primary" onclick={() => (info = false)}>閉じる</Button>
     </div>

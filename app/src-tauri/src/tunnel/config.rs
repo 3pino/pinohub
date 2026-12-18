@@ -63,13 +63,16 @@ pub fn build(i: &Input) -> Value {
     let mut inbounds = vec![
         json!({ "type": "mixed", "tag": TAG_IN, "listen": "127.0.0.1", "listen_port": i.proxy_port }),
     ];
-    let mut rules = Vec::new();
-    if i.tun {
-        // The endpoint maps a connection to this node onto loopback. Only the supported incoming services
-        // (SSH and SMB) opt into that forwarding; never forward arbitrary loopback listeners.
-        rules.push(json!({ "inbound": [TAG_TS], "network": "tcp", "port": [22, 445], "action": "route", "outbound": TAG_DIRECT }));
-    }
-    rules.push(json!({ "inbound": [TAG_TS], "action": "reject" }));
+    let mut rules = if i.tun {
+        // The endpoint maps incoming connections to loopback. Keep Pinohub's private proxy and API
+        // local, but leave application ports to the tailnet's access rules.
+        vec![
+            json!({ "inbound": [TAG_TS], "port": [i.proxy_port, i.api_port], "action": "reject" }),
+            json!({ "inbound": [TAG_TS], "action": "route", "outbound": TAG_DIRECT }),
+        ]
+    } else {
+        vec![json!({ "inbound": [TAG_TS], "action": "reject" })]
+    };
     if i.tun {
         inbounds.push(json!({
             "type": "tun",
@@ -246,18 +249,26 @@ mod tests {
     }
 
     #[test]
-    fn only_ssh_and_smb_can_arrive_from_the_tailnet_in_tun_mode() {
+    fn tun_forwards_application_ports_but_not_pinohubs_private_ports() {
         let proxy = sample(false);
         let tun = sample(true);
-        let proxy_rules = &proxy["route"]["rules"];
-        let tun_rules = &tun["route"]["rules"];
-        let reject = json!({ "inbound": [TAG_TS], "action": "reject" });
-        assert_eq!(proxy_rules[0], reject);
-        assert_eq!(tun_rules[1], reject);
-        assert_eq!(tun_rules[0]["inbound"], json!([TAG_TS]));
-        assert_eq!(tun_rules[0]["network"], "tcp");
-        assert_eq!(tun_rules[0]["port"], json!([22, 445]));
-        assert_eq!(tun_rules[0]["outbound"], TAG_DIRECT);
+        assert_eq!(
+            proxy["route"]["rules"][0],
+            json!({ "inbound": [TAG_TS], "action": "reject" })
+        );
+        let rules = &tun["route"]["rules"];
+        assert_eq!(
+            rules[0],
+            json!({
+                "inbound": [TAG_TS],
+                "port": [tun["inbounds"][0]["listen_port"], tun["services"][0]["listen_port"]],
+                "action": "reject"
+            })
+        );
+        assert_eq!(
+            rules[1],
+            json!({ "inbound": [TAG_TS], "action": "route", "outbound": TAG_DIRECT })
+        );
     }
 
     #[test]
