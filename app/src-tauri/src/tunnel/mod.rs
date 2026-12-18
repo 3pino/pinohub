@@ -39,7 +39,7 @@ const GOOD_RUN: Duration = Duration::from_secs(60);
 /// How often the state is asked: quickly while the node is coming up or needs the user, slowly while it runs.
 const POLL_STARTING: Duration = Duration::from_secs(1);
 const POLL_LOGIN: Duration = Duration::from_secs(2);
-const POLL_RUNNING: Duration = Duration::from_secs(30);
+const POLL_RUNNING: Duration = Duration::from_secs(15);
 const POLL_TIMEOUT: Duration = Duration::from_secs(8);
 const SECTION: &str = "tunnel";
 
@@ -136,6 +136,9 @@ pub struct TunnelStatus {
     /// needed again), `unavailable` (see `tun_note`).
     pub tun: &'static str,
     pub tun_note: String,
+    /// This device's address on the tailnet and the other devices (state `running`).
+    pub self_ip: String,
+    pub peers: Vec<Peer>,
 }
 
 /// What the status says of the tun device.
@@ -322,7 +325,7 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
         setup(&options)
     })
     .await
-        .map_err(|e| e.to_string())??;
+    .map_err(|e| e.to_string())??;
     t.kick();
     Ok(())
 }
@@ -963,6 +966,10 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     tunnel.set_status(|s| {
         s.state = state;
         s.network = backend.network.clone();
+        if state == "running" {
+            s.self_ip = backend.self_ip.clone();
+            s.peers = backend.peers.clone();
+        }
         s.auth_url = if state == "login" {
             backend.auth_url.clone()
         } else {
@@ -1023,7 +1030,9 @@ fn forget_dns_suffix() {}
 /// tun device is made again with the core.
 #[cfg(windows)]
 fn search_domain(tunnel: &Tunnel, _suffix: &str) {
-    if tunnel.inner.elevated.load(Ordering::Relaxed) && !DNS_SUFFIX_ASKED.swap(true, Ordering::SeqCst) {
+    if tunnel.inner.elevated.load(Ordering::Relaxed)
+        && !DNS_SUFFIX_ASKED.swap(true, Ordering::SeqCst)
+    {
         tauri::async_runtime::spawn_blocking(elevated::set_dns_suffix);
     }
 }
@@ -1040,7 +1049,6 @@ fn forget_dns_suffix() {
 fn search_domain(_: &Tunnel, _: &str) {}
 
 /// A DNS name the tailnet could have (what `Network:` says; `-` before the login).
-#[cfg(any(target_os = "linux", test))]
 fn is_domain(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 253
@@ -1072,13 +1080,61 @@ struct Backend {
     state: String,
     network: String,
     auth_url: String,
-    /// The DNS suffix of the tailnet (`example.ts.net`), when running (Linux; Windows asks in its own task).
+    /// The DNS suffix of the tailnet (`example.ts.net`), when running.
     suffix: String,
+    /// The other devices and this one's address, when running.
+    peers: Vec<Peer>,
+    self_ip: String,
+}
+
+/// Another device of the tailnet (native.ts `Peer`).
+#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+pub struct Peer {
+    pub name: String,
+    pub online: bool,
+    /// `direct`, `derp`, ... (empty when there is no path).
+    pub path: String,
+    pub ip: String,
+}
+
+/// `api tailscale peers`: `name<TAB>address<TAB>yes|no<TAB>path<TAB>...` for each other device.
+fn parse_peers(text: &str) -> Vec<Peer> {
+    text.lines()
+        .filter_map(|line| {
+            let mut f = line.split('\t');
+            let name = f.next()?.trim();
+            let ip = f.next()?.trim();
+            let online = f.next()?.trim() == "yes";
+            let path = f.next().unwrap_or("").trim();
+            if name.is_empty() || ip.is_empty() {
+                return None;
+            }
+            Some(Peer {
+                name: name.to_owned(),
+                online,
+                path: if path == "-" { "" } else { path }.to_owned(),
+                ip: ip.to_owned(),
+            })
+        })
+        .collect()
+}
+
+/// This device's address: the one device `api tailscale peer list` has that `peers` does not (that one lists the
+/// others only). Empty when it cannot be told.
+fn self_ip_of(list: &str, peers: &[Peer]) -> String {
+    let mut others = list
+        .lines()
+        .filter_map(|l| l.split('\t').nth(1))
+        .map(str::trim)
+        .filter(|ip| !ip.is_empty() && !peers.iter().any(|p| p.ip == *ip));
+    match (others.next(), others.next()) {
+        (Some(ip), None) => ip.to_owned(),
+        _ => String::new(),
+    }
 }
 
 /// The suffix most of the listed peers' names end with (`api tailscale peer list`: `name.suffix<TAB>address<TAB>...`).
 /// A peer shared from another tailnet has its own; the one of the most peers is ours.
-#[cfg(any(target_os = "linux", test))]
 fn suffix_of_peers(text: &str) -> String {
     let mut count: Vec<(String, usize)> = Vec::new();
     for line in text.lines() {
@@ -1103,10 +1159,11 @@ fn suffix_of_peers(text: &str) -> String {
         .unwrap_or_default()
 }
 
-#[cfg(target_os = "linux")]
-async fn ask_suffix(core: &Path, api_port: u16, secret: &str) -> String {
+/// What the core prints for `api tailscale <args>`; None when it fails.
+async fn api_text(core: &Path, api_port: u16, secret: &str, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new(core);
-    cmd.args(["api", "tailscale", "peer", "list"])
+    cmd.args(["api", "tailscale"])
+        .args(args)
         .env("BOX_API_URL", format!("127.0.0.1:{api_port}"))
         .env("BOX_API_SECRET", secret)
         .stdin(Stdio::null())
@@ -1114,9 +1171,20 @@ async fn ask_suffix(core: &Path, api_port: u16, secret: &str) -> String {
     no_window(&mut cmd);
     match tokio::time::timeout(POLL_TIMEOUT, cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => {
-            suffix_of_peers(&String::from_utf8_lossy(&out.stdout))
+            Some(String::from_utf8_lossy(&out.stdout).into_owned())
         }
-        _ => String::new(),
+        _ => None,
+    }
+}
+
+/// The devices, this one's address and the tailnet's DNS suffix, into [backend].
+async fn ask_peers(core: &Path, api_port: u16, secret: &str, backend: &mut Backend) {
+    if let Some(text) = api_text(core, api_port, secret, &["peers"]).await {
+        backend.peers = parse_peers(&text);
+    }
+    if let Some(list) = api_text(core, api_port, secret, &["peer", "list"]).await {
+        backend.self_ip = self_ip_of(&list, &backend.peers);
+        backend.suffix = suffix_of_peers(&list);
     }
 }
 
@@ -1135,11 +1203,9 @@ async fn ask(core: &Path, api_port: u16, secret: &str) -> Result<Backend, String
     if !out.status.success() {
         return Err(String::from_utf8_lossy(&out.stderr).trim().to_owned());
     }
-    #[cfg_attr(not(target_os = "linux"), allow(unused_mut))]
     let mut backend = parse_status(&String::from_utf8_lossy(&out.stdout));
-    #[cfg(target_os = "linux")]
     if backend.state == "Running" {
-        backend.suffix = ask_suffix(core, api_port, secret).await;
+        ask_peers(core, api_port, secret, &mut backend).await;
     }
     Ok(backend)
 }
@@ -1198,7 +1264,7 @@ mod tests {
                 state: "NeedsLogin".into(),
                 network: String::new(),
                 auth_url: "https://login.tailscale.com/a/abc123".into(),
-                suffix: String::new(),
+                ..Default::default()
             }
         );
         let running = parse_status(
@@ -1480,6 +1546,32 @@ mod tests {
             .unwrap();
         std::env::remove_var("PINOHUB_OS_TAILSCALE");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn the_devices_and_this_ones_address_are_read() {
+        let peers = "pixei9\t100.90.0.173\tyes\tderp\ttok\t1m ago\t284 B\t3 KB\n\
+            old\t100.70.0.3\tno\t-\ttok\tnever\t0 B\t0 B\n";
+        let p = parse_peers(peers);
+        assert_eq!(p.len(), 2);
+        assert_eq!(
+            p[0],
+            Peer {
+                name: "pixei9".into(),
+                online: true,
+                path: "derp".into(),
+                ip: "100.90.0.173".into()
+            }
+        );
+        assert!(!p[1].online && p[1].path.is_empty());
+        assert!(parse_peers("").is_empty() && parse_peers("junk\n").is_empty());
+        let list = "me.t.ts.net\t100.107.1.255\tyes\n\
+            pixei9.t.ts.net\t100.90.0.173\tyes\n\
+            old.t.ts.net\t100.70.0.3\tno\n";
+        assert_eq!(self_ip_of(list, &p), "100.107.1.255");
+        // Two unknown addresses: it cannot be told
+        assert_eq!(self_ip_of(list, &p[..1]), "");
+        assert_eq!(self_ip_of("", &p), "");
     }
 
     #[test]

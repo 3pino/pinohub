@@ -143,6 +143,8 @@ describe('pcTunnelLabel', () => {
     error: '',
     tun: 'off',
     tunNote: '',
+    selfIp: '',
+    peers: [],
     ...over,
   });
   it('says what the tun device is', () => {

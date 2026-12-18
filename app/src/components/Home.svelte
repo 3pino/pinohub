@@ -14,7 +14,7 @@
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type ReportProgress, type ServerStatus } from '../lib/native';
+  import { isAndroid, native, type Peer, type ReportProgress, type ServerStatus } from '../lib/native';
   import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -77,6 +77,27 @@
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
+{#snippet peerRows(peers: Peer[])}
+  {#if peers.length > 0}
+    <SettingRow
+      name="他のデバイス"
+      description={`オンライン ${peers.filter((p) => p.online).length} / ${peers.length}`}
+      onclick={() => (showPeers = !showPeers)}
+    />
+    {#if showPeers}
+      <ul class="peers selectable">
+        {#each peers as p (p.name + p.ip)}
+          <li class:muted={!p.online}>
+            <span class="grow">{p.name}</span>
+            <span class="small muted">{p.path}</span>
+            <span class="small mono">{p.ip}</span>
+          </li>
+        {/each}
+      </ul>
+    {/if}
+  {/if}
+{/snippet}
+
 {#snippet serverRow(s: ServerStatus, serviceRunning: boolean)}
   {#if !s.url}
     <SettingRow name="サーバーを設定してください" icon={CircleAlert} class="check-warn">
@@ -109,7 +130,7 @@
       <Section title="tailnet">
         <SettingRow
           name={pcTunnelLabel(t)}
-          description={t.state === 'off' ? undefined : [t.hostname, t.network].filter(Boolean).join('  ')}
+          description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
           icon={t.state === 'running' ? CircleCheck : undefined}
           class={t.state === 'running' ? 'service-ok' : ''}
           onclick={() => ui.openSettings('tunnel')}
@@ -121,6 +142,9 @@
             {/if}
           {/snippet}
         </SettingRow>
+        {#if t.state === 'running'}
+          {@render peerRows(t.peers)}
+        {/if}
       </Section>
     {/if}
   {:else if !status}
@@ -151,23 +175,8 @@
         {#each ts?.health ?? [] as h (h)}
           <StatusLine kind="warn">{h}</StatusLine>
         {/each}
-        {#if ts && ts.peers.length > 0}
-          <SettingRow
-            name="他のデバイス"
-            description={`オンライン ${ts.peers.filter((p) => p.online).length} / ${ts.peers.length}`}
-            onclick={() => (showPeers = !showPeers)}
-          />
-          {#if showPeers}
-            <ul class="peers selectable">
-              {#each ts.peers as p (p.name + p.ip)}
-                <li class:muted={!p.online}>
-                  <span class="grow">{p.name}</span>
-                  <span class="small muted">{p.path}</span>
-                  <span class="small mono">{p.ip}</span>
-                </li>
-              {/each}
-            </ul>
-          {/if}
+        {#if ts}
+          {@render peerRows(ts.peers)}
         {/if}
       </Section>
     {/if}

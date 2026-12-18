@@ -82,6 +82,9 @@ export interface TunnelStatus {
    */
   tun: 'off' | 'on' | 'setup' | 'unavailable';
   tunNote: string;
+  /** This device's address on the tailnet and the other devices (state `running`). */
+  selfIp: string;
+  peers: Peer[];
 }
 
 export interface TunnelOptions {
