@@ -1,4 +1,6 @@
 <script lang="ts">
+  import { onDestroy } from 'svelte';
+  import { isLinuxDesktop } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
@@ -15,6 +17,8 @@
   // svelte-ignore state_referenced_locally
   let name = $state(hostname);
   let waiting = $state(false);
+  let closed = false;
+  onDestroy(() => (closed = true));
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
@@ -27,18 +31,25 @@
     }
     waiting = true;
     try {
-      await native.setTunnelOptions({ ...(await native.tunnelOptions()), hostname: wanted });
-      // The connection that starts again asks for a new login link.
-      for (let i = 0; i < 40; i++) {
+      const options = await native.tunnelOptions();
+      await native.setTunnelOptions({ ...options, hostname: wanted });
+      if (options.tun && !isLinuxDesktop()) await native.tunnelSetup();
+      // Wait for the connection with the saved name, even if the core reuses the login URL.
+      for (let i = 0; i < 40 && !closed; i++) {
         await sleep(750);
         const t = await native.tunnelStatus();
-        if (t.state === 'login' && t.authUrl && t.authUrl !== authUrl) {
+        if (closed || t.hostname !== wanted) continue;
+        if (t.state === 'running') {
+          onclose();
+          return;
+        }
+        if (t.state === 'login' && t.authUrl) {
           await openExternal(t.authUrl);
           onclose();
           return;
         }
       }
-      ui.toast('ログインのリンクを取得できませんでした', 'error');
+      if (!closed) ui.toast('ログインのリンクを取得できませんでした', 'error');
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {

@@ -3,9 +3,13 @@
 //! not know are kept as they are when it writes.
 
 use serde_json::{json, Map, Value};
+use std::io::Write;
 use std::path::{Path, PathBuf};
+use std::sync::Mutex;
 
 const SCHEMA_VERSION: u64 = 1;
+// Commands for different sections can arrive together. Serialize the read-modify-write, not just the rename.
+static WRITE_LOCK: Mutex<()> = Mutex::new(());
 
 /// The folder pinohub keeps its config in (`PINOHUB_CONFIG_DIR`, an absolute path, replaces it; same as tauri-kit).
 pub fn config_dir() -> Option<PathBuf> {
@@ -57,11 +61,14 @@ pub fn set_server_url_in(dir: &Path, url: &str) -> Result<(), String> {
 
 /// Whether the first-run setup is over: it was finished, or the server was set already (a version before it).
 pub fn onboarded_in(dir: &Path) -> bool {
-    read(dir)
-        .get("onboarded")
+    let map = read(dir);
+    map.get("onboarded")
         .and_then(Value::as_bool)
-        .unwrap_or(false)
-        || !server_url_in(dir).is_empty()
+        .unwrap_or_else(|| {
+            map.get("server_url")
+                .and_then(Value::as_str)
+                .is_some_and(|url| !url.is_empty())
+        })
 }
 
 pub fn set_onboarded_in(dir: &Path, value: bool) -> Result<(), String> {
@@ -130,13 +137,30 @@ pub fn started_other_version_in(dir: &Path, current: &str) -> bool {
 
 /// Rewrites the file with `change` applied, keeping every key it does not touch.
 fn update(dir: &Path, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
+    let _guard = WRITE_LOCK.lock().map_err(|e| e.to_string())?;
     let mut map = read(dir);
     map.insert("schema_version".into(), json!(SCHEMA_VERSION));
     change(&mut map);
     std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     let tmp = dir.join("config.json.tmp");
     let body = serde_json::to_vec_pretty(&Value::Object(map)).map_err(|e| e.to_string())?;
-    std::fs::write(&tmp, body).map_err(|e| e.to_string())?;
+    // Discard a temp file left by a crash before creating a private one (also holds the tailnet auth key).
+    match std::fs::remove_file(&tmp) {
+        Ok(()) => (),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => (),
+        Err(e) => return Err(e.to_string()),
+    }
+    let mut options = std::fs::OpenOptions::new();
+    options.write(true).create_new(true);
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::OpenOptionsExt;
+        options.mode(0o600);
+    }
+    options
+        .open(&tmp)
+        .and_then(|mut file| file.write_all(&body))
+        .map_err(|e| e.to_string())?;
     std::fs::rename(&tmp, dir.join("config.json")).map_err(|e| e.to_string())
 }
 
@@ -241,8 +265,14 @@ mod tests {
         assert!(onboarded_in(&dir));
         set_onboarded_in(&dir, false).unwrap();
         assert!(!onboarded_in(&dir));
-        // A version before the first-run setup: the server is set, so there is nothing to show
+        // Saving a server during setup is not the same as finishing setup.
         set_server_url_in(&dir, "http://s:8100").unwrap();
+        assert!(!onboarded_in(&dir));
+        // An older install with a server and no onboarding flag skips setup.
+        update(&dir, |map| {
+            map.remove("onboarded");
+        })
+        .unwrap();
         assert!(onboarded_in(&dir));
         std::fs::remove_dir_all(&dir).unwrap();
     }
@@ -284,6 +314,31 @@ mod tests {
             serde_json::from_slice(&std::fs::read(dir.join("config.json")).unwrap()).unwrap();
         assert_eq!(v["schema_version"], 1);
         assert_eq!(v["server_url"], "http://s:8100");
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    #[test]
+    fn parallel_section_writes_do_not_lose_settings() {
+        let dir = temp("parallel");
+        std::thread::scope(|scope| {
+            for key in ["beta", "autostart", "onboarded", "tunnel"] {
+                let dir = &dir;
+                scope.spawn(move || set_section_in(dir, key, json!(key)).unwrap());
+            }
+        });
+        let saved = read(&dir);
+        for key in ["beta", "autostart", "onboarded", "tunnel"] {
+            assert_eq!(saved.get(key), Some(&json!(key)));
+        }
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::PermissionsExt;
+            let mode = std::fs::metadata(dir.join("config.json"))
+                .unwrap()
+                .permissions()
+                .mode();
+            assert_eq!(mode & 0o077, 0);
+        }
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

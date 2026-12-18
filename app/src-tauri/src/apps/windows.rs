@@ -83,9 +83,6 @@ pub fn install_self(
     file: &Path,
     app: &AppHandle,
 ) -> Result<(), Failure> {
-    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
-        tunnel.stop_now();
-    }
     Command::new(file)
         .args(["/P", "/UPDATE", "/R"])
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
@@ -94,6 +91,10 @@ pub fn install_self(
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
+    // On a failed spawn, leave the running connection alone.
+    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
+        tunnel.stop_now();
+    }
     app.exit(0);
     Ok(())
 }

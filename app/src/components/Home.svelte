@@ -33,7 +33,7 @@
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let testing = $state(false);
   // A control server of the user's own (not Tailscale): there is no Tailscale console for it
-  let controlUrl = $state('');
+  let controlUrl = $state<string | null>(null);
   onMount(() => {
     const read = isAndroid ? native.getSettings() : native.tunnelOptions();
     read.then((o) => (controlUrl = o.controlUrl.trim())).catch(() => {});
@@ -117,14 +117,14 @@
       {@const list = t.state === 'running' ? devices(t.hostname, t.selfIp, t.selfDns, t.peers) : []}
       <Section title="tailnet">
         {#if list.length > 0}
-          <TailnetDevices devices={list} console={!controlUrl} />
+          <TailnetDevices devices={list} console={controlUrl === ''} />
         {:else}
           <SettingRow
             name={pcTunnelLabel(t)}
             description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
             icon={t.state === 'running' ? CircleCheck : undefined}
             class={t.state === 'running' ? 'service-ok' : ''}
-            onclick={() => ui.openSettings('tunnel')}
+            onclick={t.state === 'login' && t.authUrl ? undefined : () => ui.openSettings('tunnel')}
           >
             {#snippet control()}
               {#if t.state === 'login' && t.authUrl}
@@ -168,7 +168,7 @@
           <StatusLine kind="warn">{h}</StatusLine>
         {/each}
         {#if list.length > 0}
-          <TailnetDevices devices={list} console={!controlUrl} />
+          <TailnetDevices devices={list} console={controlUrl === ''} />
         {/if}
       </Section>
     {/if}

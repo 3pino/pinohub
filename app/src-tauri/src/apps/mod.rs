@@ -177,6 +177,10 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .map_err(|e| Failure::new("download_failed", e))?
         .ok_or_else(|| Failure::new("no_release", ""))?;
     let version = catalog::version_of(&tag).to_string();
+    let is_self = entry.id == SELF_ID;
+    if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
+        return Err(Failure::new("no_release", ""));
+    }
     let package = platform::package_for(entry);
     let name = entry.asset_name(&version, package);
 
@@ -191,7 +195,6 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .map_err(|e| Failure::new("download_failed", format!("署名: {e}")))?;
 
     let pubkey = entry.pubkey;
-    let is_self = entry.id == SELF_ID;
     let installed = {
         let file = file.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {

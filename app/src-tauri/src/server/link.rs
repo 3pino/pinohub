@@ -271,35 +271,28 @@ async fn run(
             continue;
         }
         let why = tokio::select! {
-            why = session(&app, &link, &server, &via) => why,
-            changed = url.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                backoff = MIN_BACKOFF;
-                continue;
-            }
-            changed = route.changed() => {
-                if changed.is_err() {
-                    return;
-                }
-                // The way to the server changed: the connection starts over by the new one
-                if let Ok(mut o) = link.inner.outbox.lock() {
-                    *o = None;
-                }
-                link.inner.takes_up.store(false, Ordering::Relaxed);
-                link.update(|s| {
-                    s.state = "connecting";
-                    s.login.clear();
-                });
-                backoff = MIN_BACKOFF;
-                continue;
-            }
+            why = session(&app, &link, &server, &via) => Some(why),
+            _ = url.changed() => None,
+            _ = route.changed() => None,
         };
         if let Ok(mut o) = link.inner.outbox.lock() {
             *o = None;
         }
         link.inner.takes_up.store(false, Ordering::Relaxed);
+        let Some(why) = why else {
+            // The next loop uses the latest address and route, with no state from the old connection.
+            link.update(|s| {
+                s.state = if s.url.is_empty() {
+                    "off"
+                } else {
+                    "connecting"
+                };
+                s.login.clear();
+                s.error.clear();
+            });
+            backoff = MIN_BACKOFF;
+            continue;
+        };
         let was_connected = link.status().state == "connected";
         eprintln!("pinohub: server connection lost: {why}");
         link.update(|s| {
@@ -320,6 +313,12 @@ async fn run(
         tokio::select! {
             _ = tokio::time::sleep(wait) => {}
             changed = url.changed() => {
+                if changed.is_err() {
+                    return;
+                }
+                backoff = MIN_BACKOFF;
+            }
+            changed = route.changed() => {
                 if changed.is_err() {
                     return;
                 }
@@ -414,9 +413,10 @@ async fn open(
         .ok_or("サーバーのアドレスにホスト名がありません")?
         .trim_matches(['[', ']'])
         .to_owned();
-    let port = uri
-        .port_u16()
-        .unwrap_or(if uri.scheme_str() == Some("wss") { 443 } else { 80 });
+    let port = uri.port_u16().unwrap_or(match uri.scheme_str() {
+        Some("wss") => 443,
+        _ => 80,
+    });
     let stream: Box<dyn Io> = match via {
         Route::Proxy(proxy) => Box::new(
             tokio_socks::tcp::Socks5Stream::connect(("127.0.0.1", *proxy), (host.as_str(), port))

@@ -77,8 +77,10 @@
     ui.onboardingOpened = true;
     void native
       .pcOnboarded()
-      .then((done) => {
+      .then(async (done) => {
         if (done) return;
+        // Distinguish an interrupted setup from an installation that predates onboarding.
+        await native.setPcOnboarded(false).catch(() => {});
         ui.onboardingStep = null;
         ui.onboarding = 'first';
       })

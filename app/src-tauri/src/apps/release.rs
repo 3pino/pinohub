@@ -18,6 +18,7 @@ fn builder() -> reqwest::ClientBuilder {
     Client::builder()
         .user_agent(USER_AGENT)
         .connect_timeout(Duration::from_secs(15))
+        .read_timeout(Duration::from_secs(30))
 }
 
 /// Follows redirects within GitHub's hosts (https only), up to 5.
@@ -93,18 +94,21 @@ fn check_url(url: &str) -> Result<(), String> {
 /// A small text file (the `.sig`).
 pub async fn fetch_text(url: &str) -> Result<String, String> {
     check_url(url)?;
-    let resp = following()?
+    let mut resp = following()?
         .get(url)
         .timeout(Duration::from_secs(30))
         .send()
         .await
         .and_then(|r| r.error_for_status())
         .map_err(|e| e.to_string())?;
-    let bytes = resp.bytes().await.map_err(|e| e.to_string())?;
-    if bytes.len() > MAX_SIG_BYTES {
-        return Err("too big".into());
+    let mut bytes = Vec::new();
+    while let Some(chunk) = resp.chunk().await.map_err(|e| e.to_string())? {
+        if chunk.len() > MAX_SIG_BYTES - bytes.len() {
+            return Err("too big".into());
+        }
+        bytes.extend_from_slice(&chunk);
     }
-    String::from_utf8(bytes.to_vec()).map_err(|_| "not text".into())
+    String::from_utf8(bytes).map_err(|_| "not text".into())
 }
 
 /// Saves the file at `url` to `dest` (replacing it).

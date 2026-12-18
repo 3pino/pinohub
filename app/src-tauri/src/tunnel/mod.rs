@@ -3,8 +3,7 @@
 //! Tailscale of its own: the core is the tailnet node (docs/tunnel.md, "PC").
 //!
 //! It is a local proxy: SOCKS5/HTTP on `127.0.0.1:<port>`, which needs no privilege. pinohub's own connection to the
-//! server goes through it (`server/link.rs`, by [`Route`]); another app of 3pino reaches the tailnet through it too
-//! (the address is in what pinohub hands them, `server/handoff.rs`).
+//! server goes through it (`server/link.rs`, by [`Route`]). Other apps use the OS network and need the tun device.
 //!
 //! With the option `tun`, the tailnet's addresses are also routed into a tun device, so any program (ssh, SMB, ...)
 //! reaches the tailnet. That needs a privilege: on Linux the core has CAP_NET_ADMIN (the .deb's postinst gives it;
@@ -253,6 +252,7 @@ impl Tunnel {
 
     /// Ends the core now (pinohub is exiting; the child would not outlive it for long, but not on its own).
     pub fn stop_now(&self) {
+        forget_dns_suffix();
         if self.inner.elevated.swap(false, Ordering::Relaxed) {
             #[cfg(windows)]
             elevated::stop();
@@ -385,17 +385,6 @@ fn stop_os_tailscale() -> Result<(), String> {
     Err("この OS は未対応".into())
 }
 
-/// Windows: takes the elevated core's setup away (the administrator's approval is asked).
-#[tauri::command]
-pub async fn tunnel_cleanup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
-    let t = tunnel.inner().clone();
-    tauri::async_runtime::spawn_blocking(cleanup)
-        .await
-        .map_err(|e| e.to_string())??;
-    t.kick();
-    Ok(())
-}
-
 #[cfg(windows)]
 fn setup(o: &Options) -> Result<(), String> {
     let core = core_path().ok_or("この版は未対応")?;
@@ -440,17 +429,6 @@ fn setup(o: &Options) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn setup(_: &Options) -> Result<(), String> {
-    Err("Windows だけです".into())
-}
-
-#[cfg(windows)]
-fn cleanup() -> Result<(), String> {
-    let layout = elevated::Layout::current().ok_or("ProgramData がありません")?;
-    elevated::run_elevated(&elevated::remove_script(&layout))
-}
-
-#[cfg(not(windows))]
-fn cleanup() -> Result<(), String> {
     Err("Windows だけです".into())
 }
 
@@ -579,8 +557,13 @@ fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
 
 /// The last line of a log (what the core said when it stopped).
 fn last_line(path: &Path) -> Option<String> {
-    let bytes = std::fs::read(path).ok()?;
-    let text = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(4096)..]).into_owned();
+    use std::io::{Read, Seek, SeekFrom};
+    let mut file = std::fs::File::open(path).ok()?;
+    file.seek(SeekFrom::Start(file.metadata().ok()?.len().saturating_sub(4096)))
+        .ok()?;
+    let mut bytes = Vec::new();
+    file.take(4096).read_to_end(&mut bytes).ok()?;
+    let text = String::from_utf8_lossy(&bytes);
     let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
     Some(line.trim().chars().take(240).collect())
 }
@@ -595,6 +578,7 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
         let core = match (o.enabled, core_path()) {
             (true, Some(core)) => core,
             (enabled, _) => {
+                end_leftover_task().await;
                 tunnel.set_status(|s| {
                     *s = TunnelStatus {
                         enabled,
@@ -617,6 +601,7 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
             .await
             .unwrap_or(false)
         {
+            end_leftover_task().await;
             tunnel.set_status(|s| {
                 *s = TunnelStatus {
                     enabled: true,
@@ -653,23 +638,22 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
         });
         tunnel.set_route(Route::Waiting(MSG_STARTING.into()));
         let started = Instant::now();
-        let why = tokio::select! {
-            why = session(&tunnel, &core, &o, &plan) => why,
-            // The OS's Tailscale started: the core ends (above, the loop then waits)
-            _ = os_tailscale_changes(false) => {
-                backoff = MIN_BACKOFF;
-                continue;
-            }
-            changed = options.changed() => {
-                // The core is ended with the dropped session
-                if changed.is_err() {
-                    return;
-                }
-                backoff = MIN_BACKOFF;
-                continue;
-            }
+        // Starting a scheduled task cannot be cancelled by dropping a future. Complete the start before
+        // selecting so that a settings change or a Tailscale conflict can always stop that task again.
+        let why = match start_session(&tunnel, &plan).await {
+            Ok(()) => tokio::select! {
+                why = session(&tunnel, &core, &o, &plan) => Some(why),
+                _ = os_tailscale_changes(false) => None,
+                _ = options.changed() => None,
+            },
+            Err(why) => Some(why),
         };
-        tunnel.stop_now();
+        let stopping = tunnel.clone();
+        let _ = tauri::async_runtime::spawn_blocking(move || stopping.stop_now()).await;
+        let Some(why) = why else {
+            backoff = MIN_BACKOFF;
+            continue;
+        };
         eprintln!("pinohub: the tailnet core stopped: {why}");
         if plan == Plan::ChildTun && started.elapsed() < TUN_GRACE {
             // It ended at once with the tun device: no privilege (or no device). The proxy only, for now.
@@ -682,6 +666,9 @@ async fn run(tunnel: Tunnel, mut options: watch::Receiver<Options>) {
             s.state = "error";
             s.error = why;
             s.auth_url.clear();
+            s.self_ip.clear();
+            s.self_dns.clear();
+            s.peers.clear();
         });
         tunnel.set_route(Route::Waiting(MSG_RESTART.into()));
         if started.elapsed() >= GOOD_RUN {
@@ -819,6 +806,21 @@ async fn end_leftover_task() {
     }
 }
 
+/// Starts the task before the cancellable part of the session, if the core runs elevated.
+async fn start_session(tunnel: &Tunnel, plan: &Plan) -> Result<(), String> {
+    #[cfg(windows)]
+    if matches!(plan, Plan::Elevated(_)) {
+        tauri::async_runtime::spawn_blocking(elevated::start)
+            .await
+            .map_err(|e| e.to_string())?
+            .map_err(|e| format!("tailnet の接続を起動できません（{e}）"))?;
+        tunnel.inner.elevated.store(true, Ordering::Relaxed);
+    }
+    #[cfg(not(windows))]
+    let _ = (tunnel, plan);
+    Ok(())
+}
+
 /// One run of the core, until it ends; returns why.
 async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> String {
     if let Plan::Elevated(installed) = plan {
@@ -868,6 +870,10 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
     loop {
         tokio::select! {
             exit = child.wait() => {
+                if let Ok(mut pid) = tunnel.inner.pid.lock() {
+                    *pid = None;
+                }
+                let _ = std::fs::remove_file(&paths.pid);
                 let said = last_line(&paths.stderr).or_else(|| last_line(&paths.log));
                 let code = match exit {
                     Ok(s) => s.code().map(|c| format!("終了コード {c}")).unwrap_or_else(|| "シグナルで終了".into()),
@@ -886,18 +892,12 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
     }
 }
 
-/// The elevated core (Windows): started as the task, watched through its `api` and the task's state.
+/// Watches the elevated core (Windows) through its API and the task's state.
 #[cfg(windows)]
 async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::Installed) -> String {
     let Some(layout) = elevated::Layout::current() else {
         return "ProgramData がありません".into();
     };
-    match tauri::async_runtime::spawn_blocking(elevated::start).await {
-        Ok(Ok(())) => {}
-        Ok(Err(e)) => return format!("tailnet の接続を起動できません（{e}）"),
-        Err(e) => return e.to_string(),
-    }
-    tunnel.inner.elevated.store(true, Ordering::Relaxed);
     eprintln!(
         "pinohub: the elevated tailnet core runs (proxy 127.0.0.1:{}, tun)",
         installed.proxy_port
@@ -968,11 +968,9 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     tunnel.set_status(|s| {
         s.state = state;
         s.network = backend.network.clone();
-        if state == "running" {
-            s.self_ip = backend.self_ip.clone();
-            s.self_dns = backend.self_dns.clone();
-            s.peers = backend.peers.clone();
-        }
+        s.self_ip = backend.self_ip.clone();
+        s.self_dns = backend.self_dns.clone();
+        s.peers = backend.peers.clone();
         s.auth_url = if state == "login" {
             backend.auth_url.clone()
         } else {
@@ -982,7 +980,7 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     });
     tunnel.set_route(route);
     if state == "running" {
-        search_domain(tunnel, &backend.suffix);
+        search_domain(tunnel, dns_suffix(&backend.self_dns));
     } else {
         forget_dns_suffix();
     }
@@ -994,14 +992,13 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
 }
 
 /// The tailnet's DNS suffix becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`
-/// (what the OS's Tailscale does). Not the tailnet's own name (`Network:`): that can be another one
-/// (`example.github`); the suffix is what the peers' names end with.
+/// Use this node's MagicDNS name rather than the network's display name or another node's suffix.
 ///
 /// Linux: best effort, in the background; without the device (no tun) or without `resolvectl` it does nothing.
 /// The core's own setting of the device (`~.`, the DNS) is kept.
 #[cfg(target_os = "linux")]
-fn search_domain(_: &Tunnel, suffix: &str) {
-    if !is_domain(suffix) {
+fn search_domain(tunnel: &Tunnel, suffix: &str) {
+    if tunnel.status().tun != "on" || !is_domain(suffix) {
         return;
     }
     let network = suffix.to_owned();
@@ -1083,8 +1080,6 @@ struct Backend {
     state: String,
     network: String,
     auth_url: String,
-    /// The DNS suffix of the tailnet (`example.ts.net`), when running.
-    suffix: String,
     /// The other devices and this one's address, when running.
     peers: Vec<Peer>,
     self_ip: String,
@@ -1110,13 +1105,13 @@ fn parse_peers(text: &str) -> Vec<Peer> {
             let mut f = line.split('\t');
             let name = f.next()?.trim();
             let ip = f.next()?.trim();
-            let online = f.next()?.trim() == "yes";
-            let path = f.next().unwrap_or("").trim();
-            if name.is_empty() || ip.is_empty() {
+            let online = online_flag(f.next()?)?;
+            let path = f.next()?.trim();
+            if ip.parse::<std::net::IpAddr>().is_err() {
                 return None;
             }
             Some(Peer {
-                name: name.to_owned(),
+                name: name.trim_end_matches(" (exit node)").to_owned(),
                 online,
                 path: if path == "-" { "" } else { path }.to_owned(),
                 ip: ip.to_owned(),
@@ -1126,44 +1121,64 @@ fn parse_peers(text: &str) -> Vec<Peer> {
         .collect()
 }
 
-/// This device's address: the one device `api tailscale peer list` has that `peers` does not (that one lists the
-/// others only). Empty when it cannot be told.
-fn self_ip_of(list: &str, peers: &[Peer]) -> String {
-    let mut others = list
-        .lines()
-        .filter_map(|l| l.split('\t').nth(1))
-        .map(str::trim)
-        .filter(|ip| !ip.is_empty() && !peers.iter().any(|p| p.ip == *ip));
-    match (others.next(), others.next()) {
-        (Some(ip), None) => ip.to_owned(),
-        _ => String::new(),
+fn online_flag(value: &str) -> Option<bool> {
+    match value.trim() {
+        "yes" => Some(true),
+        "no" => Some(false),
+        _ => None,
     }
 }
 
-/// The suffix most of the listed peers' names end with (`api tailscale peer list`: `name.suffix<TAB>address<TAB>...`).
-/// A peer shared from another tailnet has its own; the one of the most peers is ours.
-fn suffix_of_peers(text: &str) -> String {
-    let mut count: Vec<(String, usize)> = Vec::new();
-    for line in text.lines() {
-        let name = line.split('\t').next().unwrap_or("").trim_end_matches('.');
-        let Some((host, suffix)) = name.split_once('.') else {
+fn dns_suffix(name: &str) -> &str {
+    name.split_once('.')
+        .filter(|(_, suffix)| suffix.contains('.') && is_domain(name))
+        .map_or("", |(_, suffix)| suffix)
+}
+
+/// The pinned core's `peer list` puts self first (when present) and includes peers without path diagnostics.
+/// Join the best-effort path data by IP, not by hostname, which is not unique.
+fn merge_peer_list(list: &str, backend: &mut Backend) {
+    let mut peers: std::collections::HashMap<_, _> = backend
+        .peers
+        .iter_mut()
+        .map(|p| (p.ip.clone(), p))
+        .collect();
+    let mut missing = Vec::new();
+    for (i, line) in list.lines().enumerate() {
+        let mut fields = line.split('\t');
+        let name = fields
+            .next()
+            .unwrap_or_default()
+            .trim()
+            .trim_end_matches('.');
+        let ip = fields.next().unwrap_or_default().trim();
+        let Some(online) = fields.next().and_then(online_flag) else {
             continue;
         };
-        if host.is_empty() || !suffix.contains('.') || !is_domain(suffix) {
+        if ip.parse::<std::net::IpAddr>().is_err() {
             continue;
         }
-        match count.iter_mut().find(|(s, _)| s == suffix) {
-            Some(c) => c.1 += 1,
-            None => count.push((suffix.to_owned(), 1)),
+        let dns = if dns_suffix(name).is_empty() {
+            ""
+        } else {
+            name
+        };
+        if let Some(peer) = peers.get_mut(ip) {
+            peer.dns = dns.to_owned();
+        } else if i == 0 && online {
+            backend.self_ip = ip.to_owned();
+            backend.self_dns = dns.to_owned();
+        } else {
+            missing.push(Peer {
+                name: name.split('.').next().unwrap_or_default().to_owned(),
+                ip: ip.to_owned(),
+                dns: dns.to_owned(),
+                online,
+                ..Peer::default()
+            });
         }
     }
-    // The first one with the most (the list has the order the core gave)
-    let most = count.iter().map(|c| c.1).max().unwrap_or(0);
-    count
-        .into_iter()
-        .find(|c| c.1 == most)
-        .map(|c| c.0)
-        .unwrap_or_default()
+    backend.peers.extend(missing);
 }
 
 /// What the core prints for `api tailscale <args>`; None when it fails.
@@ -1184,29 +1199,17 @@ async fn api_text(core: &Path, api_port: u16, secret: &str, args: &[&str]) -> Op
     }
 }
 
-/// The full name `api tailscale peer list` gives to an address (first column, no trailing dot).
-fn dns_of(list: &str, ip: &str) -> String {
-    list.lines()
-        .find_map(|l| {
-            let mut f = l.split('\t');
-            let name = f.next()?.trim().trim_end_matches('.');
-            (f.next()?.trim() == ip && name.contains('.')).then(|| name.to_owned())
-        })
-        .unwrap_or_default()
-}
-
-/// The devices, this one's address and the tailnet's DNS suffix, into [backend].
+/// The two lists are independent: keep what either command could read, without delaying each other.
 async fn ask_peers(core: &Path, api_port: u16, secret: &str, backend: &mut Backend) {
-    if let Some(text) = api_text(core, api_port, secret, &["peers"]).await {
+    let (paths, list) = tokio::join!(
+        api_text(core, api_port, secret, &["peers"]),
+        api_text(core, api_port, secret, &["peer", "list"]),
+    );
+    if let Some(text) = paths {
         backend.peers = parse_peers(&text);
     }
-    if let Some(list) = api_text(core, api_port, secret, &["peer", "list"]).await {
-        backend.self_ip = self_ip_of(&list, &backend.peers);
-        backend.self_dns = dns_of(&list, &backend.self_ip);
-        for p in &mut backend.peers {
-            p.dns = dns_of(&list, &p.ip);
-        }
-        backend.suffix = suffix_of_peers(&list);
+    if let Some(list) = list {
+        merge_peer_list(&list, backend);
     }
 }
 
@@ -1559,6 +1562,7 @@ mod tests {
         )
         .await;
         assert!(matches!(*tunnel.route().borrow(), Route::Direct));
+        assert!(tunnel.inner.pid.lock().unwrap().is_none());
         // (Switched off, so that this tunnel's loop goes idle and does not touch the next test's folders)
         tunnel
             .set_options(Options {
@@ -1591,30 +1595,33 @@ mod tests {
         let list = "me.t.ts.net\t100.107.1.255\tyes\n\
             pixei9.t.ts.net\t100.90.0.173\tyes\n\
             old.t.ts.net\t100.70.0.3\tno\n";
-        assert_eq!(self_ip_of(list, &p), "100.107.1.255");
-        // Two unknown addresses: it cannot be told
-        assert_eq!(self_ip_of(list, &p[..1]), "");
-        assert_eq!(self_ip_of("", &p), "");
-        assert_eq!(dns_of(list, "100.90.0.173"), "pixei9.t.ts.net");
-        assert_eq!(
-            dns_of("x.t.ts.net.\t100.1.1.1\tyes\n", "100.1.1.1"),
-            "x.t.ts.net"
-        );
-        assert_eq!(dns_of(list, "100.9.9.9"), "");
-        assert_eq!(dns_of("pixei9\t100.1.1.1\tyes\n", "100.1.1.1"), "");
+        let mut backend = Backend {
+            peers: p,
+            ..Backend::default()
+        };
+        merge_peer_list(list, &mut backend);
+        assert_eq!(backend.self_ip, "100.107.1.255");
+        assert_eq!(backend.self_dns, "me.t.ts.net");
+        assert_eq!(backend.peers[0].dns, "pixei9.t.ts.net");
+        assert_eq!(backend.peers[0].path, "derp");
+        // `peer list` still provides the addresses and names when path diagnostics cannot be read.
+        let mut backend = Backend::default();
+        merge_peer_list(list, &mut backend);
+        assert_eq!(backend.self_ip, "100.107.1.255");
+        assert_eq!(backend.peers.len(), 2);
+        assert_eq!(backend.peers[0].name, "pixei9");
     }
 
     #[test]
-    fn the_suffix_is_the_one_most_peers_share() {
-        let list = "me.tail1.ts.net\t100.1.1.1\tyes\n\
-            a.tail1.ts.net\t100.1.1.2\tyes\n\
-            shared.other.ts.net\t100.2.2.2\tno\n\
-            b.tail1.ts.net.\t100.1.1.3\tno\n";
-        assert_eq!(suffix_of_peers(list), "tail1.ts.net");
-        // The network's own name (`3pino.github`) is not in it, and a line with no suffix does not count
-        assert_eq!(suffix_of_peers("pixei9\t100.1.1.1\tyes\n"), "");
-        assert_eq!(suffix_of_peers(""), "");
-        assert_eq!(suffix_of_peers("a.b c.d\t1\n"), "");
+    fn shared_peers_do_not_override_the_local_dns_suffix() {
+        let list = "me.tail1.ts.net.\t100.1.1.1\tyes\n\
+            a.other.ts.net\t100.1.1.2\tyes\n\
+            b.other.ts.net\t100.1.1.3\tyes\n";
+        let mut backend = Backend::default();
+        merge_peer_list(list, &mut backend);
+        assert_eq!(dns_suffix(&backend.self_dns), "tail1.ts.net");
+        assert_eq!(dns_suffix("missing"), "");
+        assert_eq!(dns_suffix("a.b c.d"), "");
     }
 
     #[test]

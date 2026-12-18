@@ -56,11 +56,10 @@
     "final": "direct",
     "rules": [
       {
-        "action": "route",
+        "action": "reject",
         "inbound": [
           "ts"
-        ],
-        "outbound": "direct"
+        ]
       },
       {
         "action": "resolve",

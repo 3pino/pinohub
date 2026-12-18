@@ -16,7 +16,7 @@
   let { devices, console: consoleLink = true }: { devices: Device[]; console?: boolean } = $props();
 
   let menuFor = $state<string | null>(null);
-  const key = (d: Device) => d.name + d.ip;
+  const key = (d: Device) => JSON.stringify([d.self, d.ip, d.dns, d.name]);
   const online = $derived(devices.filter((d) => d.online).length);
 
   async function copy(text: string) {
@@ -52,15 +52,15 @@
       {#each devices as d (key(d))}
         <tr class:muted={!d.online}>
           <td class="name" class:self={d.self}>{d.name || d.ip}</td>
-          <td class="mono">{d.ip}</td>
+          <td class="mono address">{d.ip}</td>
           <td class="path muted">{d.path}</td>
           <td class="copy">
             <div class="device-copy">
-              <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
+              <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} aria-haspopup="menu" aria-expanded={menuFor === key(d)} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
               {#if menuFor === key(d)}
                 <Menu label="コピー" class="device-menu" onclose={() => (menuFor = null)}>
                   {#each copyChoices(d) as text (text)}
-                    <MenuItem onclick={() => copy(text)}><span class="mono">{text}</span></MenuItem>
+                    <MenuItem onclick={() => copy(text)}><span class="mono copy-text">{text}</span></MenuItem>
                   {/each}
                 </Menu>
               {/if}
@@ -92,11 +92,16 @@
   }
   .mono {
     font-family: var(--font-mono, monospace);
-    white-space: nowrap;
+  }
+  .address {
+    min-width: 12ch;
+    overflow-wrap: anywhere;
   }
   .path {
-    white-space: nowrap;
     font-size: var(--fs-base);
+  }
+  .copy-text {
+    overflow-wrap: anywhere;
   }
   .devices td.copy {
     padding-right: 0;
@@ -109,5 +114,7 @@
     position: absolute;
     top: calc(100% + 6px);
     right: 0;
+    width: max-content;
+    max-width: min(26rem, calc(100vw - 32px));
   }
 </style>

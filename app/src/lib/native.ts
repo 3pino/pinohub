@@ -294,14 +294,12 @@ export const native = {
   setTunnelOptions: (options: TunnelOptions) => call<void>('set_tunnel_options', { options }),
   /** Windows: sets the elevated core up (the administrator's approval is asked once). */
   tunnelSetup: () => call<void>('tunnel_setup'),
-  /** Windows: takes that setup away (the administrator's approval is asked). */
-  tunnelCleanup: () => call<void>('tunnel_cleanup'),
-  /** Windows: stops the OS's Tailscale and keeps it from starting again (the administrator's approval is asked). */
+  /** Stops the Tailscale app (administrator rights are asked). It can start again at the next boot. */
   tunnelStopOsTailscale: () => call<void>('tunnel_stop_os_tailscale'),
-  /** pinohub starts in the tray when the user logs in. */
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */
   pcOnboarded: () => call<boolean>('pc_onboarded'),
   setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),
+  /** Whether Pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),
   /** Sends files dropped on the window. */

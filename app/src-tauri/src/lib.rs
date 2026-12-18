@@ -76,7 +76,6 @@ pub fn run() {
             tunnel::tunnel_options,
             tunnel::set_tunnel_options,
             tunnel::tunnel_setup,
-            tunnel::tunnel_cleanup,
             tunnel::tunnel_stop_os_tailscale,
             server::server_status,
             server::set_server,

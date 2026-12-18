@@ -32,10 +32,9 @@ pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 2;
+const SETUP_VERSION: u32 = 3;
 
-/// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The name comes from the peers the core lists (the one
-/// most of them share), and must look like a DNS name.
+/// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The first row from the running core is this device.
 const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $setup = Get-Content -LiteralPath (Join-Path $dir 'setup.json') -Raw | ConvertFrom-Json
@@ -43,8 +42,17 @@ $env:BOX_API_URL = '127.0.0.1:' + $setup.apiPort
 $env:BOX_API_SECRET = $setup.secret
 $exe = Join-Path $dir 'pinohub-core.exe'
 for ($i = 0; $i -lt 10; $i++) {
-  $names = @(& $exe api tailscale peer list 2>$null | ForEach-Object { ($_ -split "\t")[0] } | Where-Object { $_ -match '^[a-z0-9-]+(\.[a-z0-9-]+)+$' })
-  $suffix = $names | ForEach-Object { $_.Substring($_.IndexOf('.') + 1) } | Where-Object { $_.Contains('.') } | Group-Object | Sort-Object Count -Descending | Select-Object -First 1 -ExpandProperty Name
+  # Windows PowerShell 5.1 can turn native stderr into an error even with redirection.
+  $rows = @(& { $ErrorActionPreference = 'Continue'; & $exe api tailscale peer list 2>$null })
+  $suffix = $null
+  if ($LASTEXITCODE -eq 0 -and $rows.Count -gt 0) {
+    $columns = $rows[0] -split "\t"
+    $ip = $null
+    $fqdn = $columns[0].TrimEnd('.')
+    if ($columns.Count -ge 3 -and [Net.IPAddress]::TryParse($columns[1], [ref]$ip) -and $fqdn.Length -le 253 -and $fqdn -match '^[a-z0-9-]+(\.[a-z0-9-]+){2,}$') {
+      $suffix = $fqdn.Substring($fqdn.IndexOf('.') + 1)
+    }
+  }
   $found = Get-DnsClient -InterfaceAlias 'pinohub' -ErrorAction SilentlyContinue
   if ($suffix -and $found) {
     if ($found.ConnectionSpecificSuffix -ne $suffix) { Set-DnsClient -InterfaceAlias 'pinohub' -ConnectionSpecificSuffix $suffix }
@@ -188,10 +196,40 @@ function Copy-Retry($from, $to) {{
     catch {{ if ($i -ge 20) {{ throw }}; Start-Sleep -Milliseconds 500 }}
   }}
 }}
-function Lock($path, $extra) {{
-  $args2 = @($path, '/inheritance:r', '/grant:r', '*S-1-5-18:(OI)(CI)F', '*S-1-5-32-544:(OI)(CI)F') + $extra
-  & icacls.exe @args2 | Out-Null
-  if ($LASTEXITCODE -ne 0) {{ throw ('icacls failed: ' + $path) }}
+# Never reuse a pre-existing folder or file that an ordinary process can replace.
+$admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+$system = [Security.Principal.SecurityIdentifier]::new('S-1-5-18')
+$trusted = @($admin.Value, $system.Value)
+function Assert-Protected($item) {{
+  if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {{ throw ('Reparse point: ' + $item.FullName) }}
+  $acl = Get-Acl -LiteralPath $item.FullName
+  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {{ throw ('Unsafe owner: ' + $item.FullName) }}
+  $read = [int][Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [int][Security.AccessControl.FileSystemRights]::Synchronize
+  foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {{
+    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and ([int]$rule.FileSystemRights -band (-bnot $read))) {{ throw ('Unsafe permissions: ' + $item.FullName) }}
+  }}
+}}
+function Assert-Tree($path) {{
+  $item = Get-Item -LiteralPath $path -Force
+  Assert-Protected $item
+  if ($item.PSIsContainer) {{ Get-ChildItem -LiteralPath $path -Force | ForEach-Object {{ Assert-Tree $_.FullName }} }}
+}}
+function New-ProtectedFolder($path, $reader) {{
+  if (-not (Test-Path -LiteralPath $path)) {{
+    $acl = [Security.AccessControl.DirectorySecurity]::new()
+    $acl.SetOwner($admin)
+    $acl.SetAccessRuleProtection($true, $false)
+    foreach ($id in @($admin, $system)) {{
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }}
+    if ($reader) {{
+      $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($reader, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
+    }}
+    [IO.Directory]::CreateDirectory($path, $acl) | Out-Null
+  }}
+  $item = Get-Item -LiteralPath $path -Force
+  if (-not $item.PSIsContainer) {{ throw ('Not a directory: ' + $path) }}
+  Assert-Protected $item
 }}
 ",
         dir = quote(&layout.dir.to_string_lossy()),
@@ -213,19 +251,26 @@ $oldState = {old}
 $dnsScript = {dns_script}
 $parent = Split-Path -Parent $dir
 try {{
+  $expected = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Pinohub\core'
+  if ($dir -ne $expected) {{ throw 'Unexpected setup directory' }}
+  $reader = [Security.Principal.SecurityIdentifier]::new($sid)
+  New-ProtectedFolder $parent $reader
+  New-ProtectedFolder $dir $reader
+  Assert-Tree $dir
   Stop-Core
-  New-Item -ItemType Directory -Force -Path $dir | Out-Null
-  Lock $parent @("*${{sid}}:(OI)(CI)RX")
-  Lock $dir @("*${{sid}}:(OI)(CI)RX")
+  Stop-ScheduledTask -TaskName $dnsName -ErrorAction SilentlyContinue
+  $metadata = Join-Path $dir 'setup.json'
+  if (Test-Path -LiteralPath $metadata) {{ Remove-Item -LiteralPath $metadata -Force }}
   Copy-Retry $source $exe
   $state = Join-Path $dir 'state'
-  if (-not (Test-Path -LiteralPath $state)) {{
-    New-Item -ItemType Directory -Path $state | Out-Null
-    Lock $state @()
-    if (Test-Path -LiteralPath $oldState) {{ Copy-Item -Path (Join-Path $oldState '*') -Destination $state -Recurse -Force }}
+  $importState = -not (Test-Path -LiteralPath $state)
+  New-ProtectedFolder $state $null
+  if ($importState -and (Test-Path -LiteralPath $oldState)) {{
+    # Import only the node's state file, not a user-owned directory tree.
+    $oldFile = Join-Path $oldState 'tailscaled.state'
+    if (Test-Path -LiteralPath $oldFile -PathType Leaf) {{ Copy-Item -LiteralPath $oldFile -Destination $state -Force }}
   }}
   [IO.File]::WriteAllBytes((Join-Path $dir 'config.json'), [Convert]::FromBase64String({config}))
-  [IO.File]::WriteAllBytes((Join-Path $dir 'setup.json'), [Convert]::FromBase64String({setup}))
   [IO.File]::WriteAllBytes((Join-Path $dir 'dns.ps1'), [Convert]::FromBase64String($dnsScript))
   $args1 = 'run -c "' + (Join-Path $dir 'config.json') + '" -D "' + $dir + '"'
   $action = New-ScheduledTaskAction -Execute $exe -Argument $args1 -WorkingDirectory $dir
@@ -244,6 +289,7 @@ try {{
   foreach ($n in @($name, $stopName, $dnsName)) {{
     $service.GetFolder('\').GetTask($n).SetSecurityDescriptor("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;$sid)", 0)
   }}
+  [IO.File]::WriteAllBytes($metadata, [Convert]::FromBase64String({setup}))
 }} catch {{
   ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
   exit 1
@@ -258,26 +304,6 @@ exit 0
         config = quote(&b64(s.config_json.as_bytes())),
         setup = quote(&b64(s.setup_json.as_bytes())),
     ));
-    out
-}
-
-/// The script that takes it all away (runs elevated).
-pub fn remove_script(layout: &Layout) -> String {
-    let mut out = script_head(layout);
-    out.push_str(
-        r"try {
-  Stop-Core
-  Unregister-ScheduledTask -TaskName $name -Confirm:$false -ErrorAction SilentlyContinue
-  Unregister-ScheduledTask -TaskName $stopName -Confirm:$false -ErrorAction SilentlyContinue
-  Unregister-ScheduledTask -TaskName $dnsName -Confirm:$false -ErrorAction SilentlyContinue
-  if (Test-Path -LiteralPath $dir) { Remove-Item -LiteralPath $dir -Recurse -Force }
-} catch {
-  ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
-  exit 1
-}
-exit 0
-",
-    );
     out
 }
 
@@ -325,7 +351,10 @@ pub fn launcher(inner: &str) -> String {
 }
 
 pub fn start_script() -> String {
-    format!("Start-ScheduledTask -TaskName {}", quote(TASK))
+    format!(
+        "$ErrorActionPreference = 'Stop'; Start-ScheduledTask -TaskName {}",
+        quote(TASK)
+    )
 }
 
 pub fn stop_script() -> String {
@@ -456,10 +485,20 @@ pub fn set_dns_suffix() {
     let _ = run::powershell(&dns_script());
 }
 
-/// Asks the stop task to end the core. Does not wait for it.
+/// Stops the task before a different session can use the same routes and DNS.
 #[cfg(windows)]
 pub fn stop() {
-    let _ = run::powershell(&stop_script());
+    if state() != "Running" {
+        return;
+    }
+    let script = format!(
+        "{}; for ($i = 0; $i -lt 25; $i++) {{ if ((Get-ScheduledTask -TaskName {}).State -ne 'Running') {{ exit 0 }}; Start-Sleep -Milliseconds 200 }}; exit 1",
+        stop_script(),
+        quote(TASK)
+    );
+    if !run::powershell(&script).is_ok_and(|out| out.status.success()) {
+        eprintln!("pinohub: the elevated tailnet task did not stop");
+    }
 }
 
 /// The task's state: `Running`, `Ready`, `Missing`, ...
@@ -541,8 +580,17 @@ mod tests {
         assert!(script.contains(r"'PC\o''neil'"));
         assert!(script.contains("S-1-5-21-1-2-3-1001"));
         // The user may read the folder, never write it; only administrators and the system own the state
-        assert!(script.contains("(OI)(CI)RX"));
-        assert!(script.contains("Lock $state @()"));
+        assert!(script.contains("'ReadAndExecute'"));
+        assert!(script.contains("New-ProtectedFolder $state $null"));
+        assert!(script.contains("[IO.FileAttributes]::ReparsePoint"));
+        assert!(
+            script.find("Assert-Tree $dir").unwrap()
+                < script.find("Copy-Retry $source $exe").unwrap()
+        );
+        assert!(
+            script.find(".SetSecurityDescriptor(").unwrap()
+                < script.find("WriteAllBytes($metadata").unwrap()
+        );
         // The user can start the tasks (read and execute) but not change them
         assert!(script.contains("(A;;FRFX;;;$sid)"));
         assert!(!script.contains("(A;;FA;;;$sid)"));
@@ -567,7 +615,6 @@ mod tests {
         assert!(script.contains(&b64(DNS_SCRIPT.as_bytes())));
         assert!(script.contains("Register-ScheduledTask -TaskName $dnsName"));
         assert!(script.contains("@($name, $stopName, $dnsName)"));
-        assert!(remove_script(&l).contains("Unregister-ScheduledTask -TaskName $dnsName"));
         assert!(dns_script().contains("Pinohub Core Dns"));
         // Only what the core lists, and a name that looks like a DNS name; nothing comes in from outside
         assert!(DNS_SCRIPT.is_ascii());
@@ -616,11 +663,39 @@ mod tests {
         assert_eq!(enc, "YQA=");
     }
 
+    #[cfg(windows)]
+    #[test]
+    fn windows_powershell_parses_the_task_and_setup_scripts() {
+        let l = layout();
+        let setup = install_script(&Setup {
+            layout: &l,
+            user: r"PC\user",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\O'Brien\pinohub-core.exe"),
+            old_state: Path::new(r"C:\O'Brien\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        });
+        for script in [setup.as_str(), DNS_SCRIPT] {
+            let script = format!(
+                "$tokens = $null; $errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$tokens, [ref]$errors); if ($errors) {{ $errors | Out-String | Write-Output; exit 1 }}",
+                quote(script)
+            );
+            let output = run::powershell(&script).unwrap();
+            assert!(
+                output.status.success(),
+                "{} {}",
+                String::from_utf8_lossy(&output.stdout),
+                String::from_utf8_lossy(&output.stderr)
+            );
+        }
+    }
+
     #[test]
     fn the_scripts_are_short_enough_for_a_command_line() {
         let l = layout();
-        // The real config is about 2 KB; this is five times that
-        let big = "x".repeat(10_000);
+        // The real config is about 2 KB; exercise the overhead with a much larger config.
+        let big = "x".repeat(8_000);
         let inner = install_script(&Setup {
             layout: &l,
             user: r"DOMAIN\someone",

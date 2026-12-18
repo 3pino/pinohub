@@ -105,7 +105,10 @@ fn install_deb(file: &Path) -> Result<(), Failure> {
     }
     // pkexec: 126 = the password dialog was dismissed, 127 = not authorized
     match out.status.code() {
-        Some(126) | Some(127) => Err(Failure::install("管理者権限の認証が取り消されました".into())),
+        Some(126) => Err(Failure::install(
+            "管理者権限の認証が取り消されました".into(),
+        )),
+        Some(127) => Err(Failure::install("管理者権限の認証に失敗しました".into())),
         _ => {
             let text = String::from_utf8_lossy(&out.stderr);
             let last = text

@@ -60,8 +60,8 @@
         return true;
     }
   });
-  // Tailscale's own app is the connection while it runs: the login can be left to it
-  const canSkip = $derived(current.id === 'login' && tunnel?.state === 'conflict');
+  // Both connections can also be configured later: e.g. a custom control server is set outside the wizard.
+  const canSkip = $derived(current.id === 'login' || current.id === 'server');
   const loaded = $derived(current.id === 'login' ? !!tunnel : current.id === 'server' ? !!server : true);
 
   // A step that becomes done while it is shown moves on by itself. One that was done already when it was first
@@ -80,12 +80,14 @@
       wasDone = d;
       return;
     }
-    if (d && !wasDone && current.auto) {
-      setTimeout(() => {
-        if (step === s) step = Math.min(s + 1, STEPS.length - 1);
-      }, 700);
-    }
+    const advance = d && !wasDone && current.auto;
     wasDone = d;
+    if (advance) {
+      const timer = setTimeout(() => {
+        if (step === s && done) step = Math.min(s + 1, STEPS.length - 1);
+      }, 700);
+      return () => clearTimeout(timer);
+    }
   });
 
   async function stopTailscale() {
@@ -114,6 +116,7 @@
       await native.setPcOnboarded(true);
     } catch (e) {
       ui.toast(errorText(e), 'error');
+      return;
     }
     ui.selectTab('home');
     onclose();

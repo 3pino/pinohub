@@ -63,11 +63,13 @@ pub fn build(i: &Input) -> Value {
     let mut inbounds = vec![
         json!({ "type": "mixed", "tag": TAG_IN, "listen": "127.0.0.1", "listen_port": i.proxy_port }),
     ];
-    let mut rules = vec![
-        // Connections that arrive from the tailnet (the endpoint rewrites the destination to 127.0.0.1)
-        // reach the apps on this PC.
-        json!({ "inbound": [TAG_TS], "action": "route", "outbound": TAG_DIRECT }),
-    ];
+    let mut rules = Vec::new();
+    if i.tun {
+        // The endpoint maps a connection to this node onto loopback. Only the supported incoming services
+        // (SSH and SMB) opt into that forwarding; never forward arbitrary loopback listeners.
+        rules.push(json!({ "inbound": [TAG_TS], "network": "tcp", "port": [22, 445], "action": "route", "outbound": TAG_DIRECT }));
+    }
+    rules.push(json!({ "inbound": [TAG_TS], "action": "reject" }));
     if i.tun {
         inbounds.push(json!({
             "type": "tun",
@@ -139,7 +141,8 @@ pub fn default_hostname(device: &str) -> String {
         name.push(c);
     }
     let full = format!("pinohub-{}", name.trim_end_matches('-'));
-    full.trim_end_matches('-').chars().take(63).collect()
+    // `full` is ASCII; trim after truncating so a long name does not end in a hyphen.
+    full[..full.len().min(63)].trim_end_matches('-').to_owned()
 }
 
 #[cfg(test)]
@@ -208,8 +211,6 @@ mod tests {
         // No default route: the internet is the OS's
         assert!(routes.iter().all(|r| r != "0.0.0.0/0" && r != "::/0"));
         assert!(routes.iter().any(|r| r == "100.64.0.0/10"));
-        // The rule that sends the tailnet's own connections to the apps stays first
-        assert_eq!(c["route"]["rules"][0]["inbound"][0], TAG_TS);
         let rules = c["route"]["rules"].as_array().unwrap();
         let hijack = rules
             .iter()
@@ -245,10 +246,18 @@ mod tests {
     }
 
     #[test]
-    fn the_first_rule_sends_the_tailnet_s_connections_to_the_apps() {
-        let rules = &sample(false)["route"]["rules"];
-        assert_eq!(rules[0]["inbound"][0], TAG_TS);
-        assert_eq!(rules[0]["outbound"], TAG_DIRECT);
+    fn only_ssh_and_smb_can_arrive_from_the_tailnet_in_tun_mode() {
+        let proxy = sample(false);
+        let tun = sample(true);
+        let proxy_rules = &proxy["route"]["rules"];
+        let tun_rules = &tun["route"]["rules"];
+        let reject = json!({ "inbound": [TAG_TS], "action": "reject" });
+        assert_eq!(proxy_rules[0], reject);
+        assert_eq!(tun_rules[1], reject);
+        assert_eq!(tun_rules[0]["inbound"], json!([TAG_TS]));
+        assert_eq!(tun_rules[0]["network"], "tcp");
+        assert_eq!(tun_rules[0]["port"], json!([22, 445]));
+        assert_eq!(tun_rules[0]["outbound"], TAG_DIRECT);
     }
 
     #[test]
@@ -258,5 +267,9 @@ mod tests {
         assert_eq!(default_hostname(""), "pinohub");
         assert_eq!(default_hostname("日本語"), "pinohub");
         assert_eq!(default_hostname(&"a".repeat(100)).len(), 63);
+        assert_eq!(
+            default_hostname(&format!("{}-b", "a".repeat(54))),
+            format!("pinohub-{}", "a".repeat(54))
+        );
     }
 }

@@ -10,8 +10,12 @@
   ${If} $UpdateMode <> 1
     ReadEnvStr $R0 "ProgramData"
     ${If} $R0 != ""
-    ${AndIf} ${FileExists} "$R0\Pinohub\*.*"
-      ExecShellWait "runas" "powershell.exe" "-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -Command $\"Stop-ScheduledTask -TaskName 'Pinohub Core' -ErrorAction SilentlyContinue; Get-Process -Name 'pinohub-core' -ErrorAction SilentlyContinue | Where-Object { $$_.Path -like '*\Pinohub\core\*' } | Stop-Process -Force -ErrorAction SilentlyContinue; Start-Sleep -Seconds 2; Unregister-ScheduledTask -TaskName 'Pinohub Core' -Confirm:$$false -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName 'Pinohub Core Stop' -Confirm:$$false -ErrorAction SilentlyContinue; Unregister-ScheduledTask -TaskName 'Pinohub Core Dns' -Confirm:$$false -ErrorAction SilentlyContinue; Remove-Item -LiteralPath (Join-Path $$env:ProgramData 'Pinohub') -Recurse -Force -ErrorAction SilentlyContinue$\"" SW_HIDE
+    ${AndIf} ${FileExists} "$R0\Pinohub\core\*.*"
+      ClearErrors
+      ExecShellWait "runas" "powershell.exe" "-NoProfile -WindowStyle Hidden -Command $\"$$p=Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Pinohub'; $$d=Join-Path $$p 'core'; $$ErrorActionPreference='SilentlyContinue'; foreach ($$s in @('',' Stop',' Dns')) { $$n='Pinohub Core'+$$s; Stop-ScheduledTask -TaskName $$n; Unregister-ScheduledTask -TaskName $$n -Confirm:$$false }; $$e=Join-Path $$d 'pinohub-core.exe'; Get-Process pinohub-core | Where-Object { $$_.Path -eq $$e } | Stop-Process -Force; $$ErrorActionPreference='Stop'; foreach ($$f in @($$p,$$d)) { if ((Get-Item -LiteralPath $$f -Force).Attributes -band [IO.FileAttributes]::ReparsePoint) { throw 'Unsafe setup directory' } }; Start-Sleep -Seconds 2; [IO.Directory]::Delete($$d,$$true)$\"" SW_HIDE
+      ${If} ${Errors}
+        Abort
+      ${EndIf}
     ${EndIf}
   ${EndIf}
 !macroend

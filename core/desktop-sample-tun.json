@@ -77,7 +77,18 @@
         "inbound": [
           "ts"
         ],
-        "outbound": "direct"
+        "network": "tcp",
+        "outbound": "direct",
+        "port": [
+          22,
+          445
+        ]
+      },
+      {
+        "action": "reject",
+        "inbound": [
+          "ts"
+        ]
       },
       {
         "action": "sniff",
