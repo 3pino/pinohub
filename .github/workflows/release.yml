@@ -72,7 +72,7 @@ jobs:
           releaseId: ${{ needs.create-release.outputs.release_id }}
           updaterJsonPreferNsis: true
           # latest.json は各ジョブでは書かず、publish でまとめて作る（並列にできる）
-          uploadUpdaterJson: false
+          includeUpdaterJson: false
       - name: Check the installed Linux core permissions
         if: runner.os == 'Linux'
         run: |
