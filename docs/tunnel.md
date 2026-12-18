@@ -134,7 +134,7 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 
 ## PC
 
-PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](../development/plan_desktop-tailnet.md)。Android との違いは、AdGuard・AdGuard VPN・tun が無いこと。
+PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](../development/plan_desktop-tailnet.md)。AdGuard・AdGuard VPN との連携は Android のみ。
 
 ```
 Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel
@@ -150,14 +150,17 @@ Pinohub（Rust。トレイに常駐する間だけ）               app/src-taur
 
 - **設定**: Android の `ConfigBuilder.kt` と同じ形で、使わないものを除いたもの。`tunnel/config.rs` が作る。`core/desktop-sample.json` は、決まった入力でのその出力で、Rust の試験が一致を確認し、`core.yml` が `sing-box check` に通す（コアが拒む設定を CI で見つける）。ポートと `api` の秘密は、起動のたびに作る。設定のファイルは認証キーを含むので、本人だけが読める（0600）
 - **起動と停止**: Pinohub が動く間だけ。アプリと同じフォルダの `pinohub-core`（Tauri の `externalBin`。deb・NSIS に同梱）。落ちたら、2 秒から 1 分まで待ちを延ばして起動し直す（1 分動いたら戻す）。「設定」→「tailnet」の保存でも起動し直す。Pinohub が終わるとき（`RunEvent::Exit`）に止める。Pinohub が強制終了されて残ったプロセスは、次の起動で `core.pid` から止める（`pinohub-core` のときだけ）
-- **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 30 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
+- **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 15 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
-- **tun**（「設定」→「tailnet」→「他のアプリケーションでも使えるようにする」（トグルを入れたときに保存し、Windows はその場で管理者権限を求める。切るときは何も求めない））: tailnet のアドレス（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）だけを tun に入れる。インターネットの通信は OS のまま。DNS は、コアの `auto_route` が OS の DNS をこの tun の DNS（`198.19.0.2`）に向け、コアが `hijack-dns` で受けて、tailnet の名前は tailscale endpoint（MagicDNS）、それ以外は OS の DNS で引く。SSH・SMB など、プロキシを使えないプログラムから `100.x.y.z` に接続できる。デバイス自身のアドレスは `198.19.0.1/30`（Android の `172.19` は Docker のネットワークと重なりやすい）、stack は Android と同じ `gvisor`。**OS の Tailscale とは同時に使えない**（どちらも `100.64.0.0/10` と DNS を取る）。tun だけではなく、**内蔵コアそのもの**が使えない（tailnet のデバイスを 2 つ登録してしまうし、DNS も取り合う）。OS の Tailscale が動作していると（Linux: `tailscale0` がある。Windows: サービス `Tailscale` が動作中）、コアを起動せず、状態は `conflict`、通信は OS のネットワーク（＝OS の Tailscale）に任せる。**Tailscale を終了しないと、Pinohub の接続は始まらない**。Tailscale が止まると、5 秒以内に自動でコアを起動し、Tailscale が動き始めたときはコアを終わらせる。「設定」→「tailnet」に「Tailscale アプリが動作中」と「Tailscale を終了」のボタンを出す。Windows は管理者権限を得て `Stop-Service Tailscale`、Linux は `pkexec` の認証ダイアログのあと、`systemctl stop tailscaled`（snap は `snap stop tailscale`）を実行する。無効にはしない（次の起動で Tailscale が動作していれば、Pinohub は待つだけで、通信は Tailscale でできる）。**名前（MagicDNS）は、完全な名前（`host.tailnet.ts.net`）で接続できる**（Linux・Windows の実機で確認した）。短い名前（`host`）も引ける：検索ドメインは、tailnet の名前（`Network:`。`3pino.github` のように、DNS の名前ではないことがある）ではなく、`api tailscale peer list` のデバイスの名前の末尾（`tail695e9a.ts.net`。多くのデバイスが共有するもの）にする。Linux は、コアが接続したら、Pinohub が `resolvectl domain pinohub ~. <サフィックス>` で足す（権限は要らない。`resolvectl` が無ければ何もしない）。Windows は、管理者権限の設定が作るタスク `Pinohub Core Dns`（ユーザーは起動だけできる）が、`dns.ps1` で tun の接続別 DNS サフィックスに設定する（コアが接続するたびに 1 回。サフィックスはスクリプトがコアに聞く）。権限:
-  - **Linux**: `.deb` だけ。postinst（`app/src-tauri/linux/postinst.sh`）が `setcap cap_net_admin+ep /usr/bin/pinohub-core` を付ける。コアはこれまでどおり子プロセス。tun の DNS は systemd-resolved に D-Bus で設定する（ログインのたびに）。その polkit の操作（`org.freedesktop.resolve1.set-*`・`revert`）は既定で管理者のパスワードを求める（5 回）ので、`.deb` が `/usr/share/polkit-1/rules.d/50-pinohub.rules` を置き、`sudo` グループの人のローカルで有効なセッションだけ、パスワードなしで許可する（NetworkManager の規則と同じ形）。AppImage は出さない（起動のたびにパスが変わり、権限を付けられない）。権限が無いときは、コアが tun で 20 秒以内に終わる（`operation not permitted`）ので、プロキシだけで起動し直して、理由を画面に出す
+- **tun**: 「他のアプリケーションでも使えるようにする」で有効にします。tailnet のアドレスと DNS だけを tun に入れます。tailnet からこの PC への着信は SSH と SMB に限り、他のローカル待受には転送しません。
+- **Tailscale アプリ**: 動作中は内蔵コアを停止し、通信を OS に任せます。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
+- **MagicDNS**: 検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
+- **権限**:
+  - **Linux**: `.deb` の postinst は、`root` と `sudo` グループだけが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無ければプロキシに戻ります。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスだけに限定されません。
   - **Windows**: 管理者権限（UAC）を 1 回だけ求める（トグルを入れたとき）。`%ProgramData%\Pinohub\core\`（管理者だけが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」だけで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」だけにし、タスクが動かすコアと設定も管理者だけが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアが更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシだけ）。ポートと `api` の秘密は、設定のときに決めて固定する。アンインストールで全部消す（NSIS のフック）
-  - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `schtasks /End`）。強制終了されて残ったコアは、次の起動で引き継ぐ
+  - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `schtasks /End`）。強制終了後のコアは、同じ設定なら次の起動で再利用し、別の設定なら停止する
 - **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身だけが使う
 - **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
 

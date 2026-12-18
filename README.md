@@ -41,8 +41,8 @@ AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/o
 Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。
 
 1. **tailnet にログイン**: デバイスの名前を決めて、ブラウザでログイン。Pinohub が自分で tailnet に接続するので、Tailscale アプリは不要です
-2. **サーバー**: 3pino Works Server のアドレスを指定し、接続できると次へ進めます
-3. **他のアプリケーションでも使えるようにする**: オンにすると、SSH・SMB など、Pinohub 以外のアプリケーションも tailnet に接続できます。Windows は管理者権限を 1 回だけ求めます
+2. **サーバー**: 3pino Works Server のアドレスを指定します
+3. **他のアプリケーションでも使えるようにする**: オンにすると、Pinohub 以外のアプリケーションも tailnet に接続できます。tailnet からこの PC に接続できるのは、SSH と SMB です。管理者権限が必要です
 4. **ログイン時に起動**: オンにすると、ログインしたときにトレイだけで起動します
 
 これらは、あとから「設定」の「tailnet」「サーバー」「ログイン時に起動」でも変えられます。

@@ -73,6 +73,16 @@ jobs:
           updaterJsonPreferNsis: true
           # latest.json は各ジョブでは書かず、publish でまとめて作る（並列にできる）
           uploadUpdaterJson: false
+      - name: Check the installed Linux core permissions
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get install -y libcap2-bin
+          sudo dpkg -i app/src-tauri/target/release/bundle/deb/*.deb
+          test "$(stat -c '%U:%G:%a' /usr/lib/pinohub/pinohub-core)" = 'root:sudo:750'
+          test "$(getcap /usr/lib/pinohub/pinohub-core)" = '/usr/lib/pinohub/pinohub-core cap_net_admin=ep'
+          test -z "$(getcap /usr/bin/pinohub-core)"
+          sudo -u nobody test ! -x /usr/lib/pinohub/pinohub-core
+          test -r /usr/share/polkit-1/rules.d/50-pinohub.rules
 
   android:
     needs: create-release

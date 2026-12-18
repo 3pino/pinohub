@@ -49,7 +49,7 @@ for ($i = 0; $i -lt 10; $i++) {
     $columns = $rows[0] -split "\t"
     $ip = $null
     $fqdn = $columns[0].TrimEnd('.')
-    if ($columns.Count -ge 3 -and [Net.IPAddress]::TryParse($columns[1], [ref]$ip) -and $fqdn.Length -le 253 -and $fqdn -match '^[a-z0-9-]+(\.[a-z0-9-]+){2,}$') {
+    if ($columns.Count -ge 3 -and $columns[2] -eq 'yes' -and [Net.IPAddress]::TryParse($columns[1], [ref]$ip) -and $fqdn.Length -le 253 -and $fqdn -match '^[a-z0-9-]+(\.[a-z0-9-]+){2,}$') {
       $suffix = $fqdn.Substring($fqdn.IndexOf('.') + 1)
     }
   }
@@ -192,7 +192,7 @@ function Stop-Core {{
 }}
 function Copy-Retry($from, $to) {{
   for ($i = 0; ; $i++) {{
-    try {{ Copy-Item -LiteralPath $from -Destination $to -Force -ErrorAction Stop; return }}
+    try {{ [IO.File]::Copy($from, $to, $true); return }}
     catch {{ if ($i -ge 20) {{ throw }}; Start-Sleep -Milliseconds 500 }}
   }}
 }}
@@ -203,11 +203,14 @@ $trusted = @($admin.Value, $system.Value)
 function Assert-Protected($item) {{
   if ($item.Attributes -band [IO.FileAttributes]::ReparsePoint) {{ throw ('Reparse point: ' + $item.FullName) }}
   $acl = Get-Acl -LiteralPath $item.FullName
-  if ($acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {{ throw ('Unsafe owner: ' + $item.FullName) }}
+  $ownerLimited = $false
   $read = [int][Security.AccessControl.FileSystemRights]::ReadAndExecute -bor [int][Security.AccessControl.FileSystemRights]::Synchronize
   foreach ($rule in $acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier])) {{
-    if ($rule.AccessControlType -eq 'Allow' -and $rule.IdentityReference.Value -notin $trusted -and ([int]$rule.FileSystemRights -band (-bnot $read))) {{ throw ('Unsafe permissions: ' + $item.FullName) }}
+    if ($rule.AccessControlType -ne 'Allow') {{ continue }}
+    if ($rule.IdentityReference.Value -notin $trusted -and ([int]$rule.FileSystemRights -band (-bnot $read))) {{ throw ('Unsafe permissions: ' + $item.FullName) }}
+    if ($rule.IdentityReference.Value -eq 'S-1-3-4' -and -not ($rule.PropagationFlags -band [Security.AccessControl.PropagationFlags]::InheritOnly)) {{ $ownerLimited = $true }}
   }}
+  if (-not $ownerLimited -and $acl.GetOwner([Security.Principal.SecurityIdentifier]).Value -notin $trusted) {{ throw ('Unsafe owner: ' + $item.FullName) }}
 }}
 function Assert-Tree($path) {{
   $item = Get-Item -LiteralPath $path -Force
@@ -222,6 +225,9 @@ function New-ProtectedFolder($path, $reader) {{
     foreach ($id in @($admin, $system)) {{
       $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id, 'FullControl', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     }}
+    # OWNER RIGHTS prevents newly-created files from granting implicit WRITE_DAC to a split-token owner.
+    $own = [Security.Principal.SecurityIdentifier]::new('S-1-3-4')
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($own, 'ReadPermissions', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     if ($reader) {{
       $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($reader, 'ReadAndExecute', 'ContainerInherit,ObjectInherit', 'None', 'Allow'))
     }}
@@ -287,7 +293,8 @@ try {{
   $service = New-Object -ComObject 'Schedule.Service'
   $service.Connect()
   foreach ($n in @($name, $stopName, $dnsName)) {{
-    $service.GetFolder('\').GetTask($n).SetSecurityDescriptor("D:(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;$sid)", 0)
+    # Do not let the task service add an ACE for the principal (TASK_DONT_ADD_PRINCIPAL_ACE).
+    $service.GetFolder('\').GetTask($n).SetSecurityDescriptor("O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;$sid)", 16)
   }}
   [IO.File]::WriteAllBytes($metadata, [Convert]::FromBase64String({setup}))
 }} catch {{
@@ -583,6 +590,7 @@ mod tests {
         assert!(script.contains("'ReadAndExecute'"));
         assert!(script.contains("New-ProtectedFolder $state $null"));
         assert!(script.contains("[IO.FileAttributes]::ReparsePoint"));
+        assert!(script.contains("S-1-3-4"));
         assert!(
             script.find("Assert-Tree $dir").unwrap()
                 < script.find("Copy-Retry $source $exe").unwrap()

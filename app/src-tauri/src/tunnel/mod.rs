@@ -448,6 +448,17 @@ fn core_path() -> Option<PathBuf> {
     path.is_file().then_some(path)
 }
 
+/// The installed Linux CLI stays unprivileged; only the TUN session uses the restricted copy.
+fn session_core(core: &Path, plan: &Plan) -> PathBuf {
+    #[cfg(target_os = "linux")]
+    if *plan == Plan::ChildTun && core == Path::new("/usr/bin/pinohub-core") {
+        return PathBuf::from("/usr/lib/pinohub/pinohub-core");
+    }
+    #[cfg(not(target_os = "linux"))]
+    let _ = plan;
+    core.to_owned()
+}
+
 /// The core's files: `<config dir>/tunnel/` (the config with the auth key in it, the logs, the node's state).
 struct Paths {
     dir: PathBuf,
@@ -559,8 +570,8 @@ fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
 fn last_line(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
-    file.seek(SeekFrom::Start(file.metadata().ok()?.len().saturating_sub(4096)))
-        .ok()?;
+    let offset = file.metadata().ok()?.len().saturating_sub(4096);
+    file.seek(SeekFrom::Start(offset)).ok()?;
     let mut bytes = Vec::new();
     file.take(4096).read_to_end(&mut bytes).ok()?;
     let text = String::from_utf8_lossy(&bytes);
@@ -843,7 +854,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
         Ok(f) => Stdio::from(f),
         Err(_) => Stdio::null(),
     };
-    let mut cmd = Command::new(core);
+    let mut cmd = Command::new(session_core(core, plan));
     cmd.arg("run")
         .arg("-c")
         .arg(&paths.config)
@@ -1366,6 +1377,19 @@ mod tests {
             Route::Direct
         );
         assert!(matches!(initial_route(&on, true), Route::Waiting(_)));
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn only_the_installed_linux_tun_session_uses_the_capability_binary() {
+        let plain = Path::new("/usr/bin/pinohub-core");
+        assert_eq!(session_core(plain, &Plan::Proxy), plain);
+        assert_eq!(
+            session_core(plain, &Plan::ChildTun),
+            Path::new("/usr/lib/pinohub/pinohub-core")
+        );
+        let developer = Path::new("/tmp/fake-core");
+        assert_eq!(session_core(developer, &Plan::ChildTun), developer);
     }
 
     /// The whole loop with a stand-in for the core (a script that answers like it): the route follows what the
