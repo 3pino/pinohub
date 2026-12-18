@@ -138,6 +138,8 @@ pub struct TunnelStatus {
     pub tun_note: String,
     /// This device's address on the tailnet and the other devices (state `running`).
     pub self_ip: String,
+    /// Its full name on the tailnet (`host.tail1234.ts.net`).
+    pub self_dns: String,
     pub peers: Vec<Peer>,
 }
 
@@ -968,6 +970,7 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
         s.network = backend.network.clone();
         if state == "running" {
             s.self_ip = backend.self_ip.clone();
+            s.self_dns = backend.self_dns.clone();
             s.peers = backend.peers.clone();
         }
         s.auth_url = if state == "login" {
@@ -1085,6 +1088,7 @@ struct Backend {
     /// The other devices and this one's address, when running.
     peers: Vec<Peer>,
     self_ip: String,
+    self_dns: String,
 }
 
 /// Another device of the tailnet (native.ts `Peer`).
@@ -1095,6 +1099,8 @@ pub struct Peer {
     /// `direct`, `derp`, ... (empty when there is no path).
     pub path: String,
     pub ip: String,
+    /// The full name (`host.tail1234.ts.net`); empty when the list does not have it.
+    pub dns: String,
 }
 
 /// `api tailscale peers`: `name<TAB>address<TAB>yes|no<TAB>path<TAB>...` for each other device.
@@ -1114,6 +1120,7 @@ fn parse_peers(text: &str) -> Vec<Peer> {
                 online,
                 path: if path == "-" { "" } else { path }.to_owned(),
                 ip: ip.to_owned(),
+                dns: String::new(),
             })
         })
         .collect()
@@ -1177,6 +1184,17 @@ async fn api_text(core: &Path, api_port: u16, secret: &str, args: &[&str]) -> Op
     }
 }
 
+/// The full name `api tailscale peer list` gives to an address (first column, no trailing dot).
+fn dns_of(list: &str, ip: &str) -> String {
+    list.lines()
+        .find_map(|l| {
+            let mut f = l.split('\t');
+            let name = f.next()?.trim().trim_end_matches('.');
+            (f.next()?.trim() == ip && name.contains('.')).then(|| name.to_owned())
+        })
+        .unwrap_or_default()
+}
+
 /// The devices, this one's address and the tailnet's DNS suffix, into [backend].
 async fn ask_peers(core: &Path, api_port: u16, secret: &str, backend: &mut Backend) {
     if let Some(text) = api_text(core, api_port, secret, &["peers"]).await {
@@ -1184,6 +1202,10 @@ async fn ask_peers(core: &Path, api_port: u16, secret: &str, backend: &mut Backe
     }
     if let Some(list) = api_text(core, api_port, secret, &["peer", "list"]).await {
         backend.self_ip = self_ip_of(&list, &backend.peers);
+        backend.self_dns = dns_of(&list, &backend.self_ip);
+        for p in &mut backend.peers {
+            p.dns = dns_of(&list, &p.ip);
+        }
         backend.suffix = suffix_of_peers(&list);
     }
 }
@@ -1560,7 +1582,8 @@ mod tests {
                 name: "pixei9".into(),
                 online: true,
                 path: "derp".into(),
-                ip: "100.90.0.173".into()
+                ip: "100.90.0.173".into(),
+                dns: String::new(),
             }
         );
         assert!(!p[1].online && p[1].path.is_empty());
@@ -1572,6 +1595,13 @@ mod tests {
         // Two unknown addresses: it cannot be told
         assert_eq!(self_ip_of(list, &p[..1]), "");
         assert_eq!(self_ip_of("", &p), "");
+        assert_eq!(dns_of(list, "100.90.0.173"), "pixei9.t.ts.net");
+        assert_eq!(
+            dns_of("x.t.ts.net.\t100.1.1.1\tyes\n", "100.1.1.1"),
+            "x.t.ts.net"
+        );
+        assert_eq!(dns_of(list, "100.9.9.9"), "");
+        assert_eq!(dns_of("pixei9\t100.1.1.1\tyes\n", "100.1.1.1"), "");
     }
 
     #[test]

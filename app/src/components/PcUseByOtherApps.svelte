@@ -5,7 +5,6 @@
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
-  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { pcTunLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
@@ -35,6 +34,7 @@
   let applying = $state(false);
   let error = $state('');
   let info = $state(false);
+  const description = $derived(applying ? '設定中' : pcTunLabel(status));
   $effect(() => {
     const on = !!tun && status?.tun !== 'setup';
     if (!applying) checked = on;
@@ -57,12 +57,17 @@
   }
 </script>
 
-<SettingRow {name} description={applying ? '設定中' : pcTunLabel(status) || undefined}>
-  {#snippet control()}
-    <IconButton label="説明" icon={Info} iconSize={16} onclick={() => (info = true)} />
+<div class="setting-row">
+  <div class="setting-row-info">
+    <div class="setting-row-name">
+      <span class="name-with-info">{name}<IconButton class="name-info" label="説明" icon={Info} iconSize={14} onclick={() => (info = true)} /></span>
+    </div>
+    {#if description}<div class="setting-row-description">{description}</div>{/if}
+  </div>
+  <div class="setting-row-control">
     <Toggle label={name} disabled={applying || tun === null} bind:checked onchange={change} />
-  {/snippet}
-</SettingRow>
+  </div>
+</div>
 {#if error}
   <p class="small" role="alert"><strong>失敗:</strong> {error}</p>
 {/if}

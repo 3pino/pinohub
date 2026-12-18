@@ -25,6 +25,7 @@ const ts = (over: Partial<TailscaleStatus>): TailscaleStatus => ({
   network: '',
   selfName: '',
   selfIps: [],
+  selfDns: '',
   authUrl: '',
   health: [],
   peers: [],
@@ -144,6 +145,7 @@ describe('pcTunnelLabel', () => {
     tun: 'off',
     tunNote: '',
     selfIp: '',
+    selfDns: '',
     peers: [],
     ...over,
   });

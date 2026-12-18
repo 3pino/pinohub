@@ -23,6 +23,8 @@ export interface Peer {
   online: boolean;
   path: string;
   ip: string;
+  /** The full name (`host.tail1234.ts.net`); empty if unknown. */
+  dns: string;
 }
 
 export interface TailscaleStatus {
@@ -32,6 +34,7 @@ export interface TailscaleStatus {
   network: string;
   selfName: string;
   selfIps: string[];
+  selfDns: string;
   authUrl: string;
   health: string[];
   peers: Peer[];
@@ -84,6 +87,7 @@ export interface TunnelStatus {
   tunNote: string;
   /** This device's address on the tailnet and the other devices (state `running`). */
   selfIp: string;
+  selfDns: string;
   peers: Peer[];
 }
 

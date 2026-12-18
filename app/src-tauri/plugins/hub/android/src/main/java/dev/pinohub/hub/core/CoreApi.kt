@@ -413,7 +413,7 @@ object CoreApi {
     private fun tailscaleJson(t: Diagnostics.Tailscale): JSONObject {
         val peers = JSONArray()
         t.peers.forEach {
-            peers.put(JSONObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip))
+            peers.put(JSONObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip).put("dns", it.dns))
         }
         return JSONObject()
             .put("state", t.state)
@@ -421,6 +421,7 @@ object CoreApi {
             .put("network", t.network)
             .put("selfName", t.selfName)
             .put("selfIps", JSONArray(t.selfIps))
+            .put("selfDns", t.selfDns)
             .put("authUrl", t.authUrl)
             .put("health", JSONArray(t.health))
             .put("peers", peers)

@@ -35,6 +35,8 @@ object Diagnostics {
         val peers: List<Peer>,
         /** Set when the status could not be read. */
         val error: String = "",
+        /** This device's name on the tailnet, like `host.tail1234.ts.net`; empty if unknown. */
+        val selfDns: String = "",
     ) {
         val running get() = state == "Running"
     }
@@ -110,6 +112,7 @@ object Diagnostics {
                 network = st.networkName.orEmpty(),
                 selfName = self?.hostName.orEmpty(),
                 selfIps = self?.let { ips(it) }.orEmpty(),
+                selfDns = self?.dnsName.orEmpty().trimEnd('.'),
                 authUrl = st.authURL.orEmpty(),
                 health = health,
                 peers = peers,

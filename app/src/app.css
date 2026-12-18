@@ -35,6 +35,14 @@
 .label-info .icon-btn {
   margin-block: -8px;
 }
+/* An info button at the upper right of a setting's name (the button is bigger than the icon: it must not make the row taller). */
+.name-with-info {
+  display: inline-flex;
+  align-items: flex-start;
+}
+.name-with-info .name-info {
+  margin: -10px -8px -14px -6px;
+}
 .setting-row-control {
   position: relative;
   flex: none;

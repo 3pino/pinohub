@@ -10,11 +10,14 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
+  import { onMount } from 'svelte';
+  import TailnetDevices from './TailnetDevices.svelte';
+  import { devices } from '../lib/devices';
   import { pcTunnelLabel, serverLabel, tailnetLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type Peer, type ReportProgress, type ServerStatus } from '../lib/native';
+  import { isAndroid, native, type ReportProgress, type ServerStatus } from '../lib/native';
   import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -29,7 +32,12 @@
   let busy = $state(false);
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let testing = $state(false);
-  let showPeers = $state(false);
+  // A control server of the user's own (not Tailscale): there is no Tailscale console for it
+  let controlUrl = $state('');
+  onMount(() => {
+    const read = isAndroid ? native.getSettings() : native.tunnelOptions();
+    read.then((o) => (controlUrl = o.controlUrl.trim())).catch(() => {});
+  });
   let loginUrl = $state<string | null>(null);
   let pcLoginUrl = $state<string | null>(null);
 
@@ -77,27 +85,6 @@
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
-{#snippet peerRows(peers: Peer[])}
-  {#if peers.length > 0}
-    <SettingRow
-      name="他のデバイス"
-      description={`オンライン ${peers.filter((p) => p.online).length} / ${peers.length}`}
-      onclick={() => (showPeers = !showPeers)}
-    />
-    {#if showPeers}
-      <ul class="peers selectable">
-        {#each peers as p (p.name + p.ip)}
-          <li class:muted={!p.online}>
-            <span class="grow">{p.name}</span>
-            <span class="small muted">{p.path}</span>
-            <span class="small mono">{p.ip}</span>
-          </li>
-        {/each}
-      </ul>
-    {/if}
-  {/if}
-{/snippet}
-
 {#snippet serverRow(s: ServerStatus, serviceRunning: boolean)}
   {#if !s.url}
     <SettingRow name="サーバーを設定してください" icon={CircleAlert} class="check-warn">
@@ -127,23 +114,25 @@
     </Section>
     {#if hub.pcTunnel && hub.pcTunnel.state !== 'missing'}
       {@const t = hub.pcTunnel}
+      {@const list = t.state === 'running' ? devices(t.hostname, t.selfIp, t.selfDns, t.peers) : []}
       <Section title="tailnet">
-        <SettingRow
-          name={pcTunnelLabel(t)}
-          description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
-          icon={t.state === 'running' ? CircleCheck : undefined}
-          class={t.state === 'running' ? 'service-ok' : ''}
-          onclick={() => ui.openSettings('tunnel')}
-        >
-          {#snippet control()}
-            {#if t.state === 'login' && t.authUrl}
-              {@const url = t.authUrl}
-              <Button variant="primary" icon={LogIn} onclick={() => (pcLoginUrl = url)}>ログイン</Button>
-            {/if}
-          {/snippet}
-        </SettingRow>
-        {#if t.state === 'running'}
-          {@render peerRows(t.peers)}
+        {#if list.length > 0}
+          <TailnetDevices devices={list} console={!controlUrl} />
+        {:else}
+          <SettingRow
+            name={pcTunnelLabel(t)}
+            description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
+            icon={t.state === 'running' ? CircleCheck : undefined}
+            class={t.state === 'running' ? 'service-ok' : ''}
+            onclick={() => ui.openSettings('tunnel')}
+          >
+            {#snippet control()}
+              {#if t.state === 'login' && t.authUrl}
+                {@const url = t.authUrl}
+                <Button variant="primary" icon={LogIn} onclick={() => (pcLoginUrl = url)}>ログイン</Button>
+              {/if}
+            {/snippet}
+          </SettingRow>
         {/if}
       </Section>
     {/if}
@@ -163,20 +152,23 @@
     </Section>
 
     {#if running}
+      {@const list = ts?.state === 'Running' && !ts.error ? devices(ts.selfName, ts.selfIps[0] ?? '', ts.selfDns, ts.peers) : []}
       <Section title="tailnet">
-        <SettingRow name={tailnetLabel(ts)} description={ts && ts.selfIps.length ? `${ts.selfName}  ${ts.selfIps[0]}` : undefined}>
-          {#snippet control()}
-            {#if ts?.authUrl}
-              {@const url = ts.authUrl}
-              <Button variant="primary" icon={LogIn} onclick={() => (loginUrl = url)}>ログイン</Button>
-            {/if}
-          {/snippet}
-        </SettingRow>
+        {#if list.length === 0}
+          <SettingRow name={tailnetLabel(ts)} description={ts && ts.selfIps.length ? `${ts.selfName}  ${ts.selfIps[0]}` : undefined}>
+            {#snippet control()}
+              {#if ts?.authUrl}
+                {@const url = ts.authUrl}
+                <Button variant="primary" icon={LogIn} onclick={() => (loginUrl = url)}>ログイン</Button>
+              {/if}
+            {/snippet}
+          </SettingRow>
+        {/if}
         {#each ts?.health ?? [] as h (h)}
           <StatusLine kind="warn">{h}</StatusLine>
         {/each}
-        {#if ts}
-          {@render peerRows(ts.peers)}
+        {#if list.length > 0}
+          <TailnetDevices devices={list} console={!controlUrl} />
         {/if}
       </Section>
     {/if}
@@ -229,22 +221,6 @@
     display: flex;
     flex-direction: column;
     gap: var(--space-2);
-  }
-  .peers {
-    list-style: none;
-    margin: 0;
-    padding: 0;
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .peers li {
-    display: flex;
-    align-items: baseline;
-    gap: var(--space-4);
-  }
-  .mono {
-    font-family: var(--font-mono, monospace);
   }
   .internet {
     margin: 0;
