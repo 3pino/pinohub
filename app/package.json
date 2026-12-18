@@ -1,7 +1,7 @@
 {
   "name": "pinohub-app",
   "private": true,
-  "version": "0.3.11-beta.16",
+  "version": "0.3.11-beta.17",
   "type": "module",
   "scripts": {
     "dev": "vite",
