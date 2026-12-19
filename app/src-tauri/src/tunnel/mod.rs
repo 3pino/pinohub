@@ -1259,11 +1259,9 @@ async fn fill_os(core: &Path, api_port: u16, secret: &str, backend: &mut Backend
             })
             .collect()
     };
-    let answers = futures_util::future::join_all(
-        asked
-            .iter()
-            .map(|(_, name)| api_text(core, api_port, secret, &["peer", "show", name.as_str()])),
-    )
+    let answers = futures_util::future::join_all(asked.iter().map(|(_, name)| async move {
+        api_text(core, api_port, secret, &["peer", "show", name.as_str()]).await
+    }))
     .await;
     let mut known = known_os().lock().unwrap();
     for ((ip, _), answer) in asked.into_iter().zip(answers) {
