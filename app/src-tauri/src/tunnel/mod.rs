@@ -997,7 +997,9 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
                     .unwrap_or_default();
                 // It had time to start, and the task is not running: the core ended
                 if state != "Running" && started.elapsed() > Duration::from_secs(3) {
-                    let said = last_line(&layout.log).unwrap_or(e);
+                    let said = last_line(&layout.stderr)
+                        .or_else(|| last_line(&layout.log))
+                        .unwrap_or(e);
                     return format!("tailnet の接続が停止しました（タスクの状態 {state}）: {said}");
                 }
             }

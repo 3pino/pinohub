@@ -11,7 +11,11 @@
 //!   from. The user cannot change them either; a changed option (the node's name, the auth key, ...) or a new core
 //!   needs the approval again (`fingerprint`).
 //! - `state\`: the node's state (the node's key): administrators only.
-//! - the tasks `Pinohub Core` (runs the core; no trigger), `Pinohub Core Stop` (ends it) and `Pinohub Core Dns`
+//! - `run-core.cmd`: what the task `Pinohub Core` runs. It starts the core and keeps what the core says on stderr in
+//!   `core.stderr.log` (a task drops it), and sets the last run's `core.log` and `core.stderr.log` aside as `.prev`.
+//! - `stop-core.ps1`: what the task `Pinohub Core Stop` runs. Ending the task ends `run-core.cmd` only, the core it
+//!   started goes on: the script ends the core first, then the task.
+//! - the tasks `Pinohub Core` (runs `run-core.cmd`; no trigger), `Pinohub Core Stop` (ends it) and `Pinohub Core Dns`
 //!   (runs `dns.ps1`: the tailnet's name becomes the DNS suffix of the tun device, so that a short name such as
 //!   `host` finds `host.<tailnet>`; the script asks the core for the name itself, it takes nothing from the user).
 //!   The user may only start them (read and execute), never change them: that is what keeps the privilege from
@@ -32,7 +36,32 @@ pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 4;
+const SETUP_VERSION: u32 = 5;
+
+/// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The core's path and arguments are the ones the
+/// task used to run directly; the folder is the one the file is in, without its last backslash (a path that ends in
+/// one would take the closing quote of an argument with it).
+const RUN_CORE_CMD: &str = concat!(
+    "@echo off\r\n",
+    "setlocal\r\n",
+    "set \"DIR=%~dp0\"\r\n",
+    "set \"DIR=%DIR:~0,-1%\"\r\n",
+    "cd /d \"%DIR%\"\r\n",
+    "if exist core.log move /y core.log core.prev.log >nul\r\n",
+    "if exist core.stderr.log move /y core.stderr.log core.stderr.prev.log >nul\r\n",
+    "\"%DIR%\\pinohub-core.exe\" run -c \"%DIR%\\config.json\" -D \"%DIR%\" 2>\"%DIR%\\core.stderr.log\"\r\n",
+    "exit /b %errorlevel%\r\n",
+);
+
+/// What `Pinohub Core Stop` runs (PowerShell, ASCII only): the core that `run-core.cmd` started, then the task.
+/// The core is found by its path, so another `pinohub-core` (the user's own, without a tun device) is left alone.
+const STOP_CORE_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
+$dir = Split-Path -Parent $MyInvocation.MyCommand.Path
+$exe = Join-Path $dir 'pinohub-core.exe'
+Get-Process -Name 'pinohub-core' | Where-Object { $_.Path -eq $exe } | Stop-Process -Force
+Stop-ScheduledTask -TaskName 'Pinohub Core'
+exit 0
+"#;
 
 /// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The first row from the running core is this device.
 const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
@@ -71,6 +100,8 @@ pub struct Layout {
     pub setup: PathBuf,
     pub state: PathBuf,
     pub log: PathBuf,
+    /// What the core said on stderr in this run (`run-core.cmd` keeps it).
+    pub stderr: PathBuf,
 }
 
 impl Layout {
@@ -81,6 +112,7 @@ impl Layout {
             setup: dir.join("setup.json"),
             state: dir.join("state"),
             log: dir.join("core.log"),
+            stderr: dir.join("core.stderr.log"),
             dir,
         }
     }
@@ -255,6 +287,8 @@ $sid = {sid}
 $source = {source}
 $oldState = {old}
 $dnsScript = {dns_script}
+$runScript = {run_script}
+$stopScript = {stop_script}
 $parent = Split-Path -Parent $dir
 try {{
   $expected = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Pinohub\core'
@@ -278,13 +312,16 @@ try {{
   }}
   [IO.File]::WriteAllBytes((Join-Path $dir 'config.json'), [Convert]::FromBase64String({config}))
   [IO.File]::WriteAllBytes((Join-Path $dir 'dns.ps1'), [Convert]::FromBase64String($dnsScript))
-  $args1 = 'run -c "' + (Join-Path $dir 'config.json') + '" -D "' + $dir + '"'
-  $action = New-ScheduledTaskAction -Execute $exe -Argument $args1 -WorkingDirectory $dir
+  # The task runs this file, not the core: it keeps the core's stderr (a task drops it)
+  $runCmd = Join-Path $dir 'run-core.cmd'
+  [IO.File]::WriteAllBytes($runCmd, [Convert]::FromBase64String($runScript))
+  $action = New-ScheduledTaskAction -Execute $runCmd -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
   Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
   # What ends the core: the user may only start it (the task's own list: administrators and the system change it)
-  $stopAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\schtasks.exe') -Argument ('/End /TN "' + $name + '"')
+  [IO.File]::WriteAllBytes((Join-Path $dir 'stop-core.ps1'), [Convert]::FromBase64String($stopScript))
+  $stopAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'stop-core.ps1') + '"')
   $stopPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   Register-ScheduledTask -TaskName $stopName -Action $stopAction -Principal $stopPrincipal -Settings $settings -Force | Out-Null
   # What sets the tun device's DNS suffix: the system runs the script of the folder the user cannot write
@@ -308,6 +345,8 @@ exit 0
         source = quote(&s.source.to_string_lossy()),
         old = quote(&s.old_state.to_string_lossy()),
         dns_script = quote(&b64(DNS_SCRIPT.as_bytes())),
+        run_script = quote(&b64(RUN_CORE_CMD.as_bytes())),
+        stop_script = quote(&b64(STOP_CORE_SCRIPT.as_bytes())),
         config = quote(&b64(s.config_json.as_bytes())),
         setup = quote(&b64(s.setup_json.as_bytes())),
     ));
@@ -632,6 +671,80 @@ mod tests {
     }
 
     #[test]
+    fn the_core_task_runs_a_file_that_keeps_stderr() {
+        let l = layout();
+        let script = install_script(&Setup {
+            layout: &l,
+            user: r"PC\u",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\a\pinohub-core.exe"),
+            old_state: Path::new(r"C:\a\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        });
+        // The file is written before the task that runs it is registered, and the task runs it, not the core
+        assert!(script.contains(&b64(RUN_CORE_CMD.as_bytes())));
+        assert!(script.contains("New-ScheduledTaskAction -Execute $runCmd"));
+        assert!(
+            script.find("WriteAllBytes($runCmd").unwrap()
+                < script
+                    .find("Register-ScheduledTask -TaskName $name")
+                    .unwrap()
+        );
+        assert!(!script.contains("-Execute $exe"));
+        // It starts the core with what the task used to, and keeps stderr where `Layout` says
+        assert!(RUN_CORE_CMD.is_ascii());
+        assert!(RUN_CORE_CMD.lines().all(|line| !line.is_empty()));
+        assert!(RUN_CORE_CMD.contains("\r\n") && !RUN_CORE_CMD.replace("\r\n", "").contains('\n'));
+        assert!(RUN_CORE_CMD.contains(r#""%DIR%\pinohub-core.exe" run -c "%DIR%\config.json" -D "%DIR%" 2>"%DIR%\core.stderr.log""#));
+        assert_eq!(l.stderr.file_name().unwrap(), "core.stderr.log");
+        assert_eq!(l.log.file_name().unwrap(), "core.log");
+        // The last run's logs are set aside before the new run writes
+        assert!(RUN_CORE_CMD.find("core.prev.log").unwrap() < RUN_CORE_CMD.find("run -c").unwrap());
+        assert!(
+            RUN_CORE_CMD.find("core.stderr.prev.log").unwrap()
+                < RUN_CORE_CMD.find("run -c").unwrap()
+        );
+        // The exit code of the core is the task's
+        assert!(RUN_CORE_CMD.trim_end().ends_with("exit /b %errorlevel%"));
+    }
+
+    #[test]
+    fn the_stop_task_ends_the_core_and_not_only_the_batch_file() {
+        let l = layout();
+        let script = install_script(&Setup {
+            layout: &l,
+            user: r"PC\u",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\a\pinohub-core.exe"),
+            old_state: Path::new(r"C:\a\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        });
+        // `schtasks /End` ends run-core.cmd and leaves the core it started: not what the stop task runs any more
+        assert!(script.contains(&b64(STOP_CORE_SCRIPT.as_bytes())));
+        assert!(script.contains("'stop-core.ps1'"));
+        assert!(!script.contains("schtasks.exe"));
+        assert!(
+            script
+                .find("WriteAllBytes((Join-Path $dir 'stop-core.ps1')")
+                .unwrap()
+                < script
+                    .find("Register-ScheduledTask -TaskName $stopName")
+                    .unwrap()
+        );
+        // The core is ended first (by its own path), then the task; nothing comes in from outside
+        assert!(STOP_CORE_SCRIPT.is_ascii());
+        assert!(STOP_CORE_SCRIPT.contains("$_.Path -eq $exe"));
+        assert!(STOP_CORE_SCRIPT.contains(&format!("Stop-ScheduledTask -TaskName '{TASK}'")));
+        assert!(
+            STOP_CORE_SCRIPT.find("Stop-Process").unwrap()
+                < STOP_CORE_SCRIPT.find("Stop-ScheduledTask").unwrap()
+        );
+        assert!(!STOP_CORE_SCRIPT.contains("$args"));
+    }
+
+    #[test]
     fn the_scripts_wait_for_the_core_to_let_go_of_its_file() {
         let l = layout();
         let script = install_script(&Setup {
@@ -684,7 +797,7 @@ mod tests {
             config_json: "{}",
             setup_json: "{}",
         });
-        for script in [setup.as_str(), DNS_SCRIPT] {
+        for script in [setup.as_str(), DNS_SCRIPT, STOP_CORE_SCRIPT] {
             let script = format!(
                 "$tokens = $null; $errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$tokens, [ref]$errors); if ($errors) {{ $errors | Out-String | Write-Output; exit 1 }}",
                 quote(script)
