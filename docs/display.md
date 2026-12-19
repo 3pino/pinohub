@@ -7,7 +7,7 @@ USB で接続した Android デバイスを、PC の拡張画面にする。映�
 ## 流れ
 
 1. PC の Pinohub が、仮想モニターを 1 つ作る。大きさは、デバイスの画面（`adb shell wm size`）に合わせる（横向き・長辺 2560 まで・60 Hz）。
-2. ffmpeg の `ddagrab`（Desktop Duplication）が、そのモニターを GPU 上で取り込み、H.264 にして標準出力へ出す。エンコーダは NVENC・AMF・x264 の順に、使えるものを選ぶ。
+2. ffmpeg の `ddagrab`（Desktop Duplication）が、そのモニターを GPU 上で取り込み、H.264 にして標準出力へ出す。エンコーダは NVENC・AMF・QSV・x264 の順に、使えるものを選ぶ。
 3. PC は 127.0.0.1 の空いたポートで待ち、`adb reverse` でデバイスの同じポートを PC につなぐ。`adb shell am start` で、デバイスの `DisplayActivity` を開く。
 4. `DisplayActivity` が PC へ接続し、映像を MediaCodec で表示する。タッチは PC へ返り、マウスの操作になる。
 
@@ -52,7 +52,7 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 - 初回の承認（UAC）: ドライバーのインストール、`C:\VirtualDisplayDriver`（設定の XML）をユーザーが書けるようにする、スケジュールされたタスクの登録。
 - タスク `Pinohub Display On`・`Pinohub Display Off`: システムの権限で、装置を有効・無効にする。ユーザーは実行だけできる。スクリプト（`%ProgramData%\Pinohub\display\device.ps1`）は管理者だけが書ける。`Off` はログイン時にも走り、取り残されたモニターを消す。
-- 使うたび: デバイスの大きさを XML の `<resolutions>` に足し、`On` を実行し、ドライバーのパイプ（`\\.\pipe\MTTVirtualDisplayPipe`）へ `RELOAD_DRIVER` を送る。モニターが現れたら、`ChangeDisplaySettingsEx` で解像度を合わせる。
+- 使うたび: デバイスの大きさを XML の `<resolutions>` に足し、`On` を実行し、ドライバーのパイプ（`\\.\pipe\MTTVirtualDisplayPipe`）へ `RELOAD_DRIVER` を送る。モニターが 5 秒たってもデスクトップに載らなければ、`DisplaySwitch /extend` で拡張する。載ったら、`ChangeDisplaySettingsEx` で解像度を合わせる。
 
 取り込みの出力番号（`output_idx`）は、デスクトップに載っているモニターの並びの位置。GPU が 2 つあるときは、合わないことがある。
 

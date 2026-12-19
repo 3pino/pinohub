@@ -456,6 +456,19 @@ mod platform {
         }
     }
 
+    /// Windows' own "extend these displays" (`DisplaySwitch /extend`).
+    fn extend() {
+        use std::os::windows::process::CommandExt;
+        let system = std::env::var_os("SystemRoot").map(PathBuf::from);
+        let exe = system
+            .map(|s| s.join("System32").join("DisplaySwitch.exe"))
+            .unwrap_or_else(|| PathBuf::from("DisplaySwitch.exe"));
+        let _ = std::process::Command::new(exe)
+            .arg("/extend")
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .status();
+    }
+
     /// The monitor with the mode, ready to be captured. Blocks.
     pub fn open(mode: Mode) -> Result<Monitor, String> {
         ensure_mode(mode)?;
@@ -465,8 +478,14 @@ mod platform {
         // The driver's pipe is there once its device runs
         wait(Duration::from_secs(20), || send("RELOAD_DRIVER").ok())
             .ok_or("仮想モニターのドライバーが応答しません")?;
-        let monitor =
-            wait(Duration::from_secs(20), find_monitor).ok_or("仮想モニターが表示されません")?;
+        // Windows does not always put the new monitor on the desktop: extend the desktop to it
+        let monitor = match wait(Duration::from_secs(5), find_monitor) {
+            Some(monitor) => monitor,
+            None => {
+                extend();
+                wait(Duration::from_secs(20), find_monitor).ok_or("仮想モニターが表示されません")?
+            }
+        };
         apply_mode(&monitor.name, mode)?;
         // The mode has changed the monitor: take it again
         wait(Duration::from_secs(10), || {

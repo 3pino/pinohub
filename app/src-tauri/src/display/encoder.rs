@@ -9,16 +9,18 @@ use std::process::Stdio;
 pub enum Encoder {
     Nvenc,
     Amf,
+    Qsv,
     X264,
 }
 
-pub const ORDER: [Encoder; 3] = [Encoder::Nvenc, Encoder::Amf, Encoder::X264];
+pub const ORDER: [Encoder; 4] = [Encoder::Nvenc, Encoder::Amf, Encoder::Qsv, Encoder::X264];
 
 impl Encoder {
     fn codec(self) -> &'static str {
         match self {
             Encoder::Nvenc => "h264_nvenc",
             Encoder::Amf => "h264_amf",
+            Encoder::Qsv => "h264_qsv",
             Encoder::X264 => "libx264",
         }
     }
@@ -86,6 +88,23 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
                 "speed",
                 "-rc",
                 "cbr",
+                "-pix_fmt",
+                "nv12",
+            ]));
+        }
+        Encoder::Qsv => {
+            args.push(format!("{source},hwdownload,format=bgra"));
+            args.extend(strings(&[
+                "-c:v",
+                "h264_qsv",
+                "-preset",
+                "veryfast",
+                "-look_ahead",
+                "0",
+                "-async_depth",
+                "1",
+                "-bf",
+                "0",
                 "-pix_fmt",
                 "nv12",
             ]));
@@ -210,7 +229,7 @@ mod tests {
 
     #[test]
     fn the_others_bring_the_frames_to_the_cpu() {
-        for encoder in [Encoder::Amf, Encoder::X264] {
+        for encoder in [Encoder::Amf, Encoder::Qsv, Encoder::X264] {
             let args = capture_args(encoder, &settings());
             assert!(args.iter().any(|a| a.ends_with(",hwdownload,format=bgra")));
         }
