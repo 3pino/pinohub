@@ -74,8 +74,8 @@ async fn download(url: &str, to: &Path, progress: &impl Fn(u8)) -> Result<String
             .await
             .map_err(|e| format!("ファイルを書けません（{e}）"))?;
         done += chunk.len() as u64;
-        if total > 0 {
-            let percent = (done * 100 / total).min(100) as u8;
+        if let Some(percent) = (done * 100).checked_div(total) {
+            let percent = percent.min(100) as u8;
             if percent != shown {
                 shown = percent;
                 progress(percent);

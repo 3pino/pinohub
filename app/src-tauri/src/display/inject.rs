@@ -1,8 +1,6 @@
 //! The mouse of the PC, moved by the touches of the device (Windows: `SendInput`). The program of a higher
 //! privilege (an administrator's window) does not take it: Windows keeps input from a lower one out.
 
-use super::touch::Mouse;
-
 /// Where a place on the monitor (0..=65535 on each side) is on the whole desktop, as `SendInput` wants it
 /// (0..=65535 over the virtual desktop). The rectangles are `(left, top, width, height)` in pixels.
 pub fn desktop_position(
@@ -28,6 +26,7 @@ pub use platform::Injector;
 #[cfg(windows)]
 mod platform {
     use super::*;
+    use crate::display::touch::Mouse;
     use crate::display::vdd::Monitor;
     use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
         SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_ABSOLUTE, MOUSEEVENTF_LEFTDOWN,
