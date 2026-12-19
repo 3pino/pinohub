@@ -20,6 +20,7 @@
   import { ANDROID_SETTINGS, hubSettings, isAndroid, native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
+  import AndroidDisplay from './AndroidDisplay.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import ServerSettings from './ServerSettings.svelte';
@@ -97,6 +98,12 @@
         <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')} />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
+
+      {#if settings.value}
+        <Section title="拡張画面">
+          <AndroidDisplay />
+        </Section>
+      {/if}
 
       {#if status}
         <Section title="Android の設定">

@@ -2,19 +2,21 @@
 //!
 //! A frame is `type: u8, length: u32 (big endian), payload`.
 //!
-//! - device -> PC `HELLO` `[version]`
-//! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8]`
+//! - device -> PC `HELLO` `[version, landscape: u8]` (landscape: 1 when the screen is wider than it is tall)
+//! - device -> PC `ORIENTATION` `[landscape: u8]` (the screen turned: the monitor is made that shape)
+//! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8]` (again when the monitor turned)
 //! - PC -> device `VIDEO` one H.264 access unit (Annex B, starts with an access unit delimiter)
 //! - device -> PC `TOUCH` `[action: u8, pointer: u8, x: u16, y: u16]` (x and y: 0..=65535 over the picture)
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const VERSION: u8 = 1;
+pub const VERSION: u8 = 2;
 
 pub const CONFIG: u8 = 1;
 pub const VIDEO: u8 = 2;
 pub const HELLO: u8 = 16;
 pub const TOUCH: u8 = 17;
+pub const ORIENTATION: u8 = 18;
 
 /// A frame from the device is small (a hello, a touch).
 const MAX_FROM_DEVICE: usize = 64 * 1024;
@@ -37,6 +39,27 @@ pub fn config(width: u16, height: u16, fps: u8) -> Vec<u8> {
 
 pub fn video(access_unit: &[u8]) -> Vec<u8> {
     frame(VIDEO, access_unit)
+}
+
+/// What the device says first: its version, and whether it is held wide.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Hello {
+    pub version: u8,
+    pub landscape: bool,
+}
+
+/// The version is the first byte of every version's hello, so a device of another version is told from one that
+/// says nothing.
+pub fn parse_hello(payload: &[u8]) -> Option<Hello> {
+    Some(Hello {
+        version: *payload.first()?,
+        landscape: payload.get(1) == Some(&1),
+    })
+}
+
+/// Whether the screen is held wide now.
+pub fn parse_orientation(payload: &[u8]) -> Option<bool> {
+    Some(*payload.first()? == 1)
 }
 
 /// The next frame from the device; `None` at the end of the stream.
@@ -186,8 +209,43 @@ mod tests {
     fn the_config_carries_the_version_the_size_and_the_rate() {
         assert_eq!(
             config(2560, 1600, 60),
-            vec![1, 0, 0, 0, 6, 1, 0x0a, 0x00, 0x06, 0x40, 60]
+            vec![1, 0, 0, 0, 6, 2, 0x0a, 0x00, 0x06, 0x40, 60]
         );
+    }
+
+    #[test]
+    fn the_hello_says_the_version_and_the_way_up() {
+        assert_eq!(
+            parse_hello(&[2, 1]),
+            Some(Hello {
+                version: 2,
+                landscape: true
+            })
+        );
+        assert_eq!(
+            parse_hello(&[2, 0]),
+            Some(Hello {
+                version: 2,
+                landscape: false
+            })
+        );
+        // An older device says only its version: it is still known for what it is
+        assert_eq!(
+            parse_hello(&[1]),
+            Some(Hello {
+                version: 1,
+                landscape: false
+            })
+        );
+        assert_eq!(parse_hello(&[]), None);
+    }
+
+    #[test]
+    fn an_orientation_is_one_byte() {
+        assert_eq!(parse_orientation(&[1]), Some(true));
+        assert_eq!(parse_orientation(&[0]), Some(false));
+        assert_eq!(parse_orientation(&[]), None);
+        assert_eq!(ORIENTATION, 18);
     }
 
     #[tokio::test]

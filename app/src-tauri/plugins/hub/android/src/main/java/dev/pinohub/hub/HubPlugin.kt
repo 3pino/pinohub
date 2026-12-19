@@ -44,6 +44,7 @@ class SettingsArgs {
     var adguardPassword: String = ""
     var adguardVpnPassword: String = ""
     var startOnBoot: Boolean = false
+    var displayOrientation: String = "device"
     var serverUrl: String = ""
 }
 
@@ -166,6 +167,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             .put("adguardPassword", a.adguardPassword)
             .put("adguardVpnPassword", a.adguardVpnPassword)
             .put("startOnBoot", a.startOnBoot)
+            .put("displayOrientation", a.displayOrientation)
             .put("serverUrl", a.serverUrl)
         worker.execute {
             val r = try {

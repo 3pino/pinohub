@@ -42,6 +42,11 @@ impl Gestures {
         }
     }
 
+    /// The monitor turned: its height is another one now.
+    pub fn set_height(&mut self, height_px: u32) {
+        self.height = f64::from(height_px.max(1));
+    }
+
     pub fn handle(&mut self, touch: Touch) -> Vec<Mouse> {
         let mut out = Vec::new();
         match touch.action {
@@ -196,6 +201,22 @@ mod tests {
             g.handle(touch(TouchAction::Move, 0, 0, 3000)),
             vec![Mouse::Wheel(120)]
         );
+    }
+
+    #[test]
+    fn the_height_of_a_monitor_that_turned_sets_the_notch() {
+        let mut g = Gestures::new(1000);
+        // 2000 px high: a notch is 40 px, which is half as many units
+        g.set_height(2000);
+        g.handle(touch(TouchAction::Down, 0, 0, 0));
+        g.handle(touch(TouchAction::Down, 1, 0, 0));
+        assert!(g.handle(touch(TouchAction::Move, 0, 0, 1000)).is_empty());
+        assert_eq!(
+            g.handle(touch(TouchAction::Move, 0, 0, 1311)),
+            vec![Mouse::Wheel(120)]
+        );
+        g.set_height(0);
+        assert!(g.release().is_empty());
     }
 
     #[test]

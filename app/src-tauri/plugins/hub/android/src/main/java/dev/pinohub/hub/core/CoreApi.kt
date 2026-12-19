@@ -169,6 +169,7 @@ object CoreApi {
             .put("adguardPassword", s.adguardPassword)
             .put("adguardVpnPassword", s.adguardVpnPassword)
             .put("startOnBoot", s.startOnBoot)
+            .put("displayOrientation", s.displayOrientation)
             .put("serverUrl", s.serverUrl)
     }
 
@@ -216,6 +217,8 @@ object CoreApi {
         s.adguardPassword = a.optString("adguardPassword")
         s.adguardVpnPassword = a.optString("adguardVpnPassword")
         s.startOnBoot = a.optBoolean("startOnBoot")
+        // Not part of the tunnel's options: the running service is not restarted for it
+        if (a.has("displayOrientation")) s.displayOrientation = a.optString("displayOrientation")
         Checks.forgetExit()
         val restart = TunnelService.state != CoreState.Stopped && s.options != before
         if (!restart && serverChanged && TunnelService.state == CoreState.Running) {

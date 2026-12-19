@@ -11,18 +11,20 @@ import java.io.OutputStream
  *
  * A frame is `type: u8, length: u32 (big endian), payload`.
  *
- *   device -> PC  HELLO   [version]
- *   PC -> device  CONFIG  [version, width: u16, height: u16, fps: u8]
- *   PC -> device  VIDEO   one H.264 access unit (Annex B, starts with an access unit delimiter)
- *   device -> PC  TOUCH   [action: u8, pointer: u8, x: u16, y: u16] (x, y: 0..65535 over the picture)
+ *   device -> PC  HELLO        [version, landscape: u8] (landscape: 1 when the screen is wider than it is tall)
+ *   device -> PC  ORIENTATION  [landscape: u8] (the screen turned; the PC makes its monitor that shape)
+ *   PC -> device  CONFIG       [version, width: u16, height: u16, fps: u8] (again when the monitor turned)
+ *   PC -> device  VIDEO        one H.264 access unit (Annex B, starts with an access unit delimiter)
+ *   device -> PC  TOUCH        [action: u8, pointer: u8, x: u16, y: u16] (x, y: 0..65535 over the picture)
  */
 object DisplayProtocol {
-    const val VERSION = 1
+    const val VERSION = 2
 
     const val HELLO = 16
     const val CONFIG = 1
     const val VIDEO = 2
     const val TOUCH = 17
+    const val ORIENTATION = 18
 
     const val TOUCH_DOWN = 0
     const val TOUCH_MOVE = 1
@@ -47,7 +49,11 @@ object DisplayProtocol {
         return out
     }
 
-    fun hello(): ByteArray = frame(HELLO, byteArrayOf(VERSION.toByte()))
+    fun hello(landscape: Boolean): ByteArray = frame(HELLO, byteArrayOf(VERSION.toByte(), flag(landscape)))
+
+    fun orientation(landscape: Boolean): ByteArray = frame(ORIENTATION, byteArrayOf(flag(landscape)))
+
+    private fun flag(on: Boolean): Byte = if (on) 1 else 0
 
     fun touch(action: Int, pointer: Int, x: Int, y: Int): ByteArray {
         val payload = byteArrayOf(

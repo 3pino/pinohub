@@ -62,6 +62,11 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getBoolean("start_on_boot", false)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()
 
+    /** The way up the extra screen is held in (a [dev.pinohub.hub.display.DisplayOrientation] word). */
+    var displayOrientation: String
+        get() = dev.pinohub.hub.display.DisplayOrientation.clean(prefs.getString("display_orientation", null))
+        set(v) = prefs.edit().putString("display_orientation", dev.pinohub.hub.display.DisplayOrientation.clean(v)).apply()
+
     /** The user started the service and has not stopped it (brought back after boot/update). */
     var wantRunning: Boolean
         get() = prefs.getBoolean("want_running", false)

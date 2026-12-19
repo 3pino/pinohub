@@ -34,6 +34,27 @@ pub struct Mode {
     pub hz: u32,
 }
 
+impl Mode {
+    /// The same mode turned a quarter: wide when it was tall.
+    pub fn turned(self) -> Mode {
+        Mode {
+            width: self.height,
+            height: self.width,
+            hz: self.hz,
+        }
+    }
+}
+
+/// `base` (or the mode turned from it) as the way up it is held asks: wide for `landscape`. Both are made of the
+/// same sides, so a screen that turns takes the other one, and both are in the driver's settings from the start.
+pub fn shaped(base: Mode, landscape: bool) -> Mode {
+    if (base.width > base.height) == landscape || base.width == base.height {
+        base
+    } else {
+        base.turned()
+    }
+}
+
 /// The mode that shows a device's screen (pixels, in the way up the device is held: a portrait screen stays
 /// portrait) at `percent` of its size. The long side is at most 2560 before the percent; even numbers; 60 Hz.
 pub fn fit_mode(screen: (u32, u32), percent: u32) -> Mode {
@@ -473,9 +494,12 @@ mod platform {
             .status();
     }
 
-    /// The monitor with the mode, ready to be captured. Blocks.
+    /// The monitor with the mode, ready to be captured. Blocks. The mode turned a quarter is put in the driver's
+    /// settings too, so that the monitor can turn with the device without the driver starting again.
     pub fn open(mode: Mode) -> Result<Monitor, String> {
-        let changed = ensure_mode(mode)?;
+        let first = ensure_mode(mode)?;
+        let second = ensure_mode(mode.turned())?;
+        let changed = first || second;
         let running = find_monitor().is_some();
         if !run_hidden("schtasks.exe", &["/Run", "/TN", TASK_ON])? {
             return Err("仮想モニターを有効にできません".to_string());
@@ -499,8 +523,20 @@ mod platform {
                 wait(Duration::from_secs(20), find_monitor).ok_or("仮想モニターが表示されません")?
             }
         };
-        apply_mode(&monitor.name, mode)?;
-        // The mode has changed the monitor: take it again
+        set_mode(&monitor.name, mode)
+    }
+
+    /// The monitor of the driver with another mode (the device turned), or a new one when it is gone. Blocks.
+    pub fn turn(mode: Mode) -> Result<Monitor, String> {
+        match find_monitor() {
+            Some(monitor) => set_mode(&monitor.name, mode),
+            None => open(mode),
+        }
+    }
+
+    /// Sets the mode and takes the monitor again, which the mode has changed.
+    fn set_mode(name: &str, mode: Mode) -> Result<Monitor, String> {
+        apply_mode(name, mode)?;
         wait(Duration::from_secs(10), || {
             find_monitor()
                 .filter(|m| m.width == mode.width as i32 && m.height == mode.height as i32)
@@ -534,6 +570,29 @@ mod tests {
         assert_eq!(fit_mode((1440, 3120), 100), mode(1180, 2560));
         assert_eq!(fit_mode((1904, 3040), 100), mode(1602, 2560));
         assert_eq!(fit_mode((1201, 1999), 100), mode(1200, 1998));
+    }
+
+    #[test]
+    fn the_way_up_the_device_is_held_picks_one_of_two_shapes() {
+        let mode = |w, h| Mode {
+            width: w,
+            height: h,
+            hz: 60,
+        };
+        let tall = fit_mode((1904, 3040), 75);
+        let wide = fit_mode((3040, 1904), 75);
+        assert_eq!(tall, mode(1202, 1920));
+        assert_eq!(tall.turned(), wide);
+        assert_eq!(wide.turned(), tall);
+        // From either shape, the one that is asked for
+        for base in [tall, wide] {
+            assert_eq!(shaped(base, false), tall);
+            assert_eq!(shaped(base, true), wide);
+        }
+        // A monitor that is square has no other shape
+        let square = mode(1000, 1000);
+        assert_eq!(shaped(square, true), square);
+        assert_eq!(shaped(square, false), square);
     }
 
     #[test]

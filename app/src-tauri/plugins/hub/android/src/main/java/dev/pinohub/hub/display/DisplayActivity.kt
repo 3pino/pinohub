@@ -2,6 +2,7 @@ package dev.pinohub.hub.display
 
 import android.app.Activity
 import android.content.Intent
+import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
@@ -12,6 +13,7 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import dev.pinohub.hub.tunnel.TunnelSettings
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.Socket
@@ -22,6 +24,9 @@ import java.util.concurrent.LinkedBlockingQueue
  * dev.pinohub.app/dev.pinohub.hub.display.DisplayActivity --ei port <port>` and listens on that port; `adb reverse`
  * makes it reachable here. The screen shows the PC's picture and sends the touches back.
  *
+ * The way up it is held in is the user's setting ([DisplayOrientation], read when the screen opens). The PC is told
+ * how it is held at the start and whenever it turns; the PC makes its monitor that shape and sends the picture again.
+ *
  * Leaving the screen (Home, the PC's end) ends the session: the PC takes the extra screen away with it.
  */
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
@@ -30,14 +35,23 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private var port = 0
     private var session: Session? = null
 
+    /** The size of the picture the PC sends (0: none yet); set by the reader, used by the screen's thread. */
+    @Volatile private var pictureWidth = 0
+    @Volatile private var pictureHeight = 0
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        requestedOrientation = DisplayOrientation.requested(TunnelSettings(this).displayOrientation)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
             setTurnScreenOn(true)
         }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
+        // The screen turned: the picture it has keeps its shape in the new size until the PC's own arrives
+        root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyFit()
+        }
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { view, event -> sendTouch(view, event) }
@@ -58,6 +72,13 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             if (surfaceView.holder.surface.isValid) begin(surfaceView.holder)
         }
     }
+
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        session?.turned(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
+    }
+
+    private fun landscape(): Boolean = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -99,17 +120,23 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     /** The picture keeps its shape: the view is as large as it can be inside the screen with the picture's aspect. */
     private fun fit(width: Int, height: Int) {
-        runOnUiThread {
-            val availableWidth = root.width
-            val availableHeight = root.height
-            if (availableWidth <= 0 || availableHeight <= 0) return@runOnUiThread
-            val scale = minOf(availableWidth.toFloat() / width, availableHeight.toFloat() / height)
-            val params = surfaceView.layoutParams as FrameLayout.LayoutParams
-            params.width = Math.round(width * scale)
-            params.height = Math.round(height * scale)
-            params.gravity = Gravity.CENTER
-            surfaceView.layoutParams = params
-        }
+        pictureWidth = width
+        pictureHeight = height
+        runOnUiThread { applyFit() }
+    }
+
+    private fun applyFit() {
+        val width = pictureWidth
+        val height = pictureHeight
+        val availableWidth = root.width
+        val availableHeight = root.height
+        if (width <= 0 || height <= 0 || availableWidth <= 0 || availableHeight <= 0) return
+        val scale = minOf(availableWidth.toFloat() / width, availableHeight.toFloat() / height)
+        val params = surfaceView.layoutParams as FrameLayout.LayoutParams
+        params.width = Math.round(width * scale)
+        params.height = Math.round(height * scale)
+        params.gravity = Gravity.CENTER
+        surfaceView.layoutParams = params
     }
 
     private fun sendTouch(view: View, event: MotionEvent): Boolean {
@@ -188,6 +215,29 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             if (!closed) outgoing.offer(frame)
         }
 
+        // The way up the PC was told last, and whether it was greeted yet (an orientation before the hello would
+        // be the first thing it reads). Both under the lock, so that a turn is never told before the hello nor lost.
+        private val tellLock = Any()
+        private var told = false
+        private var greeted = false
+
+        private fun greet() {
+            synchronized(tellLock) {
+                told = activity.landscape()
+                send(DisplayProtocol.hello(told))
+                greeted = true
+            }
+        }
+
+        /** The screen turned: the PC is told when it is another way up than it knows. */
+        fun turned(landscape: Boolean) {
+            synchronized(tellLock) {
+                if (landscape == told) return
+                told = landscape
+                if (greeted) send(DisplayProtocol.orientation(landscape))
+            }
+        }
+
         fun close() {
             if (closed) return
             closed = true
@@ -209,7 +259,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 socket = connection
                 if (closed) return
                 writer.start()
-                send(DisplayProtocol.hello())
+                greet()
                 val input = DataInputStream(connection.getInputStream().buffered(1 shl 16))
                 while (!closed) {
                     val frame = DisplayProtocol.read(input) ?: break

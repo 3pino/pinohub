@@ -2,8 +2,11 @@
 //!
 //! 1. adb and ffmpeg (taken when they are not there), the device on USB, the size of its screen
 //! 2. the driver (the approval, once) and the virtual monitor of that size
-//! 3. a port on this PC that the device reaches through `adb reverse`, and its screen, started with `am start`
+//! 3. a port on this PC that the device reaches through `adb reverse`, and its screen, started with `am start`;
+//!    the monitor has the shape the screen says it is held in
 //! 4. ffmpeg takes the monitor and encodes it; the pictures go to the device, the touches come back as the mouse
+//!
+//! When the device turns, it says so: the monitor takes the other shape and the capture starts again.
 //!
 //! Whatever was set up is undone when it ends, however it ends, even when the future is dropped to stop it (`Undo`,
 //! and ffmpeg's `kill_on_drop`).
@@ -17,6 +20,7 @@ use super::touch::Gestures;
 use super::{tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -198,7 +202,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         .await??
     };
     let options = Options::read();
-    let mode = vdd::fit_mode(screen, options.scale);
+    // The shape the device has now; the way up its screen opens in may be the other (the user's setting)
+    let base = vdd::fit_mode(screen, options.scale);
 
     step("ffmpeg を準備中");
     let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg")).await?;
@@ -217,8 +222,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         reverse: None,
         monitor: true,
     };
-    let monitor = blocking(move || vdd::open(mode)).await??;
-    let injector = Injector::new(&monitor);
+    let monitor = blocking(move || vdd::open(base)).await??;
 
     // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -243,14 +247,26 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     };
     let _ = socket.set_nodelay(true);
     let (mut reader, mut writer) = socket.into_split();
-    match tokio::time::timeout(Duration::from_secs(5), protocol::read_frame(&mut reader)).await {
-        Ok(Ok(Some((protocol::HELLO, payload)))) if payload.first() == Some(&protocol::VERSION) => {
-        }
-        Ok(Ok(Some((protocol::HELLO, _)))) => {
-            return Err("デバイスの Pinohub を更新してください".to_string())
-        }
-        _ => return Err("デバイスが応答しません".to_string()),
-    }
+    let hello =
+        match tokio::time::timeout(Duration::from_secs(5), protocol::read_frame(&mut reader)).await
+        {
+            Ok(Ok(Some((protocol::HELLO, payload)))) => protocol::parse_hello(&payload),
+            _ => None,
+        };
+    let landscape = match hello {
+        Some(hello) if hello.version == protocol::VERSION => hello.landscape,
+        Some(_) => return Err("デバイスの Pinohub を更新してください".to_string()),
+        None => return Err("デバイスが応答しません".to_string()),
+    };
+    // The monitor has the shape the device is held in now
+    let mut mode = vdd::shaped(base, landscape);
+    let monitor = if mode == base {
+        monitor
+    } else {
+        blocking(move || vdd::turn(mode)).await??
+    };
+    let injector = Arc::new(Injector::new(&monitor));
+    let height = Arc::new(AtomicU32::new(monitor.height.max(1) as u32));
     writer
         .write_all(&protocol::config(
             mode.width as u16,
@@ -262,23 +278,34 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
 
     // The touches: one finger is the left button, two scroll
     let mut gestures = Gestures::new(monitor.height.max(1) as u32);
-    let mut touches = tokio::spawn(async move {
-        loop {
-            match protocol::read_frame(&mut reader).await {
-                Ok(Some((protocol::TOUCH, payload))) => {
-                    if let Some(touch) = protocol::parse_touch(&payload) {
-                        for mouse in gestures.handle(touch) {
-                            injector.apply(mouse);
+    // The device turning comes along with the touches, and is for the loop below to act on
+    let (turned, mut turns) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    let mut touches = tokio::spawn({
+        let (injector, height) = (injector.clone(), height.clone());
+        async move {
+            loop {
+                match protocol::read_frame(&mut reader).await {
+                    Ok(Some((protocol::TOUCH, payload))) => {
+                        if let Some(touch) = protocol::parse_touch(&payload) {
+                            gestures.set_height(height.load(Ordering::Relaxed));
+                            for mouse in gestures.handle(touch) {
+                                injector.apply(mouse);
+                            }
                         }
                     }
+                    Ok(Some((protocol::ORIENTATION, payload))) => {
+                        if let Some(landscape) = protocol::parse_orientation(&payload) {
+                            let _ = turned.send(landscape);
+                        }
+                    }
+                    Ok(Some(_)) => {}
+                    _ => break,
                 }
-                Ok(Some(_)) => {}
-                _ => break,
             }
-        }
-        // The button must not stay down
-        for mouse in gestures.release() {
-            injector.apply(mouse);
+            // The button must not stay down
+            for mouse in gestures.release() {
+                injector.apply(mouse);
+            }
         }
     });
 
@@ -358,6 +385,41 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     }
                 }
             }
+            Some(landscape) = turns.recv() => {
+                // Turned more than once while it was busy: the last way up is the one
+                let mut landscape = landscape;
+                while let Ok(newer) = turns.try_recv() {
+                    landscape = newer;
+                }
+                let wanted = vdd::shaped(base, landscape);
+                if wanted == mode {
+                    continue;
+                }
+                let _ = capture.child.kill().await;
+                match turned_capture(&ffmpeg, encoder, wanted, options.fps).await {
+                    Ok((next, monitor)) => {
+                        mode = wanted;
+                        injector.follow(&monitor);
+                        height.store(monitor.height.max(1) as u32, Ordering::Relaxed);
+                        capture = next;
+                        cutter = AccessUnits::new();
+                        since = Instant::now();
+                        let config = protocol::config(mode.width as u16, mode.height as u16, options.fps as u8);
+                        if writer.write_all(&config).await.is_err() {
+                            break;
+                        }
+                        for unit in cutter.push(&capture.first) {
+                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    Err(why) => {
+                        touches.abort();
+                        return Err(why);
+                    }
+                }
+            }
             _ = &mut touches => break,
         }
     }
@@ -404,6 +466,18 @@ fn capture_error(text: &str) -> String {
 /// the administrator's approval, the lock screen). A new capture gets the picture back.
 fn capture_lost(text: &str) -> bool {
     text.contains("AcquireNextFrame failed")
+}
+
+/// The monitor in the mode of the device that turned, and the capture of it.
+async fn turned_capture(
+    ffmpeg: &Path,
+    encoder: encoder::Encoder,
+    mode: vdd::Mode,
+    fps: u32,
+) -> Result<(Capture, vdd::Monitor), String> {
+    let monitor = blocking(move || vdd::turn(mode)).await??;
+    let capture = start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await?;
+    Ok((capture, monitor))
 }
 
 /// The monitor again (it is there already when only the desktop was taken away), and the capture of it.

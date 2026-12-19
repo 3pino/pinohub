@@ -161,11 +161,16 @@ export interface HubSettings {
   adguardPassword: string;
   adguardVpnPassword: string;
   startOnBoot: boolean;
+  /** The way up the extra screen is held in (read when it opens). */
+  displayOrientation: DisplayOrientation;
   /** 3pino Works Server (`http://host:8100`); empty: none. */
   serverUrl: string;
 }
 
 export type PowerMode = 'auto' | 'stock' | 'derp' | 'relaxed';
+
+/** `device`: the device's own setting; `auto`: how it is held; `portrait` and `landscape`: that shape. */
+export type DisplayOrientation = 'device' | 'auto' | 'portrait' | 'landscape';
 
 export interface CompanionApp {
   id: 'adguard' | 'adguardVpn';

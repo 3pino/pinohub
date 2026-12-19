@@ -38,14 +38,26 @@ mod platform {
         SM_YVIRTUALSCREEN,
     };
 
+    /// Moves the mouse over the monitor. The monitor is shared: it turns with the device, while the touches go on.
     pub struct Injector {
-        monitor: (i32, i32, i32, i32),
+        monitor: std::sync::Mutex<(i32, i32, i32, i32)>,
+    }
+
+    fn rect(monitor: &Monitor) -> (i32, i32, i32, i32) {
+        (monitor.left, monitor.top, monitor.width, monitor.height)
     }
 
     impl Injector {
         pub fn new(monitor: &Monitor) -> Self {
             Self {
-                monitor: (monitor.left, monitor.top, monitor.width, monitor.height),
+                monitor: std::sync::Mutex::new(rect(monitor)),
+            }
+        }
+
+        /// The monitor is another size now (the device turned): the touches are put on it from now on.
+        pub fn follow(&self, monitor: &Monitor) {
+            if let Ok(mut now) = self.monitor.lock() {
+                *now = rect(monitor);
             }
         }
 
@@ -76,7 +88,8 @@ mod platform {
                     GetSystemMetrics(SM_CYVIRTUALSCREEN),
                 )
             };
-            desktop_position(x, y, self.monitor, desktop)
+            let monitor = self.monitor.lock().map_or((0, 0, 1, 1), |m| *m);
+            desktop_position(x, y, monitor, desktop)
         }
     }
 

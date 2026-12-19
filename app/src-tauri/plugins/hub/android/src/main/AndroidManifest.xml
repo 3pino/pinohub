@@ -81,15 +81,15 @@
         </activity>
 
         <!-- The PC's extra screen over USB. The PC starts it with `adb shell am start` (display/, docs/display.md): the shell
-             cannot start what is not exported, and only it holds DUMP, so no app can start this. `locked`: the way up the
-             device is held in when it starts (the PC made the monitor in that shape), and it does not turn after -->
+             cannot start what is not exported, and only it holds DUMP, so no app can start this. The way up it is held in
+             is the user's setting, which the activity asks for itself (DisplayOrientation); a turn does not remake it
+             (`configChanges`): the PC is told and sends the picture in the new shape -->
         <activity
             android:name="dev.pinohub.hub.display.DisplayActivity"
             android:exported="true"
             android:permission="android.permission.DUMP"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
-            android:screenOrientation="locked"
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
             android:label="Pinohub"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />

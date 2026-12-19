@@ -6,10 +6,11 @@ USB で接続した Android デバイスを、PC の拡張画面にする。映�
 
 ## 流れ
 
-1. PC の Pinohub が、仮想モニターを 1 つ作る。形は、デバイスがいま持っている向きの画面（`adb shell dumpsys display` の `mOverrideDisplayInfo`。読めなければ `wm size`）。縦向きなら縦長のモニターになる。大きさは、その画面の「解像度」の設定（100・75・50%）倍。長辺は 2560 まで、モニターは 60 Hz。
+1. PC の Pinohub が、仮想モニターを 1 つ作る。形は、デバイスがいま持っている向きの画面（`adb shell dumpsys display` の `mOverrideDisplayInfo`。読めなければ `wm size`）。縦向きなら縦長のモニターになる。大きさは、その画面の「解像度」の設定（100・75・50%）倍。長辺は 2560 まで、モニターは 60 Hz。縦横を入れ替えた形も、ドライバーの設定に足しておく。
 2. ffmpeg の `ddagrab`（Desktop Duplication）が、そのモニターを GPU 上で取り込み、H.264 にして標準出力へ出す。エンコーダは NVENC・AMF・QSV・x264 の順に、使えるものを選ぶ。
 3. PC は 127.0.0.1 の空いたポートで待ち、`adb reverse` でデバイスの同じポートを PC につなぐ。`adb shell am start` で、デバイスの `DisplayActivity` を開く。
-4. `DisplayActivity` が PC へ接続し、映像を MediaCodec で表示する。タッチは PC へ返り、マウスの操作になる。
+4. `DisplayActivity` が PC へ接続し、自分が縦か横かを伝える。PC は、モニターがその向きでなければ、縦横を入れ替えた形にする。映像は MediaCodec で表示する。タッチは PC へ返り、マウスの操作になる。
+5. デバイスを回すと、デバイスが新しい向きを伝える。PC は、モニターをもう一方の形にし、取り込みを始め直して、`CONFIG` を送り直す。
 
 終了（スイッチを切る・ケーブルを抜く・デバイスで画面を閉じる・Pinohub を終了）で、仮想モニターと `adb reverse` は元に戻る。
 
@@ -19,12 +20,13 @@ USB で接続した Android デバイスを、PC の拡張画面にする。映�
 
 | 向き | 種類 | 中身 |
 | --- | --- | --- |
-| デバイス → PC | `HELLO`（16） | `[版]` |
-| PC → デバイス | `CONFIG`（1） | `[版, 幅: u16, 高さ: u16, fps: u8]` |
+| デバイス → PC | `HELLO`（16） | `[版, 横: u8]`（画面が横長なら 1） |
+| デバイス → PC | `ORIENTATION`（18） | `[横: u8]`（デバイスが回って、縦横が変わったとき） |
+| PC → デバイス | `CONFIG`（1） | `[版, 幅: u16, 高さ: u16, fps: u8]`（モニターの形が変わるたびに送り直す） |
 | PC → デバイス | `VIDEO`（2） | H.264 の 1 枚分（Annex B。先頭にアクセスユニット区切り） |
 | デバイス → PC | `TOUCH`（17） | `[動作: u8, 指: u8, x: u16, y: u16]`（x, y は映像の 0〜65535。動作は 0 押す・1 動く・2 離す・3 取り消し） |
 
-PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayProtocol.kt`。どちらも版は `1`。
+PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayProtocol.kt`。どちらも版は `2`。
 
 映像は、ffmpeg が各ピクチャーの先頭に区切り（NAL 9）を入れる（`h264_metadata=aud=insert`）ので、PC はそこで切って 1 枚ずつ送る。デバイスは、最初の IDR（キーフレーム）から再生する。
 
@@ -53,11 +55,13 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 - 初回の承認（UAC）: ドライバーのインストール、`C:\VirtualDisplayDriver`（設定の XML）をユーザーが書けるようにする、スケジュールされたタスクの登録。
 - タスク `Pinohub Display On`・`Pinohub Display Off`: システムの権限で、装置を有効・無効にする。ユーザーは実行だけできる。スクリプト（`%ProgramData%\Pinohub\display\device.ps1`）は管理者だけが書ける。`Off` はログイン時にも走り、取り残されたモニターを消す。
-- 使うたび: デバイスの大きさを XML の `<resolutions>` に足し、`On` を実行する。モニターが 5 秒たってもデスクトップに載らなければ、`DisplaySwitch /extend` で拡張する。載ったら、`ChangeDisplaySettingsEx` で解像度を合わせる。
+- 使うたび: デバイスの大きさと、縦横を入れ替えた大きさを XML の `<resolutions>` に足し、`On` を実行する。モニターが 5 秒たってもデスクトップに載らなければ、`DisplaySwitch /extend` で拡張する。載ったら、`ChangeDisplaySettingsEx` で解像度を合わせる。
 
 ドライバーは、装置が始まるときに XML を読む。始まったばかりの装置には、足した解像度が入っているので、`RELOAD_DRIVER` は送らない。送るのは、モニターがすでにあって（取り残し）、XML を変えたときだけ。`RELOAD_DRIVER` は、ドライバーのプロセスを異常終了させ（`mttvdd.dll` のアクセス違反）、モニターは数秒なくなる。実機では、送ったあとに取り込みが `DXGI_ERROR_ACCESS_LOST` で終わった。送らずに始めた 3 回は、2.2〜2.6 秒でモニターが載り、XML に足したばかりの解像度に変えられ、異常終了は 0 回だった。
 
 取り込みが始まったあとに ffmpeg が `AcquireNextFrame failed: 887a0026`（`DXGI_ERROR_ACCESS_LOST`）で終わったときは、モニターを作り直し（あれば何もしない）、取り込みを始め直す。続けて 3 回まで。30 秒以上動いたあとは、数え直す。
+
+デバイスが回ったときは、`ChangeDisplaySettingsEx` で解像度だけを変えて、新しい ffmpeg を起動する。ドライバーは起動し直さない。
 
 取り込みの出力番号（`output_idx`）は、デスクトップに載っているモニターの並びの位置。GPU が 2 つあるときは、合わないことがある。
 
@@ -81,16 +85,30 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 
 ## デバイス（Android）
 
-- `display/DisplayActivity.kt`: 全画面・画面を点けたまま。向きは、`AndroidManifest.xml` の `screenOrientation="locked"` で、開いたときの向きのまま変わらない。PC は、開く前の向きでモニターを作る。映像の縦横比を保って表示し、タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。
+- `display/DisplayActivity.kt`: 全画面・画面を点けたまま。向きは、開くときに設定（下の「向き」）から決める。回っても、アクティビティは作り直さない（`configChanges`）。PC へ向きを伝え、映像が届くまでは、いまの映像を縦横比を保って表示する。タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。
 - `display/VideoDecoder.kt`: MediaCodec（`video/avc`）。低遅延の設定で、出力は待たずに表示する。
 - `AndroidManifest.xml` では `exported="true"` と `android:permission="android.permission.DUMP"`。PC が `adb shell am start` で開く。shell は非公開のアクティビティを開けず、DUMP を持つのは shell だけなので、他のアプリは開けない。
+
+## 向き
+
+デバイス側の設定。Pinohub（Android）の「設定」の「拡張画面」にある「向き」で選ぶ。次に拡張画面を開くときから効く。
+
+| 選択肢 | 値 | `requestedOrientation` |
+| --- | --- | --- |
+| デバイスの設定に従う（既定） | `device` | `SCREEN_ORIENTATION_UNSPECIFIED` |
+| 自動回転 | `auto` | `SCREEN_ORIENTATION_FULL_SENSOR` |
+| 縦長 | `portrait` | `SCREEN_ORIENTATION_SENSOR_PORTRAIT` |
+| 横長 | `landscape` | `SCREEN_ORIENTATION_SENSOR_LANDSCAPE` |
+
+値は `TunnelSettings.displayOrientation`（`DisplayOrientation.kt`）に保存する。画面の設定（`HubSettings.displayOrientation`）と同じ経路で保存し、tailnet の接続は再起動しない。`DisplayActivity` は tailnet の接続と同じプロセスで動くので、開くときに直接読む。
 
 ## 試験
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`touch.rs`（指の動き）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
-- デバイス: `DisplayProtocolTest.kt`。
+- デバイス: `DisplayProtocolTest.kt`、`DisplayOrientationTest.kt`。
 - 実機で確認した（Windows・Intel Iris Xe）: モニターの追加、縦向きと小さい解像度（540x1212 など）への変更、ddagrab の取り込み、QSV の経路の CPU と色、カーソルだけの動きが映像になること、最後の変化が出ること（ffmpeg の出力のデコード）。
 - 実機で確認した（PC 側の測定）: 解像度 100・75・50%、30・60 fps での ffmpeg の動作。カーソルを動かしてから映像の最初のバイトが出るまでは、中央値で 100% が 19 ms、75% が 13 ms、50% が 9.5 ms。ffmpeg の負荷は 1 コアの 35%・21%・18%（カーソルを動かし続けたとき）。ビットレートを 23 Mbps から 6 Mbps に下げても、負荷は変わらなかった。
 - 実機で確認した（adb）: 長く動いた adb のサーバーが、デバイスを一覧に出さなくなることがある。そのとき Windows にはデバイスの ADB インターフェースが見え、デバイス側の USB は切れていなかった。サーバーを起動し直すと、数秒で `device` になった。
-- 実機で確認した（デバイスでの使用）: 向きの固定（`locked`）と、開始時のモニターの向きが反映されること、解像度 50% と 30 fps で問題なく使えること、機能を何度かオン・オフしても adb のエラーが出ないこと。
-- 実機で確認していない: 取り込みが途中で失われたあとのやり直し、adb のサーバーの、アプリの中での再起動、解像度 75% のデバイスでの表示、まばらな映像のデバイスでの表示（止まった画面の最後の 1 枚が出るか）、デバイス側の遅延（デコードと表示）、NVENC・AMF。
+- 実機で確認した（デバイスでの使用。向きを固定していた版）: 開始時のモニターの向きが反映されること、解像度 50% と 30 fps で問題なく使えること、機能を何度かオン・オフしても adb のエラーが出ないこと。
+- 実機で確認した（PC 側の、向きの切り替え。12 回）: 取り込み中に解像度を変えると、ffmpeg は 0.3 秒で終わる。解像度の変更は 50 ms、新しい大きさが見えるまでは 0.2 秒以内で、モニターの名前と位置は変わらない。新しい ffmpeg の最初の映像は、解像度 75% で 2.4〜3.1 秒、50%・30 fps で 2.7〜2.9 秒、100% で 3.4〜4.0 秒。すべて 1 回目の起動で映像が出て、大きさは正しかった。
+- 実機で確認していない: 「向き」の 4 つの選択肢、デバイスを回したときの動作（表示面が作り直されて拡張画面が終わらないか、モニターの切り替わり、タッチの位置）、取り込みが途中で失われたあとのやり直し、adb のサーバーの、アプリの中での再起動、解像度 75% のデバイスでの表示、まばらな映像のデバイスでの表示（止まった画面の最後の 1 枚が出るか）、デバイス側の遅延（デコードと表示）、NVENC・AMF。
