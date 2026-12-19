@@ -83,33 +83,98 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// The device to use: the one on USB that has allowed this PC. It waits for the allowance; when there is no
-/// device at all it gives adb's server a few seconds to start and then it is over.
+/// When nothing is listed, adb's server is started again after this long: a server that has run for long may not
+/// list a device that is there. A server that is new takes seconds to see the device.
+const RESTART_EMPTY_AFTER: Duration = Duration::from_secs(4);
+/// A device that stays `offline` (adb has it, the device does not answer) gets the same, after this long.
+const RESTART_OFFLINE_AFTER: Duration = Duration::from_secs(10);
+/// How long it is waited for a device that is not listed at all, after the restart.
+const WAIT_NOT_LISTED: Duration = Duration::from_secs(15);
+/// How long for one that is listed and not ready (`offline`, `authorizing`).
+const WAIT_NOT_READY: Duration = Duration::from_secs(25);
+/// How long for the user to allow USB debugging on the device.
+const WAIT_ALLOW: Duration = Duration::from_secs(40);
+
+#[derive(Debug, PartialEq, Eq)]
+enum Next {
+    Use(Device),
+    Wait,
+    Restart,
+    GiveUp,
+}
+
+/// What to do about the devices that adb lists now, `waited` after the start.
+fn next_step(devices: &[Device], waited: Duration, restarted: bool) -> Next {
+    if let Some(ready) = devices.iter().find(|d| d.state == "device") {
+        return Next::Use(ready.clone());
+    }
+    if devices.is_empty() {
+        return if !restarted && waited >= RESTART_EMPTY_AFTER {
+            Next::Restart
+        } else if waited >= WAIT_NOT_LISTED {
+            Next::GiveUp
+        } else {
+            Next::Wait
+        };
+    }
+    if devices.iter().any(|d| d.state == "unauthorized") {
+        return if waited >= WAIT_ALLOW {
+            Next::GiveUp
+        } else {
+            Next::Wait
+        };
+    }
+    if !restarted && waited >= RESTART_OFFLINE_AFTER && devices.iter().all(|d| d.state == "offline")
+    {
+        return Next::Restart;
+    }
+    if waited >= WAIT_NOT_READY {
+        Next::GiveUp
+    } else {
+        Next::Wait
+    }
+}
+
+/// The device to use: the one on USB that has allowed this PC. It waits for the allowance and for a device that
+/// is not ready yet, and starts adb's server again once when it lists no device.
 async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
-    let mut asked = false;
-    for attempt in 0..40 {
+    let start = Instant::now();
+    let (mut asked, mut seen, mut restarted) = (false, false, false);
+    loop {
         let adb_now = adb.clone();
         let devices = blocking(move || adb_now.devices()).await??;
-        if let Some(ready) = devices.iter().find(|d| d.state == "device") {
-            return Ok(ready.clone());
-        }
-        let waiting = devices.iter().any(|d| d.state == "unauthorized");
-        if waiting && !asked {
+        seen |= !devices.is_empty();
+        if !asked && devices.iter().any(|d| d.state == "unauthorized") {
             asked = true;
             report(Update::Step(
                 "デバイスで USB デバッグを許可してください".to_string(),
             ));
         }
-        if !waiting && attempt >= 3 {
-            break;
+        match next_step(&devices, start.elapsed(), restarted) {
+            Next::Use(device) => return Ok(device),
+            Next::Restart => {
+                restarted = true;
+                eprintln!(
+                    "display: adb lists no ready device ({} listed): its server is started again",
+                    devices.len()
+                );
+                report(Update::Step("adb を準備中".to_string()));
+                let adb_now = adb.clone();
+                blocking(move || adb_now.kill_server()).await?;
+            }
+            Next::Wait => {}
+            Next::GiveUp => break,
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
     }
     Err(if asked {
-        "デバイスが USB デバッグを許可していません".to_string()
+        "デバイスが USB デバッグを許可していません"
+    } else if seen {
+        "デバイスが応答しません"
     } else {
-        "USB デバッグを有効にした Android デバイスが見つかりません".to_string()
-    })
+        "USB デバッグを有効にした Android デバイスが見つかりません"
+    }
+    .to_string())
 }
 
 pub async fn run(report: Report) -> Result<DeviceLeft, String> {
@@ -434,6 +499,67 @@ async fn start_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    fn listed(state: &str) -> Device {
+        Device {
+            serial: "HA2PPYVH".to_string(),
+            state: state.to_string(),
+            model: "TB323FU".to_string(),
+        }
+    }
+
+    fn secs(n: u64) -> Duration {
+        Duration::from_secs(n)
+    }
+
+    #[test]
+    fn a_ready_device_is_used_at_once() {
+        let ready = listed("device");
+        assert_eq!(
+            next_step(&[ready.clone()], secs(0), false),
+            Next::Use(ready)
+        );
+    }
+
+    #[test]
+    fn adb_is_started_again_once_when_it_lists_nothing() {
+        assert_eq!(next_step(&[], secs(3), false), Next::Wait);
+        assert_eq!(next_step(&[], secs(4), false), Next::Restart);
+        // After the restart the new server gets time to see the device, and then it is over
+        assert_eq!(next_step(&[], secs(5), true), Next::Wait);
+        assert_eq!(next_step(&[], secs(14), true), Next::Wait);
+        assert_eq!(next_step(&[], secs(15), true), Next::GiveUp);
+    }
+
+    #[test]
+    fn a_device_that_is_not_ready_is_waited_for() {
+        // `authorizing` is waited for as it is, `offline` gets one restart of the server
+        assert_eq!(
+            next_step(&[listed("authorizing")], secs(12), false),
+            Next::Wait
+        );
+        assert_eq!(
+            next_step(&[listed("authorizing")], secs(25), false),
+            Next::GiveUp
+        );
+        assert_eq!(next_step(&[listed("offline")], secs(9), false), Next::Wait);
+        assert_eq!(
+            next_step(&[listed("offline")], secs(10), false),
+            Next::Restart
+        );
+        assert_eq!(next_step(&[listed("offline")], secs(11), true), Next::Wait);
+        assert_eq!(
+            next_step(&[listed("offline")], secs(25), true),
+            Next::GiveUp
+        );
+    }
+
+    #[test]
+    fn the_allowance_is_waited_for_longer_and_without_a_restart() {
+        let waiting = [listed("unauthorized")];
+        assert_eq!(next_step(&waiting, secs(30), false), Next::Wait);
+        assert_eq!(next_step(&waiting, secs(40), false), Next::GiveUp);
+    }
 
     #[test]
     fn a_lost_desktop_is_told_from_the_other_ends_of_ffmpeg() {
