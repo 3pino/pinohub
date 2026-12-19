@@ -80,10 +80,12 @@
             </intent-filter>
         </activity>
 
-        <!-- The PC's extra screen over USB. Not exported: the PC starts it with `adb shell am start` (display/, docs/display.md) -->
+        <!-- The PC's extra screen over USB. The PC starts it with `adb shell am start` (display/, docs/display.md): the shell
+             cannot start what is not exported, and only it holds DUMP, so no app can start this -->
         <activity
             android:name="dev.pinohub.hub.display.DisplayActivity"
-            android:exported="false"
+            android:exported="true"
+            android:permission="android.permission.DUMP"
             android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:screenOrientation="sensorLandscape"

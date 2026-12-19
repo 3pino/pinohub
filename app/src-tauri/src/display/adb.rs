@@ -96,12 +96,15 @@ impl Adb {
     pub fn start_screen(&self, serial: &str, port: u16) -> Result<(), String> {
         let _ = self.run(&["-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
         let port = port.to_string();
-        let said = self.run(&[
+        // `am start` ends well even when it did not start anything, and says a stack trace when it fails
+        let said = match self.run(&[
             "-s", serial, "shell", "am", "start", "-n", ACTIVITY, "--ei", "port", &port,
-        ])?;
-        // `am start` ends well even when it did not start anything
-        if said.contains("Error") {
-            return Err("デバイスの Pinohub を起動できません".to_string());
+        ]) {
+            Ok(said) | Err(said) => said,
+        };
+        if said.contains("Error") || said.contains("Exception") || said.contains("Denial") {
+            eprintln!("display: am start: {said}");
+            return Err("デバイスの Pinohub を開けません".to_string());
         }
         Ok(())
     }

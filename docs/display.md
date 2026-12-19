@@ -60,7 +60,7 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 - `display/DisplayActivity.kt`: 全画面・横向き・画面を点けたまま。映像の縦横比を保って表示し、タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。
 - `display/VideoDecoder.kt`: MediaCodec（`video/avc`）。低遅延の設定で、出力は待たずに表示する。
-- `AndroidManifest.xml` では `exported="false"`。PC が `adb shell am start` で開く（shell は非公開のアクティビティも開ける）。
+- `AndroidManifest.xml` では `exported="true"` と `android:permission="android.permission.DUMP"`。PC が `adb shell am start` で開く。shell は非公開のアクティビティを開けず、DUMP を持つのは shell だけなので、他のアプリは開けない。
 
 ## 試験
 
