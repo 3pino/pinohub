@@ -112,7 +112,13 @@ impl Adb {
     }
 }
 
-/// `adb devices -l`: a row for each device. Only the ones on USB (a row has `usb:`).
+/// Whether a device is on the network (`192.168.0.5:5555`, `adb-XXXX._adb-tls-connect._tcp`) or an emulator.
+fn is_virtual_or_network(serial: &str) -> bool {
+    serial.contains(':') || serial.starts_with("emulator-") || serial.contains("._adb-tls-")
+}
+
+/// `adb devices -l`: a row for each device. Only the ones on USB. A row says `usb:` only sometimes (not when adb
+/// runs in a session without the USB path), so what is not on the network and not an emulator is on USB too.
 pub fn parse_devices(said: &str) -> Vec<Device> {
     said.lines()
         .filter_map(|line| {
@@ -123,7 +129,7 @@ pub fn parse_devices(said: &str) -> Vec<Device> {
                 return None;
             }
             let rest: Vec<&str> = words.collect();
-            if !rest.iter().any(|w| w.starts_with("usb:")) {
+            if !rest.iter().any(|w| w.starts_with("usb:")) && is_virtual_or_network(serial) {
                 return None;
             }
             let model = rest
@@ -181,6 +187,19 @@ mod tests {
         );
         assert_eq!(devices[0].name(), "SM X210");
         assert_eq!(devices[1].name(), "0123456789ABCDEF");
+    }
+
+    #[test]
+    fn a_device_without_the_usb_word_is_on_usb_unless_it_is_on_the_network() {
+        let said = "List of devices attached\n\
+            5B291JEBF34247         device product:tegu model:Pixel_9a device:tegu transport_id:4\n\
+            192.168.0.5:5555       device product:x model:Pixel_9 device:x transport_id:3\n\
+            adb-5B291JEBF34247-abcdef._adb-tls-connect._tcp device product:tegu model:Pixel_9a transport_id:5\n\
+            emulator-5554          device product:sdk model:sdk_gphone transport_id:4\n";
+        let devices = parse_devices(said);
+        assert_eq!(devices.len(), 1);
+        assert_eq!(devices[0].serial, "5B291JEBF34247");
+        assert_eq!(devices[0].name(), "Pixel 9a");
     }
 
     #[test]
