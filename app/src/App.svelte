@@ -5,6 +5,7 @@
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
   import Settings from '@lucide/svelte/icons/settings';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
+  import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { isTauri } from '@3pino/app-kit-web/core/platform';
   import { startAppShell } from '@3pino/app-kit-web/shell';
   import ConfirmDialog from '@3pino/app-kit-web/shell/ConfirmDialog.svelte';
@@ -102,6 +103,14 @@
     { id: 'apps', label: 'Apps', icon: LayoutGrid },
     { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },
   ]);
+
+  let mainEl = $state<HTMLElement>();
+  watchTabSlide({
+    host: () => mainEl,
+    tab: () => ui.tab,
+    order: () => items.map((i) => i.id),
+    vertical: () => !ui.isMobile,
+  });
 </script>
 
 {#if !isTauri()}
@@ -116,7 +125,7 @@
   {/if}
 {:else}
   <div class="shell" class:shell-mobile={ui.isMobile}>
-    <main class="shell-main">
+    <main class="shell-main" bind:this={mainEl}>
       {#if ui.tab === 'home'}
         <Home />
       {:else if ui.tab === 'clips'}

@@ -21,6 +21,7 @@
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
+  import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import ServerSettings from './ServerSettings.svelte';
   import PcDisplay from './PcDisplay.svelte';
   import PcTunnelSettings from './PcTunnelSettings.svelte';
@@ -54,6 +55,7 @@
     if (!ui.settingsSub) return;
     return ui.pushLayer(() => (ui.settingsSub = null));
   });
+  watchSubSlide(() => ui.settingsSub, (s) => (s ? 1 : 0));
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
