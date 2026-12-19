@@ -11,6 +11,7 @@
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
 - **Pinohub Clip**: 3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます。PC でコピーしたテキストは、自分の他のデバイスのクリップボードにも入ります。テキストとファイルを友達に送ることもできます（Android・PC）
+- **拡張画面**（Windows）: USB で接続した Android デバイスを、PC の拡張画面にします。タッチで操作できます
 - PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
 
 これから:
@@ -50,6 +51,10 @@ Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。
 Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません。「設定」→「tailnet」の「Tailscale を終了」で終了できます。
 
 仕組みと、実機でつまずいたところは [docs/tunnel.md](docs/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
+
+### 拡張画面（Windows）
+
+デバイスで USB デバッグを有効にして PC に接続し、「設定」の「Android デバイスを拡張画面にする」をオンにします。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。使い方の仕組みは [docs/display.md](docs/display.md)。
 
 ## ライセンス
 

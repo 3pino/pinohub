@@ -22,6 +22,7 @@
   import AdGuardSettings from './AdGuardSettings.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import ServerSettings from './ServerSettings.svelte';
+  import PcDisplay from './PcDisplay.svelte';
   import PcTunnelSettings from './PcTunnelSettings.svelte';
   import TunnelSettings from './TunnelSettings.svelte';
 
@@ -150,6 +151,7 @@
             {/if}
           {/snippet}
         </SettingRow>
+        <PcDisplay />
       </Section>
     {/if}
 

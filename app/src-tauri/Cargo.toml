@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-app"
-version = "0.3.12"
+version = "0.3.13-beta.1"
 description = "pinohub"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -55,8 +55,9 @@ tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
 
 # 起動しているアプリとの受け渡し（名前付きパイプを、この利用者だけに開く）
+# Win32_Graphics_Gdi・Win32_UI_*: デバイスを拡張画面にする（仮想モニターの探索と解像度、タッチのマウス操作。src/display）
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading"] }
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Threading", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_WindowsAndMessaging"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-hub = { path = "plugins/hub" }

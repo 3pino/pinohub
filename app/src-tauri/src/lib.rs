@@ -4,6 +4,9 @@ mod apps;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
+// A device on USB as an extra screen of this PC (Windows now; the device side is the Kotlin plugin's display/).
+#[cfg(any(windows, target_os = "linux"))]
+mod display;
 // Start at login: kept across updates (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod autostart;
@@ -64,6 +67,7 @@ pub fn run() {
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
+            app.manage(display::Display::new());
             tray::setup(app);
             autostart::keep(app.handle());
             tray::open_first_window(app);
@@ -82,6 +86,9 @@ pub fn run() {
             tunnel::set_tunnel_options,
             tunnel::tunnel_setup,
             tunnel::tunnel_stop_os_tailscale,
+            display::display_status,
+            display::display_start,
+            display::display_stop,
             server::server_status,
             server::set_server,
             server::server_test,
@@ -116,6 +123,10 @@ pub fn run() {
             use tauri::Manager;
             if let Some(tunnel) = _app.try_state::<tunnel::Tunnel>() {
                 tunnel.stop_now();
+            }
+            // The extra monitor goes with the app
+            if let Some(display) = _app.try_state::<display::Display>() {
+                display.stop_now();
             }
         }
         // The last window closing does not end pinohub while the tray is there (the window and its

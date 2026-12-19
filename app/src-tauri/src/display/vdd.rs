@@ -1,0 +1,576 @@
+//! The extra monitor on Windows: the Virtual Display Driver (MIT, signed; https://github.com/VirtualDrivers/Virtual-Display-Driver).
+//!
+//! It is a device with a monitor that exists while the device is enabled, and it reads its modes from
+//! `C:\VirtualDisplayDriver\vdd_settings.xml`. Pinohub keeps the device disabled, and enables it for a session:
+//!
+//! - the approval (once, UAC) installs the driver, makes the settings folder writable for the user, and sets up two
+//!   scheduled tasks that run as the system: `Pinohub Display On` and `Pinohub Display Off` (enable / disable the
+//!   device). The user may only start them. The folder of their script is writable by administrators only.
+//! - a session writes the device's mode into the XML, starts On, waits for the driver's pipe, and takes the monitor.
+//!
+//! The driver is pinned to a version and its SHA-256 (the archive is checked by the script before it installs).
+
+use std::path::PathBuf;
+
+pub const TASK_ON: &str = "Pinohub Display On";
+pub const TASK_OFF: &str = "Pinohub Display Off";
+
+const DRIVER_URL: &str = "https://github.com/VirtualDrivers/Virtual-Display-Driver/releases/download/26.12.3/VirtualDisplayDriver-x64.Driver.Only.zip";
+const DRIVER_SHA256: &str = "9238068c6288e05445381e7bfb111d71e1a554d44f5f9293d5156d181c83c066";
+const NEFCON_URL: &str =
+    "https://github.com/nefarius/nefcon/releases/download/v1.14.0/nefcon_v1.14.0.zip";
+const NEFCON_SHA256: &str = "a15557da24a9efca203158de3b43b0eaf982db231f0194031f1ed428bc13e669";
+
+const SETTINGS_DIR: &str = r"C:\VirtualDisplayDriver";
+const PIPE: &str = r"\\.\pipe\MTTVirtualDisplayPipe";
+/// The adapter's name in Windows (what the driver's INF calls the device).
+const ADAPTER: &str = "Virtual Display Driver";
+
+/// A mode of the virtual monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Mode {
+    pub width: u32,
+    pub height: u32,
+    pub hz: u32,
+}
+
+/// The mode that shows a device's screen (physical pixels, as `wm size` tells them) as large as it is worth:
+/// landscape, at most 2560 on the long side, even numbers, 60 Hz.
+pub fn fit_mode(screen: (u32, u32)) -> Mode {
+    let long = screen.0.max(screen.1).max(2);
+    let short = screen.0.min(screen.1).max(2);
+    let (long, short) = if long > 2560 {
+        (2560, (u64::from(short) * 2560 / u64::from(long)) as u32)
+    } else {
+        (long, short)
+    };
+    Mode {
+        width: long & !1,
+        height: (short & !1).max(2),
+        hz: 60,
+    }
+}
+
+fn tag_value(block: &str, tag: &str) -> Option<u32> {
+    let open = format!("<{tag}>");
+    let close = format!("</{tag}>");
+    let start = block.find(&open)? + open.len();
+    let end = block[start..].find(&close)? + start;
+    block[start..end].trim().parse().ok()
+}
+
+/// Whether the settings list the mode.
+pub fn xml_has_mode(xml: &str, mode: Mode) -> bool {
+    let Some(start) = xml.find("<resolutions>") else {
+        return false;
+    };
+    let Some(end) = xml[start..].find("</resolutions>") else {
+        return false;
+    };
+    xml[start..start + end]
+        .split("<resolution>")
+        .skip(1)
+        .any(|block| {
+            tag_value(block, "width") == Some(mode.width)
+                && tag_value(block, "height") == Some(mode.height)
+                && tag_value(block, "refresh_rate") == Some(mode.hz)
+        })
+}
+
+/// The settings with the mode added (as they are when the mode is there already).
+pub fn xml_with_mode(xml: &str, mode: Mode) -> Option<String> {
+    if xml_has_mode(xml, mode) {
+        return Some(xml.to_string());
+    }
+    let at = xml.find("</resolutions>")?;
+    let entry = format!(
+        "    <resolution>\n            <width>{}</width>\n            <height>{}</height>\n            <refresh_rate>{}</refresh_rate>\n        </resolution>\n    ",
+        mode.width, mode.height, mode.hz
+    );
+    let mut out = String::with_capacity(xml.len() + entry.len());
+    out.push_str(&xml[..at]);
+    out.push_str(&entry);
+    out.push_str(&xml[at..]);
+    Some(out)
+}
+
+/// A command for the driver's pipe: UTF-16 text.
+pub fn pipe_message(text: &str) -> Vec<u8> {
+    text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
+}
+
+pub fn program_data_dir() -> Option<PathBuf> {
+    std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("Pinohub").join("display"))
+}
+
+/// What the tasks run: enable or disable the driver's device. PowerShell, ASCII only.
+const DEVICE_SCRIPT: &str = r"param([string]$Action)
+$ErrorActionPreference = 'Stop'
+$device = Get-PnpDevice | Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
+if (-not $device) { exit 1 }
+if ($Action -eq 'on') { Enable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false }
+else { Disable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false }
+exit 0
+";
+
+/// The script of the approval (runs elevated). PowerShell.
+pub fn install_script(dir: &std::path::Path) -> String {
+    let dir = dir.to_string_lossy().replace('\'', "''");
+    let device_script = base64_of(DEVICE_SCRIPT.as_bytes());
+    INSTALL_SCRIPT
+        .replace("@DIR@", &dir)
+        .replace("@SETTINGS@", SETTINGS_DIR)
+        .replace("@DRIVER_URL@", DRIVER_URL)
+        .replace("@DRIVER_SHA256@", DRIVER_SHA256)
+        .replace("@NEFCON_URL@", NEFCON_URL)
+        .replace("@NEFCON_SHA256@", NEFCON_SHA256)
+        .replace("@TASK_ON@", TASK_ON)
+        .replace("@TASK_OFF@", TASK_OFF)
+        .replace("@DEVICE_SCRIPT@", &device_script)
+}
+
+const INSTALL_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+$log = Join-Path $env:TEMP 'pinohub-setup.log'
+Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
+$dir = '@DIR@'
+$settings = '@SETTINGS@'
+$work = Join-Path $env:TEMP 'pinohub-vdd'
+try {
+  $ProgressPreference = 'SilentlyContinue'
+  [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
+  New-Item -ItemType Directory -Path $work -Force | Out-Null
+  function Get-Checked($url, $hash, $name) {
+    $file = Join-Path $work $name
+    Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
+    if ((Get-FileHash -LiteralPath $file -Algorithm SHA256).Hash -ne $hash.ToUpper()) { throw ('Unexpected file: ' + $name) }
+    Expand-Archive -LiteralPath $file -DestinationPath (Join-Path $work ($name -replace '\.zip$', '')) -Force
+  }
+  Get-Checked '@NEFCON_URL@' '@NEFCON_SHA256@' 'nefcon.zip'
+  Get-Checked '@DRIVER_URL@' '@DRIVER_SHA256@' 'driver.zip'
+  $driver = Join-Path $work 'driver'
+  $inf = Join-Path $driver 'MttVDD.inf'
+  $nefcon = Join-Path $work 'nefcon\x64\nefconc.exe'
+
+  # The folder of the scripts: administrators and the system write, the users only read
+  $admin = '*S-1-5-32-544'
+  $system = '*S-1-5-18'
+  $users = '*S-1-5-32-545'
+  New-Item -ItemType Directory -Path $dir -Force | Out-Null
+  & icacls.exe $dir /inheritance:r /grant:r "${system}:(OI)(CI)F" "${admin}:(OI)(CI)F" "${users}:(OI)(CI)RX" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'icacls (scripts)' }
+  [IO.File]::WriteAllBytes((Join-Path $dir 'device.ps1'), [Convert]::FromBase64String('@DEVICE_SCRIPT@'))
+
+  # The driver's settings: the user writes the modes of the screen of the device in use
+  New-Item -ItemType Directory -Path $settings -Force | Out-Null
+  $xml = Join-Path $settings 'vdd_settings.xml'
+  if (-not (Test-Path -LiteralPath $xml)) { Copy-Item -LiteralPath (Join-Path $driver 'vdd_settings.xml') -Destination $xml }
+  & icacls.exe $settings /grant "${users}:(OI)(CI)M" | Out-Null
+  if ($LASTEXITCODE -ne 0) { throw 'icacls (settings)' }
+
+  # The driver's publisher is trusted, so that Windows does not ask at the install
+  $signer = (Get-AuthenticodeSignature -FilePath (Join-Path $driver 'MttVDD.cat')).SignerCertificate
+  if (-not $signer) { throw 'The driver is not signed' }
+  $cer = Join-Path $work 'signer.cer'
+  [IO.File]::WriteAllBytes($cer, $signer.Export([Security.Cryptography.X509Certificates.X509ContentType]::Cert))
+  Import-Certificate -FilePath $cer -CertStoreLocation 'Cert:\LocalMachine\TrustedPublisher' | Out-Null
+
+  $existing = Get-PnpDevice | Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
+  if ($existing) {
+    & pnputil.exe /add-driver $inf /install | Out-Null
+  } else {
+    & $nefcon install $inf 'Root\MttVDD' | Out-Null
+    if ($LASTEXITCODE -ne 0) { throw ('The driver was not installed (' + $LASTEXITCODE + ')') }
+  }
+
+  # On and Off run as the system; the users may only start them
+  $powershell = Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe'
+  $principal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
+  $set = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::FromMinutes(5)) -MultipleInstances IgnoreNew
+  $script = Join-Path $dir 'device.ps1'
+  $on = New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script + '" on')
+  $off = New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + $script + '" off')
+  Register-ScheduledTask -TaskName '@TASK_ON@' -Action $on -Principal $principal -Settings $set -Force | Out-Null
+  # Off also runs at every login: a monitor that a session left behind goes away
+  Register-ScheduledTask -TaskName '@TASK_OFF@' -Action $off -Principal $principal -Settings $set -Trigger (New-ScheduledTaskTrigger -AtLogOn) -Force | Out-Null
+  $service = New-Object -ComObject 'Schedule.Service'
+  $service.Connect()
+  foreach ($n in @('@TASK_ON@', '@TASK_OFF@')) {
+    $service.GetFolder('\').GetTask($n).SetSecurityDescriptor('O:BAD:P(A;;FA;;;BA)(A;;FA;;;SY)(A;;FRFX;;;BU)', 16)
+  }
+  Start-ScheduledTask -TaskName '@TASK_OFF@'
+} catch {
+  ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
+  exit 1
+} finally {
+  Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue
+}
+exit 0
+"#;
+
+fn base64_of(bytes: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
+    for chunk in bytes.chunks(3) {
+        let n = (u32::from(chunk[0]) << 16)
+            | (u32::from(*chunk.get(1).unwrap_or(&0)) << 8)
+            | u32::from(*chunk.get(2).unwrap_or(&0));
+        out.push(TABLE[(n >> 18) as usize & 63] as char);
+        out.push(TABLE[(n >> 12) as usize & 63] as char);
+        out.push(if chunk.len() > 1 {
+            TABLE[(n >> 6) as usize & 63] as char
+        } else {
+            '='
+        });
+        out.push(if chunk.len() > 2 {
+            TABLE[n as usize & 63] as char
+        } else {
+            '='
+        });
+    }
+    out
+}
+
+/// The virtual monitor, once Windows has it.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Monitor {
+    /// `\\.\DISPLAY5`
+    pub name: String,
+    /// ddagrab's output: the place among the monitors that are on the desktop.
+    pub output_index: usize,
+    /// Where it is on the desktop, in pixels.
+    pub left: i32,
+    pub top: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+#[cfg(windows)]
+pub use platform::*;
+
+#[cfg(windows)]
+mod platform {
+    use super::*;
+    use crate::tunnel::run_elevated;
+    use std::time::{Duration, Instant};
+    use windows_sys::Win32::Foundation::RECT;
+    use windows_sys::Win32::Graphics::Gdi::{
+        ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW,
+        GetMonitorInfoW, CDS_UPDATEREGISTRY, DEVMODEW, DISPLAY_DEVICEW,
+        DISPLAY_DEVICE_ATTACHED_TO_DESKTOP, DM_DISPLAYFREQUENCY, DM_PELSHEIGHT, DM_PELSWIDTH,
+        ENUM_CURRENT_SETTINGS, HDC, HMONITOR, MONITORINFO, MONITORINFOEXW,
+    };
+
+    fn run_hidden(program: &str, args: &[&str]) -> Result<bool, String> {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new(program)
+            .args(args)
+            .creation_flags(super::super::CREATE_NO_WINDOW)
+            .stdin(std::process::Stdio::null())
+            .stdout(std::process::Stdio::null())
+            .stderr(std::process::Stdio::null())
+            .status()
+            .map(|s| s.success())
+            .map_err(|e| format!("{program} を実行できません（{e}）"))
+    }
+
+    /// Whether the approval has been given (the tasks exist).
+    pub fn installed() -> bool {
+        run_hidden("schtasks.exe", &["/Query", "/TN", TASK_ON]).unwrap_or(false)
+            && run_hidden("schtasks.exe", &["/Query", "/TN", TASK_OFF]).unwrap_or(false)
+    }
+
+    /// The approval: installs the driver and the tasks (UAC asks once).
+    pub fn install() -> Result<(), String> {
+        let dir = program_data_dir().ok_or("ProgramData を取得できません")?;
+        run_elevated(&install_script(&dir))?;
+        if installed() {
+            Ok(())
+        } else {
+            Err("仮想モニターのドライバーをインストールできません".to_string())
+        }
+    }
+
+    fn settings_path() -> PathBuf {
+        PathBuf::from(SETTINGS_DIR).join("vdd_settings.xml")
+    }
+
+    /// Puts the mode in the driver's settings (the user may write them).
+    pub fn ensure_mode(mode: Mode) -> Result<(), String> {
+        let path = settings_path();
+        let xml = std::fs::read_to_string(&path)
+            .map_err(|e| format!("仮想モニターの設定を取得できません（{e}）"))?;
+        if xml_has_mode(&xml, mode) {
+            return Ok(());
+        }
+        let next = xml_with_mode(&xml, mode).ok_or("仮想モニターの設定が壊れています")?;
+        std::fs::write(&path, next).map_err(|e| format!("仮想モニターの設定を書けません（{e}）"))
+    }
+
+    /// A command for the driver. It takes one command for each connection.
+    pub fn send(command: &str) -> std::io::Result<()> {
+        use std::io::Write;
+        let mut last = None;
+        for _ in 0..10 {
+            match std::fs::OpenOptions::new().write(true).open(PIPE) {
+                Ok(mut pipe) => {
+                    pipe.write_all(&pipe_message(command))?;
+                    return Ok(());
+                }
+                Err(e) => {
+                    last = Some(e);
+                    std::thread::sleep(Duration::from_millis(300));
+                }
+            }
+        }
+        Err(last.unwrap_or_else(|| std::io::Error::other("pipe")))
+    }
+
+    fn wait<T>(limit: Duration, mut check: impl FnMut() -> Option<T>) -> Option<T> {
+        let start = Instant::now();
+        loop {
+            if let Some(found) = check() {
+                return Some(found);
+            }
+            if start.elapsed() > limit {
+                return None;
+            }
+            std::thread::sleep(Duration::from_millis(300));
+        }
+    }
+
+    fn text(wide: &[u16]) -> String {
+        let end = wide.iter().position(|&c| c == 0).unwrap_or(wide.len());
+        String::from_utf16_lossy(&wide[..end])
+    }
+
+    fn wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(std::iter::once(0)).collect()
+    }
+
+    /// The monitor of the driver, if it is on the desktop.
+    pub fn find_monitor() -> Option<Monitor> {
+        let mut found: Option<(String, usize)> = None;
+        let mut position = 0usize;
+        let mut index = 0u32;
+        loop {
+            // SAFETY: a zeroed DISPLAY_DEVICEW with its size set is what the call wants
+            let mut device: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+            device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+            // SAFETY: `device` is valid for the call
+            if unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) } == 0 {
+                break;
+            }
+            index += 1;
+            if device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP == 0 {
+                continue;
+            }
+            if text(&device.DeviceString).contains(ADAPTER) {
+                found = Some((text(&device.DeviceName), position));
+                break;
+            }
+            position += 1;
+        }
+        let (name, output_index) = found?;
+        let rect = monitor_rect(&name)?;
+        Some(Monitor {
+            name,
+            output_index,
+            left: rect.left,
+            top: rect.top,
+            width: rect.right - rect.left,
+            height: rect.bottom - rect.top,
+        })
+    }
+
+    unsafe extern "system" fn collect(
+        monitor: HMONITOR,
+        _dc: HDC,
+        _rect: *mut RECT,
+        data: isize,
+    ) -> i32 {
+        // SAFETY: `data` is the list that `monitor_rect` passed
+        let list = unsafe { &mut *(data as *mut Vec<(String, RECT)>) };
+        // SAFETY: a zeroed MONITORINFOEXW with its size set is what the call wants
+        let mut info: MONITORINFOEXW = unsafe { std::mem::zeroed() };
+        info.monitorInfo.cbSize = std::mem::size_of::<MONITORINFOEXW>() as u32;
+        // SAFETY: MONITORINFOEXW starts with a MONITORINFO, as the call allows
+        let ok = unsafe {
+            GetMonitorInfoW(
+                monitor,
+                &mut info as *mut MONITORINFOEXW as *mut MONITORINFO,
+            )
+        };
+        if ok != 0 {
+            list.push((text(&info.szDevice), info.monitorInfo.rcMonitor));
+        }
+        1
+    }
+
+    fn monitor_rect(name: &str) -> Option<RECT> {
+        let mut list: Vec<(String, RECT)> = Vec::new();
+        // SAFETY: `collect` only writes to the list, which outlives the call
+        unsafe {
+            EnumDisplayMonitors(
+                std::ptr::null_mut(),
+                std::ptr::null(),
+                Some(collect),
+                &mut list as *mut Vec<(String, RECT)> as isize,
+            );
+        }
+        list.into_iter().find(|(n, _)| n == name).map(|(_, r)| r)
+    }
+
+    /// Sets the monitor's mode (the registry keeps it for the next time).
+    pub fn apply_mode(name: &str, mode: Mode) -> Result<(), String> {
+        let device = wide(name);
+        // SAFETY: a zeroed DEVMODEW with its size set is what the calls want
+        let mut dm: DEVMODEW = unsafe { std::mem::zeroed() };
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        // SAFETY: `device` ends with 0 and `dm` is valid for the call
+        let have = unsafe { EnumDisplaySettingsW(device.as_ptr(), ENUM_CURRENT_SETTINGS, &mut dm) };
+        if have != 0
+            && dm.dmPelsWidth == mode.width
+            && dm.dmPelsHeight == mode.height
+            && dm.dmDisplayFrequency == mode.hz
+        {
+            return Ok(());
+        }
+        dm.dmPelsWidth = mode.width;
+        dm.dmPelsHeight = mode.height;
+        dm.dmDisplayFrequency = mode.hz;
+        dm.dmFields = DM_PELSWIDTH | DM_PELSHEIGHT | DM_DISPLAYFREQUENCY;
+        // SAFETY: `device` ends with 0 and `dm` is valid for the call
+        let result = unsafe {
+            ChangeDisplaySettingsExW(
+                device.as_ptr(),
+                &dm,
+                std::ptr::null_mut(),
+                CDS_UPDATEREGISTRY,
+                std::ptr::null(),
+            )
+        };
+        if result == 0 {
+            Ok(())
+        } else {
+            Err(format!("仮想モニターの解像度を変更できません（{result}）"))
+        }
+    }
+
+    /// The monitor with the mode, ready to be captured. Blocks.
+    pub fn open(mode: Mode) -> Result<Monitor, String> {
+        ensure_mode(mode)?;
+        if !run_hidden("schtasks.exe", &["/Run", "/TN", TASK_ON])? {
+            return Err("仮想モニターを有効にできません".to_string());
+        }
+        // The driver's pipe is there once its device runs
+        wait(Duration::from_secs(20), || send("RELOAD_DRIVER").ok())
+            .ok_or("仮想モニターのドライバーが応答しません")?;
+        let monitor =
+            wait(Duration::from_secs(20), find_monitor).ok_or("仮想モニターが表示されません")?;
+        apply_mode(&monitor.name, mode)?;
+        // The mode has changed the monitor: take it again
+        wait(Duration::from_secs(10), || {
+            find_monitor()
+                .filter(|m| m.width == mode.width as i32 && m.height == mode.height as i32)
+        })
+        .ok_or_else(|| "仮想モニターの解像度が変わりません".to_string())
+    }
+
+    /// Takes the monitor away (disables the driver's device). It is safe to call it when there is none.
+    pub fn close() {
+        let _ = run_hidden("schtasks.exe", &["/Run", "/TN", TASK_OFF]);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const XML: &str = "<vdd_settings>\n    <resolutions>\n        <resolution>\n            <width>1920</width>\n            <height>1080</height>\n            <refresh_rate>60</refresh_rate>\n        </resolution>\n    </resolutions>\n</vdd_settings>\n";
+
+    #[test]
+    fn a_device_screen_is_shown_in_landscape_as_large_as_it_is_worth() {
+        let mode = |w, h| Mode {
+            width: w,
+            height: h,
+            hz: 60,
+        };
+        assert_eq!(fit_mode((1600, 2560)), mode(2560, 1600));
+        assert_eq!(fit_mode((2560, 1600)), mode(2560, 1600));
+        assert_eq!(fit_mode((1080, 2400)), mode(2400, 1080));
+        assert_eq!(fit_mode((1440, 3120)), mode(2560, 1180));
+        assert_eq!(fit_mode((1201, 1999)), mode(1998, 1200));
+    }
+
+    #[test]
+    fn finds_a_mode_in_the_settings() {
+        let mode = |w, h, hz| Mode {
+            width: w,
+            height: h,
+            hz,
+        };
+        assert!(xml_has_mode(XML, mode(1920, 1080, 60)));
+        assert!(!xml_has_mode(XML, mode(1920, 1080, 90)));
+        assert!(!xml_has_mode(XML, mode(2560, 1600, 60)));
+        assert!(!xml_has_mode("<vdd_settings/>", mode(1920, 1080, 60)));
+    }
+
+    #[test]
+    fn adds_a_mode_once() {
+        let mode = Mode {
+            width: 2560,
+            height: 1600,
+            hz: 60,
+        };
+        let next = xml_with_mode(XML, mode).unwrap();
+        assert!(xml_has_mode(&next, mode));
+        assert!(xml_has_mode(
+            &next,
+            Mode {
+                width: 1920,
+                height: 1080,
+                hz: 60
+            }
+        ));
+        assert_eq!(xml_with_mode(&next, mode).unwrap(), next);
+        assert!(next.ends_with("</resolutions>\n</vdd_settings>\n"));
+        assert_eq!(xml_with_mode("<vdd_settings/>", mode), None);
+    }
+
+    #[test]
+    fn a_pipe_message_is_utf16() {
+        assert_eq!(pipe_message("AB"), vec![b'A', 0, b'B', 0]);
+    }
+
+    #[test]
+    fn base64_of_text() {
+        assert_eq!(base64_of(b""), "");
+        assert_eq!(base64_of(b"f"), "Zg==");
+        assert_eq!(base64_of(b"fo"), "Zm8=");
+        assert_eq!(base64_of(b"foo"), "Zm9v");
+        assert_eq!(base64_of(b"foob"), "Zm9vYg==");
+    }
+
+    #[test]
+    fn the_install_script_has_what_it_needs_and_nothing_left_to_fill() {
+        let script = install_script(std::path::Path::new(r"C:\ProgramData\Pinohub\display"));
+        for placeholder in [
+            "@DIR@",
+            "@SETTINGS@",
+            "@DRIVER_URL@",
+            "@DRIVER_SHA256@",
+            "@NEFCON_URL@",
+            "@NEFCON_SHA256@",
+            "@TASK_ON@",
+            "@TASK_OFF@",
+            "@DEVICE_SCRIPT@",
+        ] {
+            assert!(!script.contains(placeholder), "{placeholder}");
+        }
+        assert!(script.contains(DRIVER_SHA256));
+        assert!(script.contains(NEFCON_SHA256));
+        assert!(script.contains("Register-ScheduledTask -TaskName 'Pinohub Display On'"));
+        assert!(script.contains("Register-ScheduledTask -TaskName 'Pinohub Display Off'"));
+        assert!(script.contains(r"$dir = 'C:\ProgramData\Pinohub\display'"));
+    }
+}

@@ -206,6 +206,15 @@ export interface CatalogApp {
   icon: string | null;
 }
 
+/** A PC: a device on USB as an extra screen (`display_*`, src-tauri/src/display). */
+export interface DisplayStatus {
+  /** This PC can do it (Windows). */
+  supported: boolean;
+  state: 'off' | 'preparing' | 'running' | 'error';
+  /** `preparing`: the step; `running`: the device; `error`: why. */
+  message: string;
+}
+
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
@@ -296,6 +305,10 @@ export const native = {
   tunnelSetup: () => call<void>('tunnel_setup'),
   /** Stops the Tailscale app (administrator rights are asked). It can start again at the next boot. */
   tunnelStopOsTailscale: () => call<void>('tunnel_stop_os_tailscale'),
+  displayStatus: () => call<DisplayStatus>('display_status'),
+  /** Starts the device as the extra screen; the progress is in `displayStatus`. */
+  displayStart: () => call<void>('display_start'),
+  displayStop: () => call<void>('display_stop'),
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */
   pcOnboarded: () => call<boolean>('pc_onboarded'),
   setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),

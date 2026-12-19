@@ -19,6 +19,9 @@
 
 mod config;
 mod elevated;
+// The display's driver is installed the same way (the approval asks once)
+#[cfg(windows)]
+pub(crate) use elevated::run_elevated;
 
 use crate::apps::store;
 use serde::{Deserialize, Serialize};

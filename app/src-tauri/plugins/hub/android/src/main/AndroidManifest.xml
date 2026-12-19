@@ -80,6 +80,17 @@
             </intent-filter>
         </activity>
 
+        <!-- The PC's extra screen over USB. Not exported: the PC starts it with `adb shell am start` (display/, docs/display.md) -->
+        <activity
+            android:name="dev.pinohub.hub.display.DisplayActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:launchMode="singleTask"
+            android:screenOrientation="sensorLandscape"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
+            android:label="Pinohub"
+            android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
+
         <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
              Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
         <service

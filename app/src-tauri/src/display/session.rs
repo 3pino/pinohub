@@ -1,0 +1,248 @@
+//! One use of the extra screen, from the start to the end (Windows). The steps:
+//!
+//! 1. adb and ffmpeg (taken when they are not there), the device on USB, the size of its screen
+//! 2. the driver (the approval, once) and the virtual monitor of that size
+//! 3. a port on this PC that the device reaches through `adb reverse`, and its screen, started with `am start`
+//! 4. ffmpeg takes the monitor and encodes it; the pictures go to the device, the touches come back as the mouse
+//!
+//! Whatever was set up is undone when it ends, however it ends, even when the future is dropped to stop it (`Undo`,
+//! and ffmpeg's `kill_on_drop`).
+
+use super::adb::{Adb, Device};
+use super::encoder::{self, Settings};
+use super::inject::Injector;
+use super::protocol::{self, AccessUnits};
+use super::touch::Gestures;
+use super::{tools, vdd, Update};
+use std::path::PathBuf;
+use std::process::Stdio;
+use std::sync::Arc;
+use std::time::Duration;
+use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::net::TcpListener;
+use tokio::process::Command;
+
+pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
+
+/// How the use ended, when it did not fail: the device went away (the cable, or its screen was closed).
+pub struct DeviceLeft;
+
+/// What is undone at the end.
+struct Undo {
+    reverse: Option<(Adb, String, u16)>,
+    monitor: bool,
+}
+
+impl Drop for Undo {
+    fn drop(&mut self) {
+        if let Some((adb, serial, port)) = self.reverse.take() {
+            adb.remove_reverse(&serial, port);
+        }
+        if self.monitor {
+            vdd::close();
+        }
+    }
+}
+
+async fn blocking<T: Send + 'static>(
+    work: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, String> {
+    tauri::async_runtime::spawn_blocking(work)
+        .await
+        .map_err(|e| e.to_string())
+}
+
+/// The device to use: the one on USB that has allowed this PC. It waits for the allowance; when there is no
+/// device at all it gives adb's server a few seconds to start and then it is over.
+async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
+    let mut asked = false;
+    for attempt in 0..40 {
+        let adb_now = adb.clone();
+        let devices = blocking(move || adb_now.devices()).await??;
+        if let Some(ready) = devices.iter().find(|d| d.state == "device") {
+            return Ok(ready.clone());
+        }
+        let waiting = devices.iter().any(|d| d.state == "unauthorized");
+        if waiting && !asked {
+            asked = true;
+            report(Update::Step(
+                "デバイスで USB デバッグを許可してください".to_string(),
+            ));
+        }
+        if !waiting && attempt >= 3 {
+            break;
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+    Err(if asked {
+        "デバイスが USB デバッグを許可していません".to_string()
+    } else {
+        "USB デバッグを有効にした Android デバイスが見つかりません".to_string()
+    })
+}
+
+pub async fn run(report: Report) -> Result<DeviceLeft, String> {
+    let step = |text: &str| report(Update::Step(text.to_string()));
+    let downloading = |what: &'static str| {
+        let report = report.clone();
+        move |percent: u8| report(Update::Step(format!("{what} をダウンロード中 {percent}%")))
+    };
+
+    step("adb を準備中");
+    let adb = Adb::new(&tools::ensure_adb(downloading("adb")).await?);
+    let device = pick_device(&adb, &report).await?;
+    let serial = device.serial.clone();
+    let screen = {
+        let (adb, serial) = (adb.clone(), serial.clone());
+        blocking(move || adb.screen_size(&serial)).await??
+    };
+    let mode = vdd::fit_mode(screen);
+
+    step("ffmpeg を準備中");
+    let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg")).await?;
+    let encoder = {
+        let ffmpeg = ffmpeg.clone();
+        blocking(move || encoder::pick(&ffmpeg)).await?
+    };
+
+    if !blocking(vdd::installed).await? {
+        step("ドライバーをインストール中");
+        blocking(vdd::install).await??;
+    }
+
+    step("仮想モニターを作成中");
+    let mut undo = Undo {
+        reverse: None,
+        monitor: true,
+    };
+    let monitor = blocking(move || vdd::open(mode)).await??;
+    let injector = Injector::new(&monitor);
+
+    // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
+    let listener = TcpListener::bind(("127.0.0.1", 0))
+        .await
+        .map_err(|e| format!("接続を待ち受けできません（{e}）"))?;
+    let port = listener.local_addr().map_err(|e| e.to_string())?.port();
+    {
+        let (adb, serial) = (adb.clone(), serial.clone());
+        blocking(move || adb.reverse(&serial, port)).await??;
+    }
+    undo.reverse = Some((adb.clone(), serial.clone(), port));
+
+    step("デバイスに接続中");
+    {
+        let (adb, serial) = (adb.clone(), serial.clone());
+        blocking(move || adb.start_screen(&serial, port)).await??;
+    }
+    let socket = match tokio::time::timeout(Duration::from_secs(20), listener.accept()).await {
+        Ok(Ok((socket, _))) => socket,
+        Ok(Err(e)) => return Err(format!("接続できません（{e}）")),
+        Err(_) => return Err("デバイスが応答しません".to_string()),
+    };
+    let _ = socket.set_nodelay(true);
+    let (mut reader, mut writer) = socket.into_split();
+    match tokio::time::timeout(Duration::from_secs(5), protocol::read_frame(&mut reader)).await {
+        Ok(Ok(Some((protocol::HELLO, payload)))) if payload.first() == Some(&protocol::VERSION) => {
+        }
+        Ok(Ok(Some((protocol::HELLO, _)))) => {
+            return Err("デバイスの Pinohub を更新してください".to_string())
+        }
+        _ => return Err("デバイスが応答しません".to_string()),
+    }
+    writer
+        .write_all(&protocol::config(
+            mode.width as u16,
+            mode.height as u16,
+            mode.hz as u8,
+        ))
+        .await
+        .map_err(|e| e.to_string())?;
+
+    // The touches: one finger is the left button, two scroll
+    let mut gestures = Gestures::new(monitor.height.max(1) as u32);
+    let mut touches = tokio::spawn(async move {
+        loop {
+            match protocol::read_frame(&mut reader).await {
+                Ok(Some((protocol::TOUCH, payload))) => {
+                    if let Some(touch) = protocol::parse_touch(&payload) {
+                        for mouse in gestures.handle(touch) {
+                            injector.apply(mouse);
+                        }
+                    }
+                }
+                Ok(Some(_)) => {}
+                _ => break,
+            }
+        }
+        // The button must not stay down
+        for mouse in gestures.release() {
+            injector.apply(mouse);
+        }
+    });
+
+    let args = encoder::capture_args(
+        encoder,
+        &Settings {
+            output_index: monitor.output_index,
+            width: mode.width,
+            height: mode.height,
+            fps: mode.hz,
+        },
+    );
+    let mut command = Command::new(&ffmpeg);
+    command
+        .args(args)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped())
+        .kill_on_drop(true)
+        .creation_flags(super::CREATE_NO_WINDOW);
+    let mut child = command
+        .spawn()
+        .map_err(|e| format!("ffmpeg を起動できません（{e}）"))?;
+    let mut picture = child.stdout.take().ok_or("ffmpeg の出力を取得できません")?;
+    let mut stderr = child.stderr.take().ok_or("ffmpeg の出力を取得できません")?;
+    let said = tokio::spawn(async move {
+        let mut bytes = Vec::new();
+        let _ = stderr.read_to_end(&mut bytes).await;
+        String::from_utf8_lossy(&bytes).into_owned()
+    });
+
+    report(Update::Running(device.name()));
+    let mut cutter = AccessUnits::new();
+    let mut chunk = vec![0u8; 1 << 16];
+    loop {
+        tokio::select! {
+            read = picture.read(&mut chunk) => {
+                match read {
+                    Ok(n) if n > 0 => {
+                        for unit in cutter.push(&chunk[..n]) {
+                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
+                                break;
+                            }
+                        }
+                    }
+                    _ => {
+                        let text = tokio::time::timeout(Duration::from_secs(1), said)
+                            .await
+                            .ok()
+                            .and_then(Result::ok)
+                            .unwrap_or_default();
+                        touches.abort();
+                        let last = text.lines().last().unwrap_or("").trim().to_string();
+                        return Err(if last.is_empty() {
+                            "画面の取り込みが終了しました".to_string()
+                        } else {
+                            format!("画面を取り込めません（{last}）")
+                        });
+                    }
+                }
+            }
+            _ = &mut touches => break,
+        }
+    }
+    let _ = child.kill().await;
+    drop(writer);
+    drop(undo);
+    Ok(DeviceLeft)
+}
