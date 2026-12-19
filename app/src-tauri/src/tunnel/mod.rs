@@ -531,6 +531,18 @@ fn free_ports() -> std::io::Result<(u16, u16)> {
     Ok((a.local_addr()?.port(), b.local_addr()?.port()))
 }
 
+/// Whether an error of `bind` says that the port is kept from this program (Windows: a reserved range, 10013). A port
+/// in use is another error.
+#[cfg(any(windows, test))]
+fn is_reserved(e: &std::io::Error) -> bool {
+    e.kind() == std::io::ErrorKind::PermissionDenied
+}
+
+#[cfg(windows)]
+fn port_is_reserved(port: u16) -> bool {
+    matches!(std::net::TcpListener::bind(("127.0.0.1", port)), Err(e) if is_reserved(&e))
+}
+
 fn secret() -> String {
     let mut bytes = [0u8; 16];
     if getrandom::fill(&mut bytes).is_err() {
@@ -841,6 +853,16 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         };
         let hash = elevated::file_hash(core).unwrap_or_default();
         if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
+            return setup();
+        }
+        // Windows reserves ranges of ports (Hyper-V, WSL, Docker) and moves them at a restart: the core cannot listen
+        // on a port in one, and ends at once. While the task runs, its own ports are in use, which is not that.
+        let reserved =
+            port_is_reserved(installed.proxy_port) || port_is_reserved(installed.api_port);
+        if reserved && elevated::state() != "Running" {
+            eprintln!(
+                "pinohub: a port of the elevated core is reserved by Windows: set it up again"
+            );
             return setup();
         }
         (
@@ -1335,6 +1357,14 @@ fn classify(backend: &Backend, before: &Route, proxy_port: u16) -> (&'static str
 mod tests {
     use super::*;
     use serde_json::Value;
+
+    #[test]
+    fn only_a_denied_bind_means_a_reserved_port() {
+        use std::io::{Error, ErrorKind};
+        assert!(is_reserved(&Error::from(ErrorKind::PermissionDenied)));
+        assert!(!is_reserved(&Error::from(ErrorKind::AddrInUse)));
+        assert!(!is_reserved(&Error::from(ErrorKind::AddrNotAvailable)));
+    }
 
     /// The tests that run a whole `Tunnel` set the environment (`PINOHUB_CORE`, `PINOHUB_CONFIG_DIR`): one at a time.
     #[cfg(target_os = "linux")]
