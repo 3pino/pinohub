@@ -215,6 +215,14 @@ export interface DisplayStatus {
   message: string;
 }
 
+/** A PC: what the user chose for the extra screen's picture (`display_options`); read when a use starts. */
+export interface DisplayOptions {
+  /** The size of the picture: the percent of the device's screen (100, 75, 50). */
+  scale: number;
+  /** Pictures per second, at most (60, 30). */
+  fps: number;
+}
+
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
@@ -309,6 +317,8 @@ export const native = {
   /** Starts the device as the extra screen; the progress is in `displayStatus`. */
   displayStart: () => call<void>('display_start'),
   displayStop: () => call<void>('display_stop'),
+  displayOptions: () => call<DisplayOptions>('display_options'),
+  setDisplayOptions: (options: DisplayOptions) => call<void>('display_set_options', { options }),
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */
   pcOnboarded: () => call<boolean>('pc_onboarded'),
   setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),

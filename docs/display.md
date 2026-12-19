@@ -6,7 +6,7 @@ USB で接続した Android デバイスを、PC の拡張画面にする。映�
 
 ## 流れ
 
-1. PC の Pinohub が、仮想モニターを 1 つ作る。大きさは、デバイスの画面（`adb shell wm size`）に合わせる（横向き・長辺 2560 まで・60 Hz）。
+1. PC の Pinohub が、仮想モニターを 1 つ作る。形は、デバイスがいま持っている向きの画面（`adb shell dumpsys display` の `mOverrideDisplayInfo`。読めなければ `wm size`）。縦向きなら縦長のモニターになる。大きさは、その画面の「解像度」の設定（100・75・50%）倍。長辺は 2560 まで、モニターは 60 Hz。
 2. ffmpeg の `ddagrab`（Desktop Duplication）が、そのモニターを GPU 上で取り込み、H.264 にして標準出力へ出す。エンコーダは NVENC・AMF・QSV・x264 の順に、使えるものを選ぶ。
 3. PC は 127.0.0.1 の空いたポートで待ち、`adb reverse` でデバイスの同じポートを PC につなぐ。`adb shell am start` で、デバイスの `DisplayActivity` を開く。
 4. `DisplayActivity` が PC へ接続し、映像を MediaCodec で表示する。タッチは PC へ返り、マウスの操作になる。
@@ -58,9 +58,25 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 解像度を変えた直後は、Windows がモニターを作り直す（名前が `DISPLAY9` から `DISPLAY10` に変わる）。その最中に取り込みを始めると、ffmpeg は `Failed duplicating output` で、最初の映像を出さずに終わる。そのため、最初の映像が来るまで、1 秒おきに最大 8 回、モニターの位置を調べ直して起動し直す。15 秒たっても映像が来なければ、止まっているとみなして終える。
 
+## 負荷
+
+画面が変わったときだけ、取り込んで送る（`ddagrab` の `dup_frames=0` と、ffmpeg の `-fps_mode passthrough`）。「フレームレート」の設定（60・30 fps）は、1 秒に送る枚数の上限。
+
+1 枚あたりの負荷は、GPU から CPU への複製と、色の変換（BGRA から NV12）。エンコーダごとに、次のようにする。
+
+- NVENC: GPU の画面をそのまま渡す。
+- AMF・x264: CPU の画面を、CPU で変換して渡す。
+- QSV: CPU に写した画面をそのまま渡し、変換はエンコーダが GPU でする（`-vf setparams=range=tv,hwupload`）。デバイスは DXVA2 で作る。このやり方が動かない PC では、CPU で変換する QSV を使う。エンコーダを選ぶときに、同じ処理の短い試験（`probe_args`）で見分ける。
+  - `setparams=range=tv` が無いと、色の範囲が合わず、色が薄くなる。
+  - `vpp_qsv` は使わない。次の 1 枚が来るまで最後の 1 枚を出さないので、止まった画面の最後の変化が出ない。
+
+PC は、映像を `AccessUnits`（`protocol.rs`）で 1 枚ずつに切る。1 枚は次の区切りが来るまで確定しないので、4 ミリ秒のあいだ ffmpeg から何も来なければ、保留している 1 枚を出す（`QUIET`）。
+
+QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ffmpeg の CPU（1 コア = 100%。Intel Iris Xe・8 論理 CPU の PC）: 画面が止まっているとき 3%、画面が変わっているとき（約 37 fps）28%。
+
 ## デバイス（Android）
 
-- `display/DisplayActivity.kt`: 全画面・横向き・画面を点けたまま。映像の縦横比を保って表示し、タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。
+- `display/DisplayActivity.kt`: 全画面・画面を点けたまま。向きは、`AndroidManifest.xml` の `screenOrientation="locked"` で、開いたときの向きのまま変わらない。PC は、開く前の向きでモニターを作る。映像の縦横比を保って表示し、タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。
 - `display/VideoDecoder.kt`: MediaCodec（`video/avc`）。低遅延の設定で、出力は待たずに表示する。
 - `AndroidManifest.xml` では `exported="true"` と `android:permission="android.permission.DUMP"`。PC が `adb shell am start` で開く。shell は非公開のアクティビティを開けず、DUMP を持つのは shell だけなので、他のアプリは開けない。
 
@@ -68,4 +84,5 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`touch.rs`（指の動き）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
 - デバイス: `DisplayProtocolTest.kt`。
-- 実機でしか確認できないこと: ドライバーのインストール、モニターの追加と解像度、ddagrab の出力番号、エンコーダの選択、遅延、タッチの操作。
+- 実機で確認した（Windows・Intel Iris Xe）: モニターの追加、縦向きと小さい解像度（540x1212 など）への変更、ddagrab の取り込み、QSV の経路の CPU と色、カーソルだけの動きが映像になること、最後の変化が出ること（ffmpeg の出力のデコード）。
+- 実機で確認していない: 向きの固定（`locked`）と、向きに合わせたモニター、解像度 75・50%、30 fps、まばらな映像のデバイスでの表示（止まった画面の最後の 1 枚が出るか）、遅延、NVENC・AMF。

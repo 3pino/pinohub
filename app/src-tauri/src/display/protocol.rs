@@ -131,6 +131,21 @@ impl AccessUnits {
         self.buffer.drain(..last);
         units
     }
+
+    /// Whether a unit is held back (it starts with a delimiter, and the next one has not come).
+    pub fn has_pending(&self) -> bool {
+        !boundaries(&self.buffer).is_empty()
+    }
+
+    /// The unit that is held back, when the stream is quiet: ffmpeg writes a picture whole, so what is there when
+    /// nothing comes for a moment is the whole of it. Without this the last picture of a change waits for the next
+    /// change.
+    pub fn finish(&mut self) -> Option<Vec<u8>> {
+        let start = *boundaries(&self.buffer).first()?;
+        let unit = self.buffer.split_off(start);
+        self.buffer.clear();
+        Some(unit)
+    }
 }
 
 /// Where the access units start: at an access unit delimiter's start code (with its leading zero byte, if any).
@@ -254,6 +269,30 @@ mod tests {
         assert_eq!(units.len(), 2);
         assert_eq!(units[0], vec![0, 0, 1, 0x09, 0x10, 0, 0, 1, 0x65, 7]);
         assert_eq!(units[1], vec![0, 0, 1, 0x09, 0x30, 0, 0, 1, 0x41, 8]);
+    }
+
+    #[test]
+    fn the_unit_that_is_held_comes_out_when_the_stream_is_quiet() {
+        let mut stream = unit(1);
+        stream.extend(unit(2));
+        let mut cutter = AccessUnits::new();
+        assert!(!cutter.has_pending());
+        assert_eq!(cutter.push(&stream), vec![unit(1)]);
+        assert!(cutter.has_pending());
+        assert_eq!(cutter.finish(), Some(unit(2)));
+        // Nothing is left, and the next picture starts the count again
+        assert!(!cutter.has_pending());
+        assert_eq!(cutter.finish(), None);
+        assert!(cutter.push(&unit(3)).is_empty());
+        assert_eq!(cutter.finish(), Some(unit(3)));
+    }
+
+    #[test]
+    fn bytes_without_a_delimiter_are_not_a_unit() {
+        let mut cutter = AccessUnits::new();
+        cutter.push(&[0, 0, 1, 0x65, 1, 2]);
+        assert!(!cutter.has_pending());
+        assert_eq!(cutter.finish(), None);
     }
 
     #[test]

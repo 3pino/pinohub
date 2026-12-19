@@ -89,6 +89,8 @@ pub fn run() {
             display::display_status,
             display::display_start,
             display::display_stop,
+            display::display_options,
+            display::display_set_options,
             server::server_status,
             server::set_server,
             server::server_test,

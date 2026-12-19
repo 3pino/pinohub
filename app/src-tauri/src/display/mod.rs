@@ -4,6 +4,7 @@
 //! `display_status`, `display_start`, `display_stop`.
 //!
 //! - `protocol`: what goes over the USB cable (the Kotlin side is `display/DisplayProtocol.kt`)
+//! - `options`: the size and the rate of the picture, as the user chose them
 //! - `touch`, `inject`: the touches of the device as the PC's mouse
 //! - `encoder`: ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
 //! - `vdd`: the virtual monitor (the Virtual Display Driver)
@@ -14,6 +15,7 @@
 mod adb;
 mod encoder;
 mod inject;
+mod options;
 mod protocol;
 #[cfg(windows)]
 mod session;
@@ -21,6 +23,7 @@ mod tools;
 mod touch;
 mod vdd;
 
+use options::Options as Chosen;
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::State;
@@ -187,6 +190,17 @@ pub fn display_start(display: State<'_, Display>) {
 #[tauri::command]
 pub fn display_stop(display: State<'_, Display>) {
     display.stop();
+}
+
+/// What the user chose for the picture; it is used when the next use starts.
+#[tauri::command]
+pub fn display_options() -> Chosen {
+    Chosen::read()
+}
+
+#[tauri::command]
+pub fn display_set_options(options: Chosen) -> Result<(), String> {
+    options.save()
 }
 
 /// What a screen shows of an error: the first line, short (adb can say a whole stack trace).

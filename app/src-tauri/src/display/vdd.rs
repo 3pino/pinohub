@@ -34,19 +34,21 @@ pub struct Mode {
     pub hz: u32,
 }
 
-/// The mode that shows a device's screen (physical pixels, as `wm size` tells them) as large as it is worth:
-/// landscape, at most 2560 on the long side, even numbers, 60 Hz.
-pub fn fit_mode(screen: (u32, u32)) -> Mode {
-    let long = screen.0.max(screen.1).max(2);
-    let short = screen.0.min(screen.1).max(2);
-    let (long, short) = if long > 2560 {
-        (2560, (u64::from(short) * 2560 / u64::from(long)) as u32)
+/// The mode that shows a device's screen (pixels, in the way up the device is held: a portrait screen stays
+/// portrait) at `percent` of its size. The long side is at most 2560 before the percent; even numbers; 60 Hz.
+pub fn fit_mode(screen: (u32, u32), percent: u32) -> Mode {
+    let (w, h) = (u64::from(screen.0.max(2)), u64::from(screen.1.max(2)));
+    let long = w.max(h);
+    // The scale is `num / den`: the cap on the long side, then the percent
+    let (num, den) = if long > 2560 {
+        (2560 * u64::from(percent), long * 100)
     } else {
-        (long, short)
+        (u64::from(percent), 100)
     };
+    let side = |n: u64| (((n * num / den) as u32) & !1).max(2);
     Mode {
-        width: long & !1,
-        height: (short & !1).max(2),
+        width: side(w),
+        height: side(h),
         hz: 60,
     }
 }
@@ -508,17 +510,33 @@ mod tests {
     const XML: &str = "<vdd_settings>\n    <resolutions>\n        <resolution>\n            <width>1920</width>\n            <height>1080</height>\n            <refresh_rate>60</refresh_rate>\n        </resolution>\n    </resolutions>\n</vdd_settings>\n";
 
     #[test]
-    fn a_device_screen_is_shown_in_landscape_as_large_as_it_is_worth() {
+    fn a_device_screen_keeps_its_shape_and_is_as_large_as_it_is_worth() {
         let mode = |w, h| Mode {
             width: w,
             height: h,
             hz: 60,
         };
-        assert_eq!(fit_mode((1600, 2560)), mode(2560, 1600));
-        assert_eq!(fit_mode((2560, 1600)), mode(2560, 1600));
-        assert_eq!(fit_mode((1080, 2400)), mode(2400, 1080));
-        assert_eq!(fit_mode((1440, 3120)), mode(2560, 1180));
-        assert_eq!(fit_mode((1201, 1999)), mode(1998, 1200));
+        assert_eq!(fit_mode((1600, 2560), 100), mode(1600, 2560));
+        assert_eq!(fit_mode((2560, 1600), 100), mode(2560, 1600));
+        assert_eq!(fit_mode((1080, 2400), 100), mode(1080, 2400));
+        assert_eq!(fit_mode((2400, 1080), 100), mode(2400, 1080));
+        assert_eq!(fit_mode((1440, 3120), 100), mode(1180, 2560));
+        assert_eq!(fit_mode((1904, 3040), 100), mode(1602, 2560));
+        assert_eq!(fit_mode((1201, 1999), 100), mode(1200, 1998));
+    }
+
+    #[test]
+    fn a_percent_makes_the_picture_smaller() {
+        let mode = |w, h| Mode {
+            width: w,
+            height: h,
+            hz: 60,
+        };
+        assert_eq!(fit_mode((1080, 2424), 75), mode(810, 1818));
+        assert_eq!(fit_mode((1080, 2424), 50), mode(540, 1212));
+        assert_eq!(fit_mode((2424, 1080), 50), mode(1212, 540));
+        // The cap comes first
+        assert_eq!(fit_mode((1904, 3040), 50), mode(800, 1280));
     }
 
     #[test]

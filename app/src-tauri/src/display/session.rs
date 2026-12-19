@@ -11,6 +11,7 @@
 use super::adb::{Adb, Device};
 use super::encoder::{self, Settings};
 use super::inject::Injector;
+use super::options::Options;
 use super::protocol::{self, AccessUnits};
 use super::touch::Gestures;
 use super::{tools, vdd, Update};
@@ -29,6 +30,10 @@ const FIRST_PICTURE: Duration = Duration::from_secs(15);
 
 /// How many times ffmpeg is started for the first picture.
 const CAPTURE_TRIES: u32 = 8;
+
+/// Nothing from ffmpeg for this long: the picture that is held back is whole. ffmpeg writes a picture in one go,
+/// so this is far above the time between the bytes of one.
+const QUIET: Duration = Duration::from_millis(4);
 
 /// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
 fn last_line(text: &str) -> String {
@@ -114,9 +119,15 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let serial = device.serial.clone();
     let screen = {
         let (adb, serial) = (adb.clone(), serial.clone());
-        blocking(move || adb.screen_size(&serial)).await??
+        // The screen is on before it is asked: the way up it is held in is the one of its lock screen otherwise
+        blocking(move || {
+            adb.wake(&serial);
+            adb.screen_size(&serial)
+        })
+        .await??
     };
-    let mode = vdd::fit_mode(screen);
+    let options = Options::read();
+    let mode = vdd::fit_mode(screen, options.scale);
 
     step("ffmpeg を準備中");
     let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg")).await?;
@@ -173,7 +184,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         .write_all(&protocol::config(
             mode.width as u16,
             mode.height as u16,
-            mode.hz as u8,
+            options.fps as u8,
         ))
         .await
         .map_err(|e| e.to_string())?;
@@ -200,13 +211,14 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         }
     });
 
-    let mut capture = match start_capture(&ffmpeg, encoder, mode, monitor.output_index).await {
-        Ok(capture) => capture,
-        Err(why) => {
-            touches.abort();
-            return Err(why);
-        }
-    };
+    let mut capture =
+        match start_capture(&ffmpeg, encoder, mode, options.fps, monitor.output_index).await {
+            Ok(capture) => capture,
+            Err(why) => {
+                touches.abort();
+                return Err(why);
+            }
+        };
     report(Update::Running(device.name()));
     let mut cutter = AccessUnits::new();
     let mut chunk = vec![0u8; 1 << 16];
@@ -217,10 +229,24 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         }
     }
     loop {
+        // A picture is held back until the next one starts. A screen that stands still sends no next one, so
+        // when nothing comes for a moment, the held one is whole: it goes out then.
+        let held = cutter.has_pending();
         tokio::select! {
-            read = capture.picture.read(&mut chunk) => {
+            read = async {
+                if held {
+                    tokio::time::timeout(QUIET, capture.picture.read(&mut chunk)).await.ok()
+                } else {
+                    Some(capture.picture.read(&mut chunk).await)
+                }
+            } => {
                 match read {
-                    Ok(n) if n > 0 => {
+                    None => {
+                        if let Some(unit) = cutter.finish() {
+                            let _ = writer.write_all(&protocol::video(&unit)).await;
+                        }
+                    }
+                    Some(Ok(n)) if n > 0 => {
                         for unit in cutter.push(&chunk[..n]) {
                             if writer.write_all(&protocol::video(&unit)).await.is_err() {
                                 break;
@@ -282,6 +308,7 @@ async fn start_capture(
     ffmpeg: &Path,
     encoder: encoder::Encoder,
     mode: vdd::Mode,
+    fps: u32,
     first_index: usize,
 ) -> Result<Capture, String> {
     let mut output_index = first_index;
@@ -298,7 +325,7 @@ async fn start_capture(
                 output_index,
                 width: mode.width,
                 height: mode.height,
-                fps: mode.hz,
+                fps,
             },
         );
         let mut command = Command::new(ffmpeg);

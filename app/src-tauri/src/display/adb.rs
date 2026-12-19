@@ -74,10 +74,21 @@ impl Adb {
             .map(|said| parse_devices(&said))
     }
 
-    /// The pixels of the device's screen.
+    /// The pixels of the device's screen, as it is held now: width and height are turned with the device.
+    /// What `dumpsys display` does not say, `wm size` does (the device's own way up).
     pub fn screen_size(&self, serial: &str) -> Result<(u32, u32), String> {
+        if let Ok(said) = self.run(&["-s", serial, "shell", "dumpsys", "display"]) {
+            if let Some(size) = parse_held_size(&said) {
+                return Ok(size);
+            }
+        }
         let said = self.run(&["-s", serial, "shell", "wm", "size"])?;
         parse_size(&said).ok_or_else(|| "デバイスの画面の大きさを取得できません".to_string())
+    }
+
+    /// Turns the device's screen on. It must be on to have the way up it is held in.
+    pub fn wake(&self, serial: &str) {
+        let _ = self.run(&["-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     }
 
     /// The device's `127.0.0.1:port` is this PC's `127.0.0.1:port`.
@@ -94,7 +105,7 @@ impl Adb {
 
     /// Wakes the device and opens the display screen, which connects to [port].
     pub fn start_screen(&self, serial: &str, port: u16) -> Result<(), String> {
-        let _ = self.run(&["-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
+        self.wake(serial);
         let port = port.to_string();
         // `am start` ends well even when it did not start anything, and says a stack trace when it fails
         let said = match self.run(&[
@@ -161,9 +172,34 @@ pub fn parse_size(said: &str) -> Option<(u32, u32)> {
     find("Override size:").or_else(|| find("Physical size:"))
 }
 
+/// `dumpsys display`: the size in `mOverrideDisplayInfo` (`... real 3040 x 1904, ...`) is the one that is turned with
+/// the device; `mBaseDisplayInfo` is the device's own way up. This is how the one device that was looked at says
+/// it; where there is no such line the caller asks `wm size`.
+pub fn parse_held_size(said: &str) -> Option<(u32, u32)> {
+    let find = |label: &str| -> Option<(u32, u32)> {
+        let line = said.lines().find(|l| l.trim_start().starts_with(label))?;
+        let rest = &line[line.find("real ")? + 5..];
+        let (w, rest) = rest.split_once(" x ")?;
+        let h: String = rest.chars().take_while(|c| c.is_ascii_digit()).collect();
+        let (w, h): (u32, u32) = (w.trim().parse().ok()?, h.parse().ok()?);
+        (w > 0 && h > 0).then_some((w, h))
+    };
+    find("mOverrideDisplayInfo=").or_else(|| find("mBaseDisplayInfo="))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn reads_the_size_the_device_is_held_in() {
+        let said = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, real 1904 x 3040, largest app 1904 x 3040, rotation 0}\n  mOverrideDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, real 3040 x 1904, largest app 3040 x 3040, rotation 1}\n";
+        assert_eq!(parse_held_size(said), Some((3040, 1904)));
+        // Without an override line the device's own way up
+        let base_only = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", real 1080 x 2424, rotation 0}\n  mOverrideDisplayInfo=null\n";
+        assert_eq!(parse_held_size(base_only), Some((1080, 2424)));
+        assert_eq!(parse_held_size("error: closed"), None);
+    }
 
     #[test]
     fn lists_the_devices_on_usb_only() {
