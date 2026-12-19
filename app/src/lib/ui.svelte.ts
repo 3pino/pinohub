@@ -19,6 +19,8 @@ class Ui extends TabUi<Tab> {
   pendingServer = $state<string | null>(null);
   /** What another app shared to pinohub; the clips screen asks who it goes to. */
   shared = $state<Shared | null>(null);
+  /** The dialog that makes a device the extra screen of another (DisplayDialog.svelte). */
+  displayDialog = $state(false);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;
 

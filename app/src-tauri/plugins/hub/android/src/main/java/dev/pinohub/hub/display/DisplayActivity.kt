@@ -13,11 +13,14 @@ import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
 import android.widget.FrameLayout
+import android.window.OnBackInvokedDispatcher
+import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.tunnel.TunnelSettings
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.util.concurrent.LinkedBlockingQueue
+import java.util.concurrent.TimeUnit
 
 /**
  * The PC's extra screen (docs/display.md). The PC starts it with `adb shell am start -n
@@ -42,6 +45,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         requestedOrientation = DisplayOrientation.requested(TunnelSettings(this).displayOrientation)
+        // The screen is open: the question whether it should be is answered
+        DisplayOffer.cancel(this)
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         if (Build.VERSION.SDK_INT >= 27) {
             setShowWhenLocked(true)
@@ -49,8 +54,16 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         // The screen turned: the picture it has keeps its shape in the new size until the PC's own arrives
+        // What the screen is shows how it is held, whether or not Android said so in a configuration change
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
-            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) applyFit()
+            if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
+                applyFit()
+                if (right > left && bottom > top) session?.turned(right - left > bottom - top)
+            }
+        }
+        // Back ends the use. Since Android 13 the gesture goes to a callback (onBackPressed is not called then)
+        if (Build.VERSION.SDK_INT >= 33) {
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leave() }
         }
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
@@ -78,7 +91,13 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         session?.turned(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
-    private fun landscape(): Boolean = resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+    /** Whether the screen is wider than it is tall: what is laid out, or what Android says before the first layout. */
+    private fun landscape(): Boolean =
+        if (root.width > 0 && root.height > 0) {
+            root.width > root.height
+        } else {
+            resources.configuration.orientation == Configuration.ORIENTATION_LANDSCAPE
+        }
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
@@ -97,8 +116,20 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStop() {
         super.onStop()
+        leave()
+    }
+
+    /** Back on an Android before 13 (later ones use the callback of onCreate). */
+    @Suppress("OVERRIDE_DEPRECATION")
+    override fun onBackPressed() {
+        leave()
+    }
+
+    /** Ends the use and the task with it: the PC takes the extra screen away, and nothing of this screen stays behind. */
+    private fun leave() {
+        AppLog.i(TAG, "leaving")
         end()
-        if (!isFinishing) finish()
+        if (!isFinishing) finishAndRemoveTask()
     }
 
     override fun onDestroy() {
@@ -224,6 +255,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private fun greet() {
             synchronized(tellLock) {
                 told = activity.landscape()
+                AppLog.i(TAG, "hello: landscape=$told")
                 send(DisplayProtocol.hello(told))
                 greeted = true
             }
@@ -234,6 +266,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             synchronized(tellLock) {
                 if (landscape == told) return
                 told = landscape
+                AppLog.i(TAG, "turned: landscape=$landscape greeted=$greeted")
                 if (greeted) send(DisplayProtocol.orientation(landscape))
             }
         }
@@ -256,6 +289,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             try {
                 val connection = Socket(InetAddress.getByName("127.0.0.1"), port)
                 connection.tcpNoDelay = true
+                // The PC pings every 2 seconds: a connection that is silent for longer is gone (the cable broke)
+                connection.soTimeout = DisplayProtocol.SILENCE_MS
                 socket = connection
                 if (closed) return
                 writer.start()
@@ -266,6 +301,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                     when (frame.type) {
                         DisplayProtocol.CONFIG -> {
                             val config = DisplayProtocol.parseConfig(frame.payload) ?: break
+                            AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
                             decoder?.close()
                             activity.fit(config.width, config.height)
                             decoder = VideoDecoder(holder.surface, config.width, config.height)
@@ -298,7 +334,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 }
                 // The PC went away: the screen goes with it (unless a newer session has taken its place)
                 activity.runOnUiThread {
-                    if (activity.session === this && !activity.isFinishing) activity.finish()
+                    if (activity.session === this && !activity.isFinishing) activity.finishAndRemoveTask()
                 }
             }
         }
@@ -309,7 +345,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             try {
                 val output = socket?.getOutputStream() ?: return
                 while (!closed) {
-                    val bytes = outgoing.take()
+                    // Nothing to say for a while: a ping, so that the PC hears the cable is whole
+                    val bytes = outgoing.poll(DisplayProtocol.PING_EVERY_MS, TimeUnit.MILLISECONDS) ?: DisplayProtocol.ping()
                     if (bytes.isEmpty()) break
                     DisplayProtocol.write(output, bytes)
                 }
@@ -320,5 +357,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     companion object {
         const val EXTRA_PORT = "port"
+        private const val TAG = "DisplayActivity"
     }
 }

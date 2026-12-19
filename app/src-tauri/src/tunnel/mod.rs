@@ -1180,6 +1180,8 @@ pub struct Peer {
     pub ip: String,
     /// The full name (`host.tail1234.ts.net`); empty when the list does not have it.
     pub dns: String,
+    /// What the device runs, as Tailscale says it (`android`, `windows`, ...); empty when it is not known (yet).
+    pub os: String,
 }
 
 /// `api tailscale peers`: `name<TAB>address<TAB>yes|no<TAB>path<TAB>...` for each other device.
@@ -1200,9 +1202,85 @@ fn parse_peers(text: &str) -> Vec<Peer> {
                 path: if path == "-" { "" } else { path }.to_owned(),
                 ip: ip.to_owned(),
                 dns: String::new(),
+                os: String::new(),
             })
         })
         .collect()
+}
+
+/// What the core said of a device's OS: the answer (empty when it has none), or how many times asking failed.
+#[derive(Debug, Clone, PartialEq, Eq)]
+enum OsAnswer {
+    Is(String),
+    Failed(u8),
+}
+
+/// A command that failed is asked again this many times (a core that has only just started may not answer yet).
+const OS_TRIES: u8 = 5;
+
+/// What each device runs, by its address: it does not change, so it is asked for once.
+fn known_os() -> &'static Mutex<std::collections::HashMap<String, OsAnswer>> {
+    static KNOWN: std::sync::OnceLock<Mutex<std::collections::HashMap<String, OsAnswer>>> =
+        std::sync::OnceLock::new();
+    KNOWN.get_or_init(Default::default)
+}
+
+/// `OS:` in what `api tailscale peer show` prints (`-` for none), in lower case.
+fn parse_os(text: &str) -> String {
+    text.lines()
+        .find_map(|line| line.trim().strip_prefix("OS:"))
+        .map(|value| value.trim())
+        .filter(|value| *value != "-")
+        .unwrap_or_default()
+        .to_lowercase()
+}
+
+/// Puts what each device runs in the list (`peer show` is asked for the devices that were not asked about yet).
+async fn fill_os(core: &Path, api_port: u16, secret: &str, backend: &mut Backend) {
+    let asked: Vec<(String, String)> = {
+        let known = known_os().lock().unwrap();
+        backend
+            .peers
+            .iter()
+            .filter(|p| match known.get(&p.ip) {
+                None => true,
+                Some(OsAnswer::Is(_)) => false,
+                Some(OsAnswer::Failed(times)) => *times < OS_TRIES,
+            })
+            .map(|p| {
+                (
+                    p.ip.clone(),
+                    if p.dns.is_empty() {
+                        p.name.clone()
+                    } else {
+                        p.dns.clone()
+                    },
+                )
+            })
+            .collect()
+    };
+    let answers = futures_util::future::join_all(
+        asked
+            .iter()
+            .map(|(_, name)| api_text(core, api_port, secret, &["peer", "show", name.as_str()])),
+    )
+    .await;
+    let mut known = known_os().lock().unwrap();
+    for ((ip, _), answer) in asked.into_iter().zip(answers) {
+        let next = match answer {
+            Some(text) => OsAnswer::Is(parse_os(&text)),
+            None => match known.get(&ip) {
+                Some(OsAnswer::Failed(times)) => OsAnswer::Failed(times.saturating_add(1)),
+                _ => OsAnswer::Failed(1),
+            },
+        };
+        known.insert(ip, next);
+    }
+    for peer in &mut backend.peers {
+        if let Some(OsAnswer::Is(os)) = known.get(&peer.ip) {
+            peer.os = os.clone();
+        }
+    }
 }
 
 fn online_flag(value: &str) -> Option<bool> {
@@ -1295,6 +1373,7 @@ async fn ask_peers(core: &Path, api_port: u16, secret: &str, backend: &mut Backe
     if let Some(list) = list {
         merge_peer_list(&list, backend);
     }
+    fill_os(core, api_port, secret, backend).await;
 }
 
 async fn ask(core: &Path, api_port: u16, secret: &str) -> Result<Backend, String> {
@@ -1680,6 +1759,14 @@ mod tests {
     }
 
     #[test]
+    fn what_a_device_runs_is_read_from_its_details() {
+        let shown = "DNS name:       pixei9.t.ts.net\nHost name:      pixei9\nOS:             Android\nIPs:            100.90.0.173\n";
+        assert_eq!(parse_os(shown), "android");
+        assert_eq!(parse_os("Host name: x\nOS:             -\n"), "");
+        assert_eq!(parse_os("nothing"), "");
+    }
+
+    #[test]
     fn the_devices_and_this_ones_address_are_read() {
         let peers = "pixei9\t100.90.0.173\tyes\tderp\ttok\t1m ago\t284 B\t3 KB\n\
             old\t100.70.0.3\tno\t-\ttok\tnever\t0 B\t0 B\n";
@@ -1693,6 +1780,7 @@ mod tests {
                 path: "derp".into(),
                 ip: "100.90.0.173".into(),
                 dns: String::new(),
+                os: String::new(),
             }
         );
         assert!(!p[1].online && p[1].path.is_empty());

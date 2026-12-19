@@ -1,19 +1,32 @@
 <script lang="ts">
+  import { onMount } from 'svelte';
   import Copy from '@lucide/svelte/icons/copy';
+  import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone';
   import Pencil from '@lucide/svelte/icons/pencil';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Menu from '@3pino/ui-kit-web/Menu.svelte';
   import MenuItem from '@3pino/ui-kit-web/MenuItem.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import { copyChoices, CONSOLE_URL, type Device } from '../lib/devices';
+  import { copyChoices, CONSOLE_URL, screenPartner, type Device } from '../lib/devices';
   import { copyText } from '../lib/copyText';
   import { errorText } from '../lib/errors';
+  import { isAndroid, native } from '../lib/native';
   import { openExternal } from '../lib/open';
   import { ui } from '../lib/ui.svelte';
 
   // The devices of the tailnet, this one first, all shown. Each has a copy menu. The pencil opens Tailscale's
-  // admin console (asks first: it leaves the app); not offered with another control server.
+  // admin console (asks first: it leaves the app); not offered with another control server. A device that can be the
+  // other end of an extra screen (a PC: an Android device; an Android device: a PC) has a button for it left of copy.
   let { devices, console: consoleLink = true }: { devices: Device[]; console?: boolean } = $props();
+
+  // This one can do it (a PC: Windows); read once
+  let screenSupported = $state(false);
+  onMount(() => {
+    void native
+      .displayStatus()
+      .then((s) => (screenSupported = s.supported))
+      .catch(() => {});
+  });
 
   let menuFor = $state<string | null>(null);
   const key = (d: Device) => JSON.stringify([d.self, d.ip, d.dns, d.name]);
@@ -55,6 +68,11 @@
             <td class="name" class:self={d.self}><span>{d.name || d.ip}</span></td>
             <td class="mono address"><span title={d.ip || undefined}>{d.ip}</span></td>
             <td class="path muted">{d.path}</td>
+            <td class="screen">
+              {#if screenSupported && screenPartner(d, isAndroid)}
+                <IconButton label={`${d.name || d.ip} を拡張画面にする`} icon={MonitorSmartphone} onclick={() => (ui.displayDialog = true)} />
+              {/if}
+            </td>
             <td class="copy">
               <div class="device-copy">
                 <IconButton label={`${d.name || d.ip} をコピー`} icon={Copy} aria-haspopup="menu" aria-expanded={menuFor === key(d)} active={menuFor === key(d)} onclick={() => (menuFor = menuFor === key(d) ? null : key(d))} />
@@ -117,7 +135,8 @@
   .copy-text {
     overflow-wrap: anywhere;
   }
-  .devices td.copy {
+  .devices td.copy,
+  .devices td.screen {
     padding-right: 0;
     width: 1%;
   }

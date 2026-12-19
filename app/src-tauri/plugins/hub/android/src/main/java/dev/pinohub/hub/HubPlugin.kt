@@ -78,6 +78,18 @@ class StartArgs {
     var allowVpn: Boolean = true
 }
 
+/** What the user chose for the extra screen's picture (the dialog). */
+@InvokeArg
+class DisplayOptionsArgs {
+    var scale: Int = 100
+    var fps: Int = 60
+}
+
+@InvokeArg
+class DisplayStartArgs {
+    var options: DisplayOptionsArgs? = null
+}
+
 @InvokeArg
 class ClipListArgs {
     var before: String? = null
@@ -343,6 +355,28 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     /** The address an app handed over with `pinohub://setup` (once), or null. The screen asks the user before using it. */
     @Command
     fun pendingSetup(invoke: Invoke) = core(invoke, "pending_setup")
+
+    // The device as a PC's extra screen (display/DisplayControl.kt): the same words as the PC's own commands
+    @Command
+    fun displayStatus(invoke: Invoke) = core(invoke, "display_status")
+
+    @Command
+    fun displayStart(invoke: Invoke) {
+        val options = invoke.parseArgs(DisplayStartArgs::class.java).options
+        val args = JSONObject()
+        if (options != null) args.put("options", JSONObject().put("scale", options.scale).put("fps", options.fps))
+        core(invoke, "display_start", args)
+    }
+
+    @Command
+    fun displayStop(invoke: Invoke) = core(invoke, "display_stop")
+
+    @Command
+    fun displayOptions(invoke: Invoke) = core(invoke, "display_options")
+
+    /** Whether the user tapped the notification that offers the extra screen (once): the screen opens its dialog. */
+    @Command
+    fun displayDialogRequested(invoke: Invoke) = core(invoke, "display_dialog_requested")
 
     /** Offer pre-releases of the 3pino Works apps (the apps screen). */
     @Command

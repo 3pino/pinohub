@@ -20,7 +20,7 @@ use super::touch::Gestures;
 use super::{tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -68,14 +68,56 @@ struct Undo {
     monitor: bool,
 }
 
+/// How many uses are being undone now: the next use waits for them, so that it does not find its monitor taken
+/// away by the end of the one before.
+static UNDOING: AtomicUsize = AtomicUsize::new(0);
+
+/// Blocks until what the uses before set up is undone (at most a while: the undoing is limited too).
+fn wait_until_undone() {
+    let until = Instant::now() + Duration::from_secs(20);
+    while UNDOING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
+        std::thread::sleep(Duration::from_millis(50));
+    }
+}
+
 impl Drop for Undo {
     fn drop(&mut self) {
-        if let Some((adb, serial, port)) = self.reverse.take() {
-            adb.remove_reverse(&serial, port);
+        let reverse = self.reverse.take();
+        let monitor = std::mem::take(&mut self.monitor);
+        if reverse.is_none() && !monitor {
+            return;
         }
-        if self.monitor {
-            vdd::close();
-        }
+        // On a thread of its own: adb is told to take the forward away, and when its server does not answer that
+        // takes seconds. The use is over now, and the screen must say so at once.
+        UNDOING.fetch_add(1, Ordering::SeqCst);
+        std::thread::spawn(move || {
+            if monitor {
+                vdd::close();
+            }
+            if let Some((adb, serial, port)) = reverse {
+                adb.remove_reverse(&serial, port);
+            }
+            UNDOING.fetch_sub(1, Ordering::SeqCst);
+        });
+    }
+}
+
+/// Ends a task when it is dropped (the use is over, however it ended).
+struct AbortOnDrop(tokio::task::AbortHandle);
+
+impl Drop for AbortOnDrop {
+    fn drop(&mut self) {
+        self.0.abort();
+    }
+}
+
+/// The writing half of the connection to the device. The ping and the picture take turns to write.
+#[derive(Clone)]
+struct Writer(Arc<tokio::sync::Mutex<tokio::net::tcp::OwnedWriteHalf>>);
+
+impl Writer {
+    async fn write_all(&self, bytes: &[u8]) -> std::io::Result<()> {
+        self.0.lock().await.write_all(bytes).await
     }
 }
 
@@ -98,6 +140,8 @@ const WAIT_NOT_LISTED: Duration = Duration::from_secs(15);
 const WAIT_NOT_READY: Duration = Duration::from_secs(25);
 /// How long for the user to allow USB debugging on the device.
 const WAIT_ALLOW: Duration = Duration::from_secs(40);
+/// How long adb may fail to answer before it is given up.
+const GIVE_UP_ADB: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
 enum Next {
@@ -143,10 +187,25 @@ fn next_step(devices: &[Device], waited: Duration, restarted: bool) -> Next {
 /// is not ready yet, and starts adb's server again once when it lists no device.
 async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
     let start = Instant::now();
+    // What the waits count from: the start, and again when adb's server was ended
+    let mut since = start;
     let (mut asked, mut seen, mut restarted) = (false, false, false);
     loop {
         let adb_now = adb.clone();
-        let devices = blocking(move || adb_now.devices()).await??;
+        let devices = match blocking(move || adb_now.devices()).await? {
+            Ok(devices) => devices,
+            Err(why) => {
+                // adb did not answer (its server was ended, and the next command starts a new one), or it did not run
+                if start.elapsed() >= GIVE_UP_ADB {
+                    return Err(why);
+                }
+                super::log::line(&format!("adb: {why}"));
+                report(Update::Step("adb を準備中".to_string()));
+                (since, restarted) = (Instant::now(), true);
+                tokio::time::sleep(Duration::from_secs(1)).await;
+                continue;
+            }
+        };
         seen |= !devices.is_empty();
         if !asked && devices.iter().any(|d| d.state == "unauthorized") {
             asked = true;
@@ -154,14 +213,14 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
                 "デバイスで USB デバッグを許可してください".to_string(),
             ));
         }
-        match next_step(&devices, start.elapsed(), restarted) {
+        match next_step(&devices, since.elapsed(), restarted) {
             Next::Use(device) => return Ok(device),
             Next::Restart => {
                 restarted = true;
-                eprintln!(
-                    "display: adb lists no ready device ({} listed): its server is started again",
+                super::log::line(&format!(
+                    "adb lists no ready device ({} listed): its server is started again",
                     devices.len()
-                );
+                ));
                 report(Update::Step("adb を準備中".to_string()));
                 let adb_now = adb.clone();
                 blocking(move || adb_now.kill_server()).await?;
@@ -183,14 +242,23 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
 
 pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let step = |text: &str| report(Update::Step(text.to_string()));
-    let downloading = |what: &'static str| {
+    let progress = |percent: u8| report(Update::Progress(percent));
+    // A download fills the part of the bar from `from` to `to`
+    let downloading = |what: &'static str, from: u8, to: u8| {
         let report = report.clone();
-        move |percent: u8| report(Update::Step(format!("{what} をダウンロード中 {percent}%")))
+        move |percent: u8| {
+            report(Update::Step(format!("{what} をダウンロード中 {percent}%")));
+            let filled = u32::from(to - from) * u32::from(percent.min(100)) / 100;
+            report(Update::Progress(from + filled as u8));
+        }
     };
 
     step("adb を準備中");
-    let adb = Adb::new(&tools::ensure_adb(downloading("adb")).await?);
+    progress(2);
+    let adb = Adb::new(&tools::ensure_adb(downloading("adb", 2, 10)).await?);
+    progress(10);
     let device = pick_device(&adb, &report).await?;
+    progress(24);
     let serial = device.serial.clone();
     let screen = {
         let (adb, serial) = (adb.clone(), serial.clone());
@@ -204,25 +272,43 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let options = Options::read();
     // The shape the device has now; the way up its screen opens in may be the other (the user's setting)
     let base = vdd::fit_mode(screen, options.scale);
+    super::log::line(&format!(
+        "start: {} ({}), screen {}x{} now, {}% at {} fps, monitor {}x{}",
+        device.name(),
+        serial,
+        screen.0,
+        screen.1,
+        options.scale,
+        options.fps,
+        base.width,
+        base.height
+    ));
 
     step("ffmpeg を準備中");
-    let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg")).await?;
+    progress(26);
+    let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg", 26, 60)).await?;
+    progress(60);
     let encoder = {
         let ffmpeg = ffmpeg.clone();
         blocking(move || encoder::pick(&ffmpeg)).await?
     };
+    progress(64);
 
     if !blocking(vdd::installed).await? {
         step("ドライバーをインストール中");
         blocking(vdd::install).await??;
     }
+    progress(72);
 
     step("仮想モニターを作成中");
+    // The end of a use before this one may be going on: its taking the monitor away must be over first
+    blocking(wait_until_undone).await?;
     let mut undo = Undo {
         reverse: None,
         monitor: true,
     };
     let monitor = blocking(move || vdd::open(base)).await??;
+    progress(82);
 
     // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
     let listener = TcpListener::bind(("127.0.0.1", 0))
@@ -236,6 +322,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     undo.reverse = Some((adb.clone(), serial.clone(), port));
 
     step("デバイスに接続中");
+    progress(86);
     {
         let (adb, serial) = (adb.clone(), serial.clone());
         blocking(move || adb.start_screen(&serial, port)).await??;
@@ -246,7 +333,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         Err(_) => return Err("デバイスが応答しません".to_string()),
     };
     let _ = socket.set_nodelay(true);
-    let (mut reader, mut writer) = socket.into_split();
+    let (mut reader, writer) = socket.into_split();
+    let writer = Writer(Arc::new(tokio::sync::Mutex::new(writer)));
     let hello =
         match tokio::time::timeout(Duration::from_secs(5), protocol::read_frame(&mut reader)).await
         {
@@ -258,8 +346,32 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         Some(_) => return Err("デバイスの Pinohub を更新してください".to_string()),
         None => return Err("デバイスが応答しません".to_string()),
     };
+    // A ping every now and then, from the first word on: the device ends the use when it hears nothing
+    let _stop_pinging = AbortOnDrop(
+        tokio::spawn({
+            let writer = writer.clone();
+            async move {
+                let mut tick = tokio::time::interval(protocol::PING_EVERY);
+                loop {
+                    tick.tick().await;
+                    if writer.write_all(&protocol::ping()).await.is_err() {
+                        break;
+                    }
+                }
+            }
+        })
+        .abort_handle(),
+    );
+    // What the device last said, in milliseconds after `epoch`
+    let epoch = Instant::now();
+    let heard = Arc::new(AtomicU64::new(0));
+    progress(92);
     // The monitor has the shape the device is held in now
     let mut mode = vdd::shaped(base, landscape);
+    super::log::line(&format!(
+        "hello: landscape={landscape}, monitor {}x{}",
+        mode.width, mode.height
+    ));
     let monitor = if mode == base {
         monitor
     } else {
@@ -281,10 +393,14 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     // The device turning comes along with the touches, and is for the loop below to act on
     let (turned, mut turns) = tokio::sync::mpsc::unbounded_channel::<bool>();
     let mut touches = tokio::spawn({
-        let (injector, height) = (injector.clone(), height.clone());
+        let (injector, height, heard) = (injector.clone(), height.clone(), heard.clone());
         async move {
             loop {
-                match protocol::read_frame(&mut reader).await {
+                let frame = protocol::read_frame(&mut reader).await;
+                if matches!(frame, Ok(Some(_))) {
+                    heard.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
+                }
+                match frame {
                     Ok(Some((protocol::TOUCH, payload))) => {
                         if let Some(touch) = protocol::parse_touch(&payload) {
                             gestures.set_height(height.load(Ordering::Relaxed));
@@ -295,6 +411,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     }
                     Ok(Some((protocol::ORIENTATION, payload))) => {
                         if let Some(landscape) = protocol::parse_orientation(&payload) {
+                            super::log::line(&format!("the device turned: landscape={landscape}"));
                             let _ = turned.send(landscape);
                         }
                     }
@@ -309,6 +426,9 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         }
     });
 
+    let _stop_touches = AbortOnDrop(touches.abort_handle());
+
+    progress(96);
     let mut capture =
         match start_capture(&ffmpeg, encoder, mode, options.fps, monitor.output_index).await {
             Ok(capture) => capture,
@@ -318,6 +438,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
         };
     report(Update::Running(device.name()));
+    let mut silence = tokio::time::interval(Duration::from_secs(1));
+    silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cutter = AccessUnits::new();
     let mut chunk = vec![0u8; 1 << 16];
     let mut recoveries = 0u32;
@@ -363,7 +485,10 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                             return Err(capture_error(&text));
                         }
                         recoveries += 1;
-                        eprintln!("display: the capture was lost (again {recoveries}): {}", last_line(&text));
+                        super::log::line(&format!(
+                            "the capture was lost (again {recoveries}): {}",
+                            last_line(&text)
+                        ));
                         step("仮想モニターを作成中");
                         match capture_again(&ffmpeg, encoder, mode, options.fps).await {
                             Ok(next) => {
@@ -395,9 +520,14 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                 if wanted == mode {
                     continue;
                 }
+                super::log::line(&format!(
+                    "the monitor turns: {}x{} -> {}x{}",
+                    mode.width, mode.height, wanted.width, wanted.height
+                ));
                 let _ = capture.child.kill().await;
                 match turned_capture(&ffmpeg, encoder, wanted, options.fps).await {
                     Ok((next, monitor)) => {
+                        super::log::line("the monitor turned");
                         mode = wanted;
                         injector.follow(&monitor);
                         height.store(monitor.height.max(1) as u32, Ordering::Relaxed);
@@ -415,12 +545,25 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         }
                     }
                     Err(why) => {
+                        super::log::line(&format!("the monitor could not turn: {why}"));
                         touches.abort();
                         return Err(why);
                     }
                 }
             }
-            _ = &mut touches => break,
+            _ = silence.tick() => {
+                let quiet = (epoch.elapsed().as_millis() as u64)
+                    .saturating_sub(heard.load(Ordering::Relaxed));
+                if quiet > protocol::SILENCE.as_millis() as u64 {
+                    super::log::line(&format!("nothing from the device for {quiet} ms"));
+                    let _ = capture.child.kill().await;
+                    return Err("デバイスとの接続が切れました".to_string());
+                }
+            }
+            _ = &mut touches => {
+                super::log::line("the device left");
+                break;
+            }
         }
     }
     let _ = capture.child.kill().await;
@@ -559,7 +702,7 @@ async fn start_capture(
                 if attempt == CAPTURE_TRIES {
                     return Err(capture_error(&text));
                 }
-                eprintln!("display: ffmpeg ended at once (try {attempt}): {text}");
+                super::log::line(&format!("ffmpeg ended at once (try {attempt}): {text}"));
             }
             Err(_) => {
                 let _ = child.kill().await;

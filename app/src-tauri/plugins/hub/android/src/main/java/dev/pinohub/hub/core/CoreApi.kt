@@ -10,6 +10,8 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
+import dev.pinohub.hub.display.DisplayChoices
+import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.link.Link
@@ -73,6 +75,12 @@ object CoreApi {
         }
         "clip_send_file" -> JSONObject().put("clip", Clips.sendFile(ctx, Uri.parse(a.getString("uri")), a.strings("to")))
         "pending_share" -> pendingShare(ctx)
+        // The device as a PC's extra screen: it asks the PC over the line the PC offered (display/DisplayControl.kt)
+        "display_status" -> displayStatus()
+        "display_start" -> displayStart(ctx, a)
+        "display_stop" -> JSONObject().also { DisplayControl.cancel() }
+        "display_options" -> TunnelSettings(ctx).let { JSONObject().put("scale", it.displayScale).put("fps", it.displayFps) }
+        "display_dialog_requested" -> JSONObject().put("requested", DisplayControl.takeOpenRequest())
         "send_shared" -> {
             val p = ShareRequest.peek(ctx) ?: refuse("送るものがありません")
             JSONObject().put("clips", Clips.sendShared(ctx, p, a.strings("to")))
@@ -249,6 +257,27 @@ object CoreApi {
         return JSONObject()
     }
 
+    /** What the PC says of the use (the same words as its own `display_status`); `linked`: the line to the PC is there. */
+    private fun displayStatus(): JSONObject {
+        val s = DisplayControl.state()
+        return JSONObject()
+            .put("supported", true)
+            .put("linked", s.connected)
+            .put("state", s.state)
+            .put("message", s.message)
+            .put("progress", s.progress)
+    }
+
+    private fun displayStart(ctx: Context, a: JSONObject): JSONObject {
+        val s = TunnelSettings(ctx)
+        a.optJSONObject("options")?.let {
+            s.displayScale = it.optInt("scale", s.displayScale)
+            s.displayFps = it.optInt("fps", s.displayFps)
+        }
+        DisplayControl.start(DisplayChoices.scale(s.displayScale), DisplayChoices.fps(s.displayFps))?.let { refuse(it) }
+        return JSONObject()
+    }
+
     private fun pendingShare(ctx: Context): JSONObject {
         val p = ShareRequest.peek(ctx) ?: return JSONObject().put("share", JSONObject.NULL)
         val files = JSONArray()
@@ -416,7 +445,7 @@ object CoreApi {
     private fun tailscaleJson(t: Diagnostics.Tailscale): JSONObject {
         val peers = JSONArray()
         t.peers.forEach {
-            peers.put(JSONObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip).put("dns", it.dns))
+            peers.put(JSONObject().put("name", it.name).put("online", it.online).put("path", it.path).put("ip", it.ip).put("dns", it.dns).put("os", it.os))
         }
         return JSONObject()
             .put("state", t.state)

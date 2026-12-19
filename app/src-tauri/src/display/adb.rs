@@ -2,13 +2,30 @@
 //! `adb reverse`. Pinohub uses its own copy of adb on its own server port, so that the adb of an Android Studio
 //! (another version, on 5037) is neither restarted nor stopped by it.
 
+use std::io::Read;
 use std::path::{Path, PathBuf};
-use std::process::Command;
+use std::process::{Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
 
 /// adb's server port for Pinohub (the usual one is 5037).
 const SERVER_PORT: &str = "5038";
 
+/// What a command of adb may take. adb's server can stop answering (it did, after the USB connection of the device
+/// broke): a command that waits for it waits for ever, so every command has a limit.
+const LIMIT: Duration = Duration::from_secs(10);
+/// `devices` may start the server first.
+const LIMIT_DEVICES: Duration = Duration::from_secs(20);
+/// Taking a forward away is for the end: it must not hold it back.
+const LIMIT_CLEANUP: Duration = Duration::from_secs(4);
+
+/// What `run` says when the limit passed.
+pub const NOT_ANSWERING: &str = "adb が応答しません";
+
 pub const ACTIVITY: &str = "dev.pinohub.app/dev.pinohub.hub.display.DisplayActivity";
+
+/// What takes the PC's word that the device may be the extra screen (it posts the notification).
+pub const OFFER_RECEIVER: &str = "dev.pinohub.app/dev.pinohub.hub.display.OfferReceiver";
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
@@ -53,15 +70,43 @@ impl Adb {
 
     /// Runs adb; what it said (stdout, then stderr) when it succeeded.
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
-        let out = self
+        self.run_within(args, LIMIT)
+    }
+
+    /// [run], with the time it may take. When it takes longer the command is ended, and so is adb's server (it does
+    /// not answer): the next command starts a new one.
+    pub fn run_within(&self, args: &[&str], limit: Duration) -> Result<String, String> {
+        let mut child = self
             .command()
             .args(args)
-            .stdin(std::process::Stdio::null())
-            .output()
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .spawn()
             .map_err(|e| format!("adb を実行できません（{e}）"))?;
-        let mut said = String::from_utf8_lossy(&out.stdout).into_owned();
-        said.push_str(&String::from_utf8_lossy(&out.stderr));
-        if out.status.success() {
+        let stdout = drain(child.stdout.take());
+        let stderr = drain(child.stderr.take());
+        let deadline = Instant::now() + limit;
+        let status = loop {
+            match child.try_wait() {
+                Ok(Some(status)) => break status,
+                Ok(None) if Instant::now() < deadline => {
+                    std::thread::sleep(Duration::from_millis(20))
+                }
+                Ok(None) => {
+                    let _ = child.kill();
+                    let _ = child.wait();
+                    self.end_server_process();
+                    return Err(NOT_ANSWERING.to_string());
+                }
+                Err(e) => return Err(format!("adb を実行できません（{e}）")),
+            }
+        };
+        // What the pipes hold is there when adb has ended; a server that was started by it may keep them open
+        let wait = Duration::from_secs(3);
+        let mut said = stdout.recv_timeout(wait).unwrap_or_default();
+        said.push_str(&stderr.recv_timeout(wait).unwrap_or_default());
+        if status.success() {
             Ok(said)
         } else {
             Err(said.trim().to_string())
@@ -70,7 +115,7 @@ impl Adb {
 
     /// The devices on USB.
     pub fn devices(&self) -> Result<Vec<Device>, String> {
-        self.run(&["devices", "-l"])
+        self.run_within(&["devices", "-l"], LIMIT_DEVICES)
             .map(|said| parse_devices(&said))
     }
 
@@ -100,7 +145,34 @@ impl Adb {
 
     pub fn remove_reverse(&self, serial: &str, port: u16) {
         let spec = format!("tcp:{port}");
-        let _ = self.run(&["-s", serial, "reverse", "--remove", &spec]);
+        let _ = self.run_within(&["-s", serial, "reverse", "--remove", &spec], LIMIT_CLEANUP);
+    }
+
+    /// Offers the device the extra screen: [port] of this PC is reachable on the device (`adb reverse`), and Pinohub
+    /// there is told so (it keeps the line to this port, and posts a notification when [notify]).
+    pub fn offer(&self, serial: &str, port: u16, notify: bool) -> Result<(), String> {
+        self.reverse(serial, port)?;
+        let port = port.to_string();
+        let said = self.run(&[
+            "-s",
+            serial,
+            "shell",
+            "am",
+            "broadcast",
+            "--include-stopped-packages",
+            "-n",
+            OFFER_RECEIVER,
+            "--ei",
+            "control",
+            &port,
+            "--ez",
+            "notify",
+            if notify { "true" } else { "false" },
+        ])?;
+        if said.contains("Error") || said.contains("Exception") || said.contains("Denial") {
+            return Err(said.trim().to_string());
+        }
+        Ok(())
     }
 
     /// Wakes the device and opens the display screen, which connects to [port].
@@ -114,17 +186,103 @@ impl Adb {
             Ok(said) | Err(said) => said,
         };
         if said.contains("Error") || said.contains("Exception") || said.contains("Denial") {
-            eprintln!("display: am start: {said}");
+            super::log::line(&format!("am start: {said}"));
             return Err("デバイスの Pinohub を開けません".to_string());
         }
         Ok(())
     }
 
-    /// Ends adb's server (Pinohub's own).
+    /// Ends adb's server (Pinohub's own). A server that does not answer `kill-server` is ended as a process.
     pub fn kill_server(&self) {
-        let _ = self.run(&["kill-server"]);
+        if self.run_within(&["kill-server"], LIMIT_CLEANUP).is_err() {
+            self.end_server_process();
+        }
+    }
+
+    /// Ends the processes of this adb (the path is the same), which is its server and what it started. The adb of
+    /// another program (Android Studio's, with another path) stays.
+    fn end_server_process(&self) {
+        end_processes_of(&self.exe);
     }
 }
+
+/// What a pipe holds when it ends, sent once; read on a thread of its own so that a long output does not fill the pipe
+/// while the command is waited for.
+fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<String> {
+    let (send, receive) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut bytes = Vec::new();
+        if let Some(mut pipe) = pipe {
+            let _ = pipe.read_to_end(&mut bytes);
+        }
+        let _ = send.send(String::from_utf8_lossy(&bytes).into_owned());
+    });
+    receive
+}
+
+/// Whether the paths name the same file (Windows does not tell the cases of letters apart).
+fn same_path(a: &str, b: &Path) -> bool {
+    let clean = |text: &str| {
+        text.trim_start_matches(r"\\?\")
+            .replace('/', "\\")
+            .to_lowercase()
+    };
+    clean(a) == clean(&b.to_string_lossy())
+}
+
+#[cfg(windows)]
+fn end_processes_of(exe: &Path) {
+    use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+    use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+        CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+        TH32CS_SNAPPROCESS,
+    };
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, TerminateProcess,
+        PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+    };
+    // SAFETY: the snapshot and the process handles are closed; the buffers are as large as they are said to be
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            let name_end = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let name = String::from_utf16_lossy(&entry.szExeFile[..name_end]);
+            if name.eq_ignore_ascii_case("adb.exe") {
+                let process = OpenProcess(
+                    PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_TERMINATE,
+                    0,
+                    entry.th32ProcessID,
+                );
+                if !process.is_null() {
+                    let mut buffer = [0u16; 1024];
+                    let mut length = buffer.len() as u32;
+                    if QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length) != 0
+                        && same_path(&String::from_utf16_lossy(&buffer[..length as usize]), exe)
+                    {
+                        TerminateProcess(process, 1);
+                    }
+                    CloseHandle(process);
+                }
+            }
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+}
+
+/// Only Windows runs this (the screen is not on another OS yet).
+#[cfg(not(windows))]
+fn end_processes_of(_exe: &Path) {}
 
 /// Whether a device is on the network (`192.168.0.5:5555`, `adb-XXXX._adb-tls-connect._tcp`) or an emulator.
 fn is_virtual_or_network(serial: &str) -> bool {
@@ -190,6 +348,39 @@ pub fn parse_held_size(said: &str) -> Option<(u32, u32)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn what_a_command_says_is_what_run_gives() {
+        let said = Adb::new(Path::new("cargo")).run(&["--version"]).unwrap();
+        assert!(said.starts_with("cargo "), "{said}");
+        // A command that fails gives what it said as the error
+        assert!(Adb::new(Path::new("cargo"))
+            .run(&["no-such-command-of-cargo"])
+            .is_err());
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_command_that_does_not_end_is_ended_when_its_time_is_over() {
+        let start = Instant::now();
+        let result = Adb::new(Path::new("sleep")).run_within(&["30"], Duration::from_millis(300));
+        assert_eq!(result, Err(NOT_ANSWERING.to_string()));
+        assert!(start.elapsed() < Duration::from_secs(5));
+    }
+
+    #[test]
+    fn the_path_of_a_process_is_compared_as_windows_does() {
+        let exe = Path::new(r"C:\Users\a\AppData\Local\pinohub\display\adb\adb.exe");
+        assert!(same_path(
+            r"c:\users\A\appdata\local\pinohub\display\adb\ADB.exe",
+            exe
+        ));
+        assert!(same_path(
+            r"\\?\C:\Users\a\AppData\Local\pinohub\display\adb\adb.exe",
+            exe
+        ));
+        assert!(!same_path(r"C:\Android\platform-tools\adb.exe", exe));
+    }
 
     #[test]
     fn reads_the_size_the_device_is_held_in() {

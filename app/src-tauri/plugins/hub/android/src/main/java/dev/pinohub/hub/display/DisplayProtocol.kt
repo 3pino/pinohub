@@ -16,15 +16,22 @@ import java.io.OutputStream
  *   PC -> device  CONFIG       [version, width: u16, height: u16, fps: u8] (again when the monitor turned)
  *   PC -> device  VIDEO        one H.264 access unit (Annex B, starts with an access unit delimiter)
  *   device -> PC  TOUCH        [action: u8, pointer: u8, x: u16, y: u16] (x, y: 0..65535 over the picture)
+ *   both ways     PING         (no payload) every 2 seconds. A cable that broke can leave a connection that never says
+ *                              it ended; the end that hears nothing for a few seconds ends it.
  */
 object DisplayProtocol {
-    const val VERSION = 2
+    const val VERSION = 3
 
     const val HELLO = 16
     const val CONFIG = 1
     const val VIDEO = 2
     const val TOUCH = 17
     const val ORIENTATION = 18
+    const val PING = 19
+
+    /** How often a ping is sent, and how long the PC may say nothing before the connection is taken as gone. */
+    const val PING_EVERY_MS = 2_000L
+    const val SILENCE_MS = 8_000
 
     const val TOUCH_DOWN = 0
     const val TOUCH_MOVE = 1
@@ -52,6 +59,8 @@ object DisplayProtocol {
     fun hello(landscape: Boolean): ByteArray = frame(HELLO, byteArrayOf(VERSION.toByte(), flag(landscape)))
 
     fun orientation(landscape: Boolean): ByteArray = frame(ORIENTATION, byteArrayOf(flag(landscape)))
+
+    fun ping(): ByteArray = frame(PING, ByteArray(0))
 
     private fun flag(on: Boolean): Byte = if (on) 1 else 0
 

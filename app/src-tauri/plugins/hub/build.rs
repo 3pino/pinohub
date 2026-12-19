@@ -42,6 +42,11 @@ const COMMANDS: &[&str] = &[
     "pending_share",
     "send_shared",
     "discard_shared",
+    "display_status",
+    "display_start",
+    "display_stop",
+    "display_options",
+    "display_dialog_requested",
 ];
 
 fn main() {

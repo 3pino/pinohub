@@ -47,8 +47,13 @@ class DisplayProtocolTest {
 
     @Test
     fun helloCarriesTheVersionAndTheWayUpTheScreenIsHeld() {
-        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 2, 0), DisplayProtocol.hello(landscape = false))
-        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 2, 1), DisplayProtocol.hello(landscape = true))
+        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 3, 0), DisplayProtocol.hello(landscape = false))
+        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 3, 1), DisplayProtocol.hello(landscape = true))
+    }
+
+    @Test
+    fun aPingIsAFrameWithoutAPayload() {
+        assertArrayEquals(byteArrayOf(19, 0, 0, 0, 0), DisplayProtocol.ping())
     }
 
     @Test
@@ -75,19 +80,19 @@ class DisplayProtocolTest {
 
     @Test
     fun readsTheConfig() {
-        val config = DisplayProtocol.parseConfig(byteArrayOf(2, 0x0a, 0x00, 0x06, 0x40, 60))!!
+        val config = DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60))!!
         assertEquals(2560, config.width)
         assertEquals(1600, config.height)
         assertEquals(60, config.fps)
-        assertEquals(60, DisplayProtocol.parseConfig(byteArrayOf(2, 0x0a, 0x00, 0x06, 0x40, 0))!!.fps)
+        assertEquals(60, DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 0))!!.fps)
     }
 
     @Test
     fun refusesAnotherVersionOrAShortConfig() {
-        assertNull(DisplayProtocol.parseConfig(byteArrayOf(1, 0x0a, 0x00, 0x06, 0x40, 60)))
-        assertNull(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60)))
-        assertNull(DisplayProtocol.parseConfig(byteArrayOf(2, 0x0a, 0x00)))
-        assertNull(DisplayProtocol.parseConfig(byteArrayOf(2, 0, 0, 0x06, 0x40, 60)))
+        assertNull(DisplayProtocol.parseConfig(byteArrayOf(2, 0x0a, 0x00, 0x06, 0x40, 60)))
+        assertNull(DisplayProtocol.parseConfig(byteArrayOf(4, 0x0a, 0x00, 0x06, 0x40, 60)))
+        assertNull(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00)))
+        assertNull(DisplayProtocol.parseConfig(byteArrayOf(3, 0, 0, 0x06, 0x40, 60)))
     }
 
     @Test

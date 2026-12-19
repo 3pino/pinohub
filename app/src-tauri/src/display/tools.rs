@@ -152,8 +152,12 @@ async fn install(zip: PathBuf, target: PathBuf) -> Result<(), String> {
     .map_err(|e| e.to_string())?
 }
 
+/// One at a time: a device that is joined makes adb taken, and a use that starts at the same moment waits for it.
+static ADB_TAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
 /// adb, taken when it is not there. [progress] gets the percent of the download.
 pub async fn ensure_adb(progress: impl Fn(u8)) -> Result<PathBuf, String> {
+    let _taking = ADB_TAKING.lock().await;
     let dir = dir().ok_or("保存先を取得できません")?;
     let exe = adb_exe(&dir);
     if exe.exists() {

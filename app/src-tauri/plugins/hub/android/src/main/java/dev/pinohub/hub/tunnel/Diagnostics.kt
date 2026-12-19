@@ -20,8 +20,11 @@ import java.net.URL
 /** The live state of the tunnel, for the status screen and the report. All calls block. */
 object Diagnostics {
 
-    /** [dns]: the device's name on the tailnet, like `host.tail1234.ts.net` (no trailing dot); empty if unknown. */
-    data class Peer(val name: String, val online: Boolean, val path: String, val ip: String, val dns: String = "")
+    /**
+     * [dns]: the device's name on the tailnet, like `host.tail1234.ts.net` (no trailing dot); empty if unknown.
+     * [os]: what the device runs, as Tailscale says it (`android`, `windows`, ...); empty if unknown.
+     */
+    data class Peer(val name: String, val online: Boolean, val path: String, val ip: String, val dns: String = "", val os: String = "")
 
     data class Tailscale(
         /** Tailscale's backend state (`Running`, `NeedsLogin`, ...); empty while starting. */
@@ -103,6 +106,7 @@ object Diagnostics {
                         path = if (it.online) it.path.orEmpty().ifEmpty { "idle" } else "offline",
                         ip = ips(it).firstOrNull().orEmpty(),
                         dns = it.dnsName.orEmpty().trimEnd('.'),
+                        os = it.os.orEmpty().lowercase(),
                     )
                 }
             val state = st.backendState.orEmpty()

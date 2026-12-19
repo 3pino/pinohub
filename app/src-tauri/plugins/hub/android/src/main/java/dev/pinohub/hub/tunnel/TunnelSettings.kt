@@ -62,6 +62,15 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getBoolean("start_on_boot", false)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()
 
+    /** The size and the rate of the extra screen's picture (the dialog's choices; [dev.pinohub.hub.display.DisplayChoices]). */
+    var displayScale: Int
+        get() = dev.pinohub.hub.display.DisplayChoices.scale(prefs.getInt("display_scale", 0))
+        set(v) = prefs.edit().putInt("display_scale", dev.pinohub.hub.display.DisplayChoices.scale(v)).apply()
+
+    var displayFps: Int
+        get() = dev.pinohub.hub.display.DisplayChoices.fps(prefs.getInt("display_fps", 0))
+        set(v) = prefs.edit().putInt("display_fps", dev.pinohub.hub.display.DisplayChoices.fps(v)).apply()
+
     /** The way up the extra screen is held in (a [dev.pinohub.hub.display.DisplayOrientation] word). */
     var displayOrientation: String
         get() = dev.pinohub.hub.display.DisplayOrientation.clean(prefs.getString("display_orientation", null))

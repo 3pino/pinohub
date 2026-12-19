@@ -67,7 +67,10 @@ pub fn run() {
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
-            app.manage(display::Display::new());
+            let display = display::Display::new();
+            app.manage(display.clone());
+            // The question, when a device with USB debugging is joined, whether it is to be the extra screen
+            display::start_background(app.handle(), display);
             tray::setup(app);
             autostart::keep(app.handle());
             tray::open_first_window(app);
@@ -90,7 +93,7 @@ pub fn run() {
             display::display_start,
             display::display_stop,
             display::display_options,
-            display::display_set_options,
+            display::display_dialog_requested,
             server::server_status,
             server::set_server,
             server::server_test,

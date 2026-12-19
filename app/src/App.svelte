@@ -13,6 +13,7 @@
   import { showUpdateBadge, UPDATE_BADGE_LABEL } from '@3pino/app-kit-web/updater';
   import Apps from './components/Apps.svelte';
   import Clips from './components/Clips.svelte';
+  import DisplayDialog from './components/DisplayDialog.svelte';
   import Home from './components/Home.svelte';
   import Onboarding from './components/Onboarding.svelte';
   import PcOnboarding from './components/PcOnboarding.svelte';
@@ -59,6 +60,36 @@
     check();
     document.addEventListener('visibilitychange', check);
     return () => document.removeEventListener('visibilitychange', check);
+  });
+
+  // The notification "extra screen?" was tapped (an Android device's, or the toast of a PC): the dialog opens.
+  // The tap can come before this window exists, so it is also asked at the start.
+  onMount(() => {
+    if (!isTauri()) return;
+    const ask = () => {
+      if (document.visibilityState !== 'visible') return;
+      void native
+        .displayDialogRequested()
+        .then((requested) => requested && (ui.displayDialog = true))
+        .catch(() => {});
+    };
+    ask();
+    // Android: the screen comes to the front (or is in front already, and nothing changes: it is asked every second).
+    // A PC: Rust says so
+    document.addEventListener('visibilitychange', ask);
+    const timer = isAndroid ? setInterval(ask, 1000) : undefined;
+    let unlisten: (() => void) | undefined;
+    if (!isAndroid) {
+      void import('@tauri-apps/api/event')
+        .then(({ listen }) => listen('pinohub://display-dialog', ask))
+        .then((stop) => (unlisten = stop))
+        .catch(() => {});
+    }
+    return () => {
+      document.removeEventListener('visibilitychange', ask);
+      if (timer) clearInterval(timer);
+      unlisten?.();
+    };
   });
 
   // The first-run setup opens by itself once, while it has not been finished.
@@ -145,6 +176,9 @@
       onselect={(id) => ui.selectTab(id as Tab)}
     />
   </div>
+{/if}
+{#if ui.displayDialog && !ui.onboarding}
+  <DisplayDialog onclose={() => (ui.displayDialog = false)} />
 {/if}
 <Toasts toasts={ui.shell.toasts} dismiss={(id) => ui.shell.dismiss(id)} />
 <ConfirmDialog request={ui.shell.confirmReq} />

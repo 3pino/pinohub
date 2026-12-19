@@ -25,6 +25,8 @@ export interface Peer {
   ip: string;
   /** The full name (`host.tail1234.ts.net`); empty if unknown. */
   dns: string;
+  /** What the device runs, as Tailscale says it (`android`, `windows`, ...); empty if unknown. */
+  os?: string;
 }
 
 export interface TailscaleStatus {
@@ -211,16 +213,23 @@ export interface CatalogApp {
   icon: string | null;
 }
 
-/** A PC: a device on USB as an extra screen (`display_*`, src-tauri/src/display). */
+/**
+ * A device on USB as a PC's extra screen (`display_*`: a PC's own commands in src-tauri/src/display; on Android the
+ * plugin's, which ask the PC over the line it offered). The same words on both.
+ */
 export interface DisplayStatus {
-  /** This PC can do it (Windows). */
+  /** This device can do it (a PC: Windows). */
   supported: boolean;
   state: 'off' | 'preparing' | 'running' | 'error';
   /** `preparing`: the step; `running`: the device; `error`: why. */
   message: string;
+  /** `preparing`: how far it has come, 0 to 100. */
+  progress: number;
+  /** Android: the line to the PC is there (the PC offered it when the cable was joined). */
+  linked?: boolean;
 }
 
-/** A PC: what the user chose for the extra screen's picture (`display_options`); read when a use starts. */
+/** What the user chose for the extra screen's picture (`display_options`); read when a use starts. */
 export interface DisplayOptions {
   /** The size of the picture: the percent of the device's screen (100, 75, 50). */
   scale: number;
@@ -319,11 +328,13 @@ export const native = {
   /** Stops the Tailscale app (administrator rights are asked). It can start again at the next boot. */
   tunnelStopOsTailscale: () => call<void>('tunnel_stop_os_tailscale'),
   displayStatus: () => call<DisplayStatus>('display_status'),
-  /** Starts the device as the extra screen; the progress is in `displayStatus`. */
-  displayStart: () => call<void>('display_start'),
+  /** Starts the device as the extra screen with the choices (saved); the progress is in `displayStatus`. */
+  displayStart: (options?: DisplayOptions) => call<void>('display_start', { options }),
+  /** Ends the use, or cancels the start that is going. */
   displayStop: () => call<void>('display_stop'),
   displayOptions: () => call<DisplayOptions>('display_options'),
-  setDisplayOptions: (options: DisplayOptions) => call<void>('display_set_options', { options }),
+  /** Whether the question "extra screen?" was answered with a tap since the last time (once). */
+  displayDialogRequested: async () => (await call<{ requested: boolean }>('display_dialog_requested')).requested,
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */
   pcOnboarded: () => call<boolean>('pc_onboarded'),
   setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),

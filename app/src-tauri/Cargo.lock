@@ -2957,6 +2957,7 @@ dependencies = [
  "tokio",
  "tokio-socks",
  "tokio-tungstenite",
+ "windows",
  "windows-sys 0.61.2",
 ]
 

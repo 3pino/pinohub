@@ -45,4 +45,9 @@ permissions = [
   "allow-pending-share",
   "allow-send-shared",
   "allow-discard-shared",
+  "allow-display-status",
+  "allow-display-start",
+  "allow-display-stop",
+  "allow-display-options",
+  "allow-display-dialog-requested",
 ]

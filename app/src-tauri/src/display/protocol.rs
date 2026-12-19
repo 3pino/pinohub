@@ -7,16 +7,23 @@
 //! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8]` (again when the monitor turned)
 //! - PC -> device `VIDEO` one H.264 access unit (Annex B, starts with an access unit delimiter)
 //! - device -> PC `TOUCH` `[action: u8, pointer: u8, x: u16, y: u16]` (x and y: 0..=65535 over the picture)
+//! - both ways `PING` (no payload): sent every 2 seconds. A cable that broke can leave a connection that never says
+//!   it ended; the one that hears nothing for a few seconds ends it.
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
-pub const VERSION: u8 = 2;
+pub const VERSION: u8 = 3;
 
 pub const CONFIG: u8 = 1;
 pub const VIDEO: u8 = 2;
 pub const HELLO: u8 = 16;
 pub const TOUCH: u8 = 17;
 pub const ORIENTATION: u8 = 18;
+pub const PING: u8 = 19;
+
+/// How often each end sends a ping, and how long silence is borne before the connection is taken as gone.
+pub const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
+pub const SILENCE: std::time::Duration = std::time::Duration::from_secs(8);
 
 /// A frame from the device is small (a hello, a touch).
 const MAX_FROM_DEVICE: usize = 64 * 1024;
@@ -39,6 +46,10 @@ pub fn config(width: u16, height: u16, fps: u8) -> Vec<u8> {
 
 pub fn video(access_unit: &[u8]) -> Vec<u8> {
     frame(VIDEO, access_unit)
+}
+
+pub fn ping() -> Vec<u8> {
+    frame(PING, &[])
 }
 
 /// What the device says first: its version, and whether it is held wide.
@@ -209,23 +220,28 @@ mod tests {
     fn the_config_carries_the_version_the_size_and_the_rate() {
         assert_eq!(
             config(2560, 1600, 60),
-            vec![1, 0, 0, 0, 6, 2, 0x0a, 0x00, 0x06, 0x40, 60]
+            vec![1, 0, 0, 0, 6, 3, 0x0a, 0x00, 0x06, 0x40, 60]
         );
+    }
+
+    #[test]
+    fn a_ping_is_a_frame_without_a_payload() {
+        assert_eq!(ping(), vec![19, 0, 0, 0, 0]);
     }
 
     #[test]
     fn the_hello_says_the_version_and_the_way_up() {
         assert_eq!(
-            parse_hello(&[2, 1]),
+            parse_hello(&[3, 1]),
             Some(Hello {
-                version: 2,
+                version: 3,
                 landscape: true
             })
         );
         assert_eq!(
-            parse_hello(&[2, 0]),
+            parse_hello(&[3, 0]),
             Some(Hello {
-                version: 2,
+                version: 3,
                 landscape: false
             })
         );
