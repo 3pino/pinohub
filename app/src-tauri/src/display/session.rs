@@ -24,6 +24,23 @@ use tokio::process::Command;
 
 pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
 
+/// How long ffmpeg may take to give the first picture.
+const FIRST_PICTURE: Duration = Duration::from_secs(15);
+
+/// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
+fn last_line(text: &str) -> String {
+    let line = text
+        .lines()
+        .rev()
+        .find(|l| !l.trim().is_empty())
+        .unwrap_or("")
+        .trim();
+    match (line.starts_with('['), line.find("] ")) {
+        (true, Some(end)) => line[end + 2..].to_string(),
+        _ => line.to_string(),
+    }
+}
+
 /// How the use ended, when it did not fail: the device went away (the cable, or its screen was closed).
 pub struct DeviceLeft;
 
@@ -211,11 +228,20 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     report(Update::Running(device.name()));
     let mut cutter = AccessUnits::new();
     let mut chunk = vec![0u8; 1 << 16];
+    // The first picture comes within seconds, or the capture is stuck (a graphics driver can hang there)
+    let started = tokio::time::Instant::now();
+    let mut first = false;
     loop {
         tokio::select! {
+            _ = tokio::time::sleep_until(started + FIRST_PICTURE), if !first => {
+                let _ = child.kill().await;
+                touches.abort();
+                return Err("画面を取り込めません（応答がありません）".to_string());
+            }
             read = picture.read(&mut chunk) => {
                 match read {
                     Ok(n) if n > 0 => {
+                        first = true;
                         for unit in cutter.push(&chunk[..n]) {
                             if writer.write_all(&protocol::video(&unit)).await.is_err() {
                                 break;
@@ -229,7 +255,11 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                             .and_then(Result::ok)
                             .unwrap_or_default();
                         touches.abort();
-                        let last = text.lines().last().unwrap_or("").trim().to_string();
+                        // The whole of it, for whoever looks into it (the screen shows the last line)
+                        if let Some(dir) = tools::dir() {
+                            let _ = std::fs::write(dir.join("last-error.txt"), &text);
+                        }
+                        let last = last_line(&text);
                         return Err(if last.is_empty() {
                             "画面の取り込みが終了しました".to_string()
                         } else {
@@ -245,4 +275,20 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_line_has_no_prefix() {
+        let said = "[a @ 0000] first\n[in#0/lavfi @ 000002258897fcc0] Error during demuxing: Function not implemented\n\n";
+        assert_eq!(
+            last_line(said),
+            "Error during demuxing: Function not implemented"
+        );
+        assert_eq!(last_line("plain\n"), "plain");
+        assert_eq!(last_line(""), "");
+    }
 }

@@ -194,8 +194,8 @@ pub fn display_stop(display: State<'_, Display>) {
 fn one_line(message: &str) -> String {
     let line = message.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let line = line.trim();
-    if line.chars().count() > 60 {
-        let cut: String = line.chars().take(60).collect();
+    if line.chars().count() > 100 {
+        let cut: String = line.chars().take(100).collect();
         format!("{cut}…")
     } else {
         line.to_string()
@@ -209,7 +209,7 @@ mod tests {
     #[test]
     fn an_error_shows_its_first_line_only() {
         assert_eq!(one_line("\nfailed\n  at a.b(C.java:1)"), "failed");
-        assert_eq!(one_line(&"x".repeat(100)).chars().count(), 61);
+        assert_eq!(one_line(&"x".repeat(200)).chars().count(), 101);
         assert_eq!(one_line(""), "");
     }
 

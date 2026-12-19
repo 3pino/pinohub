@@ -51,7 +51,7 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
     let mut args: Vec<String> = [
         "-hide_banner",
         "-loglevel",
-        "error",
+        "warning",
         "-nostdin",
         "-f",
         "lavfi",
