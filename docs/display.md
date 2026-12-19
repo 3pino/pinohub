@@ -52,7 +52,11 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 - 初回の承認（UAC）: ドライバーのインストール、`C:\VirtualDisplayDriver`（設定の XML）をユーザーが書けるようにする、スケジュールされたタスクの登録。
 - タスク `Pinohub Display On`・`Pinohub Display Off`: システムの権限で、装置を有効・無効にする。ユーザーは実行だけできる。スクリプト（`%ProgramData%\Pinohub\display\device.ps1`）は管理者だけが書ける。`Off` はログイン時にも走り、取り残されたモニターを消す。
-- 使うたび: デバイスの大きさを XML の `<resolutions>` に足し、`On` を実行し、ドライバーのパイプ（`\\.\pipe\MTTVirtualDisplayPipe`）へ `RELOAD_DRIVER` を送る。モニターが 5 秒たってもデスクトップに載らなければ、`DisplaySwitch /extend` で拡張する。載ったら、`ChangeDisplaySettingsEx` で解像度を合わせる。
+- 使うたび: デバイスの大きさを XML の `<resolutions>` に足し、`On` を実行する。モニターが 5 秒たってもデスクトップに載らなければ、`DisplaySwitch /extend` で拡張する。載ったら、`ChangeDisplaySettingsEx` で解像度を合わせる。
+
+ドライバーは、装置が始まるときに XML を読む。始まったばかりの装置には、足した解像度が入っているので、`RELOAD_DRIVER` は送らない。送るのは、モニターがすでにあって（取り残し）、XML を変えたときだけ。`RELOAD_DRIVER` は、ドライバーのプロセスを異常終了させ（`mttvdd.dll` のアクセス違反）、モニターは数秒なくなる。実機では、送ったあとに取り込みが `DXGI_ERROR_ACCESS_LOST` で終わった。送らずに始めた 3 回は、2.2〜2.6 秒でモニターが載り、XML に足したばかりの解像度に変えられ、異常終了は 0 回だった。
+
+取り込みが始まったあとに ffmpeg が `AcquireNextFrame failed: 887a0026`（`DXGI_ERROR_ACCESS_LOST`）で終わったときは、モニターを作り直し（あれば何もしない）、取り込みを始め直す。続けて 3 回まで。30 秒以上動いたあとは、数え直す。
 
 取り込みの出力番号（`output_idx`）は、デスクトップに載っているモニターの並びの位置。GPU が 2 つあるときは、合わないことがある。
 
@@ -85,4 +89,4 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`touch.rs`（指の動き）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
 - デバイス: `DisplayProtocolTest.kt`。
 - 実機で確認した（Windows・Intel Iris Xe）: モニターの追加、縦向きと小さい解像度（540x1212 など）への変更、ddagrab の取り込み、QSV の経路の CPU と色、カーソルだけの動きが映像になること、最後の変化が出ること（ffmpeg の出力のデコード）。
-- 実機で確認していない: 向きの固定（`locked`）と、向きに合わせたモニター、解像度 75・50%、30 fps、まばらな映像のデバイスでの表示（止まった画面の最後の 1 枚が出るか）、遅延、NVENC・AMF。
+- 実機で確認していない: 取り込みが途中で失われたあとのやり直し、向きの固定（`locked`）と、向きに合わせたモニター、解像度 75・50%、30 fps、まばらな映像のデバイスでの表示（止まった画面の最後の 1 枚が出るか）、遅延、NVENC・AMF。

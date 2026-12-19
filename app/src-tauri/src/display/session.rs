@@ -18,7 +18,7 @@ use super::{tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::net::TcpListener;
 use tokio::process::Command;
@@ -30,6 +30,12 @@ const FIRST_PICTURE: Duration = Duration::from_secs(15);
 
 /// How many times ffmpeg is started for the first picture.
 const CAPTURE_TRIES: u32 = 8;
+
+/// How many times in a row the capture is made again when it ends after it had started.
+const RECOVERIES: u32 = 3;
+
+/// A capture that ran this long was well: what ends the next one is the first of a row again.
+const STEADY: Duration = Duration::from_secs(30);
 
 /// Nothing from ffmpeg for this long: the picture that is held back is whole. ffmpeg writes a picture in one go,
 /// so this is far above the time between the bytes of one.
@@ -222,6 +228,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     report(Update::Running(device.name()));
     let mut cutter = AccessUnits::new();
     let mut chunk = vec![0u8; 1 << 16];
+    let mut recoveries = 0u32;
+    let mut since = Instant::now();
     // What came with the start goes first
     for unit in cutter.push(&capture.first) {
         if writer.write_all(&protocol::video(&unit)).await.is_err() {
@@ -254,9 +262,34 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         }
                     }
                     _ => {
-                        touches.abort();
                         let text = capture.said().await;
-                        return Err(capture_error(&text));
+                        if since.elapsed() >= STEADY {
+                            recoveries = 0;
+                        }
+                        if !capture_lost(&text) || recoveries >= RECOVERIES {
+                            touches.abort();
+                            return Err(capture_error(&text));
+                        }
+                        recoveries += 1;
+                        eprintln!("display: the capture was lost (again {recoveries}): {}", last_line(&text));
+                        step("仮想モニターを作成中");
+                        match capture_again(&ffmpeg, encoder, mode, options.fps).await {
+                            Ok(next) => {
+                                capture = next;
+                                cutter = AccessUnits::new();
+                                since = Instant::now();
+                                report(Update::Running(device.name()));
+                                for unit in cutter.push(&capture.first) {
+                                    if writer.write_all(&protocol::video(&unit)).await.is_err() {
+                                        break;
+                                    }
+                                }
+                            }
+                            Err(why) => {
+                                touches.abort();
+                                return Err(why);
+                            }
+                        }
                     }
                 }
             }
@@ -299,6 +332,24 @@ fn capture_error(text: &str) -> String {
     } else {
         format!("画面を取り込めません（{last}）")
     }
+}
+
+/// Whether ffmpeg ended because Windows took the picture of the desktop away (`DXGI_ERROR_ACCESS_LOST`). It does
+/// when the driver of the monitor starts again, and Microsoft documents it for the secure desktop too (a prompt for
+/// the administrator's approval, the lock screen). A new capture gets the picture back.
+fn capture_lost(text: &str) -> bool {
+    text.contains("AcquireNextFrame failed")
+}
+
+/// The monitor again (it is there already when only the desktop was taken away), and the capture of it.
+async fn capture_again(
+    ffmpeg: &Path,
+    encoder: encoder::Encoder,
+    mode: vdd::Mode,
+    fps: u32,
+) -> Result<Capture, String> {
+    let monitor = blocking(move || vdd::open(mode)).await??;
+    start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await
 }
 
 /// Starts ffmpeg and waits for its first picture. The capture fails when it starts while Windows makes the monitor
@@ -383,6 +434,16 @@ async fn start_capture(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_lost_desktop_is_told_from_the_other_ends_of_ffmpeg() {
+        let lost = "[Parsed_ddagrab_0 @ 0000021fb0bbc740] AcquireNextFrame failed: 887a0026\n[Parsed_ddagrab_0 @ 0000021fb0bbc740] EOF timestamp not reliable\n[in#0/lavfi @ 0000021fbade6c80] Error during demuxing: Generic error in an external library\n";
+        assert!(capture_lost(lost));
+        assert!(!capture_lost(
+            "[Parsed_ddagrab_0 @ 0] Failed duplicating output\nError opening input file"
+        ));
+        assert!(!capture_lost(""));
+    }
 
     #[test]
     fn the_last_line_has_no_prefix() {

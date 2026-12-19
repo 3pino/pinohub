@@ -296,16 +296,18 @@ mod platform {
         PathBuf::from(SETTINGS_DIR).join("vdd_settings.xml")
     }
 
-    /// Puts the mode in the driver's settings (the user may write them).
-    pub fn ensure_mode(mode: Mode) -> Result<(), String> {
+    /// Puts the mode in the driver's settings (the user may write them). Whether the settings changed.
+    pub fn ensure_mode(mode: Mode) -> Result<bool, String> {
         let path = settings_path();
         let xml = std::fs::read_to_string(&path)
             .map_err(|e| format!("仮想モニターの設定を取得できません（{e}）"))?;
         if xml_has_mode(&xml, mode) {
-            return Ok(());
+            return Ok(false);
         }
         let next = xml_with_mode(&xml, mode).ok_or("仮想モニターの設定が壊れています")?;
-        std::fs::write(&path, next).map_err(|e| format!("仮想モニターの設定を書けません（{e}）"))
+        std::fs::write(&path, next)
+            .map_err(|e| format!("仮想モニターの設定を書けません（{e}）"))?;
+        Ok(true)
     }
 
     /// A command for the driver. It takes one command for each connection.
@@ -473,13 +475,22 @@ mod platform {
 
     /// The monitor with the mode, ready to be captured. Blocks.
     pub fn open(mode: Mode) -> Result<Monitor, String> {
-        ensure_mode(mode)?;
+        let changed = ensure_mode(mode)?;
+        let running = find_monitor().is_some();
         if !run_hidden("schtasks.exe", &["/Run", "/TN", TASK_ON])? {
             return Err("仮想モニターを有効にできません".to_string());
         }
-        // The driver's pipe is there once its device runs
-        wait(Duration::from_secs(20), || send("RELOAD_DRIVER").ok())
-            .ok_or("仮想モニターのドライバーが応答しません")?;
+        // The driver reads its settings when its device starts, so a device that starts now has the mode. Only a
+        // driver that runs already (its monitor is there) is asked to read them again. It is not asked otherwise:
+        // the reload ends the driver's process, and the monitor goes away for seconds (a capture of it stops, and
+        // the driver has hung for over a minute after it).
+        if changed && running {
+            wait(Duration::from_secs(20), || send("RELOAD_DRIVER").ok())
+                .ok_or("仮想モニターのドライバーが応答しません")?;
+            wait(Duration::from_secs(8), || {
+                find_monitor().is_none().then_some(())
+            });
+        }
         // Windows does not always put the new monitor on the desktop: extend the desktop to it
         let monitor = match wait(Duration::from_secs(5), find_monitor) {
             Some(monitor) => monitor,
