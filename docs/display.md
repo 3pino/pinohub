@@ -56,6 +56,8 @@ PC 側は `app/src-tauri/src/display/protocol.rs`、デバイス側は `DisplayP
 
 取り込みの出力番号（`output_idx`）は、デスクトップに載っているモニターの並びの位置。GPU が 2 つあるときは、合わないことがある。
 
+解像度を変えた直後は、Windows がモニターを作り直す（名前が `DISPLAY9` から `DISPLAY10` に変わる）。その最中に取り込みを始めると、ffmpeg は `Failed duplicating output` で、最初の映像を出さずに終わる。そのため、最初の映像が来るまで、1 秒おきに最大 8 回、モニターの位置を調べ直して起動し直す。15 秒たっても映像が来なければ、止まっているとみなして終える。
+
 ## デバイス（Android）
 
 - `display/DisplayActivity.kt`: 全画面・横向き・画面を点けたまま。映像の縦横比を保って表示し、タッチを PC へ返す。ホームへ出る・PC が切れると、終了する。

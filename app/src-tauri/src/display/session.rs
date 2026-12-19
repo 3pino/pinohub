@@ -14,7 +14,7 @@ use super::inject::Injector;
 use super::protocol::{self, AccessUnits};
 use super::touch::Gestures;
 use super::{tools, vdd, Update};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::Arc;
 use std::time::Duration;
@@ -26,6 +26,9 @@ pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
 
 /// How long ffmpeg may take to give the first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(15);
+
+/// How many times ffmpeg is started for the first picture.
+const CAPTURE_TRIES: u32 = 8;
 
 /// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
 fn last_line(text: &str) -> String {
@@ -197,51 +200,27 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         }
     });
 
-    let args = encoder::capture_args(
-        encoder,
-        &Settings {
-            output_index: monitor.output_index,
-            width: mode.width,
-            height: mode.height,
-            fps: mode.hz,
-        },
-    );
-    let mut command = Command::new(&ffmpeg);
-    command
-        .args(args)
-        .stdin(Stdio::null())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .kill_on_drop(true)
-        .creation_flags(super::CREATE_NO_WINDOW);
-    let mut child = command
-        .spawn()
-        .map_err(|e| format!("ffmpeg を起動できません（{e}）"))?;
-    let mut picture = child.stdout.take().ok_or("ffmpeg の出力を取得できません")?;
-    let mut stderr = child.stderr.take().ok_or("ffmpeg の出力を取得できません")?;
-    let said = tokio::spawn(async move {
-        let mut bytes = Vec::new();
-        let _ = stderr.read_to_end(&mut bytes).await;
-        String::from_utf8_lossy(&bytes).into_owned()
-    });
-
+    let mut capture = match start_capture(&ffmpeg, encoder, mode, monitor.output_index).await {
+        Ok(capture) => capture,
+        Err(why) => {
+            touches.abort();
+            return Err(why);
+        }
+    };
     report(Update::Running(device.name()));
     let mut cutter = AccessUnits::new();
     let mut chunk = vec![0u8; 1 << 16];
-    // The first picture comes within seconds, or the capture is stuck (a graphics driver can hang there)
-    let started = tokio::time::Instant::now();
-    let mut first = false;
+    // What came with the start goes first
+    for unit in cutter.push(&capture.first) {
+        if writer.write_all(&protocol::video(&unit)).await.is_err() {
+            break;
+        }
+    }
     loop {
         tokio::select! {
-            _ = tokio::time::sleep_until(started + FIRST_PICTURE), if !first => {
-                let _ = child.kill().await;
-                touches.abort();
-                return Err("画面を取り込めません（応答がありません）".to_string());
-            }
-            read = picture.read(&mut chunk) => {
+            read = capture.picture.read(&mut chunk) => {
                 match read {
                     Ok(n) if n > 0 => {
-                        first = true;
                         for unit in cutter.push(&chunk[..n]) {
                             if writer.write_all(&protocol::video(&unit)).await.is_err() {
                                 break;
@@ -249,32 +228,129 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         }
                     }
                     _ => {
-                        let text = tokio::time::timeout(Duration::from_secs(1), said)
-                            .await
-                            .ok()
-                            .and_then(Result::ok)
-                            .unwrap_or_default();
                         touches.abort();
-                        // The whole of it, for whoever looks into it (the screen shows the last line)
-                        if let Some(dir) = tools::dir() {
-                            let _ = std::fs::write(dir.join("last-error.txt"), &text);
-                        }
-                        let last = last_line(&text);
-                        return Err(if last.is_empty() {
-                            "画面の取り込みが終了しました".to_string()
-                        } else {
-                            format!("画面を取り込めません（{last}）")
-                        });
+                        let text = capture.said().await;
+                        return Err(capture_error(&text));
                     }
                 }
             }
             _ = &mut touches => break,
         }
     }
-    let _ = child.kill().await;
+    let _ = capture.child.kill().await;
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)
+}
+
+/// ffmpeg, with the first bytes of its picture.
+struct Capture {
+    child: tokio::process::Child,
+    picture: tokio::process::ChildStdout,
+    said: tokio::task::JoinHandle<String>,
+    first: Vec<u8>,
+}
+
+impl Capture {
+    /// What ffmpeg said, now that it ended.
+    async fn said(self) -> String {
+        tokio::time::timeout(Duration::from_secs(1), self.said)
+            .await
+            .ok()
+            .and_then(Result::ok)
+            .unwrap_or_default()
+    }
+}
+
+/// The error for ffmpeg that ended: the screen shows the last line, and the whole of it is kept in a file.
+fn capture_error(text: &str) -> String {
+    if let Some(dir) = tools::dir() {
+        let _ = std::fs::write(dir.join("last-error.txt"), text);
+    }
+    let last = last_line(text);
+    if last.is_empty() {
+        "画面の取り込みが終了しました".to_string()
+    } else {
+        format!("画面を取り込めません（{last}）")
+    }
+}
+
+/// Starts ffmpeg and waits for its first picture. The capture fails when it starts while Windows makes the monitor
+/// again (it does after the mode changed, and the monitor's name changes with it): it is started again, with the
+/// monitor looked up again, a few times.
+async fn start_capture(
+    ffmpeg: &Path,
+    encoder: encoder::Encoder,
+    mode: vdd::Mode,
+    first_index: usize,
+) -> Result<Capture, String> {
+    let mut output_index = first_index;
+    for attempt in 1..=CAPTURE_TRIES {
+        if attempt > 1 {
+            tokio::time::sleep(Duration::from_secs(1)).await;
+            if let Some(monitor) = blocking(vdd::find_monitor).await? {
+                output_index = monitor.output_index;
+            }
+        }
+        let args = encoder::capture_args(
+            encoder,
+            &Settings {
+                output_index,
+                width: mode.width,
+                height: mode.height,
+                fps: mode.hz,
+            },
+        );
+        let mut command = Command::new(ffmpeg);
+        command
+            .args(args)
+            .stdin(Stdio::null())
+            .stdout(Stdio::piped())
+            .stderr(Stdio::piped())
+            .kill_on_drop(true)
+            .creation_flags(super::CREATE_NO_WINDOW);
+        let mut child = command
+            .spawn()
+            .map_err(|e| format!("ffmpeg を起動できません（{e}）"))?;
+        let mut picture = child.stdout.take().ok_or("ffmpeg の出力を取得できません")?;
+        let mut stderr = child.stderr.take().ok_or("ffmpeg の出力を取得できません")?;
+        let said = tokio::spawn(async move {
+            let mut bytes = Vec::new();
+            let _ = stderr.read_to_end(&mut bytes).await;
+            String::from_utf8_lossy(&bytes).into_owned()
+        });
+        let mut first = vec![0u8; 1 << 16];
+        // The first picture comes within seconds, or the capture is stuck (a graphics driver can hang there)
+        match tokio::time::timeout(FIRST_PICTURE, picture.read(&mut first)).await {
+            Ok(Ok(n)) if n > 0 => {
+                first.truncate(n);
+                return Ok(Capture {
+                    child,
+                    picture,
+                    said,
+                    first,
+                });
+            }
+            Ok(_) => {
+                // It ended without a picture
+                let _ = child.kill().await;
+                let text = tokio::time::timeout(Duration::from_secs(1), said)
+                    .await
+                    .ok()
+                    .and_then(Result::ok)
+                    .unwrap_or_default();
+                if attempt == CAPTURE_TRIES {
+                    return Err(capture_error(&text));
+                }
+                eprintln!("display: ffmpeg ended at once (try {attempt}): {text}");
+            }
+            Err(_) => {
+                let _ = child.kill().await;
+                return Err("画面を取り込めません（応答がありません）".to_string());
+            }
+        }
+    }
+    Err("画面の取り込みが終了しました".to_string())
 }
 
 #[cfg(test)]
