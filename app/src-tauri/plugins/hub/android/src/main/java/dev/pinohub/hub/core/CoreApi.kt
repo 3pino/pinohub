@@ -266,6 +266,7 @@ object CoreApi {
             .put("state", s.state)
             .put("message", s.message)
             .put("progress", s.progress)
+            .put("joined", JSONArray(DisplayControl.peerAddresses()))
     }
 
     private fun displayStart(ctx: Context, a: JSONObject): JSONObject {

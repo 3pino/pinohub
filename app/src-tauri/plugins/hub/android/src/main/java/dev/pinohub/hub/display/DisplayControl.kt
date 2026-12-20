@@ -1,5 +1,6 @@
 package dev.pinohub.hub.display
 
+import dev.pinohub.hub.tunnel.Diagnostics
 import java.io.BufferedReader
 import java.io.IOException
 import java.io.InputStreamReader
@@ -14,8 +15,12 @@ import java.net.Socket
  * [DisplayOffer]). Runs in the core's process (the screen asks through CoreApi).
  *
  * Lines, tab separated, one per line:
- *   device -> PC  `start <scale> <fps>`, `cancel`
- *   PC -> device  `state <off|preparing|running|error> <progress 0..100> <message>`, `ping` (every 2 seconds)
+ *   device -> PC  `start <scale> <fps>`, `cancel`, `who <address,address...>` (this device's addresses on the tailnet)
+ *   PC -> device  `state <off|preparing|running|error> <progress 0..100> <message>`, `who <address>` (the PC's address
+ *                 on the tailnet), `ping` (every 2 seconds)
+ *
+ * `who` is how each end knows which device of the tailnet is the one on the cable: the list of devices shows the
+ * button for an extra screen on that device only.
  */
 object DisplayControl {
     data class State(val connected: Boolean, val state: String, val progress: Int, val message: String)
@@ -32,6 +37,29 @@ object DisplayControl {
 
     @Volatile private var latest = NONE
     @Volatile private var openRequested = false
+
+    /** The PC's addresses on the tailnet, as it said them over the line. */
+    @Volatile private var peer: List<String> = emptyList()
+
+    /** This device's addresses on the tailnet (none while the tailnet is not up). */
+    @Volatile var ownAddresses: () -> List<String> = {
+        runCatching { Diagnostics.tailscale().let { if (it.running) it.selfIps else emptyList() } }.getOrDefault(emptyList())
+    }
+
+    private const val MAX_ADDRESSES = 8
+    private val ADDRESS = Regex("^(\\d{1,3}(\\.\\d{1,3}){3}|[0-9a-fA-F:.]*:[0-9a-fA-F:.]*)$")
+
+    /** `who ...` as the addresses; null for any other line. Only what looks like an address is taken. */
+    fun parseWho(line: String): List<String>? {
+        val words = line.trimEnd().split('\t')
+        if (words.size < 2 || words[0] != "who") return null
+        return words[1].split(',').map { it.trim() }.filter { ADDRESS.matches(it) }.take(MAX_ADDRESSES)
+    }
+
+    fun whoLine(addresses: List<String>): String = "who\t${addresses.joinToString(",")}\n"
+
+    /** The PC's addresses on the tailnet while the line to it is there. */
+    fun peerAddresses(): List<String> = if (link != null) peer else emptyList()
 
     /** `state ...` as a [State] (connected); null for any other line. */
     fun parseState(line: String): State? {
@@ -106,7 +134,33 @@ object DisplayControl {
         val made = Link(socket, port)
         link = made
         latest = State(true, "off", 0, "")
+        peer = emptyList()
         Thread({ made.read() }, "display-control").apply { isDaemon = true }.start()
+        Thread({ announce(made) }, "display-control-who").apply { isDaemon = true }.start()
+    }
+
+    /**
+     * Tells the PC this device's addresses. They are not known while the tailnet is not up: asked again until they
+     * are, and now and then after (they may change).
+     */
+    private fun announce(made: Link) {
+        var told = emptyList<String>()
+        while (link === made) {
+            val now = ownAddresses()
+            if (now.isNotEmpty() && now != told) {
+                try {
+                    made.write(whoLine(now))
+                    told = now
+                } catch (_: IOException) {
+                    return
+                }
+            }
+            try {
+                Thread.sleep(if (told.isEmpty()) 2_000L else 30_000L)
+            } catch (_: InterruptedException) {
+                return
+            }
+        }
     }
 
     private class Link(private val socket: Socket, val port: Int) {
@@ -125,6 +179,7 @@ object DisplayControl {
                 while (true) {
                     val line = reader.readLine() ?: break
                     parseState(line)?.let { latest = it }
+                    parseWho(line)?.let { peer = it }
                 }
             } catch (_: IOException) {
                 // Ended, or silent for too long
@@ -144,6 +199,7 @@ object DisplayControl {
             if (link !== ended) return
             link = null
             latest = NONE
+            peer = emptyList()
             lost = onLost
         }
         ended.close()

@@ -227,6 +227,8 @@ export interface DisplayStatus {
   progress: number;
   /** Android: the line to the PC is there (the PC offered it when the cable was joined). */
   linked?: boolean;
+  /** The addresses, on the tailnet, of the devices on the cable (the ones whose line says who they are). */
+  joined: string[];
 }
 
 /** What the user chose for the extra screen's picture (`display_options`); read when a use starts. */

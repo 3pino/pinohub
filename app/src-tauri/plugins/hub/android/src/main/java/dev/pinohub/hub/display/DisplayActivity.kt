@@ -12,9 +12,14 @@ import android.view.SurfaceHolder
 import android.view.SurfaceView
 import android.view.View
 import android.view.WindowManager
+import android.view.animation.Animation
+import android.view.animation.LinearInterpolator
+import android.view.animation.RotateAnimation
 import android.widget.FrameLayout
+import android.widget.ImageView
 import android.window.OnBackInvokedDispatcher
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.R
 import dev.pinohub.hub.tunnel.TunnelSettings
 import java.io.DataInputStream
 import java.net.InetAddress
@@ -35,6 +40,7 @@ import java.util.concurrent.TimeUnit
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
     private lateinit var surfaceView: SurfaceView
+    private lateinit var spinner: ImageView
     private var port = 0
     private var session: Session? = null
 
@@ -69,6 +75,10 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { view, event -> sendTouch(view, event) }
         root.addView(surfaceView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
+        // Over the picture, which has not come yet: a black screen says nothing
+        spinner = ImageView(this).apply { setImageResource(R.drawable.pinohub_ic_loader) }
+        root.addView(spinner, FrameLayout.LayoutParams(FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT, Gravity.CENTER))
+        spin(true)
         setContentView(root)
         hideBars()
         port = intent.getIntExtra(EXTRA_PORT, 0)
@@ -147,6 +157,26 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val old = session
         session = null
         old?.close()
+    }
+
+    /** The spinner turns while the picture has not come (the first one, and the first of a new size). */
+    private fun spin(on: Boolean) {
+        if (!on) {
+            spinner.clearAnimation()
+            spinner.visibility = View.GONE
+            return
+        }
+        if (spinner.visibility == View.VISIBLE && spinner.animation != null) return
+        spinner.visibility = View.VISIBLE
+        val turn = RotateAnimation(0f, 360f, Animation.RELATIVE_TO_SELF, 0.5f, Animation.RELATIVE_TO_SELF, 0.5f)
+        turn.duration = 900
+        turn.repeatCount = Animation.INFINITE
+        turn.interpolator = LinearInterpolator()
+        spinner.startAnimation(turn)
+    }
+
+    private fun waitForPicture(waiting: Boolean) {
+        runOnUiThread { spin(waiting) }
     }
 
     /** The picture keeps its shape: the view is as large as it can be inside the screen with the picture's aspect. */
@@ -304,7 +334,10 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                             AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
                             decoder?.close()
                             activity.fit(config.width, config.height)
-                            decoder = VideoDecoder(holder.surface, config.width, config.height)
+                            activity.waitForPicture(true)
+                            decoder = VideoDecoder(holder.surface, config.width, config.height) {
+                                activity.waitForPicture(false)
+                            }
                             key = false
                             pts = 0
                             frameStep = 1_000_000L / config.fps

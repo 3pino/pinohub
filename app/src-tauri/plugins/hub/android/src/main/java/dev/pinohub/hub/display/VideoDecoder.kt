@@ -8,9 +8,10 @@ import android.view.Surface
 /**
  * An H.264 decoder that draws on [surface] as soon as a picture is ready (no waiting for the picture's time:
  * the extra screen is worth more when it is quick). [feed] takes one access unit; a second thread hands the
- * decoded pictures to the surface.
+ * decoded pictures to the surface. [onFirstPicture] is called (on the thread that hands them over) once the first
+ * picture has been drawn.
  */
-class VideoDecoder(surface: Surface, width: Int, height: Int) {
+class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirstPicture: () -> Unit = {}) {
     private val codec: MediaCodec = MediaCodec.createDecoderByType(MIME)
     @Volatile private var running = true
     private val drain: Thread
@@ -44,10 +45,19 @@ class VideoDecoder(surface: Surface, width: Int, height: Int) {
 
     private fun drainLoop() {
         val info = MediaCodec.BufferInfo()
+        var drawn = false
         while (running) {
             try {
                 val index = codec.dequeueOutputBuffer(info, OUTPUT_WAIT_US)
-                if (index >= 0) codec.releaseOutputBuffer(index, true)
+                if (index >= 0) {
+                    // Only a buffer that holds a picture is one (the end of the stream has none)
+                    val picture = info.size != 0
+                    codec.releaseOutputBuffer(index, true)
+                    if (picture && !drawn) {
+                        drawn = true
+                        onFirstPicture()
+                    }
+                }
             } catch (_: Exception) {
                 break
             }

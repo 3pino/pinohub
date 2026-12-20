@@ -4,21 +4,36 @@
 //!
 //! Lines, tab separated, one per line:
 //!
-//! - device -> PC `start <scale> <fps>`, `cancel`
-//! - PC -> device `state <off|preparing|running|error> <progress 0..100> <message>` when it changed, and `ping` when
-//!   nothing was said for a moment (the device takes a silent line for gone)
+//! - device -> PC `start <scale> <fps>`, `cancel`, `who <address,address...>` (its addresses on the tailnet)
+//! - PC -> device `state <off|preparing|running|error> <progress 0..100> <message>` when it changed, `who <address>`
+//!   (this PC's address on the tailnet), and `ping` when nothing was said for a moment (the device takes a silent
+//!   line for gone)
+//!
+//! `who` is how each end knows which device of the tailnet is the one on the cable: the lists of devices show the
+//! button for an extra screen on that device only.
 
 use super::options::Options;
 use super::{one_line, Display, Status};
+use std::collections::BTreeMap;
+use std::net::IpAddr;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+
+/// This PC's addresses on the tailnet (none while it is not known).
+pub type Own = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 #[derive(Debug, PartialEq, Eq)]
 pub enum Command {
     Start(Options),
     Cancel,
+    Who(Vec<String>),
 }
+
+/// How many addresses of a device are taken (a device has two or three).
+const MAX_ADDRESSES: usize = 8;
 
 pub fn parse_command(line: &str) -> Option<Command> {
     let mut words = line.trim_end().split('\t');
@@ -29,7 +44,65 @@ pub fn parse_command(line: &str) -> Option<Command> {
             Some(Command::Start(Options { scale, fps }))
         }
         "cancel" => Some(Command::Cancel),
+        "who" => Some(Command::Who(
+            words
+                .next()?
+                .split(',')
+                .map(str::trim)
+                .filter(|a| a.parse::<IpAddr>().is_ok())
+                .take(MAX_ADDRESSES)
+                .map(str::to_string)
+                .collect(),
+        )),
         _ => None,
+    }
+}
+
+/// What the device is told of this PC.
+pub fn who_line(addresses: &[String]) -> String {
+    format!("who\t{}\n", addresses.join(","))
+}
+
+/// The addresses, on the tailnet, of the devices whose line to this PC is there now: each of them is on the cable.
+#[derive(Clone, Default)]
+pub struct Joined {
+    lines: Arc<Mutex<BTreeMap<u64, Vec<String>>>>,
+}
+
+impl Joined {
+    /// A line came; it counts until the guard is dropped.
+    fn open(&self) -> Line {
+        static NEXT: AtomicU64 = AtomicU64::new(1);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        Line {
+            id,
+            lines: self.lines.clone(),
+        }
+    }
+
+    pub fn addresses(&self) -> Vec<String> {
+        let lines = self.lines.lock().unwrap();
+        let mut all: Vec<String> = lines.values().flatten().cloned().collect();
+        all.sort();
+        all.dedup();
+        all
+    }
+}
+
+struct Line {
+    id: u64,
+    lines: Arc<Mutex<BTreeMap<u64, Vec<String>>>>,
+}
+
+impl Line {
+    fn set(&self, addresses: Vec<String>) {
+        self.lines.lock().unwrap().insert(self.id, addresses);
+    }
+}
+
+impl Drop for Line {
+    fn drop(&mut self) {
+        self.lines.lock().unwrap().remove(&self.id);
     }
 }
 
@@ -43,7 +116,7 @@ pub fn state_line(status: &Status) -> String {
 }
 
 /// Starts to listen; the port, or none when there is no port to take.
-pub fn start(display: Display) -> Option<u16> {
+pub fn start(display: Display, own: Own) -> Option<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
     listener.set_nonblocking(true).ok()?;
     let port = listener.local_addr().ok()?.port();
@@ -54,9 +127,9 @@ pub fn start(display: Display) -> Option<u16> {
         loop {
             match listener.accept().await {
                 Ok((stream, _)) => {
-                    let display = display.clone();
+                    let (display, own) = (display.clone(), own.clone());
                     tokio::spawn(async move {
-                        let _ = serve(stream, display).await;
+                        let _ = serve(stream, display, own).await;
                     });
                 }
                 Err(_) => tokio::time::sleep(Duration::from_secs(1)).await,
@@ -70,12 +143,17 @@ pub fn start(display: Display) -> Option<u16> {
 const LOOK: Duration = Duration::from_millis(300);
 const LOOKS_PER_PING: u32 = 6;
 
-async fn serve(stream: TcpStream, display: Display) -> std::io::Result<()> {
+async fn serve(stream: TcpStream, display: Display, own: Own) -> std::io::Result<()> {
     let (read, mut write) = stream.into_split();
     let mut lines = BufReader::new(read).lines();
     let mut look = tokio::time::interval(LOOK);
     let mut told: Option<Status> = None;
     let mut quiet = 0u32;
+    // What the device said of itself counts while this line is there
+    let line = display.joined().open();
+    // This PC's own addresses: told at first, and again when they change (looked at as often as a ping is due)
+    let mut told_own: Vec<String> = Vec::new();
+    let mut looks = LOOKS_PER_PING;
     loop {
         tokio::select! {
             line = lines.next_line() => {
@@ -90,10 +168,21 @@ async fn serve(stream: TcpStream, display: Display) -> std::io::Result<()> {
                         super::log::line("the device asked to stop");
                         display.stop();
                     }
+                    Some(Command::Who(addresses)) => line.set(addresses),
                     None => {}
                 }
             }
             _ = look.tick() => {
+                looks += 1;
+                if looks >= LOOKS_PER_PING {
+                    looks = 0;
+                    let now = own();
+                    if !now.is_empty() && now != told_own {
+                        write.write_all(who_line(&now).as_bytes()).await?;
+                        told_own = now;
+                        quiet = 0;
+                    }
+                }
                 let status = display.status();
                 if told.as_ref() != Some(&status) {
                     write.write_all(state_line(&status).as_bytes()).await?;
@@ -126,6 +215,43 @@ mod tests {
         assert_eq!(parse_command("start\tmany\t30"), None);
         assert_eq!(parse_command("ping"), None);
         assert_eq!(parse_command(""), None);
+    }
+
+    #[test]
+    fn a_device_says_its_addresses_and_only_addresses_count() {
+        assert_eq!(
+            parse_command("who\t100.101.102.103,fd7a:115c::1\n"),
+            Some(Command::Who(vec![
+                "100.101.102.103".to_string(),
+                "fd7a:115c::1".to_string()
+            ]))
+        );
+        assert_eq!(
+            parse_command("who\tnot an address, 100.1.1.1"),
+            Some(Command::Who(vec!["100.1.1.1".to_string()]))
+        );
+        assert_eq!(parse_command("who"), None);
+        assert_eq!(
+            who_line(&["100.1.1.1".to_string(), "fd7a::1".to_string()]),
+            "who\t100.1.1.1,fd7a::1\n"
+        );
+    }
+
+    #[test]
+    fn a_device_counts_while_its_line_is_there() {
+        let joined = Joined::default();
+        assert!(joined.addresses().is_empty());
+        let first = joined.open();
+        let second = joined.open();
+        // A line that has not said who it is has no address
+        assert!(joined.addresses().is_empty());
+        first.set(vec!["100.1.1.1".to_string()]);
+        second.set(vec!["100.1.1.1".to_string(), "100.2.2.2".to_string()]);
+        assert_eq!(joined.addresses(), vec!["100.1.1.1", "100.2.2.2"]);
+        drop(second);
+        assert_eq!(joined.addresses(), vec!["100.1.1.1"]);
+        drop(first);
+        assert!(joined.addresses().is_empty());
     }
 
     #[test]

@@ -23,9 +23,12 @@ export function devices(selfName: string, selfIp: string, selfDns: string, peers
 const PARTNER_OF_PC = ['android'];
 const PARTNER_OF_ANDROID = ['windows'];
 
-/** Whether the device is one this one makes an extra screen with (it gets the button for it). */
-export function screenPartner(d: Device, onAndroid: boolean): boolean {
-  return !d.self && (onAndroid ? PARTNER_OF_ANDROID : PARTNER_OF_PC).includes(d.os);
+/**
+ * Whether the device is one this one makes an extra screen with (it gets the button for it): another device, of the
+ * kind that can be the other end, that is on the cable now. [joined] is the addresses of the devices on the cable.
+ */
+export function screenPartner(d: Device, onAndroid: boolean, joined: string[]): boolean {
+  return !d.self && (onAndroid ? PARTNER_OF_ANDROID : PARTNER_OF_PC).includes(d.os) && joined.includes(d.ip);
 }
 
 /** What the copy menu offers for a device: the texts themselves (the name, the address, the full name when it is known). */

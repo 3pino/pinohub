@@ -21,17 +21,25 @@ describe('devices', () => {
     ]);
     expect(list.map((d) => d.os)).toEqual(['', 'android', '']);
   });
-  it('pairs a PC with Android devices and an Android device with PCs, never with itself', () => {
+  it('pairs a PC with an Android device on the cable and an Android device with the PC on it, never with itself', () => {
     const list = devices('main', '100.1.1.1', 'main.t.ts.net', [
       { ...peers[0], os: 'android' },
-      { ...peers[0], name: 'desk', os: 'windows' },
-      { ...peers[0], name: 'mac', os: 'macos' },
-      { ...peers[0], name: 'new' },
+      { ...peers[0], name: 'tab', ip: '100.90.0.5', os: 'android' },
+      { ...peers[0], name: 'desk', ip: '100.90.0.6', os: 'windows' },
+      { ...peers[0], name: 'mac', ip: '100.90.0.7', os: 'macos' },
+      { ...peers[0], name: 'new', ip: '100.90.0.8' },
     ]);
-    expect(list.filter((d) => screenPartner(d, false)).map((d) => d.name)).toEqual(['pixei9']);
-    expect(list.filter((d) => screenPartner(d, true)).map((d) => d.name)).toEqual(['desk']);
+    const all = ['100.90.0.173', '100.90.0.5', '100.90.0.6', '100.90.0.7', '100.90.0.8', '100.1.1.1'];
+    // Only the devices of the kind that can be the other end, and that are on the cable
+    expect(list.filter((d) => screenPartner(d, false, all)).map((d) => d.name)).toEqual(['pixei9', 'tab']);
+    expect(list.filter((d) => screenPartner(d, true, all)).map((d) => d.name)).toEqual(['desk']);
+    expect(list.filter((d) => screenPartner(d, false, ['100.90.0.5'])).map((d) => d.name)).toEqual(['tab']);
+    expect(list.filter((d) => screenPartner(d, true, ['100.90.0.6'])).map((d) => d.name)).toEqual(['desk']);
+    // Nothing is on the cable (or nobody said who is): no device has the button
+    expect(list.filter((d) => screenPartner(d, false, [])).length).toBe(0);
+    expect(list.filter((d) => screenPartner(d, true, [])).length).toBe(0);
     // This device's own row has no OS, and would not be paired even with one
-    expect(screenPartner({ ...list[0], os: 'android' }, false)).toBe(false);
+    expect(screenPartner({ ...list[0], os: 'android' }, false, all)).toBe(false);
   });
   it('offers what is known', () => {
     const [self] = devices('main', '100.1.1.1', 'main.t.ts.net', []);

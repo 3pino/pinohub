@@ -29,6 +29,25 @@ class DisplayControlTest {
     }
 
     @Test
+    fun readsTheAddressesThePcSaysItHas() {
+        assertEquals(listOf("100.101.102.103"), DisplayControl.parseWho("who\t100.101.102.103"))
+        assertEquals(
+            listOf("100.1.1.1", "fd7a:115c:a1e0::1"),
+            DisplayControl.parseWho("who\t100.1.1.1, fd7a:115c:a1e0::1\r"),
+        )
+        // What is not an address is left out; a line that says nothing is no address
+        assertEquals(listOf("100.1.1.1"), DisplayControl.parseWho("who\tpc-name,100.1.1.1,a.b.c.d"))
+        assertEquals(emptyList<String>(), DisplayControl.parseWho("who\t"))
+        assertNull(DisplayControl.parseWho("who"))
+        assertNull(DisplayControl.parseWho("state\toff\t0"))
+    }
+
+    @Test
+    fun theAddressesTheDeviceSaysEndWithALineBreak() {
+        assertEquals("who\t100.1.1.1,fd7a::1\n", DisplayControl.whoLine(listOf("100.1.1.1", "fd7a::1")))
+    }
+
+    @Test
     fun theWordsTheDeviceSaysEndWithALineBreak() {
         assertEquals("start\t75\t30\n", DisplayControl.startLine(75, 30))
         assertEquals("cancel\n", DisplayControl.CANCEL_LINE)
@@ -37,6 +56,7 @@ class DisplayControlTest {
     @Test
     fun withoutAnOfferThereIsNoLineAndNothingCanBeAsked() {
         assertFalse(DisplayControl.state().connected)
+        assertEquals(emptyList<String>(), DisplayControl.peerAddresses())
         assertEquals(DisplayControl.NOT_JOINED, DisplayControl.start(100, 60))
         assertEquals(DisplayControl.NOT_JOINED, DisplayControl.cancel())
     }

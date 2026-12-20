@@ -15,17 +15,25 @@
   import { ui } from '../lib/ui.svelte';
 
   // The devices of the tailnet, this one first, all shown. Each has a copy menu. The pencil opens Tailscale's
-  // admin console (asks first: it leaves the app); not offered with another control server. A device that can be the
-  // other end of an extra screen (a PC: an Android device; an Android device: a PC) has a button for it left of copy.
+  // admin console (asks first: it leaves the app); not offered with another control server. The device that is on
+  // the USB cable (a PC: an Android device; an Android device: a PC) has a button for an extra screen left of copy.
   let { devices, console: consoleLink = true }: { devices: Device[]; console?: boolean } = $props();
 
-  // This one can do it (a PC: Windows); read once
+  // Whether this one can do it (a PC: Windows), and the addresses of the devices on the cable; looked at now and then
   let screenSupported = $state(false);
+  let onCable = $state<string[]>([]);
   onMount(() => {
-    void native
-      .displayStatus()
-      .then((s) => (screenSupported = s.supported))
-      .catch(() => {});
+    const look = () =>
+      native
+        .displayStatus()
+        .then((s) => {
+          screenSupported = s.supported;
+          onCable = s.joined ?? [];
+        })
+        .catch(() => {});
+    void look();
+    const timer = setInterval(() => void look(), 2000);
+    return () => clearInterval(timer);
   });
 
   let menuFor = $state<string | null>(null);
@@ -69,7 +77,7 @@
             <td class="mono address"><span title={d.ip || undefined}>{d.ip}</span></td>
             <td class="path muted">{d.path}</td>
             <td class="screen">
-              {#if screenSupported && screenPartner(d, isAndroid)}
+              {#if screenSupported && screenPartner(d, isAndroid, onCable)}
                 <IconButton label={`${d.name || d.ip} を拡張画面にする`} icon={MonitorSmartphone} onclick={() => (ui.displayDialog = true)} />
               {/if}
             </td>

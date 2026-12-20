@@ -63,6 +63,9 @@ pub struct Status {
     pub message: String,
     /// `preparing`: how far it has come, 0 to 100 (`running`: 100).
     pub progress: u8,
+    /// The addresses, on the tailnet, of the devices that are on the cable and have said who they are: the lists of
+    /// devices show the button for an extra screen on those only.
+    pub joined: Vec<String>,
 }
 
 impl Status {
@@ -72,6 +75,7 @@ impl Status {
             state,
             message: message.into(),
             progress: if state == "running" { 100 } else { 0 },
+            joined: Vec::new(),
         }
     }
 }
@@ -87,6 +91,7 @@ struct Inner {
 #[derive(Clone)]
 pub struct Display {
     inner: Arc<Mutex<Inner>>,
+    joined: control::Joined,
 }
 
 impl Default for Display {
@@ -103,11 +108,19 @@ impl Display {
                 stop: None,
                 generation: 0,
             })),
+            joined: control::Joined::default(),
         }
     }
 
     pub fn status(&self) -> Status {
-        self.inner.lock().unwrap().status.clone()
+        let mut status = self.inner.lock().unwrap().status.clone();
+        status.joined = self.joined.addresses();
+        status
+    }
+
+    /// The devices that said, over their line, that they are on the cable.
+    fn joined(&self) -> &control::Joined {
+        &self.joined
     }
 
     fn set(&self, generation: u64, status: Status) {
@@ -264,7 +277,20 @@ pub fn display_dialog_requested() -> Requested {
 pub fn start_background(app: &AppHandle, display: Display) {
     #[cfg(windows)]
     {
-        let control_port = control::start(display);
+        use tauri::Manager;
+        // This PC's address on the tailnet: the device is told, to know which of its devices is this PC
+        let tunnel = app
+            .try_state::<crate::tunnel::Tunnel>()
+            .map(|t| t.inner().clone());
+        let own: control::Own = Arc::new(move || {
+            tunnel
+                .as_ref()
+                .map(|t| t.status().self_ip)
+                .filter(|ip| !ip.is_empty())
+                .into_iter()
+                .collect()
+        });
+        let control_port = control::start(display, own);
         offer::watch(app.clone(), control_port);
     }
     #[cfg(not(windows))]

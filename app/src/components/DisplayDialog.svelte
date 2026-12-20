@@ -126,37 +126,60 @@
 </script>
 
 <Modal title="拡張画面" onclose={() => void cancel()}>
-  <div class="options" class:locked={busy || running} inert={busy || running}>
-    <div class="field">
-      <span class="field-label">解像度</span>
-      <SegmentedButton label="拡張画面の解像度" options={SCALES} bind:value={scale} />
+  <div class="body">
+    <div class="options" class:locked={busy || running} inert={busy || running}>
+      <div>
+        <span class="field-label">解像度</span>
+        <SegmentedButton label="拡張画面の解像度" options={SCALES} bind:value={scale} />
+      </div>
+      <div>
+        <span class="field-label">フレームレート</span>
+        <SegmentedButton label="拡張画面のフレームレート" options={RATES} bind:value={fps} />
+      </div>
     </div>
-    <div class="field">
-      <span class="field-label">フレームレート</span>
-      <SegmentedButton label="拡張画面のフレームレート" options={RATES} bind:value={fps} />
-    </div>
-  </div>
-  {#if busy}
-    <StatusLine busy>{phase === 'preparing' ? status?.message : '準備中'}</StatusLine>
-    <ProgressBar percent={shown} label="拡張画面の準備" />
-  {:else if running}
-    <StatusLine kind="ok">動作中</StatusLine>
-  {:else if failure}
-    <StatusLine kind="error">{failure}</StatusLine>
-  {/if}
-  <div class="modal-actions">
-    {#if running}
-      <Button onclick={onclose}>閉じる</Button>
-      <Button variant="danger" onclick={disconnect}>切断</Button>
-    {:else}
-      <Button onclick={() => void cancel()}>キャンセル</Button>
-      <Button variant="primary" disabled={busy} onclick={connect}>接続</Button>
+    {#if busy}
+      <div class="progress">
+        <StatusLine busy>{phase === 'preparing' ? status?.message : '準備中'}</StatusLine>
+        <ProgressBar percent={shown} label="拡張画面の準備" />
+      </div>
+    {:else if running}
+      <StatusLine kind="ok">動作中</StatusLine>
+    {:else if failure}
+      <StatusLine kind="error">{failure}</StatusLine>
     {/if}
+    <div class="modal-actions">
+      {#if running}
+        <Button onclick={onclose}>閉じる</Button>
+        <Button variant="danger" onclick={disconnect}>切断</Button>
+      {:else}
+        <Button onclick={() => void cancel()}>キャンセル</Button>
+        <Button variant="primary" disabled={busy} onclick={connect}>接続</Button>
+      {/if}
+    </div>
   </div>
 </Modal>
 
 <style>
+  /* Each part is apart from the one above; the buttons a little more */
+  .body {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-7);
+  }
+  .options {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-6);
+  }
+  .progress {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-4);
+  }
   .locked {
     opacity: 0.5;
+  }
+  .modal-actions {
+    margin-top: var(--space-4);
   }
 </style>
