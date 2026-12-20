@@ -35,9 +35,10 @@ class DisplayControlTest {
             listOf("100.1.1.1", "fd7a:115c:a1e0::1"),
             DisplayControl.parseWho("who\t100.1.1.1, fd7a:115c:a1e0::1\r"),
         )
-        // What is not an address is left out; a line that says nothing is no address
+        // What is not an address is left out; a line that says nothing is no line
         assertEquals(listOf("100.1.1.1"), DisplayControl.parseWho("who\tpc-name,100.1.1.1,a.b.c.d"))
-        assertEquals(emptyList<String>(), DisplayControl.parseWho("who\t"))
+        assertEquals(emptyList<String>(), DisplayControl.parseWho("who\tpc-name"))
+        assertNull(DisplayControl.parseWho("who\t"))
         assertNull(DisplayControl.parseWho("who"))
         assertNull(DisplayControl.parseWho("state\toff\t0"))
     }

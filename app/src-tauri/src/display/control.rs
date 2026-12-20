@@ -150,7 +150,7 @@ async fn serve(stream: TcpStream, display: Display, own: Own) -> std::io::Result
     let mut told: Option<Status> = None;
     let mut quiet = 0u32;
     // What the device said of itself counts while this line is there
-    let line = display.joined().open();
+    let on_cable = display.joined().open();
     // This PC's own addresses: told at first, and again when they change (looked at as often as a ping is due)
     let mut told_own: Vec<String> = Vec::new();
     let mut looks = LOOKS_PER_PING;
@@ -168,7 +168,7 @@ async fn serve(stream: TcpStream, display: Display, own: Own) -> std::io::Result
                         super::log::line("the device asked to stop");
                         display.stop();
                     }
-                    Some(Command::Who(addresses)) => line.set(addresses),
+                    Some(Command::Who(addresses)) => on_cable.set(addresses),
                     None => {}
                 }
             }
