@@ -7,7 +7,8 @@
 //! QSV is given the CPU's picture back as it is, and changes the colors itself).
 
 use std::path::Path;
-use std::process::Stdio;
+use std::process::{Child, Stdio};
+use std::time::{Duration, Instant};
 
 /// An H.264 encoder, in the order that is tried: the GPU's own are quick and cost the PC little.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -213,20 +214,38 @@ fn strings(items: &[&str]) -> Vec<String> {
     items.iter().map(|s| s.to_string()).collect()
 }
 
-/// The first encoder of [ORDER] that this PC's ffmpeg can run.
-pub fn pick(ffmpeg: &Path) -> Encoder {
+/// How long a probe may take. One that runs takes a second or two. One that goes on for longer is waiting for a
+/// graphics driver that does not answer (seen on a PC: the probe stayed, the desktop was frozen, and it ended when the
+/// driver was reset).
+const PROBE_LIMIT: Duration = Duration::from_secs(20);
+
+/// A probe did not end within [PROBE_LIMIT].
+#[derive(Debug, PartialEq, Eq)]
+pub struct NotAnswering;
+
+/// The first encoder of [ORDER] that this PC's ffmpeg can run. A probe that does not end is not a no: the graphics
+/// do not answer, and what comes after it (the monitor, the capture) would wait for them as well.
+pub fn pick(ffmpeg: &Path) -> Result<Encoder, NotAnswering> {
     for encoder in ORDER {
         if encoder == Encoder::X264 {
             break;
         }
-        if works(ffmpeg, encoder) {
-            return encoder;
+        match works(ffmpeg, encoder) {
+            Probe::Works => return Ok(encoder),
+            Probe::Fails => {}
+            Probe::NotAnswering => return Err(NotAnswering),
         }
     }
-    Encoder::X264
+    Ok(Encoder::X264)
 }
 
-fn works(ffmpeg: &Path, encoder: Encoder) -> bool {
+enum Probe {
+    Works,
+    Fails,
+    NotAnswering,
+}
+
+fn works(ffmpeg: &Path, encoder: Encoder) -> Probe {
     let mut command = std::process::Command::new(ffmpeg);
     command
         .args(probe_args(encoder))
@@ -238,12 +257,87 @@ fn works(ffmpeg: &Path, encoder: Encoder) -> bool {
         use std::os::windows::process::CommandExt;
         command.creation_flags(super::CREATE_NO_WINDOW);
     }
-    command.status().map(|s| s.success()).unwrap_or(false)
+    let Ok(mut child) = command.spawn() else {
+        return Probe::Fails;
+    };
+    match finished_within(&mut child, PROBE_LIMIT) {
+        Some(true) => Probe::Works,
+        Some(false) => Probe::Fails,
+        None => {
+            // Not waited for after this: a process that the driver holds does not end
+            let _ = child.kill();
+            Probe::NotAnswering
+        }
+    }
+}
+
+/// Whether the child ended well; none when it is still going after `limit`.
+fn finished_within(child: &mut Child, limit: Duration) -> Option<bool> {
+    let start = Instant::now();
+    loop {
+        match child.try_wait() {
+            Ok(Some(status)) => return Some(status.success()),
+            Ok(None) => {}
+            Err(_) => return Some(false),
+        }
+        if start.elapsed() >= limit {
+            return None;
+        }
+        std::thread::sleep(Duration::from_millis(50));
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::process::Command;
+
+    /// A command that ends at once, and one that goes on for seconds.
+    fn quick() -> Command {
+        #[cfg(windows)]
+        let mut command = Command::new("cmd");
+        #[cfg(windows)]
+        command.args(["/c", "exit", "0"]);
+        #[cfg(not(windows))]
+        let command = Command::new("true");
+        command
+    }
+
+    fn slow() -> Command {
+        #[cfg(windows)]
+        let mut command = Command::new("ping");
+        #[cfg(windows)]
+        command.args(["-n", "6", "127.0.0.1"]);
+        #[cfg(not(windows))]
+        let mut command = Command::new("sleep");
+        #[cfg(not(windows))]
+        command.arg("5");
+        command.stdout(Stdio::null());
+        command
+    }
+
+    #[test]
+    fn a_probe_that_ends_is_told_and_one_that_does_not_is_given_up() {
+        let mut ended = quick().spawn().unwrap();
+        assert_eq!(
+            finished_within(&mut ended, Duration::from_secs(10)),
+            Some(true)
+        );
+        let mut going = slow().spawn().unwrap();
+        assert_eq!(
+            finished_within(&mut going, Duration::from_millis(200)),
+            None
+        );
+        let _ = going.kill();
+    }
+
+    #[test]
+    fn a_program_that_is_not_there_does_not_work() {
+        assert!(matches!(
+            works(Path::new("no-such-ffmpeg-here"), Encoder::Qsv),
+            Probe::Fails
+        ));
+    }
 
     fn settings() -> Settings {
         Settings {

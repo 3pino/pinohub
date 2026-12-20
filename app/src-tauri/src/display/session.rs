@@ -128,6 +128,9 @@ async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
+/// What the screen says when the check of the encoder does not end (the graphics driver does not answer).
+const GRAPHICS_NOT_ANSWERING: &str = "グラフィックスが応答しません";
+
 /// When nothing is listed, adb's server is started again after this long: a server that has run for long may not
 /// list a device that is there. A server that is new takes seconds to see the device.
 const RESTART_EMPTY_AFTER: Duration = Duration::from_secs(4);
@@ -289,8 +292,16 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     progress(60);
     let encoder = {
         let ffmpeg = ffmpeg.clone();
-        blocking(move || encoder::pick(&ffmpeg)).await?
+        blocking(move || encoder::pick(&ffmpeg))
+            .await?
+            .map_err(|_| {
+                super::log::line(
+                    "the check of the encoder did not end: the graphics do not answer",
+                );
+                GRAPHICS_NOT_ANSWERING.to_string()
+            })?
     };
+    super::log::line(&format!("the encoder is {encoder:?}"));
     progress(64);
 
     if !blocking(vdd::installed).await? {
