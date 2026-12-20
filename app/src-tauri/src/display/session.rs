@@ -13,14 +13,13 @@
 
 use super::adb::{Adb, Device};
 use super::encoder::{self, Settings};
-use super::inject::Injector;
+use super::inject::Input;
 use super::options::Options;
 use super::protocol::{self, AccessUnits};
-use super::touch::Gestures;
 use super::{tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU32, AtomicU64, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -377,8 +376,11 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     } else {
         blocking(move || vdd::turn(mode)).await??
     };
-    let injector = Arc::new(Injector::new(&monitor));
-    let height = Arc::new(AtomicU32::new(monitor.height.max(1) as u32));
+    // The touches of the device go to the PC as a touch screen's (as the mouse when Windows does not take that)
+    let input = {
+        let monitor = monitor.clone();
+        Arc::new(blocking(move || Input::new(&monitor)).await?)
+    };
     writer
         .write_all(&protocol::config(
             mode.width as u16,
@@ -388,12 +390,10 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    // The touches: one finger is the left button, two scroll
-    let mut gestures = Gestures::new(monitor.height.max(1) as u32);
     // The device turning comes along with the touches, and is for the loop below to act on
     let (turned, mut turns) = tokio::sync::mpsc::unbounded_channel::<bool>();
     let mut touches = tokio::spawn({
-        let (injector, height, heard) = (injector.clone(), height.clone(), heard.clone());
+        let (input, heard) = (input.clone(), heard.clone());
         async move {
             loop {
                 let frame = protocol::read_frame(&mut reader).await;
@@ -403,10 +403,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                 match frame {
                     Ok(Some((protocol::TOUCH, payload))) => {
                         if let Some(touch) = protocol::parse_touch(&payload) {
-                            gestures.set_height(height.load(Ordering::Relaxed));
-                            for mouse in gestures.handle(touch) {
-                                injector.apply(mouse);
-                            }
+                            input.touch(touch);
                         }
                     }
                     Ok(Some((protocol::ORIENTATION, payload))) => {
@@ -419,10 +416,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     _ => break,
                 }
             }
-            // The button must not stay down
-            for mouse in gestures.release() {
-                injector.apply(mouse);
-            }
+            // A finger must not stay down
+            input.release();
         }
     });
 
@@ -529,8 +524,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     Ok((next, monitor)) => {
                         super::log::line("the monitor turned");
                         mode = wanted;
-                        injector.follow(&monitor);
-                        height.store(monitor.height.max(1) as u32, Ordering::Relaxed);
+                        input.follow(&monitor);
                         capture = next;
                         cutter = AccessUnits::new();
                         since = Instant::now();

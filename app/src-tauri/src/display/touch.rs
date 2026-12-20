@@ -1,6 +1,10 @@
-//! What a touch on the device does on the PC: one finger is the left mouse button (a tap is a click, a slide is a
-//! drag), two fingers sliding up and down scroll. The picture is the whole monitor, so a position on it is a
-//! position on that monitor.
+//! What a touch on the device does on the PC. The picture is the whole monitor, so a position on it is a position
+//! on that monitor.
+//!
+//! - `Fingers`: the touches as the touches of a touch screen (Windows `InjectTouchInput`): the apps get what a touch
+//!   screen gives them (scrolling with one finger, pinching, press and hold as a right click)
+//! - `Gestures`: the touches as the mouse, for a PC that cannot inject touch: one finger is the left mouse button (a
+//!   tap is a click, a slide is a drag), two fingers sliding up and down scroll
 
 use super::protocol::{Touch, TouchAction};
 use std::collections::BTreeMap;
@@ -130,6 +134,108 @@ impl Gestures {
     }
 }
 
+/// What a frame of touch input says of one finger.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Phase {
+    Down,
+    /// Still down (a finger that did not move is told too).
+    Update,
+    Up,
+    /// The touch ended without being one (the device took it back, or the monitor changed).
+    Cancel,
+}
+
+/// A finger in a frame. Positions are 0..=65535 over the monitor.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Contact {
+    pub id: u8,
+    pub phase: Phase,
+    pub x: u16,
+    pub y: u16,
+}
+
+/// The fingers that are down. Windows wants every finger that is down in every frame, the ones that did not change
+/// as updates: a pinch does not work when only the finger that moved is told.
+#[derive(Default)]
+pub struct Fingers {
+    down: BTreeMap<u8, (u16, u16)>,
+}
+
+impl Fingers {
+    fn frame(&self, special: Option<(u8, Phase)>) -> Vec<Contact> {
+        self.down
+            .iter()
+            .map(|(&id, &(x, y))| Contact {
+                id,
+                phase: match special {
+                    Some((which, phase)) if which == id => phase,
+                    _ => Phase::Update,
+                },
+                x,
+                y,
+            })
+            .collect()
+    }
+
+    /// The frame for a touch of the device (none when it says nothing new).
+    pub fn handle(&mut self, touch: Touch) -> Vec<Contact> {
+        let id = touch.pointer;
+        match touch.action {
+            TouchAction::Down => {
+                // A finger that is down already is told as moved
+                let phase = if self.down.contains_key(&id) {
+                    Phase::Update
+                } else {
+                    Phase::Down
+                };
+                self.down.insert(id, (touch.x, touch.y));
+                self.frame(Some((id, phase)))
+            }
+            TouchAction::Move => {
+                if !self.down.contains_key(&id) {
+                    return Vec::new();
+                }
+                self.down.insert(id, (touch.x, touch.y));
+                self.frame(None)
+            }
+            // A finger goes up where it was last told to be: Windows refuses an end somewhere else
+            TouchAction::Up => self.end(id, Phase::Up),
+            TouchAction::Cancel => self.end(id, Phase::Cancel),
+        }
+    }
+
+    fn end(&mut self, id: u8, phase: Phase) -> Vec<Contact> {
+        if !self.down.contains_key(&id) {
+            return Vec::new();
+        }
+        let frame = self.frame(Some((id, phase)));
+        self.down.remove(&id);
+        frame
+    }
+
+    /// The frame that keeps the fingers that are down alive: Windows ends a touch that is silent for about a second,
+    /// and a press and hold is silent (none when no finger is down).
+    pub fn keep_alive(&self) -> Vec<Contact> {
+        self.frame(None)
+    }
+
+    /// The device went away, or the monitor changed, in the middle of a touch: the fingers are lifted.
+    pub fn release(&mut self) -> Vec<Contact> {
+        let frame: Vec<Contact> = self
+            .down
+            .iter()
+            .map(|(&id, &(x, y))| Contact {
+                id,
+                phase: Phase::Cancel,
+                x,
+                y,
+            })
+            .collect();
+        self.down.clear();
+        frame
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +247,86 @@ mod tests {
             x,
             y,
         }
+    }
+
+    fn contact(id: u8, phase: Phase, x: u16, y: u16) -> Contact {
+        Contact { id, phase, x, y }
+    }
+
+    #[test]
+    fn a_tap_is_a_down_and_an_up_where_the_finger_was() {
+        let mut f = Fingers::default();
+        assert_eq!(
+            f.handle(touch(TouchAction::Down, 0, 100, 200)),
+            vec![contact(0, Phase::Down, 100, 200)]
+        );
+        // The lift is told at the last place the finger was told to be, wherever the device says it was
+        assert_eq!(
+            f.handle(touch(TouchAction::Up, 0, 150, 250)),
+            vec![contact(0, Phase::Up, 100, 200)]
+        );
+        assert!(f.keep_alive().is_empty());
+    }
+
+    #[test]
+    fn every_finger_that_is_down_is_in_every_frame() {
+        let mut f = Fingers::default();
+        f.handle(touch(TouchAction::Down, 0, 10, 10));
+        // The second finger comes: the first is told as an update
+        assert_eq!(
+            f.handle(touch(TouchAction::Down, 1, 20, 20)),
+            vec![
+                contact(0, Phase::Update, 10, 10),
+                contact(1, Phase::Down, 20, 20)
+            ]
+        );
+        // Only the second moves: the first is in the frame all the same
+        assert_eq!(
+            f.handle(touch(TouchAction::Move, 1, 25, 30)),
+            vec![
+                contact(0, Phase::Update, 10, 10),
+                contact(1, Phase::Update, 25, 30)
+            ]
+        );
+        // The first goes up: the second is told as it is
+        assert_eq!(
+            f.handle(touch(TouchAction::Up, 0, 10, 10)),
+            vec![
+                contact(0, Phase::Up, 10, 10),
+                contact(1, Phase::Update, 25, 30)
+            ]
+        );
+        assert_eq!(f.keep_alive(), vec![contact(1, Phase::Update, 25, 30)]);
+    }
+
+    #[test]
+    fn a_cancel_and_a_release_take_the_fingers_back() {
+        let mut f = Fingers::default();
+        f.handle(touch(TouchAction::Down, 0, 1, 2));
+        f.handle(touch(TouchAction::Down, 1, 3, 4));
+        assert_eq!(
+            f.handle(touch(TouchAction::Cancel, 0, 9, 9)),
+            vec![
+                contact(0, Phase::Cancel, 1, 2),
+                contact(1, Phase::Update, 3, 4)
+            ]
+        );
+        assert_eq!(f.release(), vec![contact(1, Phase::Cancel, 3, 4)]);
+        assert!(f.release().is_empty());
+        assert!(f.keep_alive().is_empty());
+    }
+
+    #[test]
+    fn what_a_finger_that_is_not_down_says_is_ignored_and_a_second_down_is_a_move() {
+        let mut f = Fingers::default();
+        assert!(f.handle(touch(TouchAction::Move, 0, 1, 1)).is_empty());
+        assert!(f.handle(touch(TouchAction::Up, 0, 1, 1)).is_empty());
+        assert!(f.handle(touch(TouchAction::Cancel, 0, 1, 1)).is_empty());
+        f.handle(touch(TouchAction::Down, 0, 1, 1));
+        assert_eq!(
+            f.handle(touch(TouchAction::Down, 0, 5, 6)),
+            vec![contact(0, Phase::Update, 5, 6)]
+        );
     }
 
     #[test]
