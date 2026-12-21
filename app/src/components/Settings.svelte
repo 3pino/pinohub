@@ -35,7 +35,7 @@
     if (isAndroid && !settings.value) void settings.load();
     if (!isAndroid) void native.autostartEnabled().then((on) => (autostart = on)).catch(() => {});
     if (!isAndroid) return;
-    // The service can be turned off in Android's settings too: read it again when the screen comes back
+    // The permission to draw over other apps can be taken back in Android's settings: read it again when the screen comes back
     const readCopy = () => {
       if (document.visibilityState === 'visible' && !copySaving) void native.copyButton().then((on) => (copyButton = on)).catch(() => {});
     };
@@ -44,7 +44,7 @@
     return () => document.removeEventListener('visibilitychange', readCopy);
   });
 
-  // Android: the button shown after a copy (an accessibility service, put in place through Shizuku)
+  // Android: the button shown after a copy (the log read through Shizuku, the button over the other apps)
   let copyButton = $state<boolean | null>(null);
   let copySaving = $state(false);
   async function setCopyButton(on: boolean) {

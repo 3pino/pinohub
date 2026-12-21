@@ -20,8 +20,6 @@
     <string name="pinohub_clip_saved">保存しました</string>
     <string name="pinohub_clip_failed">受け取れませんでした</string>
     <string name="pinohub_clip_offline">サーバーに接続していません</string>
-    <string name="pinohub_copy_service">Pinohub Clip</string>
-    <string name="pinohub_copy_service_description">コピーしたときに、Pinohub の送信ボタンを表示します。押すと、コピーしたものを自分の他のデバイスに送ります。</string>
     <string name="pinohub_copy_send">送信</string>
     <string name="pinohub_copy_sent">自分のデバイスに送りました</string>
     <string name="pinohub_copy_nothing">送るものがありません</string>

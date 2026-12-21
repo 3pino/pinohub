@@ -38,8 +38,8 @@ object Hub {
             runCatching {
                 if (dev.pinohub.hub.tunnel.TunnelSettings(app).wantRunning) dev.pinohub.hub.tunnel.Recovery.schedule(app)
             }
-            // The copy button's pause goes on (or ends) after the process ended in the middle of it
-            runCatching { dev.pinohub.hub.copy.CopyPause.resume(app) }
+            // The copy button's watch of the clipboard goes on in a new process
+            runCatching { dev.pinohub.hub.copy.CopyFeature.resume(app) }
         }
     }
 

@@ -386,7 +386,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun copyButton(invoke: Invoke) = core(invoke, "copy_button")
 
-    /** Turns the copy button on (its service through Shizuku) or off. Resolves `{ on }`. */
+    /** Turns the copy button on (what it needs through Shizuku) or off. Resolves `{ on }`. */
     @Command
     fun setCopyButton(invoke: Invoke) =
         core(invoke, "set_copy_button", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))

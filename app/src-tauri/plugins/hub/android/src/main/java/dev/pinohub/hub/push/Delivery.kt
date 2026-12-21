@@ -24,13 +24,10 @@ object Delivery {
     const val ACTION = "dev.pinohub.action.PUSH"
     const val PERMISSION = "dev.pinohub.permission.DELIVER"
     const val OWN_APP = "pinohub"
-    private const val OFFSAVE = "offsave"
 
     /** What happened, for the log. */
     fun deliver(ctx: Context, m: PushProtocol.Incoming.Msg): String {
         if (m.app == OWN_APP) return Messages.handle(ctx, m)
-        // Offsave's list of the apps to pause for may have changed: the copy button reads it again
-        if (m.app == OFFSAVE) dev.pinohub.hub.copy.PauseApps.markStale(ctx)
         val entry = Catalog.byId(m.app) ?: return "unknown app"
         if (entry.id == OWN_APP) return "unknown app"
         val certs = ApkCheck.installedCerts(ctx, entry.pkg)

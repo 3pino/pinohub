@@ -91,6 +91,8 @@ object Clips {
      */
     fun copy(ctx: Context, clip: Clip) {
         val manager = ctx.getSystemService(ClipboardManager::class.java)
+        // Not a copy of the user's: the copy button does not show for it
+        dev.pinohub.hub.copy.CopyWatch.ownCopy()
         if (clip.kind == "text") {
             val text = clip.text ?: String(data(ctx, clip.id), Charsets.UTF_8)
             manager.setPrimaryClip(ClipData.newPlainText("pinohub", text))
@@ -109,6 +111,7 @@ object Clips {
             file.outputStream().use { out -> body.byteStream().copyTo(out) }
         }
         val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+        dev.pinohub.hub.copy.CopyWatch.ownCopy()
         manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
     }
 

@@ -276,9 +276,9 @@ export const native = {
   /** The 3pino Works apps; `beta`: pre-releases count as the latest too. */
   catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
-  /** Android: the button shown after a copy, which sends it to my other devices (an accessibility service). */
+  /** Android: the button shown after a copy, which sends it to my other devices. */
   copyButton: async () => (await call<{ on: boolean }>('copy_button')).on,
-  /** Turns it on (Shizuku puts the service in place) or off; resolves whether it is on. */
+  /** Turns it on (Shizuku gives what it needs) or off; resolves whether it is on. */
   setCopyButton: async (value: boolean) => (await call<{ on: boolean }>('set_copy_button', { value })).on,
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),

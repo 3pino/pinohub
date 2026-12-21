@@ -46,14 +46,13 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 ### Android でコピーしたもの（`copy/`）
 
-「設定」→「Pinohub Clip」→「コピー時に送信ボタンを表示」。オンにすると、Shizuku で Pinohub の Accessibility（`CopyService`）を有効にし、一時停止に要る `WRITE_SECURE_SETTINGS` と使用状況へのアクセスも付ける（tauri-kit の `SettingChecks`。どれかが付かなければオンにしない）。オフにすると、Accessibility の一覧から外す。Android の設定の名前は「Pinohub Clip」。
+「設定」→「Pinohub Clip」→「コピー時に送信ボタンを表示」。オンにすると、Shizuku で「他のアプリの上に重ねて表示」を許可する（tauri-kit の `SettingChecks` の `overlay`）。Shizuku が無い・許可できないときは、オンにしない。Accessibility は使わない（PayPay など、Accessibility が有効だと動かないアプリがあるため）。
 
-- 他のアプリで、名前が「コピー」を含むもの（「リンクをコピー」、英語なら `copy` の語。30 文字まで）を押すと、その位置に Pinohub のアイコンを 5 秒だけ出す（`CopyButton`。Accessibility のオーバーレイなので、他の権限は要らない）。押されたものの名前だけを見る（判定は `CopyRules`）
+- コピーの検知（`CopyWatch`）: Android 10 以降は、裏のアプリにクリップボードの変化を知らせない。そのかわり、知らせを受けるはずだったアプリごとに、システムのログに `Denying clipboard access to <パッケージ>, …` と書く。コアのプロセスがクリップボードの変化を待つ（受け取る処理は空）ことでこの行が出るので、`logcat ClipboardService:E` を読んで、Pinohub の行を見つけたらコピーとみなす（KDE Connect と同じ方法。判定は `CopyRules.isClipChange`）。どのアプリで、どうコピーしても分かる
+- logcat は、Shizuku の shell の権限で動かす（`Shizuku.newProcess`）。アプリが `READ_LOGS` でログを読むと、Android 13 以降は利用者に許可を尋ねるが、shell は尋ねられない。読むのは、監視を始めた時刻より後の行だけ（`-T`）。Shizuku が止まっている間（root が無いと再起動のたびに止まる）は、15 秒ごとに試し直す
+- 見つけたら、Pinohub のアイコンを画面の右端（上から 3 分の 2）に 5 秒だけ出す（`CopyButton`）。ログはコピーした位置を言わないので、位置は決まっている。Pinohub 自身がクリップボードに入れたもの（他のデバイスから来たテキストなど）は、3 秒以内の変化を無視して出さない。1 回のコピーで行が 2 つ出ても、1 秒以内なら 1 回だけ出す。Pinohub の画面が前にあるときは、Android がそのまま知らせるので、ログに行が出ず、アイコンも出ない
 - アイコンを押すと、見えない画面（`CopySendActivity`）が一瞬前に出て、クリップボードを読んで閉じる（Android は、前にあってフォーカスを持つアプリにだけ読ませる）。テキストはテキストとして、コンテンツのアドレス（画像など）はファイルとして、自分のデバイスだけに送る。結果はトーストで出す
-- 一時停止（`CopyPause`、Offsave と同じ決まり）: PayPay など、Accessibility が有効だと動かないアプリが前に来たら、Pinohub の項目だけを `enabled_accessibility_services` から外し、そのアプリから離れたら（別のアプリが前に来た・画面オフ・30 分）戻す。外している間の前面のアプリは、使用状況を 0.7 秒ごとに読む。プロセスが途中で終わっても、次の起動で続きを引き受ける
-  - 対象のアプリは、Offsave の「一時停止するアプリ」（サーバーの全員で 1 つ）。`GET /offsave/api/shared-settings` を、通知の接続と同じプロキシで読む（`PauseApps`。15 分ごとと、Offsave 宛てのメッセージが来たとき。読めないときは、前に読んだものを使う）。Offsave を入れていなくても使える。ただし、この問い合わせで、サーバーにその利用者の Offsave のユーザーが作られる（Offsave の認証は、初めての利用者を登録するため）
-  - Offsave も同じときに同じ設定を書き換える。どちらも自分の項目だけを変えるが、同時に書くと片方が戻ることがあるので、Pinohub は少し遅らせて（外すとき 0.3 秒、戻すとき 1.5 秒）書き、1 秒後にもう一度確認する
-  - 未確認: アプリが開いた瞬間に Accessibility を確認すると、外すのが間に合わないことがある（Offsave と同じ）
+- 未確認: どの Android の版まで、この行がログに出るか（Android 10〜14 のソースにはある）
 
 ## PC（`app/src-tauri/src/server/`）
 
