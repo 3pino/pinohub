@@ -1,5 +1,7 @@
 # サーバー連携（Pinohub が受け持つこと）
 
+最終更新: ver.0.3.14-beta.1
+
 Disnans・Fixplor・Offsave は、同じ 3pino Works Server を使う。Pinohub は、サーバーのアドレスの管理と、通知の配達を受け持つ。データの通信（REST・WebDAV・チャットのイベント・通話の音声）は、アプリが直接行う。経路は、Pinohub が持つ tailnet。
 
 アプリとの決まりは [development/link.md](link.md)、通知の配達は [development/push.md](push.md)。この文書は、その全体の分担と、決めたこと。

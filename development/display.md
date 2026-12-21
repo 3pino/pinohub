@@ -1,5 +1,7 @@
 # 拡張画面（display）
 
+最終更新: ver.0.3.14-beta.1
+
 USB で接続した Android デバイスを、PC の拡張画面にする。映像は PC からデバイスへ、タッチはデバイスから PC へ、USB のケーブルだけを通る。サーバーと tailnet は通らない。
 
 対応する PC は Windows。Linux（Wayland）は次。
