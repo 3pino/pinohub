@@ -2,7 +2,6 @@
 # Shared rules live in works' scripts/typos.tsv. ui: the words of the screens (strings and markup, not comments).
 ui	re:やり直し|やり直して|やり直す	再起動
 ui	re:始めて|始める|始まり	開始・起動
-ui	re:調べて|調べる	確認・診断
 ui	外から見える	外部 IP
 ui	直接の道	直接接続
 ui	読めません	取得できません
