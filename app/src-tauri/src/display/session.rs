@@ -120,12 +120,41 @@ impl Drop for AbortOnDrop {
 }
 
 /// The writing half of the connection to the device. The ping and the picture take turns to write.
+///
+/// A device that stops reading (it hangs, or its screen went away without the connection ending) leaves a write
+/// waiting for good: the use's loop would wait with it, and the check for silence would not come. A write that has
+/// not gone in [protocol::SILENCE] fails, and the connection is marked as stalled: the loop ends the use.
 #[derive(Clone)]
-struct Writer(Arc<tokio::sync::Mutex<tokio::net::tcp::OwnedWriteHalf>>);
+struct Writer(
+    Arc<tokio::sync::Mutex<tokio::net::tcp::OwnedWriteHalf>>,
+    Arc<std::sync::atomic::AtomicBool>,
+);
 
 impl Writer {
+    fn new(half: tokio::net::tcp::OwnedWriteHalf) -> Self {
+        Self(
+            Arc::new(tokio::sync::Mutex::new(half)),
+            Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        )
+    }
+
     async fn write_all(&self, bytes: &[u8]) -> std::io::Result<()> {
-        self.0.lock().await.write_all(bytes).await
+        let write = async { self.0.lock().await.write_all(bytes).await };
+        match tokio::time::timeout(protocol::SILENCE, write).await {
+            Ok(result) => result,
+            Err(_) => {
+                self.1.store(true, Ordering::Relaxed);
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::TimedOut,
+                    "the device does not take what is sent",
+                ))
+            }
+        }
+    }
+
+    /// A write did not go in for [protocol::SILENCE].
+    fn stalled(&self) -> bool {
+        self.1.load(Ordering::Relaxed)
     }
 }
 
@@ -356,7 +385,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     };
     let _ = socket.set_nodelay(true);
     let (mut reader, writer) = socket.into_split();
-    let writer = Writer(Arc::new(tokio::sync::Mutex::new(writer)));
+    let writer = Writer::new(writer);
     let hello =
         match tokio::time::timeout(Duration::from_secs(5), protocol::read_frame(&mut reader)).await
         {
@@ -572,8 +601,12 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             _ = silence.tick() => {
                 let quiet = (epoch.elapsed().as_millis() as u64)
                     .saturating_sub(heard.load(Ordering::Relaxed));
-                if quiet > protocol::SILENCE.as_millis() as u64 {
-                    super::log::line(&format!("nothing from the device for {quiet} ms"));
+                if quiet > protocol::SILENCE.as_millis() as u64 || writer.stalled() {
+                    super::log::line(&if writer.stalled() {
+                        format!("the device has not taken what was sent for {} s (heard {quiet} ms ago)", protocol::SILENCE.as_secs())
+                    } else {
+                        format!("nothing from the device for {quiet} ms")
+                    });
                     let _ = capture.child.kill().await;
                     return Err("デバイスとの接続が切れました".to_string());
                 }

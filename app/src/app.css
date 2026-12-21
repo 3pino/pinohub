@@ -43,11 +43,3 @@
 .name-with-info .name-info {
   margin: -10px -8px -14px -6px;
 }
-.setting-row-control {
-  position: relative;
-  flex: none;
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  margin-left: auto;
-}

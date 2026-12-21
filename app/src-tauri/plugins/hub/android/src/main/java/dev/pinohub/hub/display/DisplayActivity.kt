@@ -93,7 +93,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val next = intent.getIntExtra(EXTRA_PORT, 0)
         if (next != port) {
             port = next
-            end()
+            end("the PC started again")
             if (surfaceView.holder.surface.isValid) begin(surfaceView.holder)
         }
     }
@@ -123,13 +123,14 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        end()
+        end("the picture's surface went away (${if (screenOn()) "the screen is on" else "the screen went off"})")
     }
+
+    private fun screenOn(): Boolean = getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
     override fun onStop() {
         super.onStop()
-        val screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
-        leave(if (screenOn) "another screen came in front" else "the screen went off")
+        leave(if (screenOn()) "another screen came in front" else "the screen went off")
     }
 
     /** Back on an Android before 13 (later ones use the callback of onCreate). */
@@ -141,12 +142,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     /** Ends the use and the task with it: the PC takes the extra screen away, and nothing of this screen stays behind. */
     private fun leave(why: String) {
         if (!isFinishing) AppLog.i(TAG, "leaving: $why")
-        end()
+        end(why)
         if (!isFinishing) finishAndRemoveTask()
     }
 
     override fun onDestroy() {
-        end()
+        end("the screen was closed")
         super.onDestroy()
     }
 
@@ -155,11 +156,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         session = Session(port, holder, this).also { it.start() }
     }
 
-    private fun end() {
+    /** Ends the session; [why] goes to the log with it. */
+    private fun end(why: String) {
         // Forget the session before closing it: its end must not finish this screen again
         val old = session
         session = null
-        old?.close()
+        old?.close(why)
     }
 
     /** The spinner turns while the picture has not come (the first one, and the first of a new size). */
@@ -306,8 +308,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
-        fun close() {
+        /** Why this screen closed the session (empty: it did not). */
+        @Volatile private var closedWhy = ""
+
+        fun close(why: String) {
             if (closed) return
+            closedWhy = why
             closed = true
             try {
                 socket?.close()
@@ -321,8 +327,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private fun readLoop() {
             var key = false
             var pts = 0L
-            // Why the session ended, for the log
-            var why = "closed here"
+            // Why the session ended, for the log (when this screen closed it, closedWhy says why)
+            var why = ""
             var decoded = "no picture"
             try {
                 val connection = try {
@@ -381,11 +387,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 if (!closed) why = "nothing from the PC for ${DisplayProtocol.SILENCE_MS / 1000} s"
             } catch (e: Exception) {
                 // The PC went away, or the session was closed here
-                if (!closed && why == "closed here") why = "the connection broke: ${e.javaClass.simpleName}: ${e.message}"
+                if (!closed && why.isEmpty()) why = "the connection broke: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
                 decoder?.let { decoded = it.stats() }
                 val seconds = (System.nanoTime() - started) / 1_000_000_000
-                AppLog.i(TAG, "the session ended ($why) after $seconds s: $pictures pictures; the last size: $decoded")
+                val reason = closedWhy.ifEmpty { why }.ifEmpty { "closed here" }
+                AppLog.i(TAG, "the session ended ($reason) after $seconds s: $pictures pictures; the last size: $decoded")
                 decoder?.close()
                 decoder = null
                 closed = true

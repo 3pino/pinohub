@@ -31,11 +31,18 @@ pub fn tail(path: &Path, bytes: u64) -> Option<String> {
     })
 }
 
-/// The lines of the virtual driver's log that say something: not its debug lines, nor what they go on with.
+/// The lines of the virtual driver's log that say something: not its debug lines, nor what they go on with, nor
+/// the settings it reads at each start (some 60 lines that are the same every time).
 pub fn driver_lines(log: &str, last: usize) -> Vec<&str> {
+    let said_every_start = |l: &str| {
+        l.contains("Retrieved from XML")
+            || l.ends_with(" is disabled.")
+            || l.ends_with(" is enabled.")
+            || l.contains("===")
+    };
     let kept: Vec<&str> = log
         .lines()
-        .filter(|l| l.starts_with('[') && !l.contains("[DEBUG]"))
+        .filter(|l| l.starts_with('[') && !l.contains("[DEBUG]") && !said_every_start(l))
         .collect();
     kept[kept.len().saturating_sub(last)..].to_vec()
 }
@@ -198,7 +205,7 @@ $since = (Get-Date).AddDays(-3)
 ''
 '--- System log, 3 days: graphics, drivers, power and crashes (errors and warnings, newest first)'
 Get-WinEvent -FilterHashtable @{ LogName = 'System'; StartTime = $since; Level = 1, 2, 3 } -MaxEvents 1000 |
-  Where-Object { $_.ProviderName -match 'Display|Dxg|Dwm|Graphics|igfx|nvlddmkm|amdkmdag|amdwddmg|WER|Kernel-Power|WHEA|DriverFrameworks' -or ($_.ProviderName -match 'Kernel-PnP' -and $_.Message -match 'MttVDD|Virtual Display') } |
+  Where-Object { $_.ProviderName -match '^Display$|DxgKrnl|Dwm|igfx|nvlddmkm|amdkmdag|amdwddmg|-WER-|Kernel-Power$|WHEA|DriverFrameworks' -or ($_.ProviderName -match 'Kernel-PnP' -and $_.Message -match 'MttVDD|Virtual Display') } |
   Select-Object -First 40 | ForEach-Object { Line $_ }
 ''
 '--- Application log, 3 days: crashes and hangs of dwm, explorer, pinohub, ffmpeg, adb (newest first)'
@@ -284,6 +291,12 @@ fn dumps() -> String {
     let mut folders = vec![root.clone()];
     match std::fs::read_dir(&root) {
         Ok(entries) => folders.extend(entries.flatten().map(|e| e.path()).filter(|p| p.is_dir())),
+        Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied => {
+            out.push_str(
+                "for administrators only (the desktop's watch in display.log says when it froze)\n",
+            );
+            return out;
+        }
         Err(e) => {
             out.push_str(&format!("cannot read {}: {e}\n", root.display()));
             return out;
@@ -366,7 +379,7 @@ fn driver_log() -> String {
     };
     out.push_str(&format!("{}\n", newest.display()));
     let text = tail(newest, 3 * 1024 * 1024).unwrap_or_default();
-    for line in driver_lines(&text, 120) {
+    for line in driver_lines(&text, 60) {
         out.push_str(line);
         out.push('\n');
     }
@@ -381,6 +394,9 @@ mod tests {
     fn the_driver_log_keeps_what_says_something() {
         let log = "[2026-12-21 14:44:42] [WARNING] DXGI_ERROR_ACCESS_LOST detected.\n\
                    [2026-12-21 14:44:42] [DEBUG] Unassigning swap chain\n  hSwapChain: 1\n\
+                   [2026-12-21 16:32:38] [INFO] HDRPlus is disabled.\n\
+                   [2026-12-21 16:32:38] [INFO] CursorMaxX - Retrieved from XML: 128\n\
+                   [2026-12-21 16:32:39] [INFO] === VALIDATION SUMMARY ===\n\
                    [2026-12-21 14:44:42] [INFO] Driver Unloaded\n";
         assert_eq!(
             driver_lines(log, 10),
