@@ -97,7 +97,7 @@
       name={serverLabel(s, serviceRunning)}
       description={s.state === 'connected' ? undefined : s.error || undefined}
       icon={s.state === 'connected' ? CircleCheck : undefined}
-      class={s.state === 'connected' ? 'service-ok' : ''}
+      class={s.state === 'connected' ? 'check-ok' : ''}
       onclick={() => ui.openSettings('server')}
     />
   {/if}
@@ -141,7 +141,7 @@
             name={pcTunnelLabel(t)}
             description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
             icon={t.state === 'running' ? CircleCheck : undefined}
-            class={t.state === 'running' ? 'service-ok' : ''}
+            class={t.state === 'running' ? 'check-ok' : ''}
             onclick={t.state === 'login' && t.authUrl ? undefined : () => ui.openSettings('tunnel')}
           >
             {#snippet control()}

@@ -79,7 +79,7 @@
   name={serviceLabel(status)}
   description={running ? undefined : status.lastError}
   icon={level ? levelIcon(level) : undefined}
-  class={level ? `service-${level}` : ''}
+  class={level ? `check-${level}` : ''}
 >
   {#snippet control()}
     <div class="row">

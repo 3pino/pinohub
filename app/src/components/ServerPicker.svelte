@@ -155,7 +155,7 @@
 {#if server?.url}
   <Section title="状態">
     {#if server.state === 'connected'}
-      <SettingRow name={serverLabel(server, serviceRunning)} icon={CircleCheck} class="service-ok">
+      <SettingRow name={serverLabel(server, serviceRunning)} icon={CircleCheck} class="check-ok">
         {#snippet control()}
           {#if test}<Button icon={Send} disabled={testing} onclick={runTest}>テスト</Button>{/if}
         {/snippet}
