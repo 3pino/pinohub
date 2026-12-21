@@ -10,6 +10,7 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
+import dev.pinohub.hub.copy.CopyFeature
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
@@ -93,6 +94,11 @@ object CoreApi {
         "find_server" -> findServer(ctx, a.optInt("port", 0).takeIf { it > 0 })
         "pending_setup" -> JSONObject().put("server", SetupRequest.take(ctx) ?: JSONObject.NULL)
         "set_beta" -> JSONObject().also { TunnelSettings(ctx).beta = a.optBoolean("value") }
+        "copy_button" -> JSONObject().put("on", CopyFeature.isOn(ctx))
+        "set_copy_button" -> {
+            CopyFeature.set(ctx, a.optBoolean("value"))?.let { refuse(it) }
+            JSONObject().put("on", CopyFeature.isOn(ctx))
+        }
         "set_onboarded" -> JSONObject().also { TunnelSettings(ctx).onboarded = a.optBoolean("value") }
         "probe_exit" -> checkJson(Checks.probeExit(TunnelSettings(ctx).options))
         "test_internet" -> {

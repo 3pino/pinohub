@@ -85,6 +85,7 @@ pub fn run() {
             apps::set_beta,
             apps::install_app,
             apps::open_catalog_app,
+            tray::set_update_badge,
             onboarding::pc_onboarded,
             onboarding::set_pc_onboarded,
             tunnel::tunnel_status,

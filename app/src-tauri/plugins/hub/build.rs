@@ -27,6 +27,8 @@ const COMMANDS: &[&str] = &[
     "install_companion",
     "set_onboarded",
     "set_beta",
+    "copy_button",
+    "set_copy_button",
     "server_test",
     "pending_setup",
     "find_server",

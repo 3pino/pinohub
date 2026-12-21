@@ -18,6 +18,7 @@
   import Onboarding from './components/Onboarding.svelte';
   import PcOnboarding from './components/PcOnboarding.svelte';
   import Settings_ from './components/Settings.svelte';
+  import { catalog, startCatalogWatch } from './lib/catalog.svelte';
   import { checkSummary, pcTunLabel } from './lib/checks';
   import { hub } from './lib/hub.svelte';
   import { isAndroid, native } from './lib/native';
@@ -26,6 +27,16 @@
   import { updater } from './lib/updater.svelte';
 
   onMount(() => hub.start());
+
+  // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
+  onMount(() => (isTauri() ? startCatalogWatch() : undefined));
+
+  // A PC: the same count on the taskbar and the tray icon (kept by Rust while the window is closed). Only once the
+  // latest versions are read: a new window's empty list would clear it.
+  $effect(() => {
+    if (isAndroid || !isTauri() || !catalog.checked) return;
+    void native.setUpdateBadge(catalog.updates).catch(() => {});
+  });
 
   // Viewport, zoom, context menu, update watch, external links (a failure shows a toast), developer tools (Ctrl+Shift+I / F12),
   // back (Alt+Left and Android's back: close sub-pages one by one, then go home), and back cancelling a confirmation.
@@ -131,7 +142,7 @@
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
-    { id: 'apps', label: 'Apps', icon: LayoutGrid },
+    { id: 'apps', label: 'Apps', icon: LayoutGrid, badge: catalog.checked ? catalog.updates : null },
     { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },
   ]);
 

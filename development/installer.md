@@ -6,7 +6,7 @@ Pinohub 自身は、最初の 1 回だけ adb で入れる（`adb install pinohu
 
 ## Shizuku
 
-Shizuku の API（`moe.shizuku.privileged.api`）に応えるものなら、どれでもよい。
+Shizuku の API（`moe.shizuku.privileged.api`）に応えるものなら、どれでもよい。動作しているかは、API が応えるか（`ShizukuShell.state`）で見るので、下のどれでも検知する。画面（初期設定と「アプリ」）で紹介するのは、Shizuku と Shizuku-Next だけ（`lib/apps.ts` の `SHIZUKU_SOURCES`）。
 
 | アプリ | メモ |
 | --- | --- |

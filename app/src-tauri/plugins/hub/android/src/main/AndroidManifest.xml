@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -8,6 +8,10 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
+    <!-- The copy button's pause (copy/CopyPause.kt): its own accessibility service out and back, and the app in front
+         meanwhile. Both are given through Shizuku when the button is turned on -->
+    <uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS" tools:ignore="ProtectedPermissions" />
+    <uses-permission android:name="android.permission.PACKAGE_USAGE_STATS" tools:ignore="ProtectedPermissions" />
 
     <!-- Only pinohub may hand messages from the server to the 3pino Works apps: their receivers
          require this permission, and only an app signed like pinohub can hold it (push/Delivery.kt). -->
@@ -130,6 +134,29 @@
             android:name="dev.pinohub.hub.tunnel.RecoveryJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- The copy button (copy/, development/push.md): a tap on 「コピー」 shows Pinohub's button for a moment; tapping it
+             brings the invisible activity to the front, which reads the clipboard (only the app in front may) and sends it -->
+        <service
+            android:name="dev.pinohub.hub.copy.CopyService"
+            android:exported="true"
+            android:label="@string/pinohub_copy_service"
+            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
+            <intent-filter>
+                <action android:name="android.accessibilityservice.AccessibilityService" />
+            </intent-filter>
+            <meta-data
+                android:name="android.accessibilityservice"
+                android:resource="@xml/pinohub_copy_service" />
+        </service>
+        <activity
+            android:name="dev.pinohub.hub.copy.CopySendActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:noHistory="true"
+            android:launchMode="singleTask"
+            android:taskAffinity=""
+            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver

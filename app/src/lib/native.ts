@@ -276,6 +276,10 @@ export const native = {
   /** The 3pino Works apps; `beta`: pre-releases count as the latest too. */
   catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
+  /** Android: the button shown after a copy, which sends it to my other devices (an accessibility service). */
+  copyButton: async () => (await call<{ on: boolean }>('copy_button')).on,
+  /** Turns it on (Shizuku puts the service in place) or off; resolves whether it is on. */
+  setCopyButton: async (value: boolean) => (await call<{ on: boolean }>('set_copy_button', { value })).on,
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
   /** Looks for 3pino Works Servers among the online devices of the tailnet (only when asked). */
@@ -343,6 +347,8 @@ export const native = {
   /** Whether Pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),
+  /** How many 3pino Works apps have an update: a mark on the taskbar button and the tray icon (0: none). */
+  setUpdateBadge: (count: number) => call<void>('set_update_badge', { count }),
   /** Sends files dropped on the window. */
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
 };

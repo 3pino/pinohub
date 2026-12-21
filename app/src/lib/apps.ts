@@ -72,10 +72,11 @@ export function installErrorText(code: string, message: string): string {
   }
 }
 
-/** Shizuku-compatible apps (any one of them is enough). */
+/**
+ * The Shizuku apps the screens offer (any one of them is enough). Only these two are offered; any app that answers
+ * Shizuku's API (Shizuku+, Porter's compatibility app) is still found and used (ShizukuShell.state).
+ */
 export const SHIZUKU_SOURCES: { name: string; url: string; note: string }[] = [
   { name: 'Shizuku', url: 'https://github.com/RikkaApps/Shizuku/releases', note: '本家' },
   { name: 'Shizuku-Next', url: 'https://github.com/rushiranpise/Shizuku-Next/releases', note: '' },
-  { name: 'Shizuku+', url: 'https://github.com/thejaustin/ShizukuPlus/releases', note: 'Drop-In 版' },
-  { name: 'Porter', url: 'https://github.com/d4rken-org/porter/releases', note: 'Compatibility もインストール' },
 ];

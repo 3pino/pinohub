@@ -1,5 +1,6 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import Network from '@lucide/svelte/icons/network';
   import Power from '@lucide/svelte/icons/power';
@@ -33,7 +34,31 @@
     void updater.loadVersion();
     if (isAndroid && !settings.value) void settings.load();
     if (!isAndroid) void native.autostartEnabled().then((on) => (autostart = on)).catch(() => {});
+    if (!isAndroid) return;
+    // The service can be turned off in Android's settings too: read it again when the screen comes back
+    const readCopy = () => {
+      if (document.visibilityState === 'visible' && !copySaving) void native.copyButton().then((on) => (copyButton = on)).catch(() => {});
+    };
+    readCopy();
+    document.addEventListener('visibilitychange', readCopy);
+    return () => document.removeEventListener('visibilitychange', readCopy);
   });
+
+  // Android: the button shown after a copy (an accessibility service, put in place through Shizuku)
+  let copyButton = $state<boolean | null>(null);
+  let copySaving = $state(false);
+  async function setCopyButton(on: boolean) {
+    copySaving = true;
+    copyButton = on;
+    try {
+      copyButton = await native.setCopyButton(on);
+    } catch (e) {
+      copyButton = !on;
+      ui.toast(errorText(e), 'error');
+    } finally {
+      copySaving = false;
+    }
+  }
 
   // A PC: started at login, in the tray (tauri-plugin-autostart)
   let autostart = $state<boolean | null>(null);
@@ -97,6 +122,16 @@
         <SettingRow name="AdGuard と AdGuard VPN" icon={Shield} onclick={() => (ui.settingsSub = 'adguard')} />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
+
+      {#if copyButton !== null}
+        <Section title="Pinohub Clip">
+          <SettingRow name="コピー時に送信ボタンを表示" icon={ClipboardCopy}>
+            {#snippet control()}
+              <Toggle label="コピー時に送信ボタンを表示" checked={copyButton ?? false} disabled={copySaving} onchange={setCopyButton} />
+            {/snippet}
+          </SettingRow>
+        </Section>
+      {/if}
 
       {#if settings.value}
         <Section title="拡張画面">

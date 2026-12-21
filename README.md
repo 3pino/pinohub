@@ -7,10 +7,11 @@
 - 3pino Works の各アプリのインストールと更新。ベータ版を含む。
   - Android では Shizuku を使い、簡便にインストールする。
   - 3pino Works の各アプリの「更新」も、Pinohub が引き受ける。
+  - 更新があれば、「Apps」にその数を表示する。PC では、トレイのアイコンとタスクバー（Windows）にも印を付ける。
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
 - **接続確認**: 通信のどこが切れているかと、直す場所を示します
-- **Pinohub Clip**: 3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます。PC でコピーしたテキストは、自分の他のデバイスのクリップボードにも入ります。テキストとファイルを友達に送ることもできます（Android・PC）
+- **Pinohub Clip**: 3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます。PC でコピーしたテキストは、自分の他のデバイスのクリップボードにも入ります。Android では、コピーしたときに出る Pinohub のボタンを押すと送ります（「設定」→「コピー時に送信ボタンを表示」。Accessibility を使います。Offsave の「一時停止するアプリ」を開いている間は、停止します）。テキストとファイルを友達に送ることもできます（Android・PC）
 - **拡張画面**（Windows）: USB で接続した Android デバイスを、PC の拡張画面にします。タッチで操作できます
 - PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
 
@@ -18,7 +19,6 @@
 
 - 3pino Works の通知の配達
 - Shizuku 自身と AdGuard・AdGuard VPN の更新
-- Android でコピーしたテキストの同期
 - PC で、他のアプリにサーバーからのメッセージを渡す
 
 ## インストールと初期設定
@@ -27,7 +27,7 @@
 
 ### Android
 
-1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か、その互換アプリ（画面に一覧があります）をインストールして起動し、Pinohub を許可する
+1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next/releases) をインストールして起動し、Pinohub を許可する
 2. **Android の設定**: 通知の許可・電池の最適化からの除外・自動起動。Shizuku が使えれば、Pinohub がまとめて設定します（できなかったものは「直す」のボタンで、もう一度 Shizuku を通して付ける）
 3. **AdGuard VPN**（任意。使わない人はスキップ）: Pinohub からインストールし、AdGuard VPN の初期設定を済ませる。動作モードを SOCKS5 にし、そのポート・ユーザー名・パスワードを Pinohub で指定して、AdGuard VPN のホームで「接続する」
 4. **AdGuard**（任意）: Pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを Pinohub で選ぶ。直すところがあれば、Pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始

@@ -177,7 +177,7 @@
         <Toggle
           label="ベータ版"
           checked={catalog.beta ?? false}
-          disabled={catalog.beta === null || checking || installing !== null}
+          disabled={catalog.beta === null || installing !== null}
           onchange={(on) => catalog.setBeta(on)}
         />
       {/snippet}

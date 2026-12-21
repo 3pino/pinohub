@@ -382,6 +382,15 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setBeta(invoke: Invoke) = core(invoke, "set_beta", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
+    /** The copy button (copy/CopyFeature.kt): `{ on }`. */
+    @Command
+    fun copyButton(invoke: Invoke) = core(invoke, "copy_button")
+
+    /** Turns the copy button on (its service through Shizuku) or off. Resolves `{ on }`. */
+    @Command
+    fun setCopyButton(invoke: Invoke) =
+        core(invoke, "set_copy_button", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
+
     /** The first-run setup is done (or shown again: false). */
     @Command
     fun setOnboarded(invoke: Invoke) = core(invoke, "set_onboarded", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))

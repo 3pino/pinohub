@@ -1,7 +1,7 @@
 "$schema" = "schemas/schema.json"
 
 [default]
-description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認、Shizuku を使ったアプリのインストール、AdGuard の設定ファイルの確認と修正、初期設定、クリップ（共有のクリップボードとファイル）の送受信を許可する"
+description = "常駐サービス（tailnet とローカルのプロキシ）の操作と状態の確認、Shizuku を使ったアプリのインストール、AdGuard の設定ファイルの確認と修正、初期設定、クリップ（共有のクリップボードとファイル）の送受信と、コピー時の送信ボタンの切り替えを許可する"
 permissions = [
   "allow-status",
   "allow-get-settings",
@@ -30,6 +30,8 @@ permissions = [
   "allow-install-companion",
   "allow-set-onboarded",
   "allow-set-beta",
+  "allow-copy-button",
+  "allow-set-copy-button",
   "allow-server-test",
   "allow-pending-setup",
   "allow-find-server",
