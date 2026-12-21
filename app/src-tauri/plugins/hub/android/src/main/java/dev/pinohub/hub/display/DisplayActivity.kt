@@ -6,6 +6,7 @@ import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
+import android.os.PowerManager
 import android.view.Gravity
 import android.view.MotionEvent
 import android.view.SurfaceHolder
@@ -24,6 +25,7 @@ import dev.pinohub.hub.tunnel.TunnelSettings
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.Socket
+import java.net.SocketTimeoutException
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -69,7 +71,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
         // Back ends the use. Since Android 13 the gesture goes to a callback (onBackPressed is not called then)
         if (Build.VERSION.SDK_INT >= 33) {
-            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leave() }
+            onBackInvokedDispatcher.registerOnBackInvokedCallback(OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leave("back") }
         }
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
@@ -126,18 +128,19 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onStop() {
         super.onStop()
-        leave()
+        val screenOn = getSystemService(PowerManager::class.java)?.isInteractive ?: true
+        leave(if (screenOn) "another screen came in front" else "the screen went off")
     }
 
     /** Back on an Android before 13 (later ones use the callback of onCreate). */
     @Suppress("OVERRIDE_DEPRECATION")
     override fun onBackPressed() {
-        leave()
+        leave("back")
     }
 
     /** Ends the use and the task with it: the PC takes the extra screen away, and nothing of this screen stays behind. */
-    private fun leave() {
-        AppLog.i(TAG, "leaving")
+    private fun leave(why: String) {
+        if (!isFinishing) AppLog.i(TAG, "leaving: $why")
         end()
         if (!isFinishing) finishAndRemoveTask()
     }
@@ -263,6 +266,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     ) {
         @Volatile private var closed = false
         @Volatile private var socket: Socket? = null
+        private val started = System.nanoTime()
+        private var pictures = 0
         private var decoder: VideoDecoder? = null
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val reader = Thread({ readLoop() }, "display-read")
@@ -316,8 +321,16 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private fun readLoop() {
             var key = false
             var pts = 0L
+            // Why the session ended, for the log
+            var why = "closed here"
+            var decoded = "no picture"
             try {
-                val connection = Socket(InetAddress.getByName("127.0.0.1"), port)
+                val connection = try {
+                    Socket(InetAddress.getByName("127.0.0.1"), port)
+                } catch (e: Exception) {
+                    why = "the PC cannot be reached on port $port: ${e.message}"
+                    throw e
+                }
                 connection.tcpNoDelay = true
                 // The PC pings every 2 seconds: a connection that is silent for longer is gone (the cable broke)
                 connection.soTimeout = DisplayProtocol.SILENCE_MS
@@ -327,11 +340,20 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 greet()
                 val input = DataInputStream(connection.getInputStream().buffered(1 shl 16))
                 while (!closed) {
-                    val frame = DisplayProtocol.read(input) ?: break
+                    val frame = DisplayProtocol.read(input)
+                    if (frame == null) {
+                        why = "the PC ended the connection"
+                        break
+                    }
                     when (frame.type) {
                         DisplayProtocol.CONFIG -> {
-                            val config = DisplayProtocol.parseConfig(frame.payload) ?: break
+                            val config = DisplayProtocol.parseConfig(frame.payload)
+                            if (config == null) {
+                                why = "the PC sent a size that cannot be read"
+                                break
+                            }
                             AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
+                            decoder?.let { decoded = it.stats() }
                             decoder?.close()
                             activity.fit(config.width, config.height)
                             activity.waitForPicture(true)
@@ -350,13 +372,20 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                                 key = true
                             }
                             active.feed(frame.payload, pts)
+                            pictures++
                             pts += frameStep
                         }
                     }
                 }
-            } catch (_: Exception) {
-                // The PC went away, or the session was closed
+            } catch (_: SocketTimeoutException) {
+                if (!closed) why = "nothing from the PC for ${DisplayProtocol.SILENCE_MS / 1000} s"
+            } catch (e: Exception) {
+                // The PC went away, or the session was closed here
+                if (!closed && why == "closed here") why = "the connection broke: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
+                decoder?.let { decoded = it.stats() }
+                val seconds = (System.nanoTime() - started) / 1_000_000_000
+                AppLog.i(TAG, "the session ended ($why) after $seconds s: $pictures pictures; the last size: $decoded")
                 decoder?.close()
                 decoder = null
                 closed = true

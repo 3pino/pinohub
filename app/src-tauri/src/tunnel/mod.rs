@@ -525,6 +525,24 @@ impl Paths {
     }
 }
 
+/// The core's logs, for the report: the user's core (the proxy) and, on Windows, the elevated one (the tun device).
+/// Only the ones that are there.
+pub fn log_files() -> Vec<(&'static str, PathBuf)> {
+    let mut files = Vec::new();
+    if let Ok(paths) = Paths::new() {
+        files.push(("core log (proxy): this run", paths.log));
+        files.push(("core log (proxy): the run before", paths.prev_log));
+        files.push(("core stderr (proxy)", paths.stderr));
+    }
+    #[cfg(windows)]
+    if let Some(layout) = elevated::Layout::current() {
+        files.push(("core log (elevated, tun): this run", layout.log.clone()));
+        files.push(("core stderr (elevated, tun)", layout.stderr.clone()));
+    }
+    files.retain(|(_, path)| path.is_file());
+    files
+}
+
 fn free_ports() -> std::io::Result<(u16, u16)> {
     let a = std::net::TcpListener::bind(("127.0.0.1", 0))?;
     let b = std::net::TcpListener::bind(("127.0.0.1", 0))?;

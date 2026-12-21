@@ -34,8 +34,9 @@ pub fn line(text: &str) {
     }
 }
 
+/// The local time now: `2026-12-21 14:36:55.255` (another OS: seconds since 1970).
 #[cfg(windows)]
-fn stamp() -> String {
+pub fn stamp() -> String {
     use windows_sys::Win32::Foundation::SYSTEMTIME;
     use windows_sys::Win32::System::SystemInformation::GetLocalTime;
     // SAFETY: GetLocalTime fills the structure it is given
@@ -51,7 +52,7 @@ fn stamp() -> String {
 }
 
 #[cfg(not(windows))]
-fn stamp() -> String {
+pub fn stamp() -> String {
     let since = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap_or_default();

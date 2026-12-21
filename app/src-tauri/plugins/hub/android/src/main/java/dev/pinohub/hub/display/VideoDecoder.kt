@@ -4,6 +4,8 @@ import android.media.MediaCodec
 import android.media.MediaFormat
 import android.os.Build
 import android.view.Surface
+import dev.pinohub.hub.AppLog
+import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * An H.264 decoder that draws on [surface] as soon as a picture is ready (no waiting for the picture's time:
@@ -15,6 +17,13 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
     private val codec: MediaCodec = MediaCodec.createDecoderByType(MIME)
     @Volatile private var running = true
     private val drain: Thread
+    private val made = System.nanoTime()
+
+    // For the log: what came, what was dropped (the decoder was behind), what was drawn
+    private val fed = AtomicInteger()
+    private val dropped = AtomicInteger()
+    private val drawnCount = AtomicInteger()
+    @Volatile private var firstMs = -1L
 
     init {
         val format = MediaFormat.createVideoFormat(MIME, width, height)
@@ -32,7 +41,11 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
         val index = codec.dequeueInputBuffer(INPUT_WAIT_US)
         // No free buffer: the decoder is behind. Dropping this picture shows a smear until the next key frame,
         // but waiting makes the whole screen late.
-        if (index < 0) return
+        if (index < 0) {
+            dropped.incrementAndGet()
+            return
+        }
+        fed.incrementAndGet()
         val buffer = codec.getInputBuffer(index) ?: return
         buffer.clear()
         if (accessUnit.size > buffer.capacity()) {
@@ -53,16 +66,24 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
                     // Only a buffer that holds a picture is one (the end of the stream has none)
                     val picture = info.size != 0
                     codec.releaseOutputBuffer(index, true)
+                    if (picture) drawnCount.incrementAndGet()
                     if (picture && !drawn) {
                         drawn = true
+                        firstMs = (System.nanoTime() - made) / 1_000_000
                         onFirstPicture()
                     }
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
+                if (running) AppLog.w(TAG, "the decoder stopped: ${e.javaClass.simpleName}: ${e.message}")
                 break
             }
         }
     }
+
+    /** For the log: `120 fed, 2 dropped, 118 drawn, the first after 850 ms`. */
+    fun stats(): String =
+        "${fed.get()} fed, ${dropped.get()} dropped, ${drawnCount.get()} drawn, " +
+            if (firstMs >= 0) "the first after $firstMs ms" else "none drawn"
 
     fun close() {
         if (!running) return
@@ -82,6 +103,7 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
     }
 
     private companion object {
+        const val TAG = "VideoDecoder"
         const val MIME = "video/avc"
         const val MAX_INPUT = 4 * 1024 * 1024
         const val INPUT_WAIT_US = 20_000L

@@ -535,6 +535,9 @@ mod platform {
         // the reload ends the driver's process, and the monitor goes away for seconds (a capture of it stops, and
         // the driver has hung for over a minute after it).
         if changed && running {
+            super::super::log::line(
+                "the monitor was left from before and the modes changed: RELOAD_DRIVER",
+            );
             wait(Duration::from_secs(20), || send("RELOAD_DRIVER").ok())
                 .ok_or("仮想モニターのドライバーが応答しません")?;
             wait(Duration::from_secs(8), || {
@@ -545,11 +548,24 @@ mod platform {
         let monitor = match wait(Duration::from_secs(5), find_monitor) {
             Some(monitor) => monitor,
             None => {
+                super::super::log::line(
+                    "the monitor is not on the desktop after 5 s: DisplaySwitch /extend",
+                );
                 extend();
                 wait(Duration::from_secs(20), find_monitor).ok_or("仮想モニターが表示されません")?
             }
         };
-        set_mode(&monitor.name, mode)
+        let monitor = set_mode(&monitor.name, mode)?;
+        super::super::log::line(&format!(
+            "the monitor is {} at {},{} {}x{} (capture output {})",
+            monitor.name,
+            monitor.left,
+            monitor.top,
+            monitor.width,
+            monitor.height,
+            monitor.output_index
+        ));
+        Ok(monitor)
     }
 
     /// The monitor of the driver with another mode (the device turned), or a new one when it is gone. Blocks.
@@ -672,7 +688,9 @@ mod platform {
     /// Windows' compositor (DWM) for good: the whole screen freezes until the graphics are reset
     /// (`Win` + `Ctrl` + `Shift` + `B`). When it cannot leave, the device stays enabled (the monitor stays).
     pub fn close() {
+        use super::super::watch::step;
         if let Some(monitor) = find_monitor() {
+            step("taking the monitor off the desktop");
             if let Err(why) = detach(&monitor.name) {
                 super::super::log::line(&format!("the monitor stays: {why}"));
                 return;
@@ -689,7 +707,94 @@ mod platform {
             std::thread::sleep(Duration::from_millis(500));
             super::super::log::line("the monitor left the desktop");
         }
-        let _ = run_hidden("schtasks.exe", &["/Run", "/TN", TASK_OFF]);
+        step("disabling the virtual adapter (Off)");
+        match run_hidden("schtasks.exe", &["/Run", "/TN", TASK_OFF]) {
+            Ok(true) => super::super::log::line("Off is started (the virtual adapter is disabled)"),
+            Ok(false) => super::super::log::line("Off did not start (schtasks failed)"),
+            Err(why) => super::super::log::line(&format!("Off did not start: {why}")),
+        }
+    }
+
+    /// The driver's adapter and its monitor as the desktop has them now, for the watch (`watch.rs`).
+    pub fn desktop_state() -> super::super::watch::Seen {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
+        let (mut adapter, mut on_desktop) = (false, false);
+        for device in display_devices() {
+            if text(&device.DeviceString).contains(ADAPTER) {
+                adapter = true;
+                on_desktop |= device.StateFlags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0;
+            }
+        }
+        // SAFETY: no arguments to get wrong
+        let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
+        super::super::watch::Seen {
+            adapter,
+            on_desktop,
+            monitors,
+        }
+    }
+
+    /// Reads a pixel of the screen: it does not return while Windows' compositor does not answer.
+    pub fn read_pixel() {
+        use windows_sys::Win32::Graphics::Gdi::{GetDC, GetPixel, ReleaseDC};
+        // SAFETY: the screen's DC is released after the read; a null one is not used
+        unsafe {
+            let dc = GetDC(std::ptr::null_mut());
+            if !dc.is_null() {
+                GetPixel(dc, 0, 0);
+                ReleaseDC(std::ptr::null_mut(), dc);
+            }
+        }
+    }
+
+    fn display_devices() -> Vec<DISPLAY_DEVICEW> {
+        let mut list = Vec::new();
+        let mut index = 0u32;
+        loop {
+            // SAFETY: a zeroed DISPLAY_DEVICEW with its size set is what the call wants
+            let mut device: DISPLAY_DEVICEW = unsafe { std::mem::zeroed() };
+            device.cb = std::mem::size_of::<DISPLAY_DEVICEW>() as u32;
+            // SAFETY: `device` is valid for the call
+            if unsafe { EnumDisplayDevicesW(std::ptr::null(), index, &mut device, 0) } == 0 {
+                break;
+            }
+            index += 1;
+            list.push(device);
+        }
+        list
+    }
+
+    /// The display devices and the monitors, for the report: one line each.
+    pub fn describe_displays() -> String {
+        let mut out = String::new();
+        for device in display_devices() {
+            let name = text(&device.DeviceName);
+            let flags = device.StateFlags;
+            let mut words = Vec::new();
+            if flags & DISPLAY_DEVICE_ATTACHED_TO_DESKTOP != 0 {
+                words.push("on the desktop");
+            }
+            if flags & 0x4 != 0 {
+                words.push("primary");
+            }
+            let rect = monitor_rect(&name)
+                .map(|r| {
+                    format!(
+                        " at {},{} {}x{}",
+                        r.left,
+                        r.top,
+                        r.right - r.left,
+                        r.bottom - r.top
+                    )
+                })
+                .unwrap_or_default();
+            out.push_str(&format!(
+                "{name}: {} [{}]{rect}\n",
+                text(&device.DeviceString),
+                words.join(", ")
+            ));
+        }
+        out
     }
 }
 

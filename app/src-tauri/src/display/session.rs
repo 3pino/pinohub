@@ -90,12 +90,21 @@ impl Drop for Undo {
         // takes seconds. The use is over now, and the screen must say so at once.
         UNDOING.fetch_add(1, Ordering::SeqCst);
         std::thread::spawn(move || {
+            // The desktop is watched through the end: taking the monitor away is what froze it once
+            let _watch = super::watch::hold();
+            let start = Instant::now();
             if monitor {
                 vdd::close();
             }
             if let Some((adb, serial, port)) = reverse {
+                super::watch::step("adb reverse --remove");
                 adb.remove_reverse(&serial, port);
             }
+            super::watch::step("the end is over");
+            super::log::line(&format!(
+                "the end is over in {:.1} s",
+                start.elapsed().as_secs_f32()
+            ));
             UNDOING.fetch_sub(1, Ordering::SeqCst);
         });
     }
@@ -243,6 +252,9 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
 }
 
 pub async fn run(report: Report) -> Result<DeviceLeft, String> {
+    // The desktop is watched from the start to a minute after the end (`watch.rs`)
+    let _watch = super::watch::hold();
+    super::watch::step("preparing");
     let step = |text: &str| report(Update::Step(text.to_string()));
     let progress = |percent: u8| report(Update::Progress(percent));
     // A download fills the part of the bar from `from` to `to`
@@ -444,6 +456,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
         };
     report(Update::Running(device.name()));
+    super::watch::step("running");
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut cutter = AccessUnits::new();
@@ -571,7 +584,9 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
         }
     }
+    super::watch::step("stopping ffmpeg");
     let _ = capture.child.kill().await;
+    super::log::line("ffmpeg stopped");
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)

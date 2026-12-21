@@ -103,6 +103,24 @@
   {/if}
 {/snippet}
 
+{#snippet reportRow()}
+  <SettingRow name="レポート" icon={ClipboardCopy}>
+    {#snippet control()}
+      <Button disabled={busy} onclick={copyReport}>コピー</Button>
+    {/snippet}
+  </SettingRow>
+  {#if reportProgress}
+    <div class="report-progress">
+      <div class="row">
+        <span class="grow">レポートの作成中</span>
+        <span class="small muted">{reportProgress.percent}%</span>
+      </div>
+      <ProgressBar percent={reportProgress.percent} label="レポートの作成中" />
+      {#if reportProgress.label}<span class="small muted">{reportProgress.label}</span>{/if}
+    </div>
+  {/if}
+{/snippet}
+
 <Page title="ホーム" header={false}>
   {#if !isAndroid}
     <Section title="サーバー">
@@ -136,6 +154,9 @@
         {/if}
       </Section>
     {/if}
+    <Section title="診断">
+      {@render reportRow()}
+    </Section>
   {:else if !status}
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>
@@ -189,21 +210,7 @@
           </dl>
         {/if}
       {/if}
-      <SettingRow name="レポート" icon={ClipboardCopy}>
-        {#snippet control()}
-          <Button disabled={busy} onclick={copyReport}>コピー</Button>
-        {/snippet}
-      </SettingRow>
-      {#if reportProgress}
-        <div class="report-progress">
-          <div class="row">
-            <span class="grow">レポートの作成中</span>
-            <span class="small muted">{reportProgress.percent}%</span>
-          </div>
-          <ProgressBar percent={reportProgress.percent} label="レポートの作成中" />
-          {#if reportProgress.label}<span class="small muted">{reportProgress.label}</span>{/if}
-        </div>
-      {/if}
+      {@render reportRow()}
     </Section>
   {/if}
 </Page>

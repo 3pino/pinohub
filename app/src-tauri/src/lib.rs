@@ -19,6 +19,9 @@ mod tray;
 // The tailnet on a PC: the core (sing-box) as a child process, a local proxy (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod tunnel;
+// A PC's report (Home → 診断; Android: the Kotlin plugin's Report.kt).
+#[cfg(any(windows, target_os = "linux"))]
+mod report;
 
 use tauri_kit::{
     platform::{PlatformInfo, DEFAULT_GLOBAL_NAME},
@@ -94,6 +97,9 @@ pub fn run() {
             display::display_stop,
             display::display_options,
             display::display_dialog_requested,
+            report::copy_report,
+            report::report_progress,
+            report::open_saved,
             server::server_status,
             server::set_server,
             server::server_test,
