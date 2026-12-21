@@ -9,6 +9,37 @@ pub fn dpkg_version(out: &str) -> Option<String> {
     (status.trim() == "ii" && !version.trim().is_empty()).then(|| version.trim().to_string())
 }
 
+/// Whether the installed deb version matches the target release version (`~` and `-` compare equal).
+pub fn deb_version_matches(installed: &str, target: &str) -> bool {
+    let normalize = |v: &str| v.replace('~', "-");
+    super::catalog::compare_versions(&normalize(installed), &normalize(target))
+        == std::cmp::Ordering::Equal
+}
+
+/// Picks the most useful error line from `dpkg -i` stderr for one package in a batch.
+pub fn deb_error_for(stderr: &str, product: &str) -> String {
+    let lines: Vec<&str> = stderr
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .collect();
+    if let Some(line) = lines
+        .iter()
+        .rev()
+        .find(|l| l.contains(product) && l.contains("depends on"))
+    {
+        return (*line).to_string();
+    }
+    if let Some(line) = lines
+        .iter()
+        .rev()
+        .find(|l| l.contains("error processing package") && l.contains(product))
+    {
+        return (*line).to_string();
+    }
+    lines.last().copied().unwrap_or("dpkg").to_string()
+}
+
 /// The version in the name of a file pinohub placed: `<id>_<version>_amd64.AppImage`.
 pub fn appimage_version(id: &str, file_name: &str) -> Option<String> {
     let rest = file_name.strip_prefix(id)?.strip_prefix('_')?;
@@ -56,6 +87,33 @@ mod tests {
         assert_eq!(dpkg_version("rc \t0.1.43\n"), None);
         assert_eq!(dpkg_version(""), None);
         assert_eq!(dpkg_version("ii \t\n"), None);
+    }
+
+    #[test]
+    fn deb_batch_helpers() {
+        assert!(deb_version_matches("0.1.46-beta.1", "0.1.46-beta.1"));
+        assert!(deb_version_matches("0.1.46~beta.1", "0.1.46-beta.1"));
+        assert!(!deb_version_matches("0.1.45", "0.1.46"));
+
+        let stderr = "\
+dpkg: dependency problems prevent configuration of kakiume-tool:
+ kakiume-tool depends on fcitx5; however:
+  Package fcitx5 is not installed.
+
+dpkg: error processing package kakiume-tool (--install):
+ dependency problems - leaving unconfigured
+Errors were encountered while processing:
+ kakiume-tool
+";
+        assert_eq!(
+            deb_error_for(stderr, "kakiume-tool"),
+            "kakiume-tool depends on fcitx5; however:"
+        );
+        assert_eq!(
+            deb_error_for("dpkg: error: dpkg frontend lock was locked", "disnans"),
+            "dpkg: error: dpkg frontend lock was locked"
+        );
+        assert_eq!(deb_error_for("", "disnans"), "dpkg");
     }
 
     #[test]

@@ -26,6 +26,11 @@ export function appAction(app: CatalogApp): AppAction {
   return isNewer(app.latest, app.installed) ? 'update' : 'none';
 }
 
+export interface AppUpdateResult {
+  ok: boolean;
+  text: string;
+}
+
 export const PHASE_TEXT: Record<InstallPhase, string> = {
   downloading: 'ダウンロード中',
   waiting: '待機中',

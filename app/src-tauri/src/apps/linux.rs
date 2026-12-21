@@ -84,6 +84,14 @@ pub fn install(entry: &Entry, package: Package, file: &Path) -> Result<(), Failu
     }
 }
 
+/// Stops the core and restarts Pinohub after a self-update.
+pub fn restart_self(app: &AppHandle) -> ! {
+    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
+        tunnel.stop_now();
+    }
+    app.restart()
+}
+
 /// Pinohub itself: the deb goes in, then the app starts again (the core is ended first, as when the app exits).
 pub fn install_self(
     entry: &Entry,
@@ -92,10 +100,66 @@ pub fn install_self(
     app: &AppHandle,
 ) -> Result<(), Failure> {
     install(entry, package, file)?;
-    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
-        tunnel.stop_now();
+    restart_self(app)
+}
+
+/// Installs one or more `.deb` files with a single `pkexec dpkg -i` call (at most one auth prompt,
+/// no shell string). On partial failure, checks each package's installed version with `dpkg-query`.
+pub fn install_debs(items: &[(&Entry, &str, &Path)]) -> Vec<Result<(), Failure>> {
+    if items.is_empty() {
+        return Vec::new();
     }
-    app.restart()
+    let mut cmd = Command::new("pkexec");
+    cmd.args(["dpkg", "-i"]);
+    for (_, _, file) in items {
+        cmd.arg(file);
+    }
+    let out = match cmd.stdin(Stdio::null()).output() {
+        Ok(out) => out,
+        Err(e) => {
+            let msg = format!("pkexec を起動できません（{e}）");
+            return items
+                .iter()
+                .map(|_| Err(Failure::install(msg.clone())))
+                .collect();
+        }
+    };
+    if out.status.success() {
+        return items.iter().map(|_| Ok(())).collect();
+    }
+    // pkexec: 126 = the password dialog was dismissed, 127 = not authorized
+    match out.status.code() {
+        Some(126) => items
+            .iter()
+            .map(|_| {
+                Err(Failure::install(
+                    "管理者権限の認証が取り消されました".into(),
+                ))
+            })
+            .collect(),
+        Some(127) => items
+            .iter()
+            .map(|_| Err(Failure::install("管理者権限の認証に失敗しました".into())))
+            .collect(),
+        _ => {
+            let stderr = String::from_utf8_lossy(&out.stderr);
+            items
+                .iter()
+                .map(|(entry, version, _)| {
+                    if deb_version(entry)
+                        .is_some_and(|v| parse::deb_version_matches(&v, version))
+                    {
+                        Ok(())
+                    } else {
+                        Err(Failure::install(parse::deb_error_for(
+                            &stderr,
+                            entry.product,
+                        )))
+                    }
+                })
+                .collect()
+        }
+    }
 }
 
 fn install_deb(file: &Path) -> Result<(), Failure> {
@@ -116,12 +180,7 @@ fn install_deb(file: &Path) -> Result<(), Failure> {
         Some(127) => Err(Failure::install("管理者権限の認証に失敗しました".into())),
         _ => {
             let text = String::from_utf8_lossy(&out.stderr);
-            let last = text
-                .lines()
-                .rev()
-                .find(|l| !l.trim().is_empty())
-                .unwrap_or("dpkg");
-            Err(Failure::install(last.trim().to_string()))
+            Err(Failure::install(parse::deb_error_for(&text, "")))
         }
     }
 }

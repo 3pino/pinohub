@@ -1,6 +1,7 @@
 //! Installing and updating the 3pino Works apps on a PC (Linux and Windows). The Android side is the
 //! Kotlin plugin (installer/, through Shizuku); the screen calls the same commands on both:
-//! `catalog`, `set_beta`, `install_app`, `install_status`, `open_catalog_app`.
+//! `catalog`, `set_beta`, `install_app`, `install_status`, `open_catalog_app` (and `install_apps`
+//! for a batch on a PC, which installs Linux `.deb` packages in one `pkexec dpkg -i` call).
 //!
 //! The steps of an install: the latest version (`release`) -> the file and its `.sig` from GitHub ->
 //! the signature against the key pinned in the catalog (`signature`) -> the OS's way to install
@@ -337,6 +338,374 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     Ok(version)
 }
 
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchItemResult {
+    id: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    needs_restart: bool,
+}
+
+impl BatchItemResult {
+    fn ok(id: &str, version: String, needs_restart: bool) -> Self {
+        Self {
+            id: id.to_string(),
+            ok: true,
+            version: Some(version),
+            code: None,
+            message: None,
+            needs_restart,
+        }
+    }
+
+    fn err(id: &str, f: Failure) -> Self {
+        Self {
+            id: id.to_string(),
+            ok: false,
+            version: None,
+            code: Some(f.code.to_string()),
+            message: Some(f.message),
+            needs_restart: false,
+        }
+    }
+}
+
+#[derive(Serialize)]
+pub struct BatchInstallReply {
+    results: Vec<BatchItemResult>,
+}
+
+struct PreparedApp {
+    entry: &'static Entry,
+    package: catalog::Package,
+    version: String,
+    file: PathBuf,
+    dir_guard: DirGuard,
+    job_guard: JobGuard<'static>,
+}
+
+/// Deduplicates app ids preserving order and moves `self_id` to the end.
+fn dedupe_targets(ids: Vec<String>, self_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut has_self = false;
+    for id in ids {
+        if id == self_id {
+            has_self = true;
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == &id) {
+            out.push(id);
+        }
+    }
+    if has_self {
+        out.push(self_id.to_string());
+    }
+    out
+}
+
+async fn prepare_app(
+    entry: &'static Entry,
+    beta: bool,
+    job_guard: JobGuard<'static>,
+) -> Result<PreparedApp, BatchItemResult> {
+    let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::install(e.to_string())))?;
+    let tag = release::latest_tag(entry, beta, package)
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?
+        .ok_or_else(|| BatchItemResult::err(entry.id, Failure::new("no_release", "")))?;
+    let version = catalog::version_of(&tag).to_string();
+    let is_self = entry.id == SELF_ID;
+    if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
+        return Err(BatchItemResult::err(entry.id, Failure::new("no_release", "")));
+    }
+    let name = entry.asset_name(&version, package);
+
+    let dir = downloads_dir(entry.id)
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?;
+    let dir_guard = DirGuard {
+        path: dir.clone(),
+        keep: false,
+    };
+    let file = dir.join(&name);
+    let url = entry.download_url(&tag, &name);
+    release::download(&url, &file)
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?;
+    let sig = release::fetch_text(&format!("{url}.sig"))
+        .await
+        .map_err(|e| {
+            BatchItemResult::err(entry.id, Failure::new("download_failed", format!("署名: {e}")))
+        })?;
+
+    let pubkey = entry.pubkey;
+    {
+        let file = file.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
+            let data =
+                std::fs::read(&file).map_err(|e| Failure::new("download_failed", e.to_string()))?;
+            signature::verify(pubkey, &sig, &data).map_err(|e| Failure::new("bad_signature", e))
+        })
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::install(e.to_string())))?
+        .map_err(|f| BatchItemResult::err(entry.id, f))?;
+    }
+
+    JOBS.set_phase(entry.id, Phase::Waiting);
+    Ok(PreparedApp {
+        entry,
+        package,
+        version,
+        file,
+        dir_guard,
+        job_guard,
+    })
+}
+
+/// Downloads and verifies all target apps in parallel, then installs them.
+/// On Linux, all `.deb` packages share one `pkexec dpkg -i` call (at most one auth prompt).
+#[tauri::command]
+pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply {
+    let beta = store::beta();
+    let ordered = dedupe_targets(ids, SELF_ID);
+    let mut results = Vec::new();
+    let mut tasks = Vec::new();
+
+    for id in ordered {
+        let Some(entry) = catalog::by_id(&id) else {
+            results.push(BatchItemResult::err(
+                &id,
+                Failure::new("unknown_app", format!("unknown app: {id}")),
+            ));
+            continue;
+        };
+        let Some(job_guard) = JobGuard::start(&JOBS, entry.id) else {
+            results.push(BatchItemResult::err(
+                entry.id,
+                Failure::new("busy", "このアプリのインストールを実行中です"),
+            ));
+            continue;
+        };
+        tasks.push(prepare_app(entry, beta, job_guard));
+    }
+
+    let mut prepared = Vec::new();
+    for outcome in futures_util::future::join_all(tasks).await {
+        match outcome {
+            Ok(item) => prepared.push(item),
+            Err(fail) => results.push(fail),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let (debs, others): (Vec<PreparedApp>, Vec<PreparedApp>) = prepared
+            .into_iter()
+            .partition(|p| p.package == catalog::Package::Deb);
+
+        for item in others {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                dir_guard,
+                job_guard,
+            } = item;
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                platform::install(entry, package, &file)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+
+        if !debs.is_empty() {
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    for p in &debs {
+                        JOBS.set_phase(p.entry.id, Phase::Waiting);
+                    }
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            for p in &debs {
+                JOBS.set_phase(p.entry.id, Phase::Installing);
+            }
+            let args: Vec<(&'static Entry, String, PathBuf)> = debs
+                .iter()
+                .map(|p| (p.entry, p.version.clone(), p.file.clone()))
+                .collect();
+            let outcomes = tauri::async_runtime::spawn_blocking(move || {
+                let refs: Vec<(&Entry, &str, &Path)> = args
+                    .iter()
+                    .map(|(e, v, f)| (*e, v.as_str(), f.as_path()))
+                    .collect();
+                platform::install_debs(&refs)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                let msg = e.to_string();
+                debs.iter()
+                    .map(|_| Err(Failure::install(msg.clone())))
+                    .collect()
+            });
+
+            let mut self_succeeded = false;
+            let mut other_failed = results.iter().any(|r| !r.ok);
+            let mut deb_results = Vec::new();
+            for (item, outcome) in debs.into_iter().zip(outcomes) {
+                let PreparedApp {
+                    entry,
+                    version,
+                    dir_guard,
+                    job_guard,
+                    ..
+                } = item;
+                drop(dir_guard);
+                drop(job_guard);
+                match outcome {
+                    Ok(()) => {
+                        if entry.id == SELF_ID {
+                            self_succeeded = true;
+                        }
+                        deb_results.push((entry.id, Ok(version)));
+                    }
+                    Err(f) => {
+                        if entry.id != SELF_ID {
+                            other_failed = true;
+                        }
+                        deb_results.push((entry.id, Err(f)));
+                    }
+                }
+            }
+            for (id, outcome) in deb_results {
+                match outcome {
+                    Ok(version) => results.push(BatchItemResult::ok(
+                        id,
+                        version,
+                        id == SELF_ID && other_failed,
+                    )),
+                    Err(f) => results.push(BatchItemResult::err(id, f)),
+                }
+            }
+            if self_succeeded && !other_failed {
+                platform::restart_self(&app);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let (self_items, regular): (Vec<PreparedApp>, Vec<PreparedApp>) =
+            prepared.into_iter().partition(|p| p.entry.id == SELF_ID);
+
+        for item in regular {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                dir_guard,
+                job_guard,
+            } = item;
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                platform::install(entry, package, &file)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+
+        let other_failed = results.iter().any(|r| !r.ok);
+        for item in self_items {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                mut dir_guard,
+                job_guard,
+            } = item;
+            if other_failed {
+                drop(dir_guard);
+                drop(job_guard);
+                results.push(BatchItemResult::err(
+                    entry.id,
+                    Failure::new(
+                        "skipped",
+                        "他のアプリの更新に失敗したため、Pinohub の更新を中止しました",
+                    ),
+                ));
+                continue;
+            }
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let app_handle = app.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || {
+                platform::install_self(entry, package, &file, &app_handle)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            if res.is_ok() {
+                dir_guard.keep = true;
+            }
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+    }
+
+    BatchInstallReply { results }
+}
+
 /// Active installs and their phase (`downloading`, `waiting`, `installing`).
 #[tauri::command]
 pub fn install_status() -> InstallStatusReply {
@@ -369,6 +738,21 @@ pub async fn open_catalog_app(id: String) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dedupe_targets_preserves_order_and_puts_self_last() {
+        let ids = vec![
+            "pinohub".to_string(),
+            "disnans".to_string(),
+            "fixplor".to_string(),
+            "disnans".to_string(),
+            "pinohub".to_string(),
+        ];
+        assert_eq!(
+            dedupe_targets(ids, "pinohub"),
+            vec!["disnans", "fixplor", "pinohub"]
+        );
+    }
 
     #[test]
     fn different_apps_run_together_and_same_app_is_refused() {

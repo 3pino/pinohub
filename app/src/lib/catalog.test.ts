@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { CatalogApp, InstallPhase, InstallResult } from './native';
+import type { BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from './native';
 
 // The native side answers when the test says so (a check of the latest versions takes seconds)
 type Reply = { apps: CatalogApp[]; beta: boolean };
 const pending: { checkLatest: boolean; resolve: (r: Reply) => void }[] = [];
 const pendingInstalls: { id: string; resolve: (r: InstallResult) => void }[] = [];
+const pendingBatches: { ids: string[]; resolve: (r: { results: BatchInstallResult[] }) => void }[] = [];
 const pendingStatuses: ((r: { states: Record<string, InstallPhase> }) => void)[] = [];
+const toasts: string[] = [];
 let savedBeta = true;
 
 vi.mock('./native', () => ({
@@ -16,10 +18,17 @@ vi.mock('./native', () => ({
       savedBeta = value;
     },
     installApp: (id: string) => new Promise<InstallResult>((resolve) => pendingInstalls.push({ id, resolve })),
+    installApps: (ids: string[]) => new Promise<{ results: BatchInstallResult[] }>((resolve) => pendingBatches.push({ ids, resolve })),
     installStatus: () => new Promise<{ states: Record<string, InstallPhase> }>((resolve) => pendingStatuses.push(resolve)),
   },
 }));
-vi.mock('./ui.svelte', () => ({ ui: { toast: () => {} } }));
+vi.mock('./ui.svelte', () => ({
+  ui: {
+    toast: (msg: string) => {
+      toasts.push(msg);
+    },
+  },
+}));
 
 const { catalog } = await import('./catalog.svelte');
 
@@ -49,8 +58,11 @@ describe('catalog', () => {
   beforeEach(() => {
     pending.length = 0;
     pendingInstalls.length = 0;
+    pendingBatches.length = 0;
     pendingStatuses.length = 0;
+    toasts.length = 0;
     savedBeta = true;
+    catalog.clearResults();
   });
 
   it('reads the beta switch before the check of the latest versions', async () => {
@@ -140,5 +152,45 @@ describe('catalog', () => {
     await answer([self]);
     await done;
     expect(catalog.selfUpdating).toBe(false);
+  });
+
+  it('updates all apps in one batch on desktop, skips running ones, and records per-app results', async () => {
+    const disnans = { ...app('1.0.0', '1.1.0'), id: 'disnans' };
+    const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
+    const kakiume = { ...app('1.0.0', '1.3.0'), id: 'kakiume' };
+
+    const single = catalog.install(disnans);
+    // disnans is already running; fixplor duplicate should also be ignored
+    const batch = catalog.updateAll([disnans, fixplor, fixplor, kakiume]);
+    expect(pendingBatches).toHaveLength(1);
+    expect(pendingBatches[0].ids).toEqual(['fixplor', 'kakiume']);
+    expect(catalog.jobs).toEqual({ disnans: 'downloading', fixplor: 'downloading', kakiume: 'downloading' });
+
+    const poll = catalog.pollStatus();
+    pendingStatuses.shift()?.({ states: { disnans: 'installing', fixplor: 'waiting', kakiume: 'downloading' } });
+    await poll;
+    expect(catalog.jobs).toEqual({ disnans: 'installing', fixplor: 'waiting', kakiume: 'downloading' });
+
+    pendingBatches.shift()?.resolve({
+      results: [
+        { id: 'fixplor', ok: true, version: '1.2.0' },
+        { id: 'kakiume', ok: false, code: 'install_failed', message: 'fcitx5 missing' },
+      ],
+    });
+    await settle();
+    await answer([disnans, { ...fixplor, installed: '1.2.0' }, kakiume]);
+    await batch;
+    expect(catalog.results.fixplor).toEqual({ ok: true, text: 'v1.2.0 に更新しました' });
+    expect(catalog.results.kakiume.ok).toBe(false);
+    expect(catalog.results.kakiume.text).toContain('fcitx5 missing');
+    expect(toasts.at(-1)).toBe('1 件成功、1 件失敗しました');
+
+    pendingInstalls.shift()?.resolve({ ok: true, version: '1.1.0' });
+    await settle();
+    await answer([{ ...disnans, installed: '1.1.0' }, { ...fixplor, installed: '1.2.0' }, kakiume]);
+    await answer([{ ...disnans, installed: '1.1.0', latest: '1.1.0' }, { ...fixplor, installed: '1.2.0', latest: '1.2.0' }, kakiume]);
+    await single;
+    expect(catalog.jobs).toEqual({});
+    expect(catalog.results.disnans).toEqual({ ok: true, text: 'v1.1.0 に更新しました' });
   });
 });
