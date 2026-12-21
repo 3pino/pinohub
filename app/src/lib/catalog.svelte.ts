@@ -220,9 +220,12 @@ class CatalogState {
     if (isAndroid) {
       const others = filtered.filter((a) => a.id !== 'pinohub');
       const self = filtered.find((a) => a.id === 'pinohub');
-      const results = await Promise.all(others.map((a) => this.runSingle(a, { quiet: true, refresh: false })));
+      const results: BatchInstallResult[] = await Promise.all(
+        others.map((a) => this.runSingle(a, { quiet: true, refresh: false })),
+      );
       if (self) {
-        if (results.every((r) => r.ok)) {
+        const allOk = results.every((r) => r.ok);
+        if (allOk) {
           results.push(await this.runSingle(self, { quiet: true, refresh: false }));
         } else {
           const skip: BatchInstallResult = {
