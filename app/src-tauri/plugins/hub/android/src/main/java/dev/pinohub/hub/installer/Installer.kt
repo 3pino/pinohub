@@ -129,26 +129,30 @@ object Installer {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
-        val dir = File(ctx.getExternalFilesDir(null), "apks/$subdir").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val apk = File(dir, entry.assetName(latest.version))
-        AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
-        // Only GitHub's release downloads (the redirect goes to its asset host).
-        download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
+        return InstallJobs.withDir("apks/$subdir") {
+            val dir = File(ctx.getExternalFilesDir(null), "apks/$subdir").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val apk = File(dir, entry.assetName(latest.version))
+            AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
+            // Only GitHub's release downloads (the redirect goes to its asset host).
+            download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
 
-        try {
-            verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
-            return InstallJobs.withInstallLock(onWait = { progress.waiting() }) {
-                val ready = ShizukuShell.state(ctx)
-                if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
-                AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
-                progress.installing()
-                pmInstall(ctx, apk)
-                AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
-                latest
+            try {
+                verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
+                InstallJobs.withInstallLock(onWait = { progress.waiting() }) {
+                    val ready = ShizukuShell.state(ctx)
+                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
+                    // Once more, now that it is this file's turn (it waited while another app installed)
+                    verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
+                    AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
+                    progress.installing()
+                    pmInstall(ctx, apk)
+                    AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
+                    latest
+                }
+            } finally {
+                apk.delete()
             }
-        } finally {
-            apk.delete()
         }
     }
 
@@ -160,23 +164,28 @@ object Installer {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
-        val dir = File(ctx.getExternalFilesDir(null), "apks/companion-${app.id}").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val apk = File(dir, "${app.id}.apk")
-        AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
-        download(app.apkUrl, apk, object : Progress {}) { it in app.apkHosts }
-        try {
-            val version = verify(ctx, app.pkg, app.certSha256, apk, null)
-            return InstallJobs.withInstallLock {
-                val ready = ShizukuShell.state(ctx)
-                if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
-                AppLog.i(TAG, "installing ${app.id} $version")
-                pmInstall(ctx, apk)
-                AppLog.i(TAG, "installed ${app.id} $version")
-                version
+        val subdir = "apks/companion-${app.id}"
+        return InstallJobs.withDir(subdir) {
+            val dir = File(ctx.getExternalFilesDir(null), subdir).apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val apk = File(dir, "${app.id}.apk")
+            AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
+            download(app.apkUrl, apk, object : Progress {}) { it in app.apkHosts }
+            try {
+                verify(ctx, app.pkg, app.certSha256, apk, null)
+                InstallJobs.withInstallLock {
+                    val ready = ShizukuShell.state(ctx)
+                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
+                    // Once more, now that it is this file's turn (it waited while another app installed)
+                    val version = verify(ctx, app.pkg, app.certSha256, apk, null)
+                    AppLog.i(TAG, "installing ${app.id} $version")
+                    pmInstall(ctx, apk)
+                    AppLog.i(TAG, "installed ${app.id} $version")
+                    version
+                }
+            } finally {
+                apk.delete()
             }
-        } finally {
-            apk.delete()
         }
     }
 

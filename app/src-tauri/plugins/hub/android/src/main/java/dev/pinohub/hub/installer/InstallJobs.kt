@@ -14,6 +14,7 @@ object InstallJobs {
 
     private val states = ConcurrentHashMap<String, String>()
     private val installLock = ReentrantLock(true)
+    private val busyDirs = ConcurrentHashMap.newKeySet<String>()
 
     /** Marks [id] as downloading. Returns false when [id] is already running. */
     fun begin(id: String): Boolean = states.putIfAbsent(id, DOWNLOADING) == null
@@ -27,6 +28,21 @@ object InstallJobs {
     }
 
     fun snapshot(): Map<String, String> = states.toMap()
+
+    /**
+     * Runs [block] while it alone uses the download folder [dir]: each install empties its folder
+     * first, so a second install of the same app (or companion) must not empty it under the first,
+     * between its check of the APK and `pm install`. Throws [Installer.Failure] `busy` when another
+     * install uses [dir].
+     */
+    fun <T> withDir(dir: String, block: () -> T): T {
+        if (!busyDirs.add(dir)) throw Installer.Failure("busy", "このアプリのインストールを実行中です")
+        try {
+            return block()
+        } finally {
+            busyDirs.remove(dir)
+        }
+    }
 
     /**
      * Runs [block] while holding the single install lock. Calls [onWait] only when another

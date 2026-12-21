@@ -73,4 +73,28 @@ class InstallJobsTest {
         first.join(5000)
         second.join(5000)
     }
+
+    @Test fun aDownloadFolderServesOneInstallAtATime() {
+        val ran = InstallJobs.withDir("apks/test-a") {
+            // The same folder is refused while it is in use; another folder is not
+            val refused = try {
+                InstallJobs.withDir("apks/test-a") { "ran" }
+                null
+            } catch (f: Installer.Failure) {
+                f.code
+            }
+            assertEquals("busy", refused)
+            assertEquals("other", InstallJobs.withDir("apks/test-b") { "other" })
+            "first"
+        }
+        assertEquals("first", ran)
+        // Free again once done, also after a failure inside
+        val failed = try {
+            InstallJobs.withDir<String>("apks/test-a") { throw Installer.Failure("download_failed", "x") }
+        } catch (f: Installer.Failure) {
+            f.code
+        }
+        assertEquals("download_failed", failed)
+        assertEquals("again", InstallJobs.withDir("apks/test-a") { "again" })
+    }
 }
