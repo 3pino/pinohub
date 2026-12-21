@@ -1,6 +1,6 @@
 # アプリとの連携（link）
 
-3pino Works のアプリ（Disnans・Fixplor・Offsave）は、サーバーのアドレスを自分では持たず、Pinohub に尋ねる。Pinohub は、サーバーとの接続（[development/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。計画は [development/plan_server-link.md](plan_server-link.md)。
+3pino Works のアプリ（Disnans・Fixplor・Offsave）は、サーバーのアドレスを自分では持たず、Pinohub に尋ねる。Pinohub は、サーバーとの接続（[development/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。全体の分担と決めたことは [development/server-link.md](server-link.md)。
 
 アプリ側は、tauri-kit の `tauri-plugin-pinohub` を使えば、この文書の中身を直接は扱わない。ここは、Pinohub 側の決まり。
 

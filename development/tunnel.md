@@ -134,7 +134,7 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 
 ## PC
 
-PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](plan_desktop-tailnet.md)。AdGuard・AdGuard VPN との連携は Android のみ。
+PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。AdGuard・AdGuard VPN との連携は Android のみ。
 
 ```
 Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel
@@ -155,14 +155,21 @@ Pinohub（Rust。トレイに常駐する間だけ）               app/src-taur
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
 - **tun**: 「他のアプリケーションでも使えるようにする」で有効にします。tailnet のアドレスと DNS だけを tun に入れます。オンのときは、tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` だけで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。オフのときは着信を受け付けません。
-- **Tailscale アプリ**: 動作中は内蔵コアを停止し、通信を OS に任せます。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
-- **MagicDNS**: 検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
+- **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
+- **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
 - **権限**:
   - **Linux**: `.deb` の postinst は、`root` と `sudo` グループだけが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無ければプロキシに戻ります。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスだけに限定されません。
   - **Windows**: 管理者権限（UAC）を 1 回だけ求める（トグルを入れたとき）。`%ProgramData%\Pinohub\core\`（管理者だけが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」だけで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」だけにし、タスクが動かすコアと設定も管理者だけが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアや管理者用の設定が更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシだけ）。ポートと `api` の秘密は、設定のときに決めて固定する。Windows は Hyper-V・WSL・Docker のために、使えないポートの範囲を予約し、再起動で動かす。固定したポートがその範囲に入ると、コアは `listen … bind: An attempt was made to access a socket in a way forbidden by its access permissions` で、すぐ終わる（タスクの結果は 1）。Pinohub は、起動の前にポートを自分で開いてみて、拒まれたら、許可をもう一度求める状態に戻す（新しいポートを決め直す）。タスクが動いている間は、ポートが使用中なので調べない。アンインストールで全部消す（NSIS のフック）
   - タスク `Pinohub Core` が動かすのは、コアではなく `run-core.cmd`。コアを起動し、標準エラーを `core.stderr.log` に残す（タスクは捨てる）。起動のたびに、前の回の `core.log` と `core.stderr.log` を `core.prev.log`・`core.stderr.prev.log` に移す。コアの終了コードが、タスクの結果になる
   - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `stop-core.ps1`）。`schtasks /End` が止めるのは `run-core.cmd` だけで、起動したコアは残る（実機で確認）。`stop-core.ps1` は、パスが `%ProgramData%\Pinohub\core\pinohub-core.exe` のコアを止めてから、タスクを止める。利用者の `pinohub-core`（tun なし）は止めない。強制終了後のコアは、同じ設定なら次の起動で再利用し、別の設定なら停止する
 - **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身だけが使う
+- **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` だけで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
+- **デバイスの名前**: 既定は `pinohub-<PC の名前>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
+- **配布と更新**: `.deb` と NSIS のインストーラーだけ（`release.yml` の `bundles: deb nsis`）。AppImage は、コアに権限を付けられないので出しません。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
+- **アンインストール**: NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` では動かない）、UAC の承認を得て、タスクと `%ProgramData%\Pinohub` を消します。
+- **強制終了のあと**: Windows の管理者権限のコアは残りますが、tailnet を保つだけで害は無いので、残してよいことにしています。止めるのは、アンインストールか、`Pinohub Core Stop`。
+- **設定の失敗**: 管理者権限での設定（`tunnel/elevated.rs`）の記録は `%TEMP%\pinohub-setup.log`。コアのファイルが使用中で上書きできないことがあるので、コアを止めたあと、解放を待ってからコピーし直します。
+- **コアの大きさ**: Linux・Windows とも約 60 MB（使わない機能は、ビルドのタグで外してあります）。ビルドは GitHub Actions だけ（`core/build.sh desktop`、`core.yml`）。タグ `core-N` を公開し、`core/core.release` を上げます。
 - **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
 
 ## コア（libbox.aar）
@@ -210,6 +217,13 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 AdGuard の zip には、圧縮しないエントリーで、大きさをデータの後ろに書いたもの（データディスクリプタ付きの STORED）がある。Java の `ZipInputStream` はここから先を読めない（Android では、エラーにならずに読み終わったことになる）。そのため、いったんファイルに写して `ZipFile`（末尾の目次から読む）で読む。
 
 違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して Pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
+
+## PC で確認した記録が無いこと
+
+- Windows: 新規インストールと更新。管理者権限の設定が古いとき、起動時に通知が一度出て、スイッチがオフの表示になる。Settings とタスクバーにバッジが出る（最小化・開き直しても、再承認までは消えない）。承認するとバッジが消える。設定を再利用できるときは、バッジも通知も出ない。タスクの起動・停止、短い名前の解決、Tailscale アプリとの切り替え、アンインストール、設定フォルダの所有者と権限
+- Windows と Linux: Apps タブからの自己更新と自動再起動。「ログイン時に起動」「他のアプリケーションでも使えるようにする」を変えたあとの、ノードの状態の維持。別のデバイスから SSH・SMB・Orca に接続でき、Pinohub のプロキシと API には接続できないこと
+- Linux: 自動再起動からの復旧。権限が `/usr/lib/pinohub/pinohub-core` にだけ付き、`/usr/bin/pinohub-core` には付かないこと。ログインのあと、DNS の認証を求められずに、短い名前と完全な名前を解決できること。ログインの前の復旧は、保証しない
+- Android と PC: 狭い画面で IP が一行に収まり、名前の列との間が空きすぎないこと。長い IPv6 が省略されたとき、コピーで全文が取れること。Tailscale の管理画面への移動
 
 ## まだ確認していないこと
 
