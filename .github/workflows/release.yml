@@ -26,7 +26,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7
       - id: create
-        uses: 3pino/works/.github/actions/release-create@v0.19.0
+        uses: 3pino/works/.github/actions/release-create@v0.20.0
         with:
           app: pinohub
 
@@ -95,7 +95,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
       # Node・Java・Rust・NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の tauri-build）
-      - uses: 3pino/works/.github/actions/tauri-build@v0.19.0
+      - uses: 3pino/works/.github/actions/tauri-build@v0.20.0
         with:
           job: android-release
           app: pinohub
@@ -111,7 +111,7 @@ jobs:
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-26.04
     steps:
-      - uses: 3pino/works/.github/actions/release-publish@v0.19.0
+      - uses: 3pino/works/.github/actions/release-publish@v0.20.0
         with:
           app: pinohub
           bundles: deb nsis   # AppImage は出さない（tailnet のコアに権限を付けられない）

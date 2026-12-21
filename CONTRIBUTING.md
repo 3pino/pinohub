@@ -17,8 +17,8 @@ Pinohub の開発・リリースの手順です。利用の説明は [README.md]
 
 ```sh
 git config core.hooksPath .githooks                         # 一度だけ。commit の前に check-typos --staged（誤字・画面の言葉）を動かす
-npx --yes -p github:3pino/works#v0.19.0 check-docs
-npx --yes -p github:3pino/works#v0.19.0 check-typos         # 誤字と画面の言葉（共通の語と scripts/typos.tsv）
+npx --yes -p github:3pino/works#v0.20.0 check-docs
+npx --yes -p github:3pino/works#v0.20.0 check-typos         # 誤字と画面の言葉（共通の語と scripts/typos.tsv）
 cd app && npm install && npm run check && npm test          # 画面の型検査・試験
 cd app/src-tauri/gen/android && ./gradlew :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
 ```
@@ -51,7 +51,7 @@ cd app && npx tauri build --no-bundle
 ## リリースの作り方
 
 ```sh
-npx --yes -p github:3pino/works#v0.19.0 release-version bump 0.2.0   # 版をそろえる（scripts/version-files.txt の全ファイルと Cargo.lock）
+npx --yes -p github:3pino/works#v0.20.0 release-version bump 0.2.0   # 版をそろえる（scripts/version-files.txt の全ファイルと Cargo.lock）
 git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0   # Actions がビルドし、署名して、Release を公開する
 ```
