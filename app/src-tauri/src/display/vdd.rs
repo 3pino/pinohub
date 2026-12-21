@@ -117,6 +117,26 @@ pub fn xml_with_mode(xml: &str, mode: Mode) -> Option<String> {
     Some(out)
 }
 
+/// The mode indices of the display paths that stay on the desktop (source, target), renumbered for the modes that
+/// they use: the new indices, and which of the old modes are kept, in their new order. `u32::MAX` is no mode.
+pub fn renumber_modes(uses: &[(u32, u32)]) -> (Vec<(u32, u32)>, Vec<usize>) {
+    let mut kept: Vec<usize> = Vec::new();
+    let mut take = |index: u32| -> u32 {
+        if index == u32::MAX {
+            return index;
+        }
+        match kept.iter().position(|&k| k == index as usize) {
+            Some(at) => at as u32,
+            None => {
+                kept.push(index as usize);
+                (kept.len() - 1) as u32
+            }
+        }
+    };
+    let renumbered = uses.iter().map(|&(s, t)| (take(s), take(t))).collect();
+    (renumbered, kept)
+}
+
 /// A command for the driver's pipe: UTF-16 text.
 pub fn pipe_message(text: &str) -> Vec<u8> {
     text.encode_utf16().flat_map(|u| u.to_le_bytes()).collect()
@@ -275,6 +295,12 @@ mod platform {
     use super::*;
     use crate::tunnel::run_elevated;
     use std::time::{Duration, Instant};
+    use windows_sys::Win32::Devices::Display::{
+        DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
+        SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
+        DISPLAYCONFIG_PATH_INFO, DISPLAYCONFIG_SOURCE_DEVICE_NAME, QDC_ONLY_ACTIVE_PATHS,
+        SDC_ALLOW_CHANGES, SDC_APPLY, SDC_USE_SUPPLIED_DISPLAY_CONFIG,
+    };
     use windows_sys::Win32::Foundation::RECT;
     use windows_sys::Win32::Graphics::Gdi::{
         ChangeDisplaySettingsExW, EnumDisplayDevicesW, EnumDisplayMonitors, EnumDisplaySettingsW,
@@ -544,8 +570,125 @@ mod platform {
         .ok_or_else(|| "仮想モニターの解像度が変わりません".to_string())
     }
 
-    /// Takes the monitor away (disables the driver's device). It is safe to call it when there is none.
+    /// The GDI name (`\\.\DISPLAY5`) of a display path's source.
+    fn source_name(path: &DISPLAYCONFIG_PATH_INFO) -> Option<String> {
+        let mut request = DISPLAYCONFIG_SOURCE_DEVICE_NAME::default();
+        request.header.r#type = DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME;
+        request.header.size = std::mem::size_of::<DISPLAYCONFIG_SOURCE_DEVICE_NAME>() as u32;
+        request.header.adapterId = path.sourceInfo.adapterId;
+        request.header.id = path.sourceInfo.id;
+        // SAFETY: the header starts the request, and says how large the request is
+        let result = unsafe { DisplayConfigGetDeviceInfo(&mut request.header) };
+        (result == 0).then(|| text(&request.viewGdiDeviceName))
+    }
+
+    /// Takes the monitor `name` off the desktop, the other monitors as they are. Not saved: the next time the
+    /// driver's monitor comes, Windows puts it on the desktop as before.
+    fn detach(name: &str) -> Result<(), String> {
+        const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
+        for _ in 0..3 {
+            let (mut path_count, mut mode_count) = (0u32, 0u32);
+            // SAFETY: the counts are valid for the call
+            let sized = unsafe {
+                GetDisplayConfigBufferSizes(QDC_ONLY_ACTIVE_PATHS, &mut path_count, &mut mode_count)
+            };
+            if sized != 0 {
+                return Err(format!("画面の構成を取得できません（{sized}）"));
+            }
+            let mut paths = vec![DISPLAYCONFIG_PATH_INFO::default(); path_count as usize];
+            let mut modes = vec![DISPLAYCONFIG_MODE_INFO::default(); mode_count as usize];
+            // SAFETY: the lists are as long as the counts say
+            let queried = unsafe {
+                QueryDisplayConfig(
+                    QDC_ONLY_ACTIVE_PATHS,
+                    &mut path_count,
+                    paths.as_mut_ptr(),
+                    &mut mode_count,
+                    modes.as_mut_ptr(),
+                    std::ptr::null_mut(),
+                )
+            };
+            // The displays changed between the two calls
+            if queried == ERROR_INSUFFICIENT_BUFFER {
+                continue;
+            }
+            if queried != 0 {
+                return Err(format!("画面の構成を取得できません（{queried}）"));
+            }
+            paths.truncate(path_count as usize);
+            modes.truncate(mode_count as usize);
+            let all = paths.len();
+            let mut stay: Vec<DISPLAYCONFIG_PATH_INFO> = paths
+                .into_iter()
+                .filter(|p| source_name(p).as_deref() != Some(name))
+                .collect();
+            if stay.len() == all {
+                return Ok(());
+            }
+            if stay.is_empty() {
+                return Err("他の画面がありません".to_string());
+            }
+            // SAFETY: without QDC_VIRTUAL_MODE_AWARE, the unions hold the mode indices
+            let uses: Vec<(u32, u32)> = stay
+                .iter()
+                .map(|p| unsafe {
+                    (
+                        p.sourceInfo.Anonymous.modeInfoIdx,
+                        p.targetInfo.Anonymous.modeInfoIdx,
+                    )
+                })
+                .collect();
+            let (renumbered, kept) = renumber_modes(&uses);
+            if kept.iter().any(|&i| i >= modes.len()) {
+                return Err("画面の構成が合いません".to_string());
+            }
+            for (path, (source, target)) in stay.iter_mut().zip(renumbered) {
+                path.sourceInfo.Anonymous.modeInfoIdx = source;
+                path.targetInfo.Anonymous.modeInfoIdx = target;
+            }
+            let modes: Vec<DISPLAYCONFIG_MODE_INFO> = kept.iter().map(|&i| modes[i]).collect();
+            // SAFETY: the lists are as long as the counts given
+            let set = unsafe {
+                SetDisplayConfig(
+                    stay.len() as u32,
+                    stay.as_ptr(),
+                    modes.len() as u32,
+                    modes.as_ptr(),
+                    SDC_APPLY | SDC_USE_SUPPLIED_DISPLAY_CONFIG | SDC_ALLOW_CHANGES,
+                )
+            };
+            return if set == 0 {
+                Ok(())
+            } else {
+                Err(format!("仮想モニターを外せません（{set}）"))
+            };
+        }
+        Err("画面の構成が変わり続けています".to_string())
+    }
+
+    /// Takes the monitor away (disables the driver's device). It is safe to call it when there is none. Blocks.
+    ///
+    /// The monitor leaves the desktop first. Disabling the device of a monitor that is on the desktop stops
+    /// Windows' compositor (DWM) for good: the whole screen freezes until the graphics are reset
+    /// (`Win` + `Ctrl` + `Shift` + `B`). When it cannot leave, the device stays enabled (the monitor stays).
     pub fn close() {
+        if let Some(monitor) = find_monitor() {
+            if let Err(why) = detach(&monitor.name) {
+                super::super::log::line(&format!("the monitor stays: {why}"));
+                return;
+            }
+            if wait(Duration::from_secs(5), || {
+                find_monitor().is_none().then_some(())
+            })
+            .is_none()
+            {
+                super::super::log::line("the monitor stays: it did not leave the desktop");
+                return;
+            }
+            // The compositor lets go of the monitor after it left
+            std::thread::sleep(Duration::from_millis(500));
+            super::super::log::line("the monitor left the desktop");
+        }
         let _ = run_hidden("schtasks.exe", &["/Run", "/TN", TASK_OFF]);
     }
 }
@@ -642,6 +785,20 @@ mod tests {
         assert_eq!(xml_with_mode(&next, mode).unwrap(), next);
         assert!(next.ends_with("</resolutions>\n</vdd_settings>\n"));
         assert_eq!(xml_with_mode("<vdd_settings/>", mode), None);
+    }
+
+    #[test]
+    fn the_modes_of_the_paths_that_stay_are_renumbered() {
+        const NONE: u32 = u32::MAX;
+        // Two paths stay, and the one between them (modes 2 and 3) left
+        let (renumbered, kept) = renumber_modes(&[(1, 0), (5, 4)]);
+        assert_eq!(renumbered, vec![(0, 1), (2, 3)]);
+        assert_eq!(kept, vec![1, 0, 5, 4]);
+        // No mode, and a mode that two paths share (a clone)
+        let (renumbered, kept) = renumber_modes(&[(3, NONE), (3, 6)]);
+        assert_eq!(renumbered, vec![(0, NONE), (0, 1)]);
+        assert_eq!(kept, vec![3, 6]);
+        assert_eq!(renumber_modes(&[]), (vec![], vec![]));
     }
 
     #[test]
