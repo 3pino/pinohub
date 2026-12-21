@@ -5,7 +5,7 @@ import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
 import { appAction, installErrorText, keepLatest } from './apps';
 import { errorText } from './errors';
-import { isAndroid, native, type CatalogApp, type ShizukuStatus } from './native';
+import { isAndroid, native, type CatalogApp, type InstallPhase, type ShizukuStatus } from './native';
 import { ui } from './ui.svelte';
 
 /** When the latest versions were last read by the watch (localStorage). */
@@ -17,8 +17,12 @@ class CatalogState {
   /** Pre-releases count as the latest too. Null until read (the switch waits). */
   beta = $state<boolean | null>(null);
   checking = $state(false);
-  /** The app being installed (one at a time). */
-  installing = $state<string | null>(null);
+  /** Active installs and their phase (`downloading`, `waiting`, `installing`), keyed by app id. */
+  jobs = $state<Record<string, InstallPhase>>({});
+  /** True while at least one app is being installed or updated. */
+  installing = $derived(Object.keys(this.jobs).length > 0);
+  /** True while Pinohub itself is updating (installing it closes or restarts the app). */
+  selfUpdating = $derived('pinohub' in this.jobs);
   /** The latest versions have been read once (until then, no app counts as having an update). */
   checked = $state(false);
   /** How many installed apps have a newer version (the Apps tab's badge, a PC's taskbar). */
@@ -27,6 +31,10 @@ class CatalogState {
   private generation = 0;
   /** A check was asked for while one ran: one more follows it. */
   private again = false;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private polling = false;
+  private statusSeq = 0;
+  private jobSeq: Record<string, number> = {};
 
   async loadShizuku(): Promise<void> {
     if (!isAndroid) return;
@@ -89,10 +97,41 @@ class CatalogState {
     await this.loadApps(true);
   }
 
+  private syncPolling(): void {
+    const hasJobs = Object.keys(this.jobs).length > 0;
+    if (hasJobs && this.pollTimer === null) {
+      this.pollTimer = setInterval(() => void this.pollStatus(), 250);
+    } else if (!hasJobs && this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  /** Asks the backend for each active install's current phase. */
+  async pollStatus(): Promise<void> {
+    if (this.polling || !this.installing) return;
+    this.polling = true;
+    const seq = ++this.statusSeq;
+    try {
+      const r = await native.installStatus();
+      for (const [id, phase] of Object.entries(r.states)) {
+        // Ignore entries that already finished or were restarted after this poll began
+        if (!(id in this.jobs) || (this.jobSeq[id] ?? 0) > seq) continue;
+        if (this.jobs[id] !== phase) this.jobs[id] = phase;
+      }
+    } catch {
+      // Status polling is best-effort; the install call itself reports failures.
+    } finally {
+      this.polling = false;
+    }
+  }
+
   /** Installs or updates; runs on while the screen is closed (the result comes as a toast). */
   async install(app: CatalogApp): Promise<void> {
-    if (this.installing) return;
-    this.installing = app.id;
+    if (app.id in this.jobs) return;
+    this.jobSeq[app.id] = ++this.statusSeq;
+    this.jobs[app.id] = 'downloading';
+    this.syncPolling();
     try {
       const r = await native.installApp(app.id);
       if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
@@ -100,8 +139,11 @@ class CatalogState {
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      this.installing = null;
-      await this.loadApps(false).then(() => this.loadApps(true));
+      delete this.jobs[app.id];
+      delete this.jobSeq[app.id];
+      this.syncPolling();
+      await this.loadApps(false);
+      if (Object.keys(this.jobs).length === 0) await this.loadApps(true);
     }
   }
 }

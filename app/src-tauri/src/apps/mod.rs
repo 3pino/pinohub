@@ -1,10 +1,11 @@
 //! Installing and updating the 3pino Works apps on a PC (Linux and Windows). The Android side is the
-//! Kotlin plugin (installer/, through Shizuku); the screen calls the same four commands on both:
-//! `catalog`, `set_beta`, `install_app`, `open_catalog_app`.
+//! Kotlin plugin (installer/, through Shizuku); the screen calls the same commands on both:
+//! `catalog`, `set_beta`, `install_app`, `install_status`, `open_catalog_app`.
 //!
 //! The steps of an install: the latest version (`release`) -> the file and its `.sig` from GitHub ->
 //! the signature against the key pinned in the catalog (`signature`) -> the OS's way to install
-//! (`linux`, `windows`). A file with a wrong signature is never installed.
+//! (`linux`, `windows`). A file with a wrong signature is never installed. Downloads run in parallel
+//! across apps; only the OS install step waits its turn so package managers and prompts do not collide.
 
 mod catalog;
 #[cfg(target_os = "linux")]
@@ -25,8 +26,9 @@ use catalog::Entry;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 use tauri::AppHandle;
 
@@ -140,43 +142,132 @@ pub fn set_beta(value: bool) -> Result<(), String> {
     store::set_beta(value)
 }
 
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// Where an active install is: downloading/verifying, waiting for the install lock, or installing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Downloading,
+    Waiting,
+    Installing,
+}
 
-struct Busy;
+#[derive(Serialize)]
+pub struct InstallStatusReply {
+    states: BTreeMap<String, Phase>,
+}
 
-impl Busy {
-    fn take() -> Option<Self> {
-        (!BUSY.swap(true, Ordering::SeqCst)).then_some(Busy)
+/// Active installs from the apps screen, keyed by app id.
+struct InstallJobs {
+    states: Mutex<BTreeMap<String, Phase>>,
+}
+
+impl InstallJobs {
+    const fn new() -> Self {
+        Self {
+            states: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Marks `id` as downloading. Returns `false` when `id` is already running.
+    fn begin(&self, id: &str) -> bool {
+        let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        if states.contains_key(id) {
+            return false;
+        }
+        states.insert(id.to_string(), Phase::Downloading);
+        true
+    }
+
+    fn set_phase(&self, id: &str, phase: Phase) {
+        let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = states.get_mut(id) {
+            *slot = phase;
+        }
+    }
+
+    fn end(&self, id: &str) {
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    fn snapshot(&self) -> BTreeMap<String, Phase> {
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
-impl Drop for Busy {
+struct JobGuard<'a> {
+    jobs: &'a InstallJobs,
+    id: &'a str,
+}
+
+impl<'a> JobGuard<'a> {
+    fn start(jobs: &'a InstallJobs, id: &'a str) -> Option<Self> {
+        jobs.begin(id).then_some(Self { jobs, id })
+    }
+}
+
+impl Drop for JobGuard<'_> {
     fn drop(&mut self) {
-        BUSY.store(false, Ordering::SeqCst);
+        self.jobs.end(self.id);
     }
 }
 
-/// A private folder for the files being installed (the file must not change between the check and the install).
-fn downloads_dir() -> Result<PathBuf, String> {
-    let dir = dirs::cache_dir()
-        .ok_or("no cache folder")?
-        .join("pinohub")
-        .join("downloads");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+struct DirGuard {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+static JOBS: InstallJobs = InstallJobs::new();
+/// Fair FIFO lock around the OS install step (`dpkg`, NSIS, UAC/polkit prompts).
+static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// A private per-app folder for the files being installed (files must not change between check and
+/// install, and concurrent apps must not wipe each other's downloads).
+fn download_dir_in(base: &Path, id: &str) -> Result<PathBuf, String> {
+    make_private_dir(base)?;
+    let dir = base.join(id);
+    let _ = std::fs::remove_dir_all(&dir);
+    make_private_dir(&dir)?;
     Ok(dir)
+}
+
+fn downloads_dir(id: &str) -> Result<PathBuf, String> {
+    let base = dirs::cache_dir()
+        .ok_or("no cache folder")?
+        .join("pinohub")
+        .join("downloads");
+    download_dir_in(&base, id)
 }
 
 async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     let entry = catalog::by_id(id)
         .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
-    let _busy = Busy::take().ok_or_else(|| Failure::new("busy", "別のインストールを実行中です"))?;
+    let _job = JobGuard::start(&JOBS, entry.id)
+        .ok_or_else(|| Failure::new("busy", "このアプリのインストールを実行中です"))?;
 
     let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
         .await
@@ -192,7 +283,11 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     }
     let name = entry.asset_name(&version, package);
 
-    let dir = downloads_dir().map_err(|e| Failure::new("download_failed", e))?;
+    let dir = downloads_dir(entry.id).map_err(|e| Failure::new("download_failed", e))?;
+    let mut dir_guard = DirGuard {
+        path: dir.clone(),
+        keep: false,
+    };
     let file = dir.join(&name);
     let url = entry.download_url(&tag, &name);
     release::download(&url, &file)
@@ -203,15 +298,31 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .map_err(|e| Failure::new("download_failed", format!("署名: {e}")))?;
 
     let pubkey = entry.pubkey;
-    let installed = {
+    {
         let file = file.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
             let data =
                 std::fs::read(&file).map_err(|e| Failure::new("download_failed", e.to_string()))?;
-            signature::verify(pubkey, &sig, &data).map_err(|e| Failure::new("bad_signature", e))?;
-            drop(data);
+            signature::verify(pubkey, &sig, &data).map_err(|e| Failure::new("bad_signature", e))
+        })
+        .await
+        .map_err(|e| Failure::install(e.to_string()))??;
+    }
+
+    let _install_guard = match INSTALL_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            JOBS.set_phase(entry.id, Phase::Waiting);
+            INSTALL_LOCK.lock().await
+        }
+    };
+    JOBS.set_phase(entry.id, Phase::Installing);
+
+    let installed = {
+        let file = file.clone();
+        tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
             if is_self {
-                // The app ends and starts again (what is left of the file is cleared by the next download)
+                // The app ends and starts again (the detached installer on Windows still reads the file)
                 return platform::install_self(entry, package, &file, &app);
             }
             platform::install(entry, package, &file)
@@ -219,13 +330,19 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .await
         .map_err(|e| Failure::install(e.to_string()))?
     };
-    if is_self {
-        installed?;
-        return Ok(version);
+    if is_self && installed.is_ok() {
+        dir_guard.keep = true;
     }
-    let _ = std::fs::remove_dir_all(&dir);
     installed?;
     Ok(version)
+}
+
+/// Active installs and their phase (`downloading`, `waiting`, `installing`).
+#[tauri::command]
+pub fn install_status() -> InstallStatusReply {
+    InstallStatusReply {
+        states: JOBS.snapshot(),
+    }
 }
 
 /// Downloads the latest version of the app, checks its signature and installs it.
@@ -251,6 +368,57 @@ pub async fn open_catalog_app(id: String) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn different_apps_run_together_and_same_app_is_refused() {
+        let jobs = InstallJobs::new();
+        let disnans = JobGuard::start(&jobs, "disnans").unwrap();
+        let fixplor = JobGuard::start(&jobs, "fixplor").unwrap();
+        assert!(JobGuard::start(&jobs, "disnans").is_none());
+
+        assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Downloading));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Downloading));
+
+        jobs.set_phase("disnans", Phase::Installing);
+        jobs.set_phase("fixplor", Phase::Waiting);
+        assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Installing));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
+
+        drop(disnans);
+        assert!(!jobs.snapshot().contains_key("disnans"));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
+
+        jobs.set_phase("disnans", Phase::Installing);
+        assert!(!jobs.snapshot().contains_key("disnans"));
+
+        drop(fixplor);
+        assert!(jobs.snapshot().is_empty());
+    }
+
+    #[test]
+    fn download_dirs_are_isolated_per_app() {
+        let base = std::env::temp_dir().join(format!("pinohub-downloads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir_a = download_dir_in(&base, "disnans").unwrap();
+        let file_a = dir_a.join("disnans.deb");
+        std::fs::write(&file_a, b"a").unwrap();
+
+        let dir_b = download_dir_in(&base, "fixplor").unwrap();
+        let file_b = dir_b.join("fixplor.deb");
+        std::fs::write(&file_b, b"b").unwrap();
+
+        assert!(file_a.exists());
+        assert!(file_b.exists());
+        drop(DirGuard {
+            path: dir_a,
+            keep: false,
+        });
+        assert!(!file_a.exists());
+        assert!(file_b.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
     /// On this PC, against GitHub: `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]

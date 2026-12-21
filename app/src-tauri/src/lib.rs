@@ -84,6 +84,7 @@ pub fn run() {
             apps::catalog,
             apps::set_beta,
             apps::install_app,
+            apps::install_status,
             apps::open_catalog_app,
             tray::set_update_badge,
             onboarding::pc_onboarded,

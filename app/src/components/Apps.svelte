@@ -10,6 +10,7 @@
   import {
     appAction,
     isPrerelease,
+    PHASE_TEXT,
     SHIZUKU_SOURCES,
     SHIZUKU_TEXT,
     WORKS_LOGOS,
@@ -29,6 +30,8 @@
   const apps = $derived(catalog.apps);
   const checking = $derived(catalog.checking);
   const installing = $derived(catalog.installing);
+  const selfUpdating = $derived(catalog.selfUpdating);
+  const jobs = $derived(catalog.jobs);
 
   onMount(() => {
     void catalog.loadShizuku();
@@ -71,7 +74,7 @@
     if (app.id === 'pinohub') {
       const ok = await ui.confirm({
         title: 'Pinohub を更新しますか？',
-        body: 'アプリが一度閉じます。',
+        body: installing ? 'アプリが一度閉じます。他のアプリの更新も中断されます。' : 'アプリが一度閉じます。',
         okLabel: '更新する',
       });
       if (!ok) return;
@@ -161,7 +164,7 @@
             {#if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
             {:else}
-              <Button variant="primary" icon={Download} disabled={installing !== null} onclick={() => setUpCompanion(app)}>
+              <Button variant="primary" icon={Download} disabled={selfUpdating} onclick={() => setUpCompanion(app)}>
                 インストール
               </Button>
             {/if}
@@ -177,19 +180,20 @@
         <Toggle
           label="ベータ版"
           checked={catalog.beta ?? false}
-          disabled={catalog.beta === null || installing !== null}
+          disabled={catalog.beta === null || installing}
           onchange={(on) => catalog.setBeta(on)}
         />
       {/snippet}
     </SettingRow>
     <div class="row">
       <span class="grow"></span>
-      <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={checkAll}>
+      <Button icon={RefreshCw} disabled={checking || installing} onclick={checkAll}>
         {checking ? '確認中' : '確認'}
       </Button>
     </div>
     {#each apps as app (app.id)}
       {@const action = appAction(app)}
+      {@const phase = jobs[app.id]}
       <div class="setting-row">
         <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
         <div class="setting-row-info">
@@ -200,10 +204,10 @@
           <div class="setting-row-description">{describe(app, action)}</div>
         </div>
         <div class="setting-row-control">
-          {#if installing === app.id}
-            <StatusLine busy>インストール中</StatusLine>
+          {#if phase}
+            <StatusLine busy>{PHASE_TEXT[phase]}</StatusLine>
           {:else if action !== 'none'}
-            <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => install(app)}>
+            <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={() => install(app)}>
               {actionLabel[action]}
             </Button>
           {:else if app.installed && app.id !== 'pinohub'}

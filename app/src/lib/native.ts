@@ -239,6 +239,8 @@ export interface DisplayOptions {
   fps: number;
 }
 
+export type InstallPhase = 'downloading' | 'waiting' | 'installing';
+
 export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
@@ -287,6 +289,8 @@ export const native = {
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
+  /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). */
+  installStatus: () => call<{ states: Record<string, InstallPhase> }>('install_status'),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
   installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),
   setOnboarded: (value: boolean) => call<void>('set_onboarded', { value }),
