@@ -11,7 +11,7 @@
 //! - `usb`, `offer`, `toast`: the question, when a device with USB debugging is joined, whether it is to be the
 //!   extra screen (on this PC: a toast; on the device: a notification)
 //! - `control`: the line the device uses to ask this PC to start, from its own dialog
-//! - `log`: `display.log`; `watch`: whether the desktop answers, while it is used and after; `diagnose`: the
+//! - `log`: `display.log`; `desktop`: whether the desktop answers, while it is used and after; `diagnose`: the
 //!   report's part about the extra screen
 
 // What is only for Windows (the session and what it uses) is not used on another OS
@@ -19,6 +19,7 @@
 
 mod adb;
 mod control;
+mod desktop;
 pub mod diagnose;
 mod encoder;
 mod inject;
@@ -34,7 +35,6 @@ mod tools;
 mod touch;
 mod usb;
 mod vdd;
-mod watch;
 
 use options::Options as Chosen;
 use serde::Serialize;

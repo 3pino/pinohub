@@ -688,7 +688,7 @@ mod platform {
     /// Windows' compositor (DWM) for good: the whole screen freezes until the graphics are reset
     /// (`Win` + `Ctrl` + `Shift` + `B`). When it cannot leave, the device stays enabled (the monitor stays).
     pub fn close() {
-        use super::super::watch::step;
+        use super::super::desktop::step;
         if let Some(monitor) = find_monitor() {
             step("taking the monitor off the desktop");
             if let Err(why) = detach(&monitor.name) {
@@ -715,8 +715,8 @@ mod platform {
         }
     }
 
-    /// The driver's adapter and its monitor as the desktop has them now, for the watch (`watch.rs`).
-    pub fn desktop_state() -> super::super::watch::Seen {
+    /// The driver's adapter and its monitor as the desktop has them now, for the watch (`desktop.rs`).
+    pub fn desktop_state() -> super::super::desktop::Seen {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
         let (mut adapter, mut on_desktop) = (false, false);
         for device in display_devices() {
@@ -727,7 +727,7 @@ mod platform {
         }
         // SAFETY: no arguments to get wrong
         let monitors = unsafe { GetSystemMetrics(SM_CMONITORS) };
-        super::super::watch::Seen {
+        super::super::desktop::Seen {
             adapter,
             on_desktop,
             monitors,
