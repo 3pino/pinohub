@@ -207,7 +207,7 @@ struct JobGuard<'a> {
 
 impl<'a> JobGuard<'a> {
     fn start(jobs: &'a InstallJobs, id: &'a str) -> Option<Self> {
-        jobs.begin(id).then_some(Self { jobs, id })
+        jobs.begin(id).then(|| Self { jobs, id })
     }
 }
 
