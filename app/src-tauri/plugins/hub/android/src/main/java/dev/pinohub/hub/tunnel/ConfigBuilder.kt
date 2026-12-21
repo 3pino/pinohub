@@ -23,7 +23,7 @@ class TunnelPaths(filesDir: File) {
 }
 
 /**
- * Builds the sing-box config from [TunnelOptions]. The shape is fixed (docs/tunnel.md):
+ * Builds the sing-box config from [TunnelOptions]. The shape is fixed (development/tunnel.md):
  *
  *   mixed inbound 127.0.0.1:<port>   ->  AdGuard's outbound proxy points here
  *   tun inbound (no AdGuard only)    ->  pinohub is the VPN itself

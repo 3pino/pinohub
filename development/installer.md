@@ -78,6 +78,6 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ## これから
 
-- 3pino のアプリから Pinohub に更新を頼む機能（[docs/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは Pinohub だけにする）
+- 3pino のアプリから Pinohub に更新を頼む機能（[development/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは Pinohub だけにする）
 - Shizuku 自身の更新（Shizuku 自身を Shizuku で入れ替えられるか）を確認する
 - 実機で: shell が `Android/data` のファイルを読めるか、Pinohub 自身の更新が終わるまで進むか

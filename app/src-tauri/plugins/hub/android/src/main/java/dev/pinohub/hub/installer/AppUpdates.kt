@@ -9,7 +9,7 @@ import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
- * The 3pino Works apps ask pinohub to update themselves (docs/link.md, "更新を頼む"): tauri-kit's
+ * The 3pino Works apps ask pinohub to update themselves (development/link.md, "更新を頼む"): tauri-kit's
  * `apk-updater` calls `update` with the tag it found, then reads `update_status` until the app is
  * replaced. Pinohub installs only the asking app ([Link.trusted] checked its signer), only from the
  * catalog's repository, only a newer version, and only an APK signed with the catalog's certificate

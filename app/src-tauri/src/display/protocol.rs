@@ -1,4 +1,4 @@
-//! The wire format between this PC and the device (the Kotlin side is `display/DisplayProtocol.kt`; docs/display.md).
+//! The wire format between this PC and the device (the Kotlin side is `display/DisplayProtocol.kt`; development/display.md).
 //!
 //! A frame is `type: u8, length: u32 (big endian), payload`.
 //!

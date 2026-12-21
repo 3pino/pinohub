@@ -9,7 +9,7 @@ import java.net.InetSocketAddress
 import java.net.Socket
 
 /**
- * The line from this device to the PC that is joined to it by USB (docs/display.md): the device asks the PC to make
+ * The line from this device to the PC that is joined to it by USB (development/display.md): the device asks the PC to make
  * it its extra screen, and hears how far the PC has come. The PC listens on 127.0.0.1 on a port of its own and
  * `adb reverse` makes that port reachable here while the cable is in; the PC tells the port when it offers (see
  * [DisplayOffer]). Runs in the core's process (the screen asks through CoreApi).

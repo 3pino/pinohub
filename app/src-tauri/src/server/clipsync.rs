@@ -1,4 +1,4 @@
-//! The clipboard kept in step across the user's own devices (Pinohub Clip, docs/push.md): a text copied on
+//! The clipboard kept in step across the user's own devices (Pinohub Clip, development/push.md): a text copied on
 //! this PC goes into the history and to the user's other devices, and a text one of them sent is put on
 //! this PC's clipboard (without a notification). Only texts; a phone does not send what is copied on it.
 //!

@@ -7,7 +7,7 @@
 #   core/build.sh android    -> the same
 #   core/build.sh desktop    -> core/out/pinohub-core-x86_64-unknown-linux-gnu
 #                               core/out/pinohub-core-x86_64-pc-windows-msvc.exe
-#                               (a PC: sing-box itself, run by the app as a child process; docs/tunnel.md, "PC")
+#                               (a PC: sing-box itself, run by the app as a child process; development/tunnel.md, "PC")
 #
 # Needs: git, go (version from sing-box-lx/go.version). Android also needs JDK 17, Android SDK+NDK
 # (ANDROID_HOME / ANDROID_NDK_HOME) and make. The desktop binaries are plain Go (no cgo): both are built on Linux.

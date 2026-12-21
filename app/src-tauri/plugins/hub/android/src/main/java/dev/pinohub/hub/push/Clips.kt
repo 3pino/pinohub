@@ -19,7 +19,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The shared clipboard and files of the server's users (docs/push.md): the screen's history, sending,
+ * The shared clipboard and files of the server's users (development/push.md): the screen's history, sending,
  * and the notification's copy and save. Everything goes through the server (pino-works-server,
  * crates/pinohub), over the same proxy as the push connection. All calls block.
  */

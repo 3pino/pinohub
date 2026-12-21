@@ -14,7 +14,7 @@ import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
 
 /**
- * The notification that asks whether this device is to be a PC's extra screen (docs/display.md). The PC causes it:
+ * The notification that asks whether this device is to be a PC's extra screen (development/display.md). The PC causes it:
  * when a device with USB debugging is joined to it, the PC makes the line to itself reachable here (`adb reverse`)
  * and sends [OfferReceiver] its port with `adb shell am broadcast`. Tapping it opens the screen's dialog
  * ([OfferActivity]). It goes away when the cable is taken out (the line to the PC ends: [DisplayControl]), when the

@@ -6,7 +6,7 @@ import java.io.IOException
 import java.io.OutputStream
 
 /**
- * The wire format between a PC and this device while the device is the PC's extra screen (docs/display.md).
+ * The wire format between a PC and this device while the device is the PC's extra screen (development/display.md).
  * The PC listens on 127.0.0.1 and `adb reverse` makes that port reachable here, so it all goes over USB.
  *
  * A frame is `type: u8, length: u32 (big endian), payload`.

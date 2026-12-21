@@ -50,11 +50,11 @@ Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。
 
 Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間、Pinohub は接続しません。「設定」→「tailnet」の「Tailscale を終了」で終了できます。
 
-仕組みと、実機でつまずいたところは [docs/tunnel.md](docs/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
+仕組みと、実機でつまずいたところは [development/tunnel.md](development/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
 
 ### 拡張画面（Windows）
 
-デバイスで USB デバッグを有効にして PC に接続すると、PC とデバイスの両方に「拡張画面モードにしますか？」と通知が出ます。通知を押すとダイアログが開くので、解像度とフレームレートを選んで「接続」を押します。ホームのデバイス一覧の、USB でつないだデバイスの行にあるボタン（コピーの左隣）からも開けます。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。画面の向きは、デバイスの Pinohub の「設定」の「拡張画面」で選べます。使い方の仕組みは [docs/display.md](docs/display.md)。
+デバイスで USB デバッグを有効にして PC に接続すると、PC とデバイスの両方に「拡張画面モードにしますか？」と通知が出ます。通知を押すとダイアログが開くので、解像度とフレームレートを選んで「接続」を押します。ホームのデバイス一覧の、USB でつないだデバイスの行にあるボタン（コピーの左隣）からも開けます。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。画面の向きは、デバイスの Pinohub の「設定」の「拡張画面」で選べます。使い方の仕組みは [development/display.md](development/display.md)。
 
 ## ライセンス
 

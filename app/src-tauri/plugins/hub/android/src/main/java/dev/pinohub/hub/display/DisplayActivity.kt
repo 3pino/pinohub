@@ -28,7 +28,7 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * The PC's extra screen (docs/display.md). The PC starts it with `adb shell am start -n
+ * The PC's extra screen (development/display.md). The PC starts it with `adb shell am start -n
  * dev.pinohub.app/dev.pinohub.hub.display.DisplayActivity --ei port <port>` and listens on that port; `adb reverse`
  * makes it reachable here. The screen shows the PC's picture and sends the touches back.
  *

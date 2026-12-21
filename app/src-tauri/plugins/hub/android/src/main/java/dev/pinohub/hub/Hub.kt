@@ -10,7 +10,7 @@ import java.io.File
  * Process-wide state of the hub. The plugin lives in a library, so there is no Application
  * class of our own: whoever runs first (the plugin, the service, the boot receiver) calls [init].
  *
- * Pinohub runs in two processes (docs/tunnel.md, "プロセス"): the app's own process is the core
+ * Pinohub runs in two processes (development/tunnel.md, "プロセス"): the app's own process is the core
  * (the service, the server connection, the providers and receivers), and the screen (Tauri's
  * WebView and Rust) has a process of its own, `:ui`, that Android may end once it is closed.
  * The screen reaches the core only through [dev.pinohub.hub.core.CoreProvider].

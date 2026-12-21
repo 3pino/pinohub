@@ -1,6 +1,6 @@
 //! PC: the running 3pino Works apps connect to pinohub here, to get their messages from the server and
 //! to send theirs (`up`) on pinohub's connection. The Android side is `link/LinkProvider.kt` and the
-//! broadcasts; the rules are in docs/link.md ("PC").
+//! broadcasts; the rules are in development/link.md ("PC").
 //!
 //! - Linux: a Unix domain socket, `<runtime folder>/pinohub/link.sock` (`$XDG_RUNTIME_DIR`; without
 //!   one, the config folder). The folder is the user's own (0700)

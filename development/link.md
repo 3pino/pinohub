@@ -1,6 +1,6 @@
 # アプリとの連携（link）
 
-3pino Works のアプリ（Disnans・Fixplor・Offsave）は、サーバーのアドレスを自分では持たず、Pinohub に尋ねる。Pinohub は、サーバーとの接続（[docs/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。計画は [development/plan_server-link.md](../development/plan_server-link.md)。
+3pino Works のアプリ（Disnans・Fixplor・Offsave）は、サーバーのアドレスを自分では持たず、Pinohub に尋ねる。Pinohub は、サーバーとの接続（[development/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。計画は [development/plan_server-link.md](plan_server-link.md)。
 
 アプリ側は、tauri-kit の `tauri-plugin-pinohub` を使えば、この文書の中身を直接は扱わない。ここは、Pinohub 側の決まり。
 
@@ -40,7 +40,7 @@ Pinohub が答える相手と、渡す相手は、カタログ（`installer/Cata
 
 ## メッセージ（Android）
 
-サーバーからのメッセージは、`dev.pinohub.action.PUSH`。extra は `v`・`app`・`seq`・`at`・`data`（JSON の文字列）。仕組みは [docs/push.md](push.md)。
+サーバーからのメッセージは、`dev.pinohub.action.PUSH`。extra は `v`・`app`・`seq`・`at`・`data`（JSON の文字列）。仕組みは [development/push.md](push.md)。
 
 どちらのブロードキャストも、アプリのレシーバーを、署名レベルの権限 `dev.pinohub.permission.DELIVER`（Pinohub が定める）で守る。Pinohub と同じ鍵のアプリしかこの権限を持てないので、他のアプリは送れない。
 
@@ -66,7 +66,7 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 | `update` | タグ（`v0.3.13`） | `ok`: 始めた（すぐ答え、入れるのは裏で続く）。だめなら `reason` |
 | `update_status` | なし | `state`（`downloading`・`installing`・`done`・`failed`。無ければ空）・`tag`・`downloaded`・`total`（不明なら -1）・`error`（失敗の理由） |
 
-- 頼めるのは、カタログのアプリが**自分自身**の更新だけ（呼び出し元の署名を、[相手の確認](#相手の確認)と同じく確認する）。取るのはカタログのリポジトリのリリースだけで、署名の確認もふだんのインストールと同じ（[docs/installer.md](installer.md)）
+- 頼めるのは、カタログのアプリが**自分自身**の更新だけ（呼び出し元の署名を、[相手の確認](#相手の確認)と同じく確認する）。取るのはカタログのリポジトリのリリースだけで、署名の確認もふだんのインストールと同じ（[development/installer.md](installer.md)）
 - 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（Pinohub 自身は、自分の画面で更新する）・`busy`（他のタグを入れている途中）・`shizuku_<状態>`
 - 同じタグをもう一度頼むと、入れている途中のものが続く
 - 入れ終わると、Android がアプリを入れ替える（アプリのプロセスは終わる）。アプリは `installing` になったところで待つのをやめる
@@ -105,7 +105,7 @@ pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…,"proxy":…}
 pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 ```
 
-- `proxy`: Pinohub のコアが tailnet を引き受けているときの SOCKS5 プロキシ（[docs/tunnel.md](tunnel.md#pc)）。tailnet のアドレス（`url` など）には、これを通ってつなぐ（名前もプロキシに解かせる `socks5h`）。ポートは、Pinohub が起動するたびに変わる。`null`: この PC のネットワーク（OS の Tailscale）でつなぐ。`proxy` を知らない古い読み手は、直接つなぐ（OS の Tailscale があれば通る）
+- `proxy`: Pinohub のコアが tailnet を引き受けているときの SOCKS5 プロキシ（[development/tunnel.md](tunnel.md#pc)）。tailnet のアドレス（`url` など）には、これを通ってつなぐ（名前もプロキシに解かせる `socks5h`）。ポートは、Pinohub が起動するたびに変わる。`null`: この PC のネットワーク（OS の Tailscale）でつなぐ。`proxy` を知らない古い読み手は、直接つなぐ（OS の Tailscale があれば通る）
 - メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
 - `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）
 - Android と違い、相手の署名は確認できない。つないできたのは本人のプロセスとして、名乗った名前をそのまま使う

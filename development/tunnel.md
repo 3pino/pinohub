@@ -134,7 +134,7 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 
 ## PC
 
-PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](../development/plan_desktop-tailnet.md)。AdGuard・AdGuard VPN との連携は Android のみ。
+PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。計画と経緯は [development/plan_desktop-tailnet.md](plan_desktop-tailnet.md)。AdGuard・AdGuard VPN との連携は Android のみ。
 
 ```
 Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel

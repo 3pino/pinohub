@@ -9,7 +9,7 @@
   import { ui } from '../lib/ui.svelte';
   import ProgressBar from './ProgressBar.svelte';
 
-  // Makes a device on USB the extra screen of another (docs/display.md). A PC does it itself; an Android device asks
+  // Makes a device on USB the extra screen of another (development/display.md). A PC does it itself; an Android device asks
   // the PC over the line the PC offered. The choices are read when it starts, so they are fixed while it goes.
   let { onclose }: { onclose: () => void } = $props();
 

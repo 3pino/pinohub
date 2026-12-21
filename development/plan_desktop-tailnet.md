@@ -40,11 +40,11 @@ AdGuard との共存は Android 固有なので、PC では扱わない。
 - 内蔵のコアは **既定でオン**。OS の Tailscale の上位互換にして、併用しなくてよい形にする。オフにする設定は無い（beta.8）。コアが無いビルド（開発）は、OS のネットワークでつなぐ
 - 設定の生成は Rust（`app/src-tauri/src/tunnel/config.rs`）に別に書く。PC には AdGuard・exit・tun が無く、中身が小さいので、Kotlin と共有しない。形は `core/desktop-sample.json` が固定し、CI（`core.yml`）が `sing-box check` に通す
 - コアのビルドは GitHub Actions。手元に Go をインストールしない
-- Pinohub 自身のサーバー接続は、コアの SOCKS5 を通す（名前もコアに解かせる）。受け渡しの `proxy`（[docs/link.md](../docs/link.md)）でも知らせるが、使うアプリはまだ無い
+- Pinohub 自身のサーバー接続は、コアの SOCKS5 を通す（名前もコアに解かせる）。受け渡しの `proxy`（[development/link.md](link.md)）でも知らせるが、使うアプリはまだ無い
 
 ## 実装（段階 1: プロキシだけ）
 
-作った: `core/build.sh desktop`（Linux・Windows の amd64）、`core.yml`（作る・動かして確認する・リリースに載せる）、`scripts/fetch-core.sh --desktop`、`tunnel/`（子プロセスの起動・再起動・状態の問い合わせ・設定）、`server/link.rs`（プロキシ経由の WebSocket と HTTP）、画面（ホームの tailnet・「設定」→「tailnet」）。仕組みは [docs/tunnel.md](../docs/tunnel.md#pc)。
+作った: `core/build.sh desktop`（Linux・Windows の amd64）、`core.yml`（作る・動かして確認する・リリースに載せる）、`scripts/fetch-core.sh --desktop`、`tunnel/`（子プロセスの起動・再起動・状態の問い合わせ・設定）、`server/link.rs`（プロキシ経由の WebSocket と HTTP）、画面（ホームの tailnet・「設定」→「tailnet」）。仕組みは [development/tunnel.md](tunnel.md#pc)。
 
 確認した: Rust の試験（偽のコアで、起動→状態→ルートの切り替え→オフ。偽の SOCKS5 で、WebSocket が名前のまま通る）・画面の試験・clippy。
 

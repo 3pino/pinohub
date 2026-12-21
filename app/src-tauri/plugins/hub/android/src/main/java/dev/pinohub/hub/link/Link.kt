@@ -12,7 +12,7 @@ import dev.pinohub.hub.tunnel.TunnelSettings
 
 /**
  * What the 3pino Works apps ask pinohub: which server, as whom, and whether it is connected
- * (docs/link.md). Read through [LinkProvider]; a change is announced with [announce].
+ * (development/link.md). Read through [LinkProvider]; a change is announced with [announce].
  *
  * Every question and every message is tied to the catalog (installer/Catalog.kt): an app counts
  * only when it is installed and signed with the catalog's certificate.

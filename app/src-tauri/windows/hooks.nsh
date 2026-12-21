@@ -1,6 +1,6 @@
 ; NSIS hooks (Tauri's `installerHooks`).
 ;
-; The tun device needs the core to run as an administrator (see docs/tunnel.md): the app sets up three scheduled tasks
+; The tun device needs the core to run as an administrator (see development/tunnel.md): the app sets up three scheduled tasks
 ; and a copy of the core under %ProgramData%\Pinohub. The uninstaller (not elevated: the app is installed per user)
 ; takes them away, once the administrator approves (UAC). An update (`/UPDATE`) keeps them.
 ;

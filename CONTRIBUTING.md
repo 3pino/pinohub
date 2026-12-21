@@ -1,15 +1,15 @@
 # 開発の手引き
 
-Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [docs/tunnel.md](docs/tunnel.md) にあります。
+Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [development/tunnel.md](development/tunnel.md) にあります。
 
 ## 構成
 
 - `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（Disnans・Offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
-- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[docs/installer.md](docs/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[docs/push.md](docs/push.md)）、`link`（アプリがサーバーを尋ねる口。[docs/link.md](docs/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[docs/tunnel.md](docs/tunnel.md#プロセス)）。
-- `development`: 設計の文書。[サーバー連携を Pinohub に集める計画](development/plan_server-link.md)。
-- `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows。デバイス側は `DisplayActivity`）。[docs/display.md](docs/display.md)。
-- `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[docs/tunnel.md](docs/tunnel.md#pc)。
-- `core`: コア（Android の `libbox.aar`・PC の `pinohub-core-*`）のビルド。[docs/tunnel.md](docs/tunnel.md#コアlibboxaar)。
+- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`link`（アプリがサーバーを尋ねる口。[development/link.md](development/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
+- `development`: 開発者向けの設計の文書。[サーバー連携を Pinohub に集める計画](development/plan_server-link.md)。
+- `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
+- `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[development/tunnel.md](development/tunnel.md#pc)。
+- `core`: コア（Android の `libbox.aar`・PC の `pinohub-core-*`）のビルド。[development/tunnel.md](development/tunnel.md#コアlibboxaar)。
 - 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（Offsave と同じ）。
 - Android のアプリ更新（APK を取ってインストーラーを開く）は、共通の [3pino/tauri-kit](https://github.com/3pino/tauri-kit) の `apk-updater`。
 

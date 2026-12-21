@@ -1,4 +1,4 @@
-//! A device on USB as an extra screen of this PC (docs/display.md). Windows now; Wayland after.
+//! A device on USB as an extra screen of this PC (development/display.md). Windows now; Wayland after.
 //!
 //! The steps are in `session` (Windows). This module keeps the state the screen shows and the commands:
 //! `display_status`, `display_start`, `display_stop`, `display_options`, `display_dialog_requested`.

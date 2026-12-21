@@ -1,6 +1,6 @@
 //! The tailnet on a PC (Linux and Windows): pinohub runs the core (sing-box with the tailscale endpoint, the same as
 //! Android's, built by core/build.sh) as a child process while it lives, in the tray included. The PC needs no
-//! Tailscale of its own: the core is the tailnet node (docs/tunnel.md, "PC").
+//! Tailscale of its own: the core is the tailnet node (development/tunnel.md, "PC").
 //!
 //! It is a local proxy: SOCKS5/HTTP on `127.0.0.1:<port>`, which needs no privilege. pinohub's own connection to the
 //! server goes through it (`server/link.rs`, by [`Route`]). Other apps use the OS network and need the tun device.

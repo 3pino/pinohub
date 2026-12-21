@@ -39,7 +39,7 @@ Android:
 - Pinohub が ContentProvider を持つ。返すもの: サーバーのアドレス、利用者（ログイン名）、接続の状態
 - アプリは、アドレスに自分のパス（`/disnans`・`/offsave`）を足して呼ぶ
 - 変わったときは、Pinohub がカタログのアプリへブロードキャストで知らせる
-- 呼び出し元の確認は、カタログの署名（`certSha256`）で行う。アプリごとに署名の鍵が違うので、アプリ → Pinohub の向きでは、署名レベルの権限は使えない。Pinohub → アプリの向きは、署名レベルの権限でレシーバーを守れる（[docs/push.md](../docs/push.md)）
+- 呼び出し元の確認は、カタログの署名（`certSha256`）で行う。アプリごとに署名の鍵が違うので、アプリ → Pinohub の向きでは、署名レベルの権限は使えない。Pinohub → アプリの向きは、署名レベルの権限でレシーバーを守れる（[development/push.md](push.md)）
 - 返事に版（`v`）を入れる
 
 PC:
@@ -72,7 +72,7 @@ Fixplor:
 
 ### B. 通知
 
-- サーバーの各アプリが、`Pinohub::send(login, "disnans", {…}, ttl)` で送る。Pinohub は、受け取るまでサーバーに保持する（最長 30 日）。仕様は [docs/push.md](../docs/push.md)
+- サーバーの各アプリが、`Pinohub::send(login, "disnans", {…}, ttl)` で送る。Pinohub は、受け取るまでサーバーに保持する（最長 30 日）。仕様は [development/push.md](push.md)
 - Android: Pinohub が、カタログのアプリへ、明示的なブロードキャストで渡す。アプリ側の受け口（`PushReceiver`）は tauri-kit に置く。通知の表示・チャンネル・タップ・重複の排除は、アプリが行う
 - 通知には本文を入れる。大きなものは、アプリが HTTP で取りに行く（`goAsync()`）
 - 既読の同期（通知を消す）も、同じ経路で送る
@@ -139,7 +139,7 @@ Pinohub のベータ版・アプリのベータ版（works v0.14.0 の `-beta.N`
 4. **アドレスの設定を消す**（Android）: 3 アプリの画面を、Pinohub への案内に替える。Fixplor の Android に、共有フォルダを足す。Pinohub に「探す」を足す
 5. **Offsave の常駐の通知を外す**。ハートビートを Pinohub の接続に移す（サーバーの `up` と、ハンドラも）
 6. **Pinohub のデスクトップ版**: トレイ・サーバーの登録・設定ファイル・通知。PC のアプリを、同じ形にする。Fixplor は、Android と PC を同じ関数で読む
-   - **いまの状況**: Pinohub の側はできた（トレイ常駐・ログイン時の起動・サーバーの登録と状態・`config.json`・クリップの画面と通知。docs/push.md の PC）。他のアプリへのメッセージは `ack` だけして渡さない。残りは、アプリに渡す口と、PC のアプリの側
+   - **いまの状況**: Pinohub の側はできた（トレイ常駐・ログイン時の起動・サーバーの登録と状態・`config.json`・クリップの画面と通知。development/push.md の PC）。他のアプリへのメッセージは `ack` だけして渡さない。残りは、アプリに渡す口と、PC のアプリの側
 7. **Shizuku からの起動**: 優先度低い。
 
 ## 未決

@@ -1,5 +1,5 @@
 //! Windows: the core with a tun device needs an administrator. The user approves once (UAC); after that the core
-//! starts and stops without asking again, as a scheduled task that runs with the highest privilege (docs/tunnel.md,
+//! starts and stops without asking again, as a scheduled task that runs with the highest privilege (development/tunnel.md,
 //! "PC").
 //!
 //! What the approval sets up, all under `%ProgramData%\Pinohub\core\` (writable by administrators only, readable by

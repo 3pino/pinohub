@@ -1,4 +1,4 @@
-//! The sing-box config of the core on a PC. The same node as Android's (`ConfigBuilder.kt`, docs/tunnel.md), without
+//! The sing-box config of the core on a PC. The same node as Android's (`ConfigBuilder.kt`, development/tunnel.md), without
 //! what a PC does not have: no AdGuard, no exit. A local SOCKS5/HTTP proxy (`mixed`) is the way in; what is for the
 //! tailnet goes to the tailscale endpoint, the rest goes out directly. The `api` service on a local port lets
 //! pinohub ask the core for the tailnet's state (`sing-box api tailscale status`).

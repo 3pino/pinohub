@@ -4,7 +4,7 @@
   import type { DisplayOrientation } from '../lib/native';
 
   // An Android device used as a PC's extra screen: the way up it is held in. It is read when the screen opens
-  // (docs/display.md).
+  // (development/display.md).
   const ORIENTATIONS: { value: DisplayOrientation; label: string }[] = [
     { value: 'device', label: 'デバイスの設定に従う' },
     { value: 'auto', label: '自動回転' },

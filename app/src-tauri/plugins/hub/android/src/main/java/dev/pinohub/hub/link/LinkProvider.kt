@@ -15,7 +15,7 @@ import org.json.JSONObject
 
 /**
  * `content://dev.pinohub.app.link/server`: the server's address, the login on it and the connection
- * state, for the 3pino Works apps (docs/link.md). Read only. Also takes an app's request to update
+ * state, for the 3pino Works apps (development/link.md). Read only. Also takes an app's request to update
  * itself, and an app's message for its part of the server ([call]). Anyone but an installed catalog
  * app signed with the catalog's certificate gets a SecurityException.
  */

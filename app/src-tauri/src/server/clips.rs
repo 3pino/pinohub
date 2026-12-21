@@ -1,4 +1,4 @@
-//! The shared clipboard and files of the server's users (docs/push.md) on a PC: the screen's history,
+//! The shared clipboard and files of the server's users (development/push.md) on a PC: the screen's history,
 //! sending, copying and saving. The same commands and answers as Android (HubPlugin.kt, push/Clips.kt).
 
 use super::protocol::{self, api_url, clip_path};

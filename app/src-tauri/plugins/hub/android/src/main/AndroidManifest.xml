@@ -32,7 +32,7 @@
         <!-- Shizuku's queries and its provider (where it hands its binder: the core's process, the default one)
              come from tauri-kit's tauri-plugin-shizuku -->
 
-        <!-- What the 3pino Works apps ask: the server, the login on it, the connection (link/Link.kt, docs/link.md).
+        <!-- What the 3pino Works apps ask: the server, the login on it, the connection (link/Link.kt, development/link.md).
              Open to every app; the provider refuses all but the catalog's apps itself. -->
         <provider
             android:name="dev.pinohub.hub.link.LinkProvider"
@@ -41,7 +41,7 @@
 
         <!-- The screen's way into the core (core/CoreProvider.kt). The screen (MainActivity) runs in its
              own process, ":ui"; everything declared here has no process attribute and runs in the
-             app's own process with the service (docs/tunnel.md, "プロセス"). -->
+             app's own process with the service (development/tunnel.md, "プロセス"). -->
         <provider
             android:name="dev.pinohub.hub.core.CoreProvider"
             android:authorities="${applicationId}.core"
@@ -80,7 +80,7 @@
             </intent-filter>
         </activity>
 
-        <!-- The PC's extra screen over USB. The PC starts it with `adb shell am start` (display/, docs/display.md): the shell
+        <!-- The PC's extra screen over USB. The PC starts it with `adb shell am start` (display/, development/display.md): the shell
              cannot start what is not exported, and only it holds DUMP, so no app can start this. The way up it is held in
              is the user's setting, which the activity asks for itself (DisplayOrientation); a turn does not remake it
              (`configChanges`): the PC is told and sends the picture in the new shape. It has a task of its own

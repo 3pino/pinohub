@@ -270,7 +270,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun serverTest(invoke: Invoke) = core(invoke, "server_test")
 
-    // ---- Clips (the shared clipboard and files; docs/push.md) ----
+    // ---- Clips (the shared clipboard and files; development/push.md) ----
 
     /** The history, newest first. `before`: older than this clip. */
     @Command

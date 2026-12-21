@@ -46,7 +46,7 @@ struct Inner {
     proxied: Mutex<Option<(u16, reqwest::Client)>>,
     /// How the server is reached (the tailnet core's proxy, or the OS's network).
     route: watch::Receiver<Route>,
-    /// The running apps on this PC (docs/link.md, "PC").
+    /// The running apps on this PC (development/link.md, "PC").
     handoff: Handoff,
     /// What to send on the connection, while there is one (the apps' `up`).
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,

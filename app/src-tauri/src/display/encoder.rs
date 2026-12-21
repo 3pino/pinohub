@@ -1,5 +1,5 @@
 //! The picture of the virtual monitor, as H.264 on ffmpeg's standard output: ffmpeg's `ddagrab` (Desktop
-//! Duplication) takes the picture on the GPU, and the encoder is the GPU's own when there is one (docs/display.md).
+//! Duplication) takes the picture on the GPU, and the encoder is the GPU's own when there is one (development/display.md).
 //!
 //! Only a picture that changed is taken and sent (`dup_frames=0`, `-fps_mode passthrough`): a screen that does not
 //! move costs the PC nothing. The cost of one picture is the copy from the GPU to the CPU and the change of its

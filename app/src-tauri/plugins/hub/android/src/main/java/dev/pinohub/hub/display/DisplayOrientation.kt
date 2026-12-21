@@ -3,7 +3,7 @@ package dev.pinohub.hub.display
 import android.content.pm.ActivityInfo
 
 /**
- * The way up the extra screen is held in: the setting under "拡張画面" (docs/display.md). It is kept as a word, and
+ * The way up the extra screen is held in: the setting under "拡張画面" (development/display.md). It is kept as a word, and
  * the screen turns it into what Android is asked for when it opens.
  *
  *   device     follows the device's own setting (its auto-rotate switch)

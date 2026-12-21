@@ -12,7 +12,7 @@
         android:usesCleartextTraffic="${usesCleartextTraffic}">
         <!-- The screen (the WebView and Tauri's Rust) has a process of its own: when it is closed,
              Android may end it and free its memory while the service goes on in the app's own
-             process (the hub plugin's manifest; docs/tunnel.md, "プロセス"). -->
+             process (the hub plugin's manifest; development/tunnel.md, "プロセス"). -->
         <activity
             android:configChanges="orientation|keyboardHidden|keyboard|screenSize|locale|smallestScreenSize|screenLayout|uiMode"
             android:launchMode="singleTask"
