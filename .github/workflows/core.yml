@@ -118,6 +118,9 @@ jobs:
         with:
           path: assets
           merge-multiple: true
+      # --latest=false: `releases/latest` must stay on the app's release. The updaters read its latest.json (and the
+      # Android update reads its APK); a core release as the latest one made every update check fail ("Could not
+      # fetch a valid release JSON from the remote").
       - name: Publish the core release
         env:
           GH_TOKEN: ${{ github.token }}

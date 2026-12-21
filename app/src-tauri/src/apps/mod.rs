@@ -82,16 +82,22 @@ pub struct CatalogReply {
 const SELF_ID: &str = "pinohub";
 
 async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App {
+    // What is installed and which file this PC takes (the release is offered only when that file is there)
+    let (found, package) = tauri::async_runtime::spawn_blocking(move || {
+        (
+            platform::installed(entry).map(|i| i.version),
+            platform::package_for(entry),
+        )
+    })
+    .await
+    .unwrap_or((None, catalog::Package::Deb));
     let installed = if entry.id == SELF_ID {
         Some(env!("CARGO_PKG_VERSION").to_string())
     } else {
-        tauri::async_runtime::spawn_blocking(move || platform::installed(entry).map(|i| i.version))
-            .await
-            .ok()
-            .flatten()
+        found
     };
     let (latest, latest_error) = if check_latest {
-        match release::latest_tag(entry, beta).await {
+        match release::latest_tag(entry, beta, package).await {
             Ok(tag) => (tag.map(|t| catalog::version_of(&t).to_string()), None),
             Err(e) => (None, Some(e)),
         }
@@ -172,7 +178,10 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
     let _busy = Busy::take().ok_or_else(|| Failure::new("busy", "別のインストールを実行中です"))?;
 
-    let tag = release::latest_tag(entry, store::beta())
+    let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
+        .await
+        .map_err(|e| Failure::install(e.to_string()))?;
+    let tag = release::latest_tag(entry, store::beta(), package)
         .await
         .map_err(|e| Failure::new("download_failed", e))?
         .ok_or_else(|| Failure::new("no_release", ""))?;
@@ -181,7 +190,6 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
         return Err(Failure::new("no_release", ""));
     }
-    let package = platform::package_for(entry);
     let name = entry.asset_name(&version, package);
 
     let dir = downloads_dir().map_err(|e| Failure::new("download_failed", e))?;
@@ -249,7 +257,7 @@ mod tests {
     fn the_catalog_lists_what_is_installed_and_the_latest() {
         let reply = tauri::async_runtime::block_on(super::catalog(true));
         println!("{}", serde_json::to_string_pretty(&reply).unwrap());
-        assert_eq!(reply.apps.len(), 4);
+        assert_eq!(reply.apps.len(), 5);
         assert!(reply.apps.iter().all(|a| a.latest.is_some()));
     }
 }

@@ -1,7 +1,7 @@
 //! GitHub releases: which version is the latest, and the download of a file. No API (so no rate limit):
 //! `releases/latest` (its redirect) and `releases.atom`. Only github.com and its asset hosts are talked to.
 
-use super::catalog::{self, Entry};
+use super::catalog::{self, Entry, Package};
 use reqwest::{redirect::Policy, Client};
 use std::{io::Write, path::Path, time::Duration};
 
@@ -48,9 +48,37 @@ fn not_following() -> Result<Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// The tag of the latest release; with `beta`, the newest of that and the tags in the atom feed (pre-releases too).
-/// `Ok(None)`: no release yet.
-pub async fn latest_tag(entry: &Entry, beta: bool) -> Result<Option<String>, String> {
+/// How many of the newest tags are looked at for one that is out (see [`published`]).
+const CHECKED: usize = 3;
+
+/// Whether the file of `tag` that this PC installs can be downloaded. A draft's files cannot (404), and the atom feed
+/// can show a tag while its release is still being made (the builds run, and the release is published at the end:
+/// 3pino/works docs/release.md), so such a tag must not be offered: installing it would end in a 404.
+/// Only the first answer is read: a redirect to the file when it is there, 404 when it is not.
+async fn published(entry: &Entry, tag: &str, package: Package) -> Result<bool, String> {
+    let name = entry.asset_name(catalog::version_of(tag), package);
+    let status = not_following()?
+        .head(entry.download_url(tag, &name))
+        .send()
+        .await
+        .map_err(|e| e.to_string())?
+        .status();
+    if status == reqwest::StatusCode::NOT_FOUND {
+        Ok(false)
+    } else if status.is_success() || status.is_redirection() {
+        Ok(true)
+    } else {
+        Err(format!("HTTP {} from {}", status.as_u16(), entry.repo))
+    }
+}
+
+/// The tag to install: the latest release; with `beta`, the newest of that and the tags in the atom feed
+/// (pre-releases too). The newest one whose file (of `package`) can be downloaded counts. `Ok(None)`: none yet.
+pub async fn latest_tag(
+    entry: &Entry,
+    beta: bool,
+    package: Package,
+) -> Result<Option<String>, String> {
     let latest = {
         let resp = not_following()?
             .get(entry.latest_url())
@@ -64,9 +92,22 @@ pub async fn latest_tag(entry: &Entry, beta: bool) -> Result<Option<String>, Str
             .map(str::to_string);
         catalog::tag_from_latest_redirect(entry.repo, location.as_deref())
     };
-    if !beta {
-        return Ok(latest);
+    let mut tags = if beta {
+        atom_tags(entry).await?
+    } else {
+        Vec::new()
+    };
+    tags.extend(latest);
+    for tag in catalog::newest_first(tags).into_iter().take(CHECKED) {
+        if published(entry, &tag, package).await? {
+            return Ok(Some(tag));
+        }
     }
+    Ok(None)
+}
+
+/// The tags in the atom feed (the newest releases, pre-releases too).
+async fn atom_tags(entry: &Entry) -> Result<Vec<String>, String> {
     let atom = following()?
         .get(entry.atom_url())
         .timeout(Duration::from_secs(20))
@@ -77,9 +118,7 @@ pub async fn latest_tag(entry: &Entry, beta: bool) -> Result<Option<String>, Str
         .text()
         .await
         .map_err(|e| e.to_string())?;
-    let mut tags = catalog::tags_from_atom(entry.repo, &atom);
-    tags.extend(latest);
-    Ok(catalog::newest(&tags).cloned())
+    Ok(catalog::tags_from_atom(entry.repo, &atom))
 }
 
 fn check_url(url: &str) -> Result<(), String> {
@@ -154,8 +193,14 @@ mod tests {
     fn the_latest_tag_is_read_from_github() {
         tauri::async_runtime::block_on(async {
             let fixplor = catalog::by_id("fixplor").unwrap();
-            let stable = latest_tag(fixplor, false).await.unwrap().unwrap();
-            let beta = latest_tag(fixplor, true).await.unwrap().unwrap();
+            let stable = latest_tag(fixplor, false, Package::Deb)
+                .await
+                .unwrap()
+                .unwrap();
+            let beta = latest_tag(fixplor, true, Package::Deb)
+                .await
+                .unwrap()
+                .unwrap();
             println!("stable {stable}, beta {beta}");
             assert!(catalog::is_tag(&stable));
             assert!(catalog::compare_versions(&beta, &stable).is_ge());
@@ -168,8 +213,8 @@ mod tests {
     fn a_real_download_passes_its_signature() {
         tauri::async_runtime::block_on(async {
             let e = catalog::by_id("fixplor").unwrap();
-            let tag = latest_tag(e, false).await.unwrap().unwrap();
-            let name = e.asset_name(catalog::version_of(&tag), catalog::Package::Deb);
+            let tag = latest_tag(e, false, Package::Deb).await.unwrap().unwrap();
+            let name = e.asset_name(catalog::version_of(&tag), Package::Deb);
             let url = e.download_url(&tag, &name);
             let dest = std::env::temp_dir().join(format!("pinohub-live-{}", std::process::id()));
             download(&url, &dest).await.unwrap();

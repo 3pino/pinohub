@@ -13,6 +13,16 @@ pub struct Entry {
     /// The minisign public key the releases are signed with, as in `plugins.updater.pubkey` (base64).
     pub pubkey: &'static str,
     pub description: &'static str,
+    /// The name the app's installer gives it: the deb's package and its executable, and the Windows uninstall key
+    /// (the `productName` of its `tauri.conf.json`). The id for most apps.
+    pub product: &'static str,
+    /// Whether the release has an AppImage (an input method goes into the system, so Kakiume does not; Pinohub's
+    /// core needs the deb's capability). Without one, a PC without dpkg cannot install it.
+    #[cfg_attr(windows, allow(dead_code))]
+    pub appimage: bool,
+    /// Whether the installer is for every user of the PC (it needs the administrator's rights on Windows).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub machine_wide: bool,
 }
 
 // ENTRIES: from 3pino/works apps.json (written by scripts/works-apps.mjs)
@@ -168,9 +178,11 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     Ordering::Equal
 }
 
-/// The newest of the tags.
-pub fn newest<'a>(tags: impl IntoIterator<Item = &'a String>) -> Option<&'a String> {
-    tags.into_iter().max_by(|a, b| compare_versions(a, b))
+/// The tags, the newest first, each once.
+pub fn newest_first(mut tags: Vec<String>) -> Vec<String> {
+    tags.sort_by(|a, b| compare_versions(b, a));
+    tags.dedup();
+    tags
 }
 
 #[cfg(test)]
@@ -254,7 +266,44 @@ mod tests {
 </feed>"#;
         let tags = tags_from_atom("3pino/fixplor", atom);
         assert_eq!(tags, vec!["v0.1.46-beta.1", "v0.1.45"]);
-        assert_eq!(newest(&tags).map(String::as_str), Some("v0.1.46-beta.1"));
+    }
+
+    #[test]
+    fn the_newest_tag_comes_first() {
+        let tags = [
+            "v0.1.45",
+            "v0.1.46-beta.2",
+            "v0.1.46-beta.10",
+            "v0.1.45",
+            "v0.1.46",
+        ]
+        .map(String::from)
+        .to_vec();
+        assert_eq!(
+            newest_first(tags),
+            ["v0.1.46", "v0.1.46-beta.10", "v0.1.46-beta.2", "v0.1.45"]
+        );
+    }
+
+    #[test]
+    fn kakiume_is_a_deb_and_an_installer_for_every_user() {
+        let e = by_id("kakiume").unwrap();
+        // Its deb package, executable and Windows uninstall key are the product name, not the id
+        assert_eq!(e.product, "kakiume-tool");
+        assert!(!e.appimage);
+        assert!(e.machine_wide);
+        assert_eq!(
+            e.asset_name("0.11.11-beta.1", Package::Deb),
+            "kakiume_0.11.11-beta.1_amd64.deb"
+        );
+        assert_eq!(
+            e.asset_name("0.11.10", Package::Setup),
+            "kakiume_0.11.10_x64-setup.exe"
+        );
+        // The others are named by their id, and come in every form
+        let f = by_id("fixplor").unwrap();
+        assert_eq!(f.product, "fixplor");
+        assert!(f.appimage && !f.machine_wide);
     }
 
     #[test]

@@ -21,7 +21,7 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 
 アプリが自分の更新を頼んだときは、1 の版の代わりに、アプリが渡したタグを使う（`installer/AppUpdates.kt`。入っている版より新しいものだけ）。2 から先は同じ。
 
-1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）
+1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）。新しい順に 3 つまで見て、**入れるファイル（APK）が取れるいちばん新しいもの**を使う。下書き（ドラフト）や、ビルドの途中で見えているタグは、ファイルが取れない（404）ので、紹介しない（`latest.json` ではなくファイルそのものを見る。Android だけのアプリ（Widfull）には `latest.json` が無いため）
 2. APK を取る: 名前は works の `android-apk` アクションの決まり（`<アプリ>_<版>_android-arm64.apk`）。取ってよいのは `github.com` と、その資産の置き場（`*.githubusercontent.com`）だけ。アプリの外部ファイルの置き場（`Android/data/dev.pinohub.app/files/apks`）に置き、入れたら消す
 3. Android 自身に APK を読ませて確認する: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
 4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
@@ -59,7 +59,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 手順は Android と同じ形:
 
-1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`）
+1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`。入れるファイルが取れるものだけ）
 2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` だけ。https のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
 3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（apps.json の `updaterPubkey`。各アプリの `tauri.conf.json` の `plugins.updater.pubkey` と同じ）で確認する。合わなければ入れない。一覧は `apps/catalog_entries.rs`（`scripts/works-apps.mjs` が書く。どのアプリを載せるかは、そのスクリプトの `PC_APPS`）
 4. OS ごとに入れる
@@ -70,11 +70,13 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 | Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（Pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
 | Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進み具合だけ見せる）で動かす |
 
-- deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる
+- deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる。AppImage を出さないアプリ（Pinohub・Kakiume）は、いつも deb
+- アプリごとの違い（インストーラーが付ける名前 `product`、AppImage の有無、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
+- ベータ版のスイッチは、Kakiume にも効く（`v0.11.11-beta.1` のようなタグが入る）
 - ベータ版の設定は、`<設定のフォルダ>/pinohub/config.json` の `beta`（Linux は `~/.config`、Windows は `%APPDATA%`）。同じファイルに、アプリが読むサーバーのアドレス（`server_url`）も入る
 - 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
 - 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
-- Windows の実機での確認は、まだ
+- Windows の実機での確認は、まだ（Kakiume の管理者権限での起動を含む）
 
 ## これから
 

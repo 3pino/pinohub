@@ -1,6 +1,8 @@
 //! Linux: an app is a deb (installed with `pkexec dpkg -i`, which asks for the password) or an AppImage
 //! that pinohub placed in `~/.local/share/pinohub/apps` (named `<app>_<version>_amd64.AppImage`, so the
-//! version is in the name). A deb that is installed wins; with neither, a system with dpkg gets the deb.
+//! version is in the name). A deb that is installed wins; with neither, a system with dpkg gets the deb. An app
+//! without an AppImage (`Entry::appimage`) is always the deb.
+//! The deb's package and executable are named `Entry::product` (the id for most apps).
 
 use super::{
     catalog::{self, Entry, Package},
@@ -28,7 +30,7 @@ fn has_dpkg() -> bool {
 
 fn deb_version(entry: &Entry) -> Option<String> {
     let out = Command::new("dpkg-query")
-        .args(["-W", "-f=${db:Status-Abbrev}\t${Version}\n", entry.id])
+        .args(["-W", "-f=${db:Status-Abbrev}\t${Version}\n", entry.product])
         .output()
         .ok()?;
     parse::dpkg_version(&String::from_utf8_lossy(&out.stdout))
@@ -55,6 +57,9 @@ pub fn installed(entry: &Entry) -> Option<Installed> {
             package: Package::Deb,
         });
     }
+    if !entry.appimage {
+        return None;
+    }
     appimage(entry).map(|(version, _)| Installed {
         version,
         package: Package::AppImage,
@@ -65,7 +70,7 @@ pub fn installed(entry: &Entry) -> Option<Installed> {
 pub fn package_for(entry: &Entry) -> Package {
     installed(entry)
         .map(|i| i.package)
-        .unwrap_or(if has_dpkg() {
+        .unwrap_or(if !entry.appimage || has_dpkg() {
             Package::Deb
         } else {
             Package::AppImage
@@ -149,7 +154,7 @@ pub fn launch(entry: &Entry) -> Result<(), String> {
         Some(Installed {
             package: Package::Deb,
             ..
-        }) => Command::new(entry.id),
+        }) => Command::new(entry.product),
         Some(_) => Command::new(appimage(entry).ok_or("not installed")?.1),
         None => return Err("not installed".into()),
     };

@@ -39,12 +39,13 @@ object Installer {
     }
 
     /**
-     * Whether the release of [tag] is finished: its `latest.json` is there. The release action attaches it
-     * after every build has ended and publishes the release right after (3pino/works docs/release.md), so a tag
-     * that is seen while the builds still run (a draft, or a release without all its files) is not offered as an update.
+     * Whether the APK of [tag] can be downloaded. A draft's files cannot (404), and a tag can be seen while its
+     * release is still being made (the builds run, and the release action publishes it at the end: 3pino/works
+     * docs/release.md), so such a tag is not offered: installing it would end in a 404. The APK itself is looked
+     * for (not `latest.json`, which an Android-only app such as Widfull does not have).
      */
     private fun published(entry: Catalog.Entry, tag: String): Boolean {
-        val conn = URL("https://github.com/${entry.repo}/releases/download/$tag/latest.json").openConnection() as HttpURLConnection
+        val conn = URL(entry.downloadUrl(tag)).openConnection() as HttpURLConnection
         // The first answer is enough: a redirect to the file when it is there, 404 when it is not
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10_000

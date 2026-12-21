@@ -1,6 +1,8 @@
 //! Windows: the NSIS installer of an app (`/P`: passive, it shows its progress and asks nothing). What is
 //! installed is in the registry, under `Software\Microsoft\Windows\CurrentVersion\Uninstall\<product name>`
 //! (HKCU for a per-user install, HKLM for a machine-wide one): `DisplayVersion`, `InstallLocation`, `MainBinaryName`.
+//! The product name is `Entry::product` (the id for most apps). An installer for every user of the PC
+//! (`Entry::machine_wide`) is started with the administrator's rights.
 
 use super::{
     catalog::{Entry, Package},
@@ -22,7 +24,7 @@ fn registry(entry: &Entry) -> Option<String> {
     ["HKCU", "HKLM"].iter().find_map(|root| {
         let key = format!(
             r"{root}\Software\Microsoft\Windows\CurrentVersion\Uninstall\{}",
-            entry.id
+            entry.product
         );
         let out = Command::new("reg")
             .args(["query", &key])
@@ -59,19 +61,51 @@ fn installer_args(already_installed: bool) -> &'static [&'static str] {
     }
 }
 
-pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Failure> {
-    let status = Command::new(file)
-        .args(installer_args(installed(entry).is_some()))
-        .stdin(Stdio::null())
-        .status()
-        .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
-    if status.success() {
-        Ok(())
+/// How an installer for every user of the PC is started. It asks for the administrator's rights (UAC), which a plain
+/// spawn cannot answer (it fails with error 740), so PowerShell's `Start-Process -Verb RunAs` starts it and waits. The
+/// file and the arguments come through the environment, so nothing needs quoting. A dismissed prompt ends with 1223.
+const ELEVATED: &str = "try { $p = Start-Process -FilePath $env:PINOHUB_SETUP -ArgumentList $env:PINOHUB_SETUP_ARGS -Verb RunAs -Wait -PassThru } catch { exit 1223 }; exit $p.ExitCode";
+
+/// Windows' ERROR_CANCELLED.
+const CANCELLED: i32 = 1223;
+
+/// Runs the installer to its end; its exit code.
+fn run_setup(entry: &Entry, file: &Path, args: &[&str]) -> std::io::Result<i32> {
+    let status = if entry.machine_wide {
+        Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-ExecutionPolicy",
+                "Bypass",
+                "-Command",
+                ELEVATED,
+            ])
+            .env("PINOHUB_SETUP", file)
+            .env("PINOHUB_SETUP_ARGS", args.join(" "))
+            .creation_flags(CREATE_NO_WINDOW)
+            .stdin(Stdio::null())
+            .status()?
     } else {
-        Err(Failure::install(format!(
-            "インストーラーが終了コード {} で終わりました",
-            status.code().unwrap_or(-1)
-        )))
+        Command::new(file)
+            .args(args)
+            .stdin(Stdio::null())
+            .status()?
+    };
+    Ok(status.code().unwrap_or(-1))
+}
+
+pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Failure> {
+    let code = run_setup(entry, file, installer_args(installed(entry).is_some()))
+        .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
+    match code {
+        0 => Ok(()),
+        CANCELLED => Err(Failure::install(
+            "管理者権限の認証が取り消されました".into(),
+        )),
+        code => Err(Failure::install(format!(
+            "インストーラーが終了コード {code} で終わりました"
+        ))),
     }
 }
 
@@ -102,8 +136,8 @@ pub fn install_self(
 fn exe_path(entry: &Entry) -> Option<PathBuf> {
     let out = registry(entry)?;
     let dir = parse::unquote(&parse::reg_value(&out, "InstallLocation")?).to_string();
-    let exe =
-        parse::reg_value(&out, "MainBinaryName").unwrap_or_else(|| format!("{}.exe", entry.id));
+    let exe = parse::reg_value(&out, "MainBinaryName")
+        .unwrap_or_else(|| format!("{}.exe", entry.product));
     Some(PathBuf::from(dir).join(exe))
 }
 
