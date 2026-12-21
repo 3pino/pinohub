@@ -223,22 +223,24 @@ class CatalogState {
       const results: BatchInstallResult[] = await Promise.all(
         others.map((a) => this.runSingle(a, { quiet: true, refresh: false })),
       );
+      let finalResults: BatchInstallResult[] = results;
       if (self) {
-        const allOk = results.every((r) => r.ok);
+        const allOk = results.every((r): boolean => r.ok);
+        let selfResult: BatchInstallResult;
         if (allOk) {
-          results.push(await this.runSingle(self, { quiet: true, refresh: false }));
+          selfResult = await this.runSingle(self, { quiet: true, refresh: false });
         } else {
-          const skip: BatchInstallResult = {
+          selfResult = {
             id: self.id,
             ok: false,
             code: 'skipped',
             message: '他のアプリの更新に失敗したため、Pinohub の更新を中止しました',
           };
-          this.recordResult(self, skip);
-          results.push(skip);
+          this.recordResult(self, selfResult);
         }
+        finalResults = [...results, selfResult];
       }
-      this.toastBatchSummary(filtered, results);
+      this.toastBatchSummary(filtered, finalResults);
       await this.loadApps(false);
       if (Object.keys(this.jobs).length === 0) await this.loadApps(true);
       return;
