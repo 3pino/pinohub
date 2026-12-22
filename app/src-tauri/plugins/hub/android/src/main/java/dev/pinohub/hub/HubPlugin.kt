@@ -69,11 +69,6 @@ class FlagArgs {
 }
 
 @InvokeArg
-class CopyWatchArgs {
-    var manual: Boolean = false
-}
-
-@InvokeArg
 class PortArgs {
     var port: Int = 0
 }
@@ -387,18 +382,9 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setBeta(invoke: Invoke) = core(invoke, "set_beta", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
-    /** Android clipboard auto-send status (copy/CopyFeature.kt): `{ on, state, hasReadLogs, hasOverlay, cooldownMs }`. */
+    /** Android clipboard auto-send status (copy/CopyFeature.kt): `{ on, hasShizuku }`. */
     @Command
     fun copyButton(invoke: Invoke) = core(invoke, "copy_button")
-
-    /** Starts or resumes clipboard auto-send's logcat watch while the app is in the foreground. */
-    @Command
-    fun copyWatchStart(invoke: Invoke) =
-        core(invoke, "copy_watch_start", JSONObject().put("manual", invoke.parseArgs(CopyWatchArgs::class.java).manual))
-
-    /** Pauses a pending denial-cooldown retry when the user leaves the screen. */
-    @Command
-    fun copyWatchPause(invoke: Invoke) = core(invoke, "copy_watch_pause")
 
     /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
     @Command

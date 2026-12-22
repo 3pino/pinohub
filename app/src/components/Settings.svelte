@@ -16,12 +16,7 @@
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { pcTunLabel } from '../lib/checks';
-  import {
-    canResumeCopyWatch,
-    copyButtonDescription,
-    copyButtonNeedsPoll,
-    needsCopyGrantConfirm,
-  } from '../lib/copyStatus';
+  import { copyButtonDescription } from '../lib/copyStatus';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { ANDROID_SETTINGS, hubSettings, isAndroid, native, type CopyButtonStatus } from '../lib/native';
@@ -41,55 +36,38 @@
     if (isAndroid && !settings.value) void settings.load();
     if (!isAndroid) void native.autostartEnabled().then((on) => (autostart = on)).catch(() => {});
     if (!isAndroid) return;
-    // The permission to draw over other apps can be taken back in Android's settings: read it again when the screen comes back
-    const readCopy = () => {
-      if (document.visibilityState === 'visible' && !copySaving) {
-        void native.copyWatchStart(false).then((s) => (copyStatus = s)).catch(() => {});
+    let reading = false;
+    const readCopy = async () => {
+      if (document.visibilityState !== 'visible' || copySaving || reading) return;
+      reading = true;
+      const revision = copyRevision;
+      try {
+        const current = await native.copyButton();
+        if (revision === copyRevision) copyStatus = current;
+      } catch {
+        // Try again while Settings is visible.
+      } finally {
+        reading = false;
       }
     };
-    readCopy();
+    void readCopy();
+    const timer = setInterval(readCopy, 1000);
     document.addEventListener('visibilitychange', readCopy);
-    return () => document.removeEventListener('visibilitychange', readCopy);
+    return () => {
+      clearInterval(timer);
+      document.removeEventListener('visibilitychange', readCopy);
+    };
   });
 
-  // Android: clipboard auto-send (permissions granted once via Shizuku, then read directly via READ_LOGS)
   let copyStatus = $state<CopyButtonStatus | null>(null);
   let copySaving = $state(false);
-  $effect(() => {
-    if (!isAndroid || !copyStatus || !copyButtonNeedsPoll(copyStatus)) return;
-    const timer = setInterval(() => {
-      if (document.visibilityState === 'visible' && !copySaving) {
-        void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
-      }
-    }, 1000);
-    return () => clearInterval(timer);
-  });
+  let copyRevision = 0;
 
   async function setCopyButton(on: boolean) {
-    if (!copyStatus) return;
-    if (needsCopyGrantConfirm(copyStatus, on)) {
-      const ok = await ui.confirm({
-        title: '権限を許可しますか？',
-        body: '許可すると Pinohub が終了します。もう一度開いてください。',
-        okLabel: '許可',
-      });
-      if (!ok) return;
-    }
     copySaving = true;
+    copyRevision += 1;
     try {
       copyStatus = await native.setCopyButton(on);
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-      void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
-    } finally {
-      copySaving = false;
-    }
-  }
-
-  async function resumeCopyWatch() {
-    copySaving = true;
-    try {
-      copyStatus = await native.copyWatchStart(true);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -189,12 +167,7 @@
               icon={ClipboardCopy}
             >
               {#snippet control()}
-                <div class="row">
-                  {#if canResumeCopyWatch(cs)}
-                    <Button disabled={copySaving} onclick={resumeCopyWatch}>再開</Button>
-                  {/if}
-                  <Toggle label="Pinohub Clip 送信" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
-                </div>
+                <Toggle label="Pinohub Clip 送信" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
               {/snippet}
             </SettingRow>
           {/if}

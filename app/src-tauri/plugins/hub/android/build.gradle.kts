@@ -42,6 +42,7 @@ dependencies {
     // Installs and updates with the shell's rights (installer/) and the Android settings' fixes:
     // Shizuku through tauri-kit's tauri-plugin-shizuku
     implementation(project(":tauri-plugin-shizuku"))
+    implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")
     // The WebSocket to 3pino Works Server and the clips' downloads (push/)
     implementation("com.squareup.okhttp3:okhttp:${versions.getProperty("okhttp")}")
     implementation(project(":tauri-android"))

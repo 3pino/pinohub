@@ -38,9 +38,8 @@ object Hub {
             runCatching {
                 if (dev.pinohub.hub.tunnel.TunnelSettings(app).wantRunning) dev.pinohub.hub.tunnel.Recovery.schedule(app)
             }
-            // Remove the retired copy-watch notification channel before resuming clipboard auto-send.
-            runCatching { dev.pinohub.hub.copy.CopyWatch.deleteOldChannel(app) }
-            runCatching { dev.pinohub.hub.copy.CopyFeature.resume(app) }
+            runCatching { dev.pinohub.hub.copy.CopyFeature.init(app) }
+                .onFailure { AppLog.w("CopyFeature", "could not observe Shizuku", it) }
         }
     }
 
