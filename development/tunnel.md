@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: ver.0.3.14-beta.1
+最終更新: v0.3.15-beta.2
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -16,9 +16,9 @@ AdGuard と AdGuard VPN は、どちらも任意。インストールされて�
 | あり | あり | AdGuard | （VPN なし。プロキシ） | AdGuard VPN |
 | あり | なし | AdGuard | （VPN なし。プロキシ） | direct |
 | なし | あり | Pinohub | すべて（AdGuard VPN 自身と Pinohub は除く） | AdGuard VPN |
-| なし | なし | Pinohub | tailnet（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）と DNS だけ | ― |
+| なし | なし | Pinohub | tailnet（`100.64.0.0/10`・`fd7a:115c:a1e0::/48`）と DNS のみ | ― |
 
-AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に Pinohub（`hijack-dns`）なので、tailnet の名前も引ける。Pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。このため、tun の `stack` は `gvisor` にする。既定の TCP の処理（system）は、Pinohub のソケットで応答するが、そのソケットは VPN の外なので、応答（172.19.0.2 宛て）がモバイル回線に出て行き、tun を通る TCP が全部止まる（ping と DNS は通る）。gvisor はコアの中で応答するので、ソケットを使わない。初めての起動で Android の VPN の許可を求める（アプリから起動したときだけ。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。他のアプリが VPN を始めると、Pinohub は停止する（`onRevoke`）。
+AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound のインターフェースを作る（`openTun`）。DNS は常に Pinohub（`hijack-dns`）なので、tailnet の名前も引ける。Pinohub 自身は自分の VPN から外す（`addDisallowedApplication`）。このため、tun の `stack` は `gvisor` にする。既定の TCP の処理（system）は、Pinohub のソケットで応答するが、そのソケットは VPN の外なので、応答（172.19.0.2 宛て）がモバイル回線に出て行き、tun を通る TCP が全部止まる（ping と DNS は通る）。gvisor はコアの中で応答するので、ソケットを使わない。初めての起動で Android の VPN の許可を求める（アプリから起動したときに限る。自動起動では求められない）。Android の「VPN の常時接続」にも選べる。他のアプリが VPN を始めると、Pinohub は停止する（`onRevoke`）。
 
 他のアプリ（AdGuard など）が常時接続になっていると、Android は許可の画面をすぐ閉じる。一度も許可していないアプリは、Android の VPN の設定の一覧にも出ない。そのときは「VPN の常時接続が AdGuard になっているため、起動できません」と出し、VPN の設定を開くボタンを付ける。
 
@@ -40,7 +40,7 @@ tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ─�
 - 外向きの経由先を sing-box の `trusttunnel` にしないのは、AdGuard VPN のアカウントから TrustTunnel（`tt://`）の資格情報が取れないため。SOCKS5 モードが接続先になる
 - AdGuard の「プロキシ」に、外向きのプロキシを 1 つ設定できる。それが Pinohub
 - **ループを防ぐ**: Pinohub 自身の通信（DERP・コントロールサーバー・127.0.0.1:1080 への通信）は、AdGuard の VPN から除外する（AdGuard の除外するアプリに Pinohub を入れる）。そうしないと、Pinohub の通信が AdGuard → Pinohub と回る
-- Tailscale の公式アプリは要らない（アカウントだけ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない
+- Tailscale の公式アプリは要らない（アカウントのみ使う）。公式アプリが VPN の枠を取ると、AdGuard が動けない
 
 ## 層
 
@@ -58,10 +58,10 @@ Tauri アプリ（Svelte の画面）                        app/src
 ## 設定の形
 
 ```
-inbounds:   mixed 127.0.0.1:<port>、tun（AdGuard がないときだけ）
+inbounds:   mixed 127.0.0.1:<port>、tun（AdGuard がないときのみ）
 endpoints:  tailscale（認証キー・名前・状態の保存先・電池の方式）
 outbounds:  exit（socks 127.0.0.1:1080）, direct
-dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。exit があるときだけ）
+dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。exit があるときのみ）
 dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以外 -> local
 route.rules（この順）:
   1. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
@@ -84,11 +84,11 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 
 ## 電池
 
-`core/patches/tailscale/0001-magicsock-power-profile.patch` が、`sagernet/tailscale` に `magicsock.PowerProfile`（ハートビート・直接の道の再試行・定期の STUN・netcheck のキャッシュ）を足す。`core/patches/sing-box-lx/0001-tailscale-power-policy.patch` が、endpoint の設定 `neptuel_power_mode`（`auto` | `stock` | `derp` | `relaxed`）を足し、既定のネットワークから方式を選ぶ（モバイル回線 → 中継（DERP）だけ）。設定の名前は neptuel で作ったときのまま。
+`core/patches/tailscale/0001-magicsock-power-profile.patch` が、`sagernet/tailscale` に `magicsock.PowerProfile`（ハートビート・直接の道の再試行・定期の STUN・netcheck のキャッシュ）を足す。`core/patches/sing-box-lx/0001-tailscale-power-policy.patch` が、endpoint の設定 `neptuel_power_mode`（`auto` | `stock` | `derp` | `relaxed`）を足し、既定のネットワークから方式を選ぶ（モバイル回線 → 中継（DERP）のみ）。設定の名前は neptuel で作ったときのまま。
 
 ## プロセス
 
-Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分だけ。
+Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分のみ。
 
 | プロセス | 中身 | いつあるか |
 | --- | --- | --- |
@@ -96,13 +96,13 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 | `dev.pinohub.app:ui`（画面） | `MainActivity`（Tauri の WebView と Rust）と `HubPlugin` | 画面を開いている間。閉じたあとは、Android がメモリを空けるときに終わらせる（タスクから消すと、すぐ終わる） |
 
 - 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（レポート・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
-- 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報だけで済むもの（アプリの版とアイコン）
-- 設定（`TunnelSettings`）はコアのプロセスだけが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
+- 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報のみで済むもの（アプリの版とアイコン）
+- 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
 - Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
 - `hub.log` には両方のプロセスが書く。画面の行には `[ui]` が付く。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
-- 画面のプロセスでは、androidx.startup のプロバイダ（`InitializationProvider`）が動かない（既定のプロセスにだけ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
-- 「why the process ended before」は、コアのプロセスの終了だけを出す（画面のプロセスが終わるのは、ふつうのこと）
+- 画面のプロセスでは、androidx.startup のプロバイダ（`InitializationProvider`）が動かない（既定のプロセスにのみ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
+- 「why the process ended before」は、コアのプロセスの終了のみを出す（画面のプロセスが終わるのは、ふつうのこと）
 
 ## 常駐が落ちるとき
 
@@ -130,7 +130,7 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 - 15 分おき（`JobScheduler` の最短）。登録するのは、サービスを動かすとき（`wantRunning` を true にするとき）と、コアのプロセスの起動時（`wantRunning` が true のとき。更新や強制停止でジョブが消えていても戻る）。デバイスを再起動しても残る（`setPersisted`）
 - ジョブは、`wantRunning` が true でコアが停止中なら、サービスを起動する。動作中・起動中・停止処理中は何もしない。`wantRunning` が false（ユーザーの停止、他のアプリの VPN、停止の打ち切り）なら、ジョブ自身を消す
 - 起動しても動作中にならないとき、同じことを繰り返さない。起動の失敗をこのプロセスが見ていれば再試行しない（ユーザーが直すもの）。ジョブが起動した回数が、間に動作中を一度も見ずに 3 回になったら、それ以上は起動しない
-- バックグラウンドからフォアグラウンドサービスを起動できるのは、電池の最適化から外したアプリだけ（Android 12 以上）。外していないと、システムが拒むことがある。拒まれたときは `hub.log` に残る
+- バックグラウンドからフォアグラウンドサービスを起動できるのは、電池の最適化から外したアプリのみ（Android 12 以上）。外していないと、システムが拒むことがある。拒まれたときは `hub.log` に残る
 - レポートの「settings」の「recovery job」行に、登録の有無・最後に動いた時刻と結果・最後に起動した時刻・電池の最適化が出る
 - サービスの起動を続けて 2 回受けても、コアが 2 つ動かないように、ワーカーの中でも「停止中」を確認してから起動する
 
@@ -139,39 +139,39 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 PC（Linux・Windows）では、Pinohub がコアを子プロセスとして動かし、Tailscale を別に入れなくても tailnet に入れる（OS の Tailscale の代わりになる）。AdGuard・AdGuard VPN との連携は Android のみ。
 
 ```
-Pinohub（Rust。トレイに常駐する間だけ）               app/src-tauri/src/tunnel
+Pinohub（Rust。トレイに常駐する間のみ）               app/src-tauri/src/tunnel
   └─ pinohub-core（sing-box-lx + パッチ。子プロセス）     core/build.sh desktop
        ├─ mixed inbound 127.0.0.1:<ポート>（SOCKS5・HTTP）
        ├─ tailscale endpoint（ユーザー空間）
-       ├─ tun inbound（設定でオンのとき。tailnet のアドレスだけを入れる。権限が要る）
+       ├─ tun inbound（設定でオンのとき。tailnet のアドレスのみを入れる。権限が要る）
        └─ api サービス 127.0.0.1:<ポート>（状態を尋ねる API）
 
 サーバーとの接続 ──> SOCKS5（名前もコアに解かせる） ──> tailnet
 他のアプリ        ──> tun（tailnet のアドレスと名前。プロキシは使わない）
 ```
 
-- **設定**: Android の `ConfigBuilder.kt` と同じ形で、使わないものを除いたもの。`tunnel/config.rs` が作る。`core/desktop-sample.json` は、決まった入力でのその出力で、Rust の試験が一致を確認し、`core.yml` が `sing-box check` に通す（コアが拒む設定を CI で見つける）。ポートと `api` の秘密は、起動のたびに作る。設定のファイルは認証キーを含むので、本人だけが読める（0600）
-- **起動と停止**: Pinohub が動く間だけ。アプリと同じフォルダの `pinohub-core`（Tauri の `externalBin`。deb・NSIS に同梱）。落ちたら、2 秒から 1 分まで待ちを延ばして起動し直す（1 分動いたら戻す）。「設定」→「tailnet」の保存でも起動し直す。Pinohub が終わるとき（`RunEvent::Exit`）に止める。Pinohub が強制終了されて残ったプロセスは、次の起動で `core.pid` から止める（`pinohub-core` のときだけ）
+- **設定**: Android の `ConfigBuilder.kt` と同じ形で、使わないものを除いたもの。`tunnel/config.rs` が作る。`core/desktop-sample.json` は、決まった入力でのその出力で、Rust の試験が一致を確認し、`core.yml` が `sing-box check` に通す（コアが拒む設定を CI で見つける）。ポートと `api` の秘密は、起動のたびに作る。設定のファイルは認証キーを含むので、本人のみが読める（0600）
+- **起動と停止**: Pinohub が動く間のみ。アプリと同じフォルダの `pinohub-core`（Tauri の `externalBin`。deb・NSIS に同梱）。落ちたら、2 秒から 1 分まで待ちを延ばして起動し直す（1 分動いたら戻す）。「設定」→「tailnet」の保存でも起動し直す。Pinohub が終わるとき（`RunEvent::Exit`）に止める。Pinohub が強制終了されて残ったプロセスは、次の起動で `core.pid` から止める（`pinohub-core` のときに限る）
 - **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 15 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
-- **tun**: 「他のアプリケーションでも使えるようにする」で有効にします。tailnet のアドレスと DNS だけを tun に入れます。オンのときは、tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` だけで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。オフのときは着信を受け付けません。
+- **tun**: 「他のアプリケーションでも使えるようにする」で有効にします。tailnet のアドレスと DNS のみを tun に入れます。オンのときは、tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。オフのときは着信を受け付けません。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
 - **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
 - **権限**:
-  - **Linux**: `.deb` の postinst は、`root` と `sudo` グループだけが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無ければプロキシに戻ります。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスだけに限定されません。
-  - **Windows**: 管理者権限（UAC）を 1 回だけ求める（トグルを入れたとき）。`%ProgramData%\Pinohub\core\`（管理者だけが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」だけで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」だけにし、タスクが動かすコアと設定も管理者だけが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアや管理者用の設定が更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシだけ）。ポートと `api` の秘密は、設定のときに決めて固定する。Windows は Hyper-V・WSL・Docker のために、使えないポートの範囲を予約し、再起動で動かす。固定したポートがその範囲に入ると、コアは `listen … bind: An attempt was made to access a socket in a way forbidden by its access permissions` で、すぐ終わる（タスクの結果は 1）。Pinohub は、起動の前にポートを自分で開いてみて、拒まれたら、許可をもう一度求める状態に戻す（新しいポートを決め直す）。タスクが動いている間は、ポートが使用中なので調べない。アンインストールで全部消す（NSIS のフック）
+  - **Linux**: `.deb` の postinst は、`root` と `sudo` グループのみが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無ければプロキシに戻ります。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスには限定されません。
+  - **Windows**: 管理者権限（UAC）を 1 回のみ求める（トグルを入れたとき）。`%ProgramData%\Pinohub\core\`（管理者のみが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」のみで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」のみにし、タスクが動かすコアと設定も管理者のみが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアや管理者用の設定が更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシのみ）。ポートと `api` の秘密は、設定のときに決めて固定する。Windows は Hyper-V・WSL・Docker のために、使えないポートの範囲を予約し、再起動で動かす。固定したポートがその範囲に入ると、コアは `listen … bind: An attempt was made to access a socket in a way forbidden by its access permissions` で、すぐ終わる（タスクの結果は 1）。Pinohub は、起動の前にポートを自分で開いてみて、拒まれたら、許可をもう一度求める状態に戻す（新しいポートを決め直す）。タスクが動いている間は、ポートが使用中なので調べない。アンインストールで全部消す（NSIS のフック）
   - タスク `Pinohub Core` が動かすのは、コアではなく `run-core.cmd`。コアを起動し、標準エラーを `core.stderr.log` に残す（タスクは捨てる）。起動のたびに、前の回の `core.log` と `core.stderr.log` を `core.prev.log`・`core.stderr.prev.log` に移す。コアの終了コードが、タスクの結果になる
-  - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `stop-core.ps1`）。`schtasks /End` が止めるのは `run-core.cmd` だけで、起動したコアは残る（実機で確認）。`stop-core.ps1` は、パスが `%ProgramData%\Pinohub\core\pinohub-core.exe` のコアを止めてから、タスクを止める。利用者の `pinohub-core`（tun なし）は止めない。強制終了後のコアは、同じ設定なら次の起動で再利用し、別の設定なら停止する
-- **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身だけが使う
-- **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` だけで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
+  - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `stop-core.ps1`）。`schtasks /End` が止めるのは `run-core.cmd` のみで、起動したコアは残る（実機で確認）。`stop-core.ps1` は、パスが `%ProgramData%\Pinohub\core\pinohub-core.exe` のコアを止めてから、タスクを止める。利用者の `pinohub-core`（tun なし）は止めない。強制終了後のコアは、同じ設定なら次の起動で再利用し、別の設定なら停止する
+- **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身のみが使う
+- **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` のみで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
 - **デバイスの名前**: 既定は `pinohub-<PC の名前>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
-- **配布と更新**: `.deb` と NSIS のインストーラーだけ（`release.yml` の `bundles: deb nsis`）。AppImage は、コアに権限を付けられないので出しません。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
+- **配布と更新**: `.deb` と NSIS のインストーラーのみ（`release.yml` の `bundles: deb nsis`）。AppImage は、コアに権限を付けられないので出しません。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
 - **アンインストール**: NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` では動かない）、UAC の承認を得て、タスクと `%ProgramData%\Pinohub` を消します。
-- **強制終了のあと**: Windows の管理者権限のコアは残りますが、tailnet を保つだけで害は無いので、残してよいことにしています。止めるのは、アンインストールか、`Pinohub Core Stop`。
+- **強制終了のあと**: Windows の管理者権限のコアは残りますが、tailnet を保つのみで害は無いので、残してよいことにしています。止めるのは、アンインストールか、`Pinohub Core Stop`。
 - **設定の失敗**: 管理者権限での設定（`tunnel/elevated.rs`）の記録は `%TEMP%\pinohub-setup.log`。コアのファイルが使用中で上書きできないことがあるので、コアを止めたあと、解放を待ってからコピーし直します。
-- **コアの大きさ**: Linux・Windows とも約 60 MB（使わない機能は、ビルドのタグで外してあります）。ビルドは GitHub Actions だけ（`core/build.sh desktop`、`core.yml`）。タグ `core-N` を公開し、`core/core.release` を上げます。
+- **コアの大きさ**: Linux・Windows とも約 60 MB（使わない機能は、ビルドのタグで外してあります）。ビルドは GitHub Actions のみ（`core/build.sh desktop`、`core.yml`）。タグ `core-N` を公開し、`core/core.release` を上げます。
 - **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
 
 ## コア（libbox.aar）
@@ -191,21 +191,21 @@ Pinohub（Rust。トレイに常駐する間だけ）               app/src-taur
 5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。Pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを Pinohub にする
 6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（自動化には切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、Pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とだけ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
+画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、Pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とのみ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
 
-レポートには、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートだけで読むためのもの:
+レポートには、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートのみで読むためのもの:
 
 - 「device and networks」: 機内モード・グローバルプロキシ・プライベート DNS・データセーバー・電池セーバー・Doze・スタンバイバケット・時計（自動の時刻がオフか）。続けて、すべてのネットワークの種類（WIFI・CELLULAR・VPN）・`VALIDATED` などの属性・DNS サーバー・経路・MTU
 - 「server (push)」: サーバーのアドレスと、接続の状態・直前のエラー
-- 「connection tests」: 経路ごと（アプリが使う既定の経路と、他の各ネットワークを単独で）に、DNS・IP アドレスへの TCP（DNS を使わない）・UDP の DNS・HTTPS（`generate_204`）を、時間つきで試す。上から読めば、「下のネットワークも通らない」「VPN の経路だけ通らない」「DNS だけ失敗」「HTTPS だけ失敗」「UDP だけ失敗」が `=>` で始まる行に出る。HTTPS では、サーバーの `Date` と比べた時計のずれも出す
+- 「connection tests」: 経路ごと（アプリが使う既定の経路と、他の各ネットワークを単独で）に、DNS・IP アドレスへの TCP（DNS を使わない）・UDP の DNS・HTTPS（`generate_204`）を、時間つきで試す。上から読めば、「下のネットワークも通らない」「VPN の経路のみ通らない」「DNS のみ失敗」「HTTPS のみ失敗」「UDP のみ失敗」が `=>` で始まる行に出る。HTTPS では、サーバーの `Date` と比べた時計のずれも出す
 - 各テストは 5 秒で切り、全体でも 12 秒で打ち切るので、通信できなくても、レポートは出る。作っている間は、ホームに「レポートの作成中」と進み具合（プログレスバーと、いま何をしているか）を出す。進み具合は、`report_progress` で 250 ミリ秒ごとに読む（`tunnel/ReportProgress.kt`）。診断の長さは、テスト数（経路の数 × 5）で変わる
-- ホームの「診断」の「レポート」を押したときだけ試す（他の画面は試さない）
+- ホームの「診断」の「レポート」を押したときのみ試す（他の画面は試さない）
 
-AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、Pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・Pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」だけを出す（他の項目は、その結果でしかないので隠す）。
+AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、Pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・Pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」のみを出す（他の項目は、その結果でしかないので隠す）。
 
 ## AdGuard の設定ファイル
 
-AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部だけを選んでエクスポートすると、選ばなかった項目は `null` になる。ただし、すべてエクスポートしても、一度も変えていない項目は `null` のことがある（入れたばかりの AdGuard の `HttpsFilteringEnabled` など）。そのため `null` も「直すもの」として扱い、ファイル自体が無いときだけ「分からない」とする。初期設定と「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、Pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
+AdGuard は設定を zip にエクスポート・インポートできる（AdGuard VPN には無い）。中身は `json/*.json`・フィルタ・ユーザースクリプトと `Manifest.mf`。一部のみを選んでエクスポートすると、選ばなかった項目は `null` になる。ただし、すべてエクスポートしても、一度も変えていない項目は `null` のことがある（入れたばかりの AdGuard の `HttpsFilteringEnabled` など）。そのため `null` も「直すもの」として扱い、ファイル自体が無いときのみ「分からない」とする。初期設定と「設定」→「AdGuard と AdGuard VPN」でファイルを選ぶと、Pinohub（`tunnel/AdGuardBackup.kt`）が次を読む。
 
 | ファイル | キー | あるべき値 |
 | --- | --- | --- |
@@ -218,20 +218,4 @@ AdGuard は設定を zip にエクスポート・インポートできる（AdGu
 
 AdGuard の zip には、圧縮しないエントリーで、大きさをデータの後ろに書いたもの（データディスクリプタ付きの STORED）がある。Java の `ZipInputStream` はここから先を読めない（Android では、エラーにならずに読み終わったことになる）。そのため、いったんファイルに写して `ZipFile`（末尾の目次から読む）で読む。
 
-違うものがあれば、そのキーだけを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して Pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートだけ。
-
-## PC で確認した記録が無いこと
-
-- Windows: 新規インストールと更新。管理者権限の設定が古いとき、起動時に通知が一度出て、スイッチがオフの表示になる。Settings とタスクバーにバッジが出る（最小化・開き直しても、再承認までは消えない）。承認するとバッジが消える。設定を再利用できるときは、バッジも通知も出ない。タスクの起動・停止、短い名前の解決、Tailscale アプリとの切り替え、アンインストール、設定フォルダの所有者と権限
-- Windows と Linux: Apps タブからの自己更新と自動再起動。「ログイン時に起動」「他のアプリケーションでも使えるようにする」を変えたあとの、ノードの状態の維持。別のデバイスから SSH・SMB・Orca に接続でき、Pinohub のプロキシと API には接続できないこと
-- Linux: 自動再起動からの復旧。権限が `/usr/lib/pinohub/pinohub-core` にだけ付き、`/usr/bin/pinohub-core` には付かないこと。ログインのあと、DNS の認証を求められずに、短い名前と完全な名前を解決できること。ログインの前の復旧は、保証しない
-- Android と PC: 狭い画面で IP が一行に収まり、名前の列との間が空きすぎないこと。長い IPv6 が省略されたとき、コピーで全文が取れること。Tailscale の管理画面への移動
-
-## まだ確認していないこと
-
-- 長く動かしたとき（画面を消したまま・Doze・モバイル回線 ↔ Wi-Fi）と、電池の方式
-- 画面を別のプロセスにしたあとの、実機でのメモリの量（レポートの「processes and memory」）と、画面とコアの間の呼び出し
-- AdGuard の画面の項目の名前（プロキシサーバーの道すじは、まだ日本語の画面と照らし合わせていない）
-- AdGuard がないときの Pinohub の VPN（tun。DNS・常時接続・他の VPN に取られたとき）
-- AdGuard VPN を VPN モード（連携）にしたときの「接続確認」の見分け
-- 書き換えた設定ファイルを、AdGuard がインポートできるか（一部だけのエクスポートに値を足したときも）
+違うものがあれば、そのキーのみを書き換えたコピーを `Download/pinohub/adguard_settings_pinohub.zip` に作る（他のエントリーはそのまま写す）。プロキシは、既存の項目を残して Pinohub の項目を足し、それを選ぶ。ユーザーが AdGuard でインポートする。確認したのは AdGuard 4.16.2（`Manifest.mf` の `id` 88）のエクスポートのみ。
