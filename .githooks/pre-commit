@@ -3,4 +3,49 @@
 # commit する前に、ステージした内容から誤字と画面の言葉を探す（check-typos --staged）。
 # 使い方: このファイルをアプリの .githooks/pre-commit に置き、一度だけ `git config core.hooksPath .githooks` を実行する。
 # works のタグは check-pins が最新に保つ。
-exec npx --yes -p github:3pino/works#v0.21.0 check-typos --staged
+set -eu
+
+# Clear repository-specific Git env vars while npx resolves the git dependency,
+# so npm/git cannot touch this repository's index or git directory.
+local_git_vars=$(git rev-parse --local-env-vars)
+
+tmp=$(mktemp)
+cleanup() {
+  rm -f "$tmp"
+}
+trap cleanup EXIT
+trap 'cleanup; trap - HUP; kill -s HUP $$' HUP
+trap 'cleanup; trap - INT; kill -s INT $$' INT
+trap 'cleanup; trap - TERM; kill -s TERM $$' TERM
+
+# Resolve check-typos inside npx's environment, then run it directly with the
+# original hook environment so --staged inspects this commit's index (including temp indexes).
+WORKS_BIN_OUT="$tmp"
+export WORKS_BIN_OUT
+(
+  IFS='
+'
+  set -f
+  for var in $local_git_vars; do
+    if [ -n "$var" ]; then
+      unset "$var"
+    fi
+  done
+  unset IFS
+  set +f
+  exec npx --yes -p github:3pino/works#v0.21.0 -- sh
+) <<'EOF'
+command -v check-typos > "$WORKS_BIN_OUT"
+EOF
+
+bin=$(cat "$tmp")
+cleanup
+trap - EXIT HUP INT TERM
+
+if [ -z "$bin" ] || [ ! -x "$bin" ]; then
+  echo "check-typos executable was not found." >&2
+  exit 1
+fi
+
+unset WORKS_BIN_OUT
+exec "$bin" --staged
