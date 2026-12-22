@@ -21,7 +21,8 @@ import dev.pinohub.hub.copy.CopyRules.WatchState
  * Notices a copy in any app (development/push.md, "Android でコピーしたもの"). Android does not tell an app in the
  * background that the clipboard changed; it skips the app's listener and writes so to the system's log. So the core's
  * process keeps a listener and reads `logcat` directly using the app's own `READ_LOGS` permission (granted once
- * through Shizuku, persisted across reboots). Then the button shows ([CopyButton]).
+ * through Shizuku, persisted across reboots). When a change is detected, [CopyReader] briefly focuses an invisible
+ * overlay window to read the clipboard and sends it automatically.
  *
  * On Android 13+, LogcatManagerService prompts only while the app is in the foreground (PROCESS_STATE_TOP), caches
  * allow/deny for 60 s for new readers, and silently restricts a denied reader to the app's own UID without closing
@@ -34,12 +35,6 @@ object CopyWatch {
     private const val CHANNEL = "pinohub-copy"
     private const val NOTIFICATION_ID = 4001
 
-    /** A change within this after Pinohub put something on the clipboard itself is its own. */
-    private const val OWN_MS = 3_000L
-
-    /** Two lines for one copy (Android writes one for each check) show the button once. */
-    private const val SAME_COPY_MS = 1_000L
-
     private val main = Handler(Looper.getMainLooper())
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {}
 
@@ -51,13 +46,28 @@ object CopyWatch {
     @Volatile private var sessionId = 0L
     @Volatile private var activeProcess: java.lang.Process? = null
     @Volatile private var listenerRegistered = false
-    @Volatile private var ownAt = 0L
-    @Volatile private var shownAt = 0L
+    @Volatile private var ownAtMs: Long? = null
+    @Volatile private var appContext: Context? = null
     private var thread: Thread? = null
 
-    /** Pinohub puts something on the clipboard (a text from another device): not a copy to send. */
-    fun ownCopy() {
-        ownAt = SystemClock.elapsedRealtime()
+    private val readLater = Runnable {
+        val app = appContext ?: return@Runnable
+        if (!running || CopyRules.isWithinOwnCopy(SystemClock.elapsedRealtime(), ownAtMs)) return@Runnable
+        CopyReader.captureAndSend(app)
+    }
+
+    /** Pinohub puts text on the clipboard (e.g. from another device): ignore briefly and never echo it back. */
+    fun ownText(text: String) {
+        ownAtMs = SystemClock.elapsedRealtime()
+        main.removeCallbacks(readLater)
+        CopyReader.markOwn(CopyRules.clipSignature(text, null))
+    }
+
+    /** Pinohub puts a file/image URI on the clipboard: ignore briefly and never echo it back. */
+    fun ownUri(uri: String) {
+        ownAtMs = SystemClock.elapsedRealtime()
+        main.removeCallbacks(readLater)
+        CopyReader.markOwn(CopyRules.uriSignature(uri))
     }
 
     /** Called when the core process starts: runs immediately on Android 12-, or waits for foreground on Android 13+. */
@@ -122,19 +132,24 @@ object CopyWatch {
         running = false
         sessionId++
         state = nextState
-        if (nextState == WatchState.OFF) deniedAtMs = null
+        if (nextState == WatchState.OFF) {
+            deniedAtMs = null
+            CopyReader.reset()
+        }
+        main.removeCallbacks(readLater)
+        CopyReader.cancel()
         removeListener(ctx.applicationContext)
         runCatching { activeProcess?.destroy() }
         activeProcess = null
         thread?.interrupt()
         thread = null
-        CopyButton.hide()
         if (nextState == WatchState.OFF) cancelNotice(ctx)
         if (wasActive) AppLog.i(TAG, "stopped ($nextState)")
     }
 
     private fun launchLocked(ctx: Context) {
         val app = ctx.applicationContext
+        appContext = app
         running = true
         val mySession = ++sessionId
         state = WatchState.STARTING
@@ -253,8 +268,9 @@ object CopyWatch {
             true
         }
         if (!shouldNotify) return
+        main.removeCallbacks(readLater)
+        CopyReader.cancel()
         removeListener(ctx)
-        CopyButton.hide()
         postNotice(ctx, nextState)
     }
 
@@ -277,10 +293,10 @@ object CopyWatch {
     }
 
     private fun changed(ctx: Context) {
-        val now = SystemClock.elapsedRealtime()
-        if (now - ownAt < OWN_MS || now - shownAt < SAME_COPY_MS) return
-        shownAt = now
-        CopyButton.show(ctx)
+        if (CopyRules.isWithinOwnCopy(SystemClock.elapsedRealtime(), ownAtMs)) return
+        appContext = ctx.applicationContext
+        main.removeCallbacks(readLater)
+        main.postDelayed(readLater, CopyRules.READ_DEBOUNCE_MS)
     }
 
     private fun isAppInForeground(ctx: Context): Boolean = runCatching {

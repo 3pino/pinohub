@@ -27,62 +27,6 @@ class CopyRulesTest {
         assertEquals("1766300000.120", CopyRules.logcatSince(1_766_300_000_120))
     }
 
-    @Test fun theButtonIsAtTheRightEdge() {
-        assertEquals(1018 to 1575, CopyRules.place(50, 12, 1080, 2400))
-        // A screen smaller than the button
-        assertEquals(0 to 0, CopyRules.place(50, 12, 40, 40))
-    }
-
-    @Test fun boundsRespectInsetsAndTinyScreens() {
-        val b = CopyRules.bounds(width = 1080, height = 2400, size = 100, insetLeft = 0, insetTop = 80, insetRight = 0, insetBottom = 60)
-        assertEquals(CopyRules.Bounds(0, 80, 980, 2240), b)
-        // Insets larger than remaining room fall back to the raw screen bounds
-        assertEquals(CopyRules.Bounds(0, 0, 20, 20), CopyRules.bounds(120, 120, 100, insetLeft = 40, insetTop = 40, insetRight = 40, insetBottom = 40))
-        // Screen smaller than the button
-        assertEquals(CopyRules.Bounds(0, 0, 0, 0), CopyRules.bounds(40, 40, 100, insetTop = 10, insetBottom = 10))
-    }
-
-    @Test fun savedPositionStaysInBoundsAcrossRotationsAndSizes() {
-        val portrait = CopyRules.bounds(1080, 2400, 144, insetTop = 90, insetBottom = 60)
-        val landscape = CopyRules.bounds(2400, 1080, 144, insetLeft = 90, insetTop = 72, insetBottom = 48)
-        val small = CopyRules.bounds(720, 1280, 144, insetTop = 48, insetBottom = 32)
-
-        // Bottom-right corner stays pinned to the bottom-right on rotation and resize
-        val savedCorner = CopyRules.toPosition(portrait.maxX, portrait.maxY, portrait)
-        assertEquals(1f, savedCorner.x, 0.0001f)
-        assertEquals(1f, savedCorner.y, 0.0001f)
-        assertEquals(landscape.maxX to landscape.maxY, CopyRules.place(144, 36, 2400, 1080, savedCorner, landscape))
-        assertEquals(small.maxX to small.maxY, CopyRules.place(144, 36, 720, 1280, savedCorner, small))
-
-        // Mid-screen position scales proportionally and never leaves the bounds
-        val center = CopyRules.Position(0.5f, 0.5f)
-        val (lx, ly) = CopyRules.place(144, 36, 2400, 1080, center, landscape)
-        assertTrue(lx in landscape.minX..landscape.maxX && ly in landscape.minY..landscape.maxY)
-        assertEquals((landscape.minX + landscape.maxX) / 2, lx)
-        assertEquals((landscape.minY + landscape.maxY) / 2, ly)
-
-        // Out-of-range values clamp to edges; non-finite values fall back to default
-        assertEquals(portrait.minX to portrait.maxY, CopyRules.place(144, 36, 1080, 2400, CopyRules.Position(-2f, 3f), portrait))
-        assertEquals(CopyRules.place(144, 36, 1080, 2400, null, portrait), CopyRules.place(144, 36, 1080, 2400, CopyRules.Position(Float.NaN, 0.5f), portrait))
-    }
-
-    @Test fun toPositionKeepsPreviousWhenAxisHasNoRoom() {
-        val prev = CopyRules.Position(0.75f, 0.25f)
-        val tight = CopyRules.bounds(100, 500, 100)
-        val saved = CopyRules.toPosition(0, 200, tight, prev)
-        assertEquals(0.75f, saved.x, 0.0001f)
-        assertEquals(0.5f, saved.y, 0.0001f)
-    }
-
-    @Test fun tapVsDragUsesTouchSlop() {
-        assertFalse(CopyRules.isDrag(0f, 0f, 24))
-        assertFalse(CopyRules.isDrag(24f, 0f, 24))
-        assertFalse(CopyRules.isDrag(16f, 16f, 24))
-        assertTrue(CopyRules.isDrag(25f, 0f, 24))
-        assertTrue(CopyRules.isDrag(18f, 18f, 24))
-        assertTrue(CopyRules.isDrag(-25f, 0f, 24))
-    }
-
     @Test fun logcatFilterMatchesAndroidVersion() {
         assertEquals("ClipboardService:E", CopyRules.logcatFilter(32))
         assertEquals("ClipboardService:E", CopyRules.logcatFilter(35))
@@ -163,5 +107,39 @@ class CopyRulesTest {
         assertEquals(0L, CopyRules.denyCooldownRemainingMs(state, sdk = 32, elapsedMs = 1_000, deniedAtMs = 0))
         assertEquals(0L, CopyRules.denyCooldownRemainingMs(CopyRules.WatchState.RUNNING, sdk = 35, elapsedMs = 1_000, deniedAtMs = 0))
         assertEquals(0L, CopyRules.denyCooldownRemainingMs(state, sdk = 35, elapsedMs = 1_000, deniedAtMs = null))
+    }
+
+    @Test fun ownCopyWindowSuppressesImmediateEvents() {
+        assertFalse(CopyRules.isWithinOwnCopy(elapsedMs = 1_000, ownAtMs = null))
+        assertTrue(CopyRules.isWithinOwnCopy(elapsedMs = 3_999, ownAtMs = 1_000))
+        assertFalse(CopyRules.isWithinOwnCopy(elapsedMs = 4_000, ownAtMs = 1_000))
+    }
+
+    @Test fun clipSignatureMatchesPriorityAndHashesText() {
+        val textSig = CopyRules.clipSignature("hello", "content://example/1")
+        assertTrue(textSig!!.startsWith("text:"))
+        assertFalse(textSig.contains("hello"))
+        assertEquals(CopyRules.textSignature("hello"), textSig)
+        assertEquals("uri:content://example/1", CopyRules.clipSignature("   ", "content://example/1"))
+        assertEquals("uri:content://example/1", CopyRules.clipSignature(null, "content://example/1"))
+        assertEquals(null, CopyRules.clipSignature("   ", null))
+        assertEquals(null, CopyRules.clipSignature(null, ""))
+    }
+
+    @Test fun autoSendSkipsSensitiveEmptyDuplicateAndInFlight() {
+        val sigA = CopyRules.textSignature("alpha")
+        val sigB = CopyRules.textSignature("beta")
+        assertTrue(CopyRules.shouldSendClip(sigA, isSensitive = false, lastSignature = null, inFlightSignature = null))
+        assertTrue(CopyRules.shouldSendClip(sigB, isSensitive = false, lastSignature = sigA, inFlightSignature = null))
+        // After copying B, copying A again is allowed
+        assertTrue(CopyRules.shouldSendClip(sigA, isSensitive = false, lastSignature = sigB, inFlightSignature = null))
+        // Sensitive clips are never auto-sent
+        assertFalse(CopyRules.shouldSendClip(sigA, isSensitive = true, lastSignature = null, inFlightSignature = null))
+        // Empty clips are skipped
+        assertFalse(CopyRules.shouldSendClip(null, isSensitive = false, lastSignature = null, inFlightSignature = null))
+        // Echoed or duplicate content is skipped
+        assertFalse(CopyRules.shouldSendClip(sigA, isSensitive = false, lastSignature = sigA, inFlightSignature = null))
+        // Already in-flight content is skipped
+        assertFalse(CopyRules.shouldSendClip(sigA, isSensitive = false, lastSignature = sigB, inFlightSignature = sigA))
     }
 }

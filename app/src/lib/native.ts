@@ -292,11 +292,11 @@ export const native = {
   /** The 3pino Works apps; `beta`: pre-releases count as the latest too. */
   catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
-  /** Android: the button shown after a copy, which sends it to my other devices. */
+  /** Android: clipboard auto-send status (sends copies to my other devices). */
   copyButton: () => call<CopyButtonStatus>('copy_button'),
-  /** Starts or resumes the copy button's logcat watch while the app is open in the foreground. */
+  /** Starts or resumes clipboard auto-send's logcat watch while the app is open in the foreground. */
   copyWatchStart: () => call<CopyButtonStatus>('copy_watch_start'),
-  /** Turns it on (grants missing permissions once through Shizuku) or off. */
+  /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
   setCopyButton: (value: boolean) => call<CopyButtonStatus>('set_copy_button', { value }),
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),

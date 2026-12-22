@@ -33,7 +33,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 - PC でコピーしたテキストは、そのまま Clip の履歴に入り、自分の他のデバイスに送られる（`server/clipsync.rs`。クリップボードを 1 秒ごとに読む。Pinohub の起動時にあったもの・空・1 MB を超えるものは送らない。起動時に読めるテキストが無かったとき（空・画像）も、最初に見た時点で「起動時」は終わり、そのあとの最初のコピーから送る。サーバーにつながっていない間にコピーしたものは、あとで送らない）
 - 自分の他のデバイスから来たテキストは、通知を出さずに、そのデバイスのクリップボードに入れる（PC は入れたものを覚えて、送り返さない）。ファイルと、友達から来たものは、これまでどおり通知する
-- Android でコピーしたものは、「コピー時に送信ボタンを表示」がオンのとき、ボタンを押すと送る（下の「Android でコピーしたもの」。Android は、裏のアプリにクリップボードを読ませないため、PC のように勝手には送れない）
+- Android でコピーしたものは、「コピーを自動で送信」がオンのとき、自動で送る（下の「Android でコピーしたもの」）
 
 下の（PC は左の）「Clip」のタブ（`Clips.svelte`）。サーバーにつながっているときだけ使える。
 
@@ -46,14 +46,14 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 ### Android でコピーしたもの（`copy/`）
 
-「設定」→「Pinohub Clip」→「コピー時に送信ボタンを表示」。未付与の権限（「他のアプリの上に重ねて表示」と `READ_LOGS`）があるときのみ Shizuku で付与する（tauri-kit の `SettingChecks` の `overlay` と `permission:android.permission.READ_LOGS`）。Shizuku が無い・許可できないときは、オンにしない。`READ_LOGS` は AOSP 上で `log` グループを付けるため、初回の付与時に Android がアプリのプロセスを終了させる（`overlay` を先に付与し、設定と再開通知を書き込んでから `READ_LOGS` を付与する）。付与後は Shizuku が停止していても動作する。Accessibility は使わない（PayPay など、Accessibility が有効だと動かないアプリがあるため）。
+「設定」→「Pinohub Clip」→「コピーを自動で送信」。未付与の権限（「他のアプリの上に重ねて表示」と `READ_LOGS`）があるときのみ Shizuku で付与する（tauri-kit の `SettingChecks` の `overlay` と `permission:android.permission.READ_LOGS`）。Shizuku が無い・許可できないときは、オンにしない。`READ_LOGS` は AOSP 上で `log` グループを付けるため、初回の付与時に Android がアプリのプロセスを終了させる（`overlay` を先に付与し、設定と再開通知を書き込んでから `READ_LOGS` を付与する）。付与後は Shizuku が停止していても動作する。Accessibility は使わない（PayPay など、Accessibility が有効だと動かないアプリがあるため）。
 
 - コピーの検知（`CopyWatch`）: Android 10 以降は、裏のアプリにクリップボードの変化を知らせない。そのかわり、知らせを受けるはずだったアプリごとに、システムのログに `Denying clipboard access to <パッケージ>, …` と書く。コアのプロセスがクリップボードの変化を待つ（受け取る処理は空）ことでこの行が出るので、アプリ自身の `READ_LOGS` 権限で `logcat` を直接読んで、Pinohub の行を見つけたらコピーとみなす（KDE Connect と同じ方法。判定は `CopyRules.isClipChange`）。どのアプリで、どうコピーしても分かる
 - 絞り込みは、Android 15 以前が `ClipboardService:E`、Android 16 以降が `E ClipboardService`（KDE Connect の対応に合わせる。AOSP `android16-release` の `liblog` は空白で分けて解釈するため、`ClipboardService` の全レベルに一致する）。読むのは、監視を始めた時刻より後の行のみ（`-T`）。Shizuku の shell ではなくアプリ自身で読む単一の経路にしている
 - Android 12 以前は確認が出ないため、裏から起動したコアのプロセスでも監視を開始できる。Android 13 以降は `LogcatManagerService` が最前面（`PROCESS_STATE_TOP`）のときのみ確認ダイアログを出し、許可・拒否を 60 秒間使い回す。拒否されても `logcat` は終了せず自アプリのログのみに制限されるため、先に `logcat -d -b main,system -v process,uid -t 200` で他の UID のログが読めるかを確認し（この確認で 1 回のみダイアログが出る）、許可されたら直後の 60 秒以内に常駐の `logcat` を開いたままにする。拒否や予期せぬ終了のときは、裏で開き直しを繰り返さず、通知（`pinohub-copy`）と設定画面に「アプリを開けば再開できる」ことを表示する
-- 見つけたら、`clipboard-sync` アイコンのボタン（明るい背景でも暗い背景でも見えるよう、暗い円形の背景と明るい縁・線画）を画面に 5 秒のみ出す（`CopyButton`）。初期位置は画面の右端（上から 3 分の 2）。ドラッグで移動でき、離した位置を画面の移動可能範囲に対する割合で保存し（`CopySettings`）、画面の回転や大きさの違う画面でも画面外に出ないよう調整する。ドラッグ中は時間切れで消さず、離した時点から 5 秒後に消す（タップとドラッグは `scaledTouchSlop` で判別）。Pinohub 自身がクリップボードに入れたもの（他のデバイスから来たテキストなど）は、3 秒以内の変化を無視して出さない。1 回のコピーで行が 2 つ出ても、1 秒以内なら 1 回のみ出す。Pinohub の画面が前にあるときは、Android がそのまま知らせるので、ログに行が出ず、ボタンも出ない
-- アイコンを押すと、見えない画面（`CopySendActivity`）が一瞬前に出て、クリップボードを読んで閉じる（Android は、前にあってフォーカスを持つアプリにだけ読ませる）。テキストはテキストとして、コンテンツのアドレス（画像など）はファイルとして、自分のデバイスだけに送る。結果はトーストで出す
-- 未確認: 実機（Android 12 以前・13〜15・16 以降）での `READ_LOGS` 付与時の終了・再起動、ダイアログ、拒否時の挙動と、常駐中のログ読み取りの継続（AOSP `android16-release` と `main` の `ClipboardService.java` には `Denying clipboard access to ` の `Slog.e` が残っている）
+- 検知したら、150 ms だけ間引いて（同じコピーの重複行をまとめつつ、連続のコピーを拾う）、見えない 1×1 の `TYPE_APPLICATION_OVERLAY` ウィンドウ（`alpha = 0f`、`FLAG_NOT_TOUCHABLE | FLAG_NOT_TOUCH_MODAL | FLAG_ALT_FOCUSABLE_IM`）を一瞬だけ追加してフォーカスを受け取り、`primaryClip` を読んで即座に外す（`CopyReader`。Android 8〜9 はウィンドウなしで直接読む）。Activity を起動しないため、前のアプリの `onPause`・履歴への表示・遷移アニメーションを避けられる。`FLAG_ALT_FOCUSABLE_IM` でキーボードの向き先を変えず、`alpha = 0f` でシステムバーへの影響も避ける。読み取りに「他のアプリの上に重ねて表示」の権限が必要。`HIDE_NON_SYSTEM_OVERLAY_WINDOWS` を付けた画面（銀行アプリ・権限画面など）ではフォーカスが取れず、800 ms で外して送らずに終わる
+- 読んだ内容（空でないテキストはテキストとして、それ以外のコンテンツのアドレスはファイルとして、大きさの制限なし）を、順番に自分のデバイスのみへ送る。パスワード管理アプリなどが `ClipDescription.EXTRA_IS_SENSITIVE` を付けた内容は自動で送らない。Pinohub 自身がクリップボードに入れたもの（他のデバイスから来たテキストやファイル）は、3 秒間は読み取りを止め（貼り付け通知も抑える）、さらに直近の内容の署名（テキストは SHA-256、ファイルは URI）を覚えて送り返しと二重送信を防ぐ。送信は直列のワーカーで行い、失敗時は署名を進めない
+- 未確認: 実機（Android 12 以前・13〜15・16 以降）での `READ_LOGS` 付与時の終了・再起動、ダイアログ、拒否時の挙動、常駐中のログ読み取りの継続、および 1×1 オーバーレイで読む際のキーボード・全画面・カーソル／選択・連続コピー・機密内容・送り返しループの挙動（AOSP `android16-release` と `main` の `ClipboardService.java` には `Denying clipboard access to ` の `Slog.e` が残っている）
 
 ## PC（`app/src-tauri/src/server/`）
 

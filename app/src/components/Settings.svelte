@@ -52,7 +52,7 @@
     return () => document.removeEventListener('visibilitychange', readCopy);
   });
 
-  // Android: the button shown after a copy (permissions granted once via Shizuku, then read directly via READ_LOGS)
+  // Android: clipboard auto-send (permissions granted once via Shizuku, then read directly via READ_LOGS)
   let copyStatus = $state<CopyButtonStatus | null>(null);
   let copySaving = $state(false);
   $effect(() => {
@@ -69,7 +69,7 @@
     if (!copyStatus) return;
     if (needsCopyGrantConfirm(copyStatus, on)) {
       const ok = await ui.confirm({
-        title: 'コピー時に送信ボタンを表示',
+        title: 'コピーを自動で送信',
         body: '初回のみ Shizuku で「他のアプリの上に重ねて表示」とログの読み取り権限を付与します。付与後は Shizuku が停止していても動作します。権限の反映のため、初回のみ Pinohub が終了します。終了後はアプリを開いてください。',
         okLabel: '許可する',
       });
@@ -164,7 +164,7 @@
         {@const cs = copyStatus}
         <Section title="Pinohub Clip">
           <SettingRow
-            name="コピー時に送信ボタンを表示"
+            name="コピーを自動で送信"
             description={copyButtonDescription(cs)}
             icon={ClipboardCopy}
           >
@@ -173,7 +173,7 @@
                 {#if canResumeCopyWatch(cs)}
                   <Button disabled={copySaving} onclick={resumeCopyWatch}>再開</Button>
                 {/if}
-                <Toggle label="コピー時に送信ボタンを表示" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
+                <Toggle label="コピーを自動で送信" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
               </div>
             {/snippet}
           </SettingRow>

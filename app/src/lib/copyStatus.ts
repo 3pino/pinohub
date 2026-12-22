@@ -12,7 +12,7 @@ export function copyButtonDescription(status: CopyButtonStatus): string {
     case 'starting':
       return 'ログの読み取りを確認しています';
     case 'running':
-      return '監視中';
+      return '監視中（機密の内容は自動送信しません）';
     case 'denied':
       if (status.cooldownMs > 0) {
         return `ログの読み取りが拒否されました。あと ${Math.ceil(status.cooldownMs / 1000)} 秒ほど待ってから再開してください`;

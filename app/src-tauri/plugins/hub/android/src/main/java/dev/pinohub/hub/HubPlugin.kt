@@ -382,15 +382,15 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun setBeta(invoke: Invoke) = core(invoke, "set_beta", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
-    /** The copy button (copy/CopyFeature.kt): `{ on, state, hasReadLogs, hasOverlay, cooldownMs }`. */
+    /** Android clipboard auto-send status (copy/CopyFeature.kt): `{ on, state, hasReadLogs, hasOverlay, cooldownMs }`. */
     @Command
     fun copyButton(invoke: Invoke) = core(invoke, "copy_button")
 
-    /** Starts or resumes the copy button's logcat watch while the app is in the foreground. */
+    /** Starts or resumes clipboard auto-send's logcat watch while the app is in the foreground. */
     @Command
     fun copyWatchStart(invoke: Invoke) = core(invoke, "copy_watch_start")
 
-    /** Turns the copy button on (grants missing permissions once through Shizuku) or off. */
+    /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
     @Command
     fun setCopyButton(invoke: Invoke) =
         core(invoke, "set_copy_button", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))

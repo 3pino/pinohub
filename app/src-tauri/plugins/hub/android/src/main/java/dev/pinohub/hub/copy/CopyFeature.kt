@@ -12,9 +12,9 @@ import dev.threepino.shizuku.SettingChecks
 import dev.threepino.shizuku.ShizukuShell
 
 /**
- * The setting 「コピー時に送信ボタンを表示」: grants `SYSTEM_ALERT_WINDOW` and `READ_LOGS` once through Shizuku (only
- * when missing). After that, copy detection runs directly without Shizuku. Runs in the core's process (Shizuku's
- * binder is there). Blocks.
+ * The setting 「コピーを自動で送信」: grants `SYSTEM_ALERT_WINDOW` and `READ_LOGS` once through Shizuku (only
+ * when missing). After that, copy detection and auto-send run directly without Shizuku. Runs in the core's process
+ * (Shizuku's binder is there). Blocks.
  */
 object CopyFeature {
     private const val TAG = "CopyFeature"
