@@ -95,10 +95,11 @@ object CoreApi {
         "find_server" -> findServer(ctx, a.optInt("port", 0).takeIf { it > 0 })
         "pending_setup" -> JSONObject().put("server", SetupRequest.take(ctx) ?: JSONObject.NULL)
         "set_beta" -> JSONObject().also { TunnelSettings(ctx).beta = a.optBoolean("value") }
-        "copy_button" -> JSONObject().put("on", CopyFeature.isOn(ctx))
+        "copy_button" -> copyButtonJson(CopyFeature.status(ctx))
+        "copy_watch_start" -> copyButtonJson(CopyFeature.startFromForeground(ctx))
         "set_copy_button" -> {
             CopyFeature.set(ctx, a.optBoolean("value"))?.let { refuse(it) }
-            JSONObject().put("on", CopyFeature.isOn(ctx))
+            copyButtonJson(CopyFeature.status(ctx))
         }
         "set_onboarded" -> JSONObject().also { TunnelSettings(ctx).onboarded = a.optBoolean("value") }
         "probe_exit" -> checkJson(Checks.probeExit(TunnelSettings(ctx).options))
@@ -460,6 +461,13 @@ object CoreApi {
         val arr = a.getJSONArray("items")
         return (0 until arr.length()).map { arr.getString(it) }
     }
+
+    private fun copyButtonJson(s: CopyFeature.Status): JSONObject = JSONObject()
+        .put("on", s.on)
+        .put("state", s.state.code)
+        .put("hasReadLogs", s.hasReadLogs)
+        .put("hasOverlay", s.hasOverlay)
+        .put("cooldownMs", s.cooldownMs)
 
     /** `{ state, items: [{ id, ok, error }] }` (the screen adds the installed Shizuku app). */
     private fun settingsJson(

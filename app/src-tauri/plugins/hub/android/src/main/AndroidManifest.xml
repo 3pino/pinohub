@@ -1,5 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -8,8 +9,14 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
-    <!-- The copy button over the other apps (copy/CopyButton.kt). Given through Shizuku when the button is turned on -->
+    <!-- Invisible 1x1 overlay window used to briefly take focus and read the clipboard on Android 10+
+         (copy/CopyReader.kt). Granted once through Shizuku. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
+    <!-- Copy detection reads ClipboardService denials from logcat directly (copy/CopyWatch.kt).
+         Granted once through Shizuku; Android keeps it across reboots. -->
+    <uses-permission
+        android:name="android.permission.READ_LOGS"
+        tools:ignore="ProtectedPermissions" />
 
     <!-- Only pinohub may hand messages from the server to the 3pino Works apps: their receivers
          require this permission, and only an app signed like pinohub can hold it (push/Delivery.kt). -->
@@ -132,18 +139,6 @@
             android:name="dev.pinohub.hub.tunnel.RecoveryJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
-
-        <!-- The copy button (copy/, development/push.md): after a copy in any app, Pinohub's button shows for a moment;
-             tapping it brings this invisible activity to the front, which reads the clipboard (only the app in front
-             may) and sends it -->
-        <activity
-            android:name="dev.pinohub.hub.copy.CopySendActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:noHistory="true"
-            android:launchMode="singleTask"
-            android:taskAffinity=""
-            android:theme="@android:style/Theme.Translucent.NoTitleBar" />
 
         <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver
