@@ -467,7 +467,7 @@ fn setup(o: &Options) -> Result<(), String> {
 
 #[cfg(not(windows))]
 fn setup(_: &Options) -> Result<(), String> {
-    Err("Windows だけです".into())
+    Err("Windows のみ対応しています".into())
 }
 
 // ---------------------------------------------------------------------------------------------- the process
