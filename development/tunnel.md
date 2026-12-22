@@ -7,7 +7,7 @@ Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロッ
 
 ## 制約
 
-Android で動かせる `VpnService` は 1 つだけ。AdGuard は VPN として動くので、その枠を取る。他のものは、VPN ではなく**プロキシ**として AdGuard につなぐ。
+Android で動かせる `VpnService` は 1 つのみ。AdGuard は VPN として動くので、その枠を取る。他のものは、VPN ではなく**プロキシ**として AdGuard につなぐ。
 
 AdGuard と AdGuard VPN は、どちらも任意。インストールされていないもの（と、設定で切ったもの）は使わない（`TunnelOptions.effective`）。
 
