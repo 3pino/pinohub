@@ -2,9 +2,9 @@ package dev.pinohub.hub.copy
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.Notification
 import android.app.NotificationManager
 import android.app.PendingIntent
+import androidx.core.app.NotificationCompat
 import android.content.ClipboardManager
 import android.content.Context
 import android.content.Intent
@@ -432,17 +432,15 @@ object CopyWatch {
         val app = ctx.applicationContext
         runCatching {
             val nm = Messages.ensureChannel(app)
-            val b = Notification.Builder(app, Messages.CHANNEL)
+            val b = NotificationCompat.Builder(app, Messages.CHANNEL)
                 .setSmallIcon(R.drawable.pinohub_ic_stat)
                 .setContentTitle(app.getString(R.string.pinohub_channel_clips))
                 .setContentText(app.getString(textRes))
                 .setGroup(NOTIFICATION_GROUP)
-                .setGroupAlertBehavior(Notification.GROUP_ALERT_SUMMARY)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                .setSilent(true)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
-            if (Build.VERSION.SDK_INT >= 29) {
-                b.setSilent(true)
-            }
             val tapIntent = if (kind == NoticeKind.NO_PERMISSION) {
                 PendingIntent.getActivity(
                     app,
