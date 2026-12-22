@@ -1,21 +1,27 @@
 package dev.pinohub.hub.copy
 
+import android.app.Activity
 import android.app.ActivityManager
-import android.app.Notification
-import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import androidx.core.app.NotificationCompat
 import android.content.ClipboardManager
 import android.content.Context
+import android.content.Intent
 import android.os.Build
+import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import android.os.PowerManager
 import android.os.Process
 import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
+import dev.pinohub.hub.copy.CopyRules.ForegroundAction
+import dev.pinohub.hub.copy.CopyRules.NoticeKind
 import dev.pinohub.hub.copy.CopyRules.WatchState
+import dev.pinohub.hub.push.Messages
 
 /**
  * Notices a copy in any app (development/push.md, "Android でコピーしたもの"). Android does not tell an app in the
@@ -27,13 +33,20 @@ import dev.pinohub.hub.copy.CopyRules.WatchState
  * On Android 13+, LogcatManagerService prompts only while the app is in the foreground (PROCESS_STATE_TOP), caches
  * allow/deny for 60 s for new readers, and silently restricts a denied reader to the app's own UID without closing
  * the stream. So a short probe runs first to confirm cross-UID access (and trigger the prompt once), then the
- * long-running stream opens inside the 60 s window and stays open while the core process lives. On denial or
- * unexpected end, it notifies the user to reopen Pinohub instead of retrying in the background.
+ * long-running stream opens inside the 60 s window and stays open while the core process lives. Pressing resume during
+ * the 60 s cached denial enters [WatchState.STARTING] without reopening `logcat`, waits for the deadline while the
+ * app stays in the foreground with the screen on, and pauses until the user returns if they leave the screen. On
+ * denial or unexpected end, it posts a silent notification in the Pinohub Clip channel instead of retrying in the
+ * background.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"
-    private const val CHANNEL = "pinohub-copy"
+    private const val OLD_CHANNEL_COPY = "pinohub-copy"
+    private const val NOTIFICATION_TAG = "pinohub-copy-status"
+    private const val NOTIFICATION_GROUP = "pinohub-copy-status"
     private const val NOTIFICATION_ID = 4001
+    private const val REQUEST_SETTINGS = 1
+    private const val REQUEST_LAUNCH = 2
 
     private val main = Handler(Looper.getMainLooper())
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {}
@@ -42,6 +55,9 @@ object CopyWatch {
         private set
     @Volatile var deniedAtMs: Long? = null
         private set
+    @Volatile var retryPending: Boolean = false
+        private set
+    @Volatile private var openSettingsRequested = false
     @Volatile private var running = false
     @Volatile private var sessionId = 0L
     @Volatile private var activeProcess: java.lang.Process? = null
@@ -54,6 +70,58 @@ object CopyWatch {
         val app = appContext ?: return@Runnable
         if (!running || CopyRules.isWithinOwnCopy(SystemClock.elapsedRealtime(), ownAtMs)) return@Runnable
         CopyReader.captureAndSend(app)
+    }
+
+    private val retryLater = Runnable {
+        val app = appContext ?: return@Runnable
+        synchronized(this) {
+            if (!retryPending || running) return@synchronized
+            val wanted = CopySettings(app).wanted
+            val hasPermissions = CopyFeature.hasOverlay(app) && CopyFeature.hasReadLogs(app)
+            if (!wanted) {
+                stopLocked(app, WatchState.OFF)
+                return@synchronized
+            }
+            if (!hasPermissions) {
+                stopLocked(app, WatchState.NO_PERMISSION)
+                postNotice(app, WatchState.NO_PERMISSION)
+                return@synchronized
+            }
+            val now = SystemClock.elapsedRealtime()
+            val remaining = CopyRules.denyCooldownRemainingMs(state, Build.VERSION.SDK_INT, now, deniedAtMs, retryPending = true)
+            if (remaining > 0L) {
+                // Handler.postDelayed uses uptimeMillis, which can fall behind elapsedRealtime during deep sleep.
+                if (isAppInForeground(app) && isScreenInteractive(app)) {
+                    scheduleRetryLocked(remaining)
+                } else {
+                    pauseRetryLocked(app)
+                }
+                return@synchronized
+            }
+            if (!isAppInForeground(app) || !isScreenInteractive(app)) {
+                pauseRetryLocked(app)
+                return@synchronized
+            }
+            retryPending = false
+            launchLocked(app)
+        }
+    }
+
+    /** Removes the retired `pinohub-copy` notification channel (and any leftover notification on it). */
+    fun deleteOldChannel(ctx: Context) {
+        runCatching {
+            ctx.applicationContext.getSystemService(NotificationManager::class.java).deleteNotificationChannel(OLD_CHANNEL_COPY)
+        }
+    }
+
+    fun requestOpenSettings() {
+        openSettingsRequested = true
+    }
+
+    fun takeOpenSettingsRequest(): Boolean {
+        val requested = openSettingsRequested
+        openSettingsRequested = false
+        return requested
     }
 
     /** Pinohub puts text on the clipboard (e.g. from another device): ignore briefly and never echo it back. */
@@ -94,24 +162,46 @@ object CopyWatch {
         }
     }
 
-    /** Called when the app is open in the foreground; starts only if needed and never reopens an active stream. */
+    /** Called when the app is open in the foreground or the user presses resume; never reopens an active stream. */
     @Synchronized
-    fun startFromForeground(ctx: Context, wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean) {
+    fun startFromForeground(ctx: Context, wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean, manual: Boolean = false) {
         if (!wanted) {
             stopLocked(ctx, WatchState.OFF)
             return
         }
-        val hasPermissions = hasOverlay && hasReadLogs
-        if (!hasPermissions) {
+        if (!hasOverlay || !hasReadLogs) {
             stopLocked(ctx, WatchState.NO_PERMISSION)
             postNotice(ctx, WatchState.NO_PERMISSION)
             return
         }
         val now = SystemClock.elapsedRealtime()
-        if (!CopyRules.shouldStartFromForeground(wanted, true, state, Build.VERSION.SDK_INT, now, deniedAtMs)) {
-            return
+        when (CopyRules.foregroundAction(wanted, true, state, Build.VERSION.SDK_INT, now, deniedAtMs, retryPending, manual)) {
+            ForegroundAction.IGNORE -> return
+            ForegroundAction.WAIT_COOLDOWN -> {
+                val remaining = CopyRules.denyCooldownRemainingMs(state, Build.VERSION.SDK_INT, now, deniedAtMs, retryPending = true)
+                if (remaining > 0L) {
+                    appContext = ctx.applicationContext
+                    retryPending = true
+                    state = WatchState.STARTING
+                    scheduleRetryLocked(remaining)
+                    AppLog.i(TAG, "waiting for denial cooldown (${remaining}ms)")
+                    return
+                }
+                retryPending = false
+                launchLocked(ctx)
+            }
+            ForegroundAction.START_NOW -> {
+                retryPending = false
+                launchLocked(ctx)
+            }
         }
-        launchLocked(ctx)
+    }
+
+    /** Pauses a queued denial-cooldown retry when the user leaves the screen. */
+    @Synchronized
+    fun pauseRetry(ctx: Context) {
+        if (!retryPending) return
+        pauseRetryLocked(ctx.applicationContext)
     }
 
     @Synchronized
@@ -124,12 +214,29 @@ object CopyWatch {
     }
 
     fun cancelNotice(ctx: Context) {
-        runCatching { ctx.applicationContext.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
+        runCatching {
+            ctx.applicationContext.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_TAG, NOTIFICATION_ID)
+        }
+    }
+
+    private fun scheduleRetryLocked(delayMs: Long) {
+        main.removeCallbacks(retryLater)
+        main.postDelayed(retryLater, delayMs)
+    }
+
+    private fun pauseRetryLocked(ctx: Context) {
+        main.removeCallbacks(retryLater)
+        if (state == WatchState.STARTING && !running) {
+            state = WatchState.NEEDS_OPEN
+            postNotice(ctx, WatchState.NEEDS_OPEN)
+        }
     }
 
     private fun stopLocked(ctx: Context, nextState: WatchState) {
-        val wasActive = running || state == WatchState.STARTING || state == WatchState.RUNNING
+        val wasActive = running || retryPending || state == WatchState.STARTING || state == WatchState.RUNNING
         running = false
+        retryPending = false
+        main.removeCallbacks(retryLater)
         sessionId++
         state = nextState
         if (nextState == WatchState.OFF) {
@@ -150,6 +257,8 @@ object CopyWatch {
     private fun launchLocked(ctx: Context) {
         val app = ctx.applicationContext
         appContext = app
+        retryPending = false
+        main.removeCallbacks(retryLater)
         running = true
         val mySession = ++sessionId
         state = WatchState.STARTING
@@ -228,6 +337,7 @@ object CopyWatch {
                 activeProcess = p
                 state = WatchState.RUNNING
                 deniedAtMs = null
+                retryPending = false
             }
             cancelNotice(ctx)
             AppLog.i(TAG, "reading logcat (${CopyRules.logcatFilter(Build.VERSION.SDK_INT)})")
@@ -260,6 +370,7 @@ object CopyWatch {
         val shouldNotify = synchronized(this) {
             if (!isCurrent(mySession)) return@synchronized false
             running = false
+            retryPending = false
             state = nextState
             if (nextState == WatchState.DENIED) {
                 deniedAtMs = SystemClock.elapsedRealtime()
@@ -307,32 +418,59 @@ object CopyWatch {
         }
     }.getOrDefault(false)
 
+    private fun isScreenInteractive(ctx: Context): Boolean = runCatching {
+        ctx.getSystemService(PowerManager::class.java)?.isInteractive ?: true
+    }.getOrDefault(true)
+
     private fun postNotice(ctx: Context, watchState: WatchState) {
-        val textRes = when (watchState) {
-            WatchState.NEEDS_OPEN -> R.string.pinohub_copy_needs_open
-            WatchState.DENIED -> R.string.pinohub_copy_denied
-            WatchState.STOPPED -> R.string.pinohub_copy_stopped
-            WatchState.NO_PERMISSION -> R.string.pinohub_copy_no_permission
-            WatchState.OFF, WatchState.STARTING, WatchState.RUNNING -> return
+        val kind = CopyRules.noticeKind(watchState)
+        val textRes = when (kind) {
+            NoticeKind.STOPPED -> R.string.pinohub_copy_stopped
+            NoticeKind.NO_PERMISSION -> R.string.pinohub_copy_no_permission
+            NoticeKind.NONE -> return
         }
         val app = ctx.applicationContext
         runCatching {
-            val nm = app.getSystemService(NotificationManager::class.java)
-            nm.createNotificationChannel(
-                NotificationChannel(CHANNEL, app.getString(R.string.pinohub_channel_copy), NotificationManager.IMPORTANCE_LOW),
-            )
-            val b = Notification.Builder(app, CHANNEL)
+            val nm = Messages.ensureChannel(app)
+            val b = NotificationCompat.Builder(app, Messages.CHANNEL)
                 .setSmallIcon(R.drawable.pinohub_ic_stat)
-                .setContentTitle("Pinohub")
+                .setContentTitle(app.getString(R.string.pinohub_channel_clips))
                 .setContentText(app.getString(textRes))
+                .setGroup(NOTIFICATION_GROUP)
+                .setGroupAlertBehavior(NotificationCompat.GROUP_ALERT_SUMMARY)
+                .setSilent(true)
                 .setAutoCancel(true)
                 .setOnlyAlertOnce(true)
-            Hub.launchIntent()?.let { launch ->
-                b.setContentIntent(
-                    PendingIntent.getActivity(app, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+            val tapIntent = if (kind == NoticeKind.NO_PERMISSION) {
+                PendingIntent.getActivity(
+                    app,
+                    REQUEST_SETTINGS,
+                    Intent(app, CopySettingsActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                    PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
                 )
+            } else {
+                Hub.launchIntent()?.let { launch ->
+                    PendingIntent.getActivity(
+                        app,
+                        REQUEST_LAUNCH,
+                        launch,
+                        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+                    )
+                }
             }
-            nm.notify(NOTIFICATION_ID, b.build())
+            tapIntent?.let { b.setContentIntent(it) }
+            nm.notify(NOTIFICATION_TAG, NOTIFICATION_ID, b.build())
         }.onFailure { AppLog.w(TAG, "notice not posted: ${it.message ?: it.javaClass.simpleName}") }
+    }
+}
+
+/** What the missing-permission notification opens: Pinohub, selecting Settings where the toggle lives. */
+class CopySettingsActivity : Activity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        Hub.init(this)
+        CopyWatch.requestOpenSettings()
+        Hub.launchIntent()?.let { startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP)) }
+        finish()
     }
 }

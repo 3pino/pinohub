@@ -11,6 +11,7 @@ import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.copy.CopyFeature
+import dev.pinohub.hub.copy.CopyWatch
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
@@ -96,7 +97,9 @@ object CoreApi {
         "pending_setup" -> JSONObject().put("server", SetupRequest.take(ctx) ?: JSONObject.NULL)
         "set_beta" -> JSONObject().also { TunnelSettings(ctx).beta = a.optBoolean("value") }
         "copy_button" -> copyButtonJson(CopyFeature.status(ctx))
-        "copy_watch_start" -> copyButtonJson(CopyFeature.startFromForeground(ctx))
+        "copy_watch_start" -> copyButtonJson(CopyFeature.startFromForeground(ctx, a.optBoolean("manual")))
+            .put("openSettings", CopyWatch.takeOpenSettingsRequest())
+        "copy_watch_pause" -> copyButtonJson(CopyFeature.pauseFromBackground(ctx))
         "set_copy_button" -> {
             CopyFeature.set(ctx, a.optBoolean("value"))?.let { refuse(it) }
             copyButtonJson(CopyFeature.status(ctx))

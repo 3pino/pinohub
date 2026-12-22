@@ -86,27 +86,45 @@ class CopyRulesTest {
         assertEquals(CopyRules.WatchState.NEEDS_OPEN, CopyRules.statusOnResume(wanted = true, hasOverlay = true, hasReadLogs = true, sdk = 33))
     }
 
-    @Test fun foregroundStartGuardsAgainstReopeningAndCooldown() {
-        val state = CopyRules.WatchState.DENIED
-        assertFalse(CopyRules.shouldStartFromForeground(wanted = false, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertFalse(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = false, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertFalse(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STARTING, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertFalse(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.RUNNING, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STOPPED, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        // Permissions restored externally while state was OFF/NO_PERMISSION
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.OFF, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NO_PERMISSION, sdk = 35, elapsedMs = 0, deniedAtMs = null))
-        // Denial cooldown applies on Android 13+ for 60 seconds
-        assertFalse(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = state, sdk = 33, elapsedMs = 59_999, deniedAtMs = 0))
-        assertEquals(1L, CopyRules.denyCooldownRemainingMs(state, sdk = 33, elapsedMs = 59_999, deniedAtMs = 0))
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = state, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0))
-        assertEquals(0L, CopyRules.denyCooldownRemainingMs(state, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0))
+    @Test fun foregroundActionHandlesCooldownAndManualRetry() {
+        val denied = CopyRules.WatchState.DENIED
+        // Disabled, missing permissions, running, or actively probing
+        assertEquals(CopyRules.ForegroundAction.IGNORE, CopyRules.foregroundAction(wanted = false, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = true))
+        assertEquals(CopyRules.ForegroundAction.IGNORE, CopyRules.foregroundAction(wanted = true, hasPermissions = false, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = true))
+        assertEquals(CopyRules.ForegroundAction.IGNORE, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.RUNNING, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = true))
+        assertEquals(CopyRules.ForegroundAction.IGNORE, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STARTING, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = true))
+        // Normal foreground start
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = false))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STOPPED, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = false))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.OFF, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = false))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NO_PERMISSION, sdk = 35, elapsedMs = 0, deniedAtMs = null, retryPending = false, manual = false))
+        // Denial cooldown on Android 13+ (60 seconds): passive return ignores, manual resume waits
+        assertEquals(CopyRules.ForegroundAction.IGNORE, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = denied, sdk = 33, elapsedMs = 59_999, deniedAtMs = 0, retryPending = false, manual = false))
+        assertEquals(CopyRules.ForegroundAction.WAIT_COOLDOWN, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = denied, sdk = 33, elapsedMs = 59_999, deniedAtMs = 0, retryPending = false, manual = true))
+        assertEquals(1L, CopyRules.denyCooldownRemainingMs(denied, sdk = 33, elapsedMs = 59_999, deniedAtMs = 0))
+        // Returning during cooldown while a manual retry is queued continues waiting; after expiry it starts now
+        assertEquals(CopyRules.ForegroundAction.WAIT_COOLDOWN, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STARTING, sdk = 33, elapsedMs = 30_000, deniedAtMs = 0, retryPending = true, manual = false))
+        assertEquals(CopyRules.ForegroundAction.WAIT_COOLDOWN, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 33, elapsedMs = 30_000, deniedAtMs = 0, retryPending = true, manual = false))
+        assertEquals(30_000L, CopyRules.denyCooldownRemainingMs(CopyRules.WatchState.STARTING, sdk = 33, elapsedMs = 30_000, deniedAtMs = 0, retryPending = true))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.STARTING, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0, retryPending = true, manual = false))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = CopyRules.WatchState.NEEDS_OPEN, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0, retryPending = true, manual = false))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = denied, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0, retryPending = false, manual = false))
+        assertEquals(0L, CopyRules.denyCooldownRemainingMs(denied, sdk = 33, elapsedMs = 60_000, deniedAtMs = 0))
         // Android 12 and earlier have no 60-second denial cache
-        assertTrue(CopyRules.shouldStartFromForeground(wanted = true, hasPermissions = true, state = state, sdk = 32, elapsedMs = 1_000, deniedAtMs = 0))
-        assertEquals(0L, CopyRules.denyCooldownRemainingMs(state, sdk = 32, elapsedMs = 1_000, deniedAtMs = 0))
+        assertEquals(CopyRules.ForegroundAction.START_NOW, CopyRules.foregroundAction(wanted = true, hasPermissions = true, state = denied, sdk = 32, elapsedMs = 1_000, deniedAtMs = 0, retryPending = false, manual = false))
+        assertEquals(0L, CopyRules.denyCooldownRemainingMs(denied, sdk = 32, elapsedMs = 1_000, deniedAtMs = 0))
         assertEquals(0L, CopyRules.denyCooldownRemainingMs(CopyRules.WatchState.RUNNING, sdk = 35, elapsedMs = 1_000, deniedAtMs = 0))
-        assertEquals(0L, CopyRules.denyCooldownRemainingMs(state, sdk = 35, elapsedMs = 1_000, deniedAtMs = null))
+        assertEquals(0L, CopyRules.denyCooldownRemainingMs(denied, sdk = 35, elapsedMs = 1_000, deniedAtMs = null))
+    }
+
+    @Test fun noticeKindMatchesWatchState() {
+        assertEquals(CopyRules.NoticeKind.NONE, CopyRules.noticeKind(CopyRules.WatchState.OFF))
+        assertEquals(CopyRules.NoticeKind.NONE, CopyRules.noticeKind(CopyRules.WatchState.STARTING))
+        assertEquals(CopyRules.NoticeKind.NONE, CopyRules.noticeKind(CopyRules.WatchState.RUNNING))
+        assertEquals(CopyRules.NoticeKind.STOPPED, CopyRules.noticeKind(CopyRules.WatchState.NEEDS_OPEN))
+        assertEquals(CopyRules.NoticeKind.STOPPED, CopyRules.noticeKind(CopyRules.WatchState.DENIED))
+        assertEquals(CopyRules.NoticeKind.STOPPED, CopyRules.noticeKind(CopyRules.WatchState.STOPPED))
+        assertEquals(CopyRules.NoticeKind.NO_PERMISSION, CopyRules.noticeKind(CopyRules.WatchState.NO_PERMISSION))
     }
 
     @Test fun ownCopyWindowSuppressesImmediateEvents() {

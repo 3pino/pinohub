@@ -57,9 +57,17 @@
   onMount(() => {
     if (!isAndroid) return;
     const check = () => {
-      if (document.visibilityState !== 'visible') return;
+      if (document.visibilityState !== 'visible') {
+        void native.copyWatchPause().catch(() => {});
+        return;
+      }
       void native.pendingSetup().then((server) => server && ui.offerServer(server)).catch(() => {});
-      void native.copyWatchStart().catch(() => {});
+      void native
+        .copyWatchStart(false)
+        .then((s) => {
+          if (s.openSettings) ui.selectTab('settings');
+        })
+        .catch(() => {});
       // Another app shared something to pinohub: the clips screen asks who it goes to
       void native
         .pendingShare()

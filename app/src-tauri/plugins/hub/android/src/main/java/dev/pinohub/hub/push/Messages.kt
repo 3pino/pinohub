@@ -20,7 +20,7 @@ import kotlin.concurrent.thread
  */
 object Messages {
     private const val TAG = "Messages"
-    private const val CHANNEL = "pinohub-clips"
+    internal const val CHANNEL = "pinohub-clips"
 
     fun handle(ctx: Context, m: PushProtocol.Incoming.Msg): String = when (m.data.optString("type")) {
         "test" -> {
@@ -92,11 +92,14 @@ object Messages {
         manager(ctx).notify(id, builder(ctx, title, text).build())
     }
 
-    fun builder(ctx: Context, title: String, text: String): Notification.Builder {
-        val nm = manager(ctx)
-        nm.createNotificationChannel(
+    internal fun ensureChannel(ctx: Context): NotificationManager = manager(ctx).also {
+        it.createNotificationChannel(
             NotificationChannel(CHANNEL, ctx.getString(R.string.pinohub_channel_clips), NotificationManager.IMPORTANCE_DEFAULT),
         )
+    }
+
+    fun builder(ctx: Context, title: String, text: String): Notification.Builder {
+        ensureChannel(ctx)
         val b = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.pinohub_ic_stat)
             .setContentTitle(title)

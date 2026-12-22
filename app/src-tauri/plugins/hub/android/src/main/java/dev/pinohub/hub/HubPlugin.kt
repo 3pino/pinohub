@@ -69,6 +69,11 @@ class FlagArgs {
 }
 
 @InvokeArg
+class CopyWatchArgs {
+    var manual: Boolean = false
+}
+
+@InvokeArg
 class PortArgs {
     var port: Int = 0
 }
@@ -388,7 +393,12 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** Starts or resumes clipboard auto-send's logcat watch while the app is in the foreground. */
     @Command
-    fun copyWatchStart(invoke: Invoke) = core(invoke, "copy_watch_start")
+    fun copyWatchStart(invoke: Invoke) =
+        core(invoke, "copy_watch_start", JSONObject().put("manual", invoke.parseArgs(CopyWatchArgs::class.java).manual))
+
+    /** Pauses a pending denial-cooldown retry when the user leaves the screen. */
+    @Command
+    fun copyWatchPause(invoke: Invoke) = core(invoke, "copy_watch_pause")
 
     /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
     @Command
