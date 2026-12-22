@@ -12,4 +12,28 @@ class CopySettings(context: Context) {
     var wanted: Boolean
         get() = prefs.getBoolean("wanted", false)
         set(v) = prefs.edit().putBoolean("wanted", v).apply()
+
+    /** The last dragged position of the button (fractions in 0..1 of the allowed range), or null for the default. */
+    var position: CopyRules.Position?
+        get() {
+            if (!prefs.contains(KEY_POS_X) || !prefs.contains(KEY_POS_Y)) return null
+            val x = prefs.getFloat(KEY_POS_X, Float.NaN)
+            val y = prefs.getFloat(KEY_POS_Y, Float.NaN)
+            if (!x.isFinite() || !y.isFinite()) return null
+            return CopyRules.Position(x.coerceIn(0f, 1f), y.coerceIn(0f, 1f))
+        }
+        set(v) {
+            val edit = prefs.edit()
+            if (v == null || !v.x.isFinite() || !v.y.isFinite()) {
+                edit.remove(KEY_POS_X).remove(KEY_POS_Y)
+            } else {
+                edit.putFloat(KEY_POS_X, v.x.coerceIn(0f, 1f)).putFloat(KEY_POS_Y, v.y.coerceIn(0f, 1f))
+            }
+            edit.apply()
+        }
+
+    private companion object {
+        const val KEY_POS_X = "pos_x"
+        const val KEY_POS_Y = "pos_y"
+    }
 }
