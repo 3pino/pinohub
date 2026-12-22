@@ -98,35 +98,70 @@ object CopyRules {
         if (!hasReadLogs) add(READ_LOGS_ITEM)
     }
 
-    /** Initial state when the core process starts. */
-    fun statusOnResume(wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean, sdk: Int): WatchState = when {
-        !wanted -> WatchState.OFF
-        !hasOverlay || !hasReadLogs -> WatchState.NO_PERMISSION
-        canStartInBackground(sdk) -> WatchState.STARTING
-        else -> WatchState.NEEDS_OPEN
-    }
+    /** Action to take when the app is open in the foreground or the user presses resume. */
+    enum class ForegroundAction { IGNORE, START_NOW, WAIT_COOLDOWN }
+
+    /** Which silent Pinohub Clip status notification corresponds to a watch state. */
+    enum class NoticeKind { NONE, STOPPED, NO_PERMISSION }
 
     /** Remaining milliseconds of Android 13+'s 60-second cached denial, or 0 when retrying may prompt again. */
-    fun denyCooldownRemainingMs(state: WatchState, sdk: Int, elapsedMs: Long, deniedAtMs: Long?): Long {
-        if (state != WatchState.DENIED || sdk < 33 || deniedAtMs == null) return 0L
+    fun denyCooldownRemainingMs(
+        state: WatchState,
+        sdk: Int,
+        elapsedMs: Long,
+        deniedAtMs: Long?,
+        retryPending: Boolean = false,
+    ): Long {
+        if (sdk < 33 || deniedAtMs == null) return 0L
+        if (state != WatchState.DENIED && !retryPending) return 0L
         return (DENY_COOLDOWN_MS - (elapsedMs - deniedAtMs)).coerceAtLeast(0L)
     }
 
-    /** Whether a foreground open should start (or resume) the watcher now. Never reopens an active stream. */
-    fun shouldStartFromForeground(
+    /**
+     * Decides what a foreground open or manual resume should do without reopening logcat during the 60-second denial
+     * cache on Android 13+. Pressing resume during cooldown waits and prompts once the cooldown ends.
+     */
+    fun foregroundAction(
         wanted: Boolean,
         hasPermissions: Boolean,
         state: WatchState,
         sdk: Int,
         elapsedMs: Long,
         deniedAtMs: Long?,
-    ): Boolean {
-        if (!wanted || !hasPermissions) return false
-        return when (state) {
-            WatchState.STARTING, WatchState.RUNNING -> false
-            WatchState.DENIED -> denyCooldownRemainingMs(state, sdk, elapsedMs, deniedAtMs) == 0L
-            WatchState.OFF, WatchState.NO_PERMISSION, WatchState.NEEDS_OPEN, WatchState.STOPPED -> true
+        retryPending: Boolean,
+        manual: Boolean,
+    ): ForegroundAction {
+        if (!wanted || !hasPermissions || state == WatchState.RUNNING) return ForegroundAction.IGNORE
+        if (state == WatchState.STARTING) {
+            return if (retryPending) {
+                val remaining = denyCooldownRemainingMs(state, sdk, elapsedMs, deniedAtMs, retryPending = true)
+                if (remaining > 0L) ForegroundAction.WAIT_COOLDOWN else ForegroundAction.START_NOW
+            } else {
+                ForegroundAction.IGNORE
+            }
         }
+        val cooldown = denyCooldownRemainingMs(state, sdk, elapsedMs, deniedAtMs, retryPending)
+        if (state == WatchState.DENIED) {
+            if (cooldown == 0L) return ForegroundAction.START_NOW
+            return if (manual || retryPending) ForegroundAction.WAIT_COOLDOWN else ForegroundAction.IGNORE
+        }
+        if (retryPending && cooldown > 0L) return ForegroundAction.WAIT_COOLDOWN
+        return ForegroundAction.START_NOW
+    }
+
+    /** Which silent status notification should be shown in the Pinohub Clip channel for [state]. */
+    fun noticeKind(state: WatchState): NoticeKind = when (state) {
+        WatchState.NEEDS_OPEN, WatchState.DENIED, WatchState.STOPPED -> NoticeKind.STOPPED
+        WatchState.NO_PERMISSION -> NoticeKind.NO_PERMISSION
+        WatchState.OFF, WatchState.STARTING, WatchState.RUNNING -> NoticeKind.NONE
+    }
+
+    /** Initial state when the core process starts. */
+    fun statusOnResume(wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean, sdk: Int): WatchState = when {
+        !wanted -> WatchState.OFF
+        !hasOverlay || !hasReadLogs -> WatchState.NO_PERMISSION
+        canStartInBackground(sdk) -> WatchState.STARTING
+        else -> WatchState.NEEDS_OPEN
     }
 
     /** Whether a denial line happened right after Pinohub itself wrote to the clipboard. */

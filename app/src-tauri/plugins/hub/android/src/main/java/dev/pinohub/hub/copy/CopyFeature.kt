@@ -12,9 +12,9 @@ import dev.threepino.shizuku.SettingChecks
 import dev.threepino.shizuku.ShizukuShell
 
 /**
- * The setting 「コピーを自動で送信」: grants `SYSTEM_ALERT_WINDOW` and `READ_LOGS` once through Shizuku (only
- * when missing). After that, copy detection and auto-send run directly without Shizuku. Runs in the core's process
- * (Shizuku's binder is there). Blocks.
+ * The Android setting "Pinohub Clip 送信" (clipboard auto-send): grants `SYSTEM_ALERT_WINDOW` and `READ_LOGS` once
+ * through Shizuku (only when missing). After that, copy detection and auto-send run directly without Shizuku. Runs in
+ * the core's process (Shizuku's binder is there). Blocks.
  */
 object CopyFeature {
     private const val TAG = "CopyFeature"
@@ -47,6 +47,7 @@ object CopyFeature {
             Build.VERSION.SDK_INT,
             SystemClock.elapsedRealtime(),
             CopyWatch.deniedAtMs,
+            CopyWatch.retryPending,
         )
         return Status(
             on = wanted && readLogs && overlay,
@@ -63,10 +64,16 @@ object CopyFeature {
         CopyWatch.onResumeProcess(ctx, wanted, hasOverlay(ctx), hasReadLogs(ctx))
     }
 
-    /** Called when the app is open in the foreground; starts or resumes watching if needed. */
-    fun startFromForeground(ctx: Context): Status {
+    /** Called when the app is open in the foreground or the user presses resume; starts or waits for cooldown. */
+    fun startFromForeground(ctx: Context, manual: Boolean = false): Status {
         val wanted = CopySettings(ctx).wanted
-        CopyWatch.startFromForeground(ctx, wanted, hasOverlay(ctx), hasReadLogs(ctx))
+        CopyWatch.startFromForeground(ctx, wanted, hasOverlay(ctx), hasReadLogs(ctx), manual = manual)
+        return status(ctx)
+    }
+
+    /** Called when the app leaves the foreground while waiting for the denial cooldown. */
+    fun pauseFromBackground(ctx: Context): Status {
+        CopyWatch.pauseRetry(ctx)
         return status(ctx)
     }
 
@@ -107,7 +114,7 @@ object CopyFeature {
             }
         }
         s.setWantedSync(true)
-        CopyWatch.startFromForeground(ctx, wanted = true, hasOverlay = true, hasReadLogs = true)
+        CopyWatch.startFromForeground(ctx, wanted = true, hasOverlay = true, hasReadLogs = true, manual = true)
         return null
     }
 }

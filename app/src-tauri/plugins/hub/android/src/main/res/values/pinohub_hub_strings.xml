@@ -20,10 +20,7 @@
     <string name="pinohub_clip_saved">保存しました</string>
     <string name="pinohub_clip_failed">受け取れませんでした</string>
     <string name="pinohub_clip_offline">サーバーに接続していません</string>
-    <string name="pinohub_channel_copy">コピー検知</string>
-    <string name="pinohub_copy_needs_open">コピー検知を再開するには Pinohub を開いてください</string>
-    <string name="pinohub_copy_denied">ログの読み取りが拒否されました。Pinohub を開いて許可してください</string>
-    <string name="pinohub_copy_stopped">コピー検知が停止しました。Pinohub を開いて再開してください</string>
-    <string name="pinohub_copy_no_permission">コピー検知の権限がありません。設定から確認してください</string>
+    <string name="pinohub_copy_stopped">送信が停止中です。タップして再開</string>
+    <string name="pinohub_copy_no_permission">送信の権限がありません。タップして設定</string>
     <string name="pinohub_clip_gone">サーバーにありません（30 日を過ぎたか、取り消されました）</string>
 </resources>

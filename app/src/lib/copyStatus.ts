@@ -1,32 +1,26 @@
-// Text and action rules for the Android copy-button status in Settings.
+// Text and action rules for Android clipboard auto-send status in Settings.
 import type { CopyButtonStatus } from './native';
 
-export function copyButtonDescription(status: CopyButtonStatus): string {
+export function copyButtonDescription(status: CopyButtonStatus): string | undefined {
   switch (status.state) {
     case 'off':
-      return '初回のみ Shizuku で権限を付与します。付与後は Shizuku が停止していても動作します';
-    case 'no_permission':
-      return '必要な権限がありません。オンにすると Shizuku で付与します';
-    case 'needs_open':
-      return 'コピー検知は停止中です。アプリを開くか「再開」を押してください';
-    case 'starting':
-      return 'ログの読み取りを確認しています';
     case 'running':
-      return '監視中（機密の内容は自動送信しません）';
-    case 'denied':
-      if (status.cooldownMs > 0) {
-        return `ログの読み取りが拒否されました。あと ${Math.ceil(status.cooldownMs / 1000)} 秒ほど待ってから再開してください`;
-      }
-      return 'ログの読み取りが拒否されました。再開すると確認が出ます';
+      return undefined;
+    case 'starting':
+      return '起動中';
+    case 'no_permission':
+      return '権限がありません';
+    case 'needs_open':
     case 'stopped':
-      return 'コピー検知が停止しました。再開してください';
+      return '停止中';
+    case 'denied':
+      return 'ログへのアクセスが許可されていません';
   }
 }
 
 export function canResumeCopyWatch(status: CopyButtonStatus): boolean {
   if (!status.on) return false;
-  if (status.state === 'needs_open' || status.state === 'stopped') return true;
-  return status.state === 'denied' && status.cooldownMs <= 0;
+  return status.state === 'needs_open' || status.state === 'stopped' || status.state === 'denied';
 }
 
 export function needsCopyGrantConfirm(status: CopyButtonStatus, nextOn: boolean): boolean {
@@ -34,5 +28,5 @@ export function needsCopyGrantConfirm(status: CopyButtonStatus, nextOn: boolean)
 }
 
 export function copyButtonNeedsPoll(status: CopyButtonStatus): boolean {
-  return status.state === 'starting' || (status.state === 'denied' && status.cooldownMs > 0);
+  return status.state === 'starting';
 }

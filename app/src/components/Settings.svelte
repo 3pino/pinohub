@@ -44,7 +44,7 @@
     // The permission to draw over other apps can be taken back in Android's settings: read it again when the screen comes back
     const readCopy = () => {
       if (document.visibilityState === 'visible' && !copySaving) {
-        void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
+        void native.copyWatchStart(false).then((s) => (copyStatus = s)).catch(() => {});
       }
     };
     readCopy();
@@ -69,9 +69,9 @@
     if (!copyStatus) return;
     if (needsCopyGrantConfirm(copyStatus, on)) {
       const ok = await ui.confirm({
-        title: 'コピーを自動で送信',
-        body: '初回のみ Shizuku で「他のアプリの上に重ねて表示」とログの読み取り権限を付与します。付与後は Shizuku が停止していても動作します。権限の反映のため、初回のみ Pinohub が終了します。終了後はアプリを開いてください。',
-        okLabel: '許可する',
+        title: '権限を許可しますか？',
+        body: '許可すると Pinohub が終了します。もう一度開いてください。',
+        okLabel: '許可',
       });
       if (!ok) return;
     }
@@ -89,7 +89,7 @@
   async function resumeCopyWatch() {
     copySaving = true;
     try {
-      copyStatus = await native.copyWatchStart();
+      copyStatus = await native.copyWatchStart(true);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
@@ -160,35 +160,15 @@
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
 
-      {#if copyStatus !== null}
-        {@const cs = copyStatus}
-        <Section title="Pinohub Clip">
-          <SettingRow
-            name="コピーを自動で送信"
-            description={copyButtonDescription(cs)}
-            icon={ClipboardCopy}
-          >
-            {#snippet control()}
-              <div class="row">
-                {#if canResumeCopyWatch(cs)}
-                  <Button disabled={copySaving} onclick={resumeCopyWatch}>再開</Button>
-                {/if}
-                <Toggle label="コピーを自動で送信" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
-              </div>
-            {/snippet}
-          </SettingRow>
-        </Section>
-      {/if}
-
       {#if settings.value}
         <Section title="拡張画面">
           <AndroidDisplay />
         </Section>
       {/if}
 
-      {#if status}
+      {#if status || copyStatus !== null}
         <Section title="Android の設定">
-          {#if settings.value}
+          {#if status && settings.value}
             {@const value = settings.value}
             <SettingRow name="自動起動" icon={Power}>
               {#snippet control()}
@@ -201,17 +181,36 @@
               {/snippet}
             </SettingRow>
           {/if}
-          <SettingRow name="VPN" icon={ShieldCheck}>
-            {#snippet control()}
-              <Button onclick={() => act(() => native.runAction('vpn_settings'))}>開く</Button>
-            {/snippet}
-          </SettingRow>
-          <SettingChecks
-            items={ANDROID_SETTINGS}
-            backend={hubSettings}
-            notify={(text, kind) => ui.toast(text, kind)}
-            onchange={() => void hub.refresh()}
-          />
+          {#if copyStatus !== null}
+            {@const cs = copyStatus}
+            <SettingRow
+              name="Pinohub Clip 送信"
+              description={copyButtonDescription(cs)}
+              icon={ClipboardCopy}
+            >
+              {#snippet control()}
+                <div class="row">
+                  {#if canResumeCopyWatch(cs)}
+                    <Button disabled={copySaving} onclick={resumeCopyWatch}>再開</Button>
+                  {/if}
+                  <Toggle label="Pinohub Clip 送信" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
+                </div>
+              {/snippet}
+            </SettingRow>
+          {/if}
+          {#if status}
+            <SettingRow name="VPN" icon={ShieldCheck}>
+              {#snippet control()}
+                <Button onclick={() => act(() => native.runAction('vpn_settings'))}>開く</Button>
+              {/snippet}
+            </SettingRow>
+            <SettingChecks
+              items={ANDROID_SETTINGS}
+              backend={hubSettings}
+              notify={(text, kind) => ui.toast(text, kind)}
+              onchange={() => void hub.refresh()}
+            />
+          {/if}
         </Section>
       {/if}
     {:else}

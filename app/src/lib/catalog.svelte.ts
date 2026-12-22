@@ -19,7 +19,7 @@ class CatalogState {
   checking = $state(false);
   /** Active installs and their phase (`downloading`, `waiting`, `installing`), keyed by app id. */
   jobs = $state<Record<string, InstallPhase>>({});
-  /** Last install/update outcome per app id, kept visible until the user checks again or retries. */
+  /** Last failure or restart-required notice per app id, kept visible until the user checks again or retries. */
   results = $state<Record<string, AppUpdateResult>>({});
   /** True while at least one app is being installed or updated. */
   installing = $derived(Object.keys(this.jobs).length > 0);
@@ -128,12 +128,16 @@ class CatalogState {
     }
   }
 
-  private recordResult(app: CatalogApp, r: BatchInstallResult): AppUpdateResult {
-    const entry: AppUpdateResult = r.ok
-      ? { ok: true, text: r.needsRestart ? '更新しました（再起動すると反映されます）' : `v${r.version} に更新しました` }
-      : { ok: false, text: installErrorText(r.code, r.message) };
-    this.results[app.id] = entry;
-    return entry;
+  private recordResult(app: CatalogApp, r: BatchInstallResult): void {
+    if (r.ok) {
+      if (r.needsRestart) {
+        this.results[app.id] = { ok: true, text: '更新しました（再起動すると反映されます）' };
+      } else {
+        delete this.results[app.id];
+      }
+      return;
+    }
+    this.results[app.id] = { ok: false, text: installErrorText(r.code, r.message) };
   }
 
   private async runSingle(app: CatalogApp, opts: { quiet?: boolean; refresh?: boolean } = {}): Promise<BatchInstallResult> {

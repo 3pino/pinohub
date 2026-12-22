@@ -180,7 +180,7 @@ describe('catalog', () => {
     await settle();
     await answer([disnans, { ...fixplor, installed: '1.2.0' }, kakiume]);
     await batch;
-    expect(catalog.results.fixplor).toEqual({ ok: true, text: 'v1.2.0 に更新しました' });
+    expect(catalog.results.fixplor).toBeUndefined();
     expect(catalog.results.kakiume.ok).toBe(false);
     expect(catalog.results.kakiume.text).toContain('fcitx5 missing');
     expect(toasts.at(-1)).toBe('1 件成功、1 件失敗しました');
@@ -191,6 +191,19 @@ describe('catalog', () => {
     await answer([{ ...disnans, installed: '1.1.0', latest: '1.1.0' }, { ...fixplor, installed: '1.2.0', latest: '1.2.0' }, kakiume]);
     await single;
     expect(catalog.jobs).toEqual({});
-    expect(catalog.results.disnans).toEqual({ ok: true, text: 'v1.1.0 に更新しました' });
+    expect(catalog.results.disnans).toBeUndefined();
+  });
+
+  it('keeps the restart notice when an update requires restarting Pinohub', async () => {
+    const self = { ...app('0.3.0', '0.4.0'), id: 'pinohub' };
+    const batch = catalog.updateAll([self]);
+    pendingBatches.shift()?.resolve({
+      results: [{ id: 'pinohub', ok: true, version: '0.4.0', needsRestart: true }],
+    });
+    await settle();
+    await answer([{ ...self, installed: '0.4.0' }]);
+    await answer([{ ...self, installed: '0.4.0', latest: '0.4.0' }]);
+    await batch;
+    expect(catalog.results.pinohub).toEqual({ ok: true, text: '更新しました（再起動すると反映されます）' });
   });
 });

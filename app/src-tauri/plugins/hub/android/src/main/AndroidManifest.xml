@@ -118,6 +118,13 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
 
+        <!-- Missing-permission notification for clipboard auto-send: opens Pinohub on Settings. -->
+        <activity
+            android:name="dev.pinohub.hub.copy.CopySettingsActivity"
+            android:exported="false"
+            android:excludeFromRecents="true"
+            android:theme="@android:style/Theme.NoDisplay" />
+
         <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
              Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
         <service
