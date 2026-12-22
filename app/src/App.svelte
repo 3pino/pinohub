@@ -59,6 +59,7 @@
     const check = () => {
       if (document.visibilityState !== 'visible') return;
       void native.pendingSetup().then((server) => server && ui.offerServer(server)).catch(() => {});
+      void native.copyWatchStart().catch(() => {});
       // Another app shared something to pinohub: the clips screen asks who it goes to
       void native
         .pendingShare()

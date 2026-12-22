@@ -24,5 +24,10 @@
     <string name="pinohub_copy_sent">自分のデバイスに送りました</string>
     <string name="pinohub_copy_nothing">送るものがありません</string>
     <string name="pinohub_copy_failed">送れませんでした</string>
+    <string name="pinohub_channel_copy">コピー検知</string>
+    <string name="pinohub_copy_needs_open">コピー検知を再開するには Pinohub を開いてください</string>
+    <string name="pinohub_copy_denied">ログの読み取りが拒否されました。Pinohub を開いて許可してください</string>
+    <string name="pinohub_copy_stopped">コピー検知が停止しました。Pinohub を開いて再開してください</string>
+    <string name="pinohub_copy_no_permission">コピー検知の権限がありません。設定から確認してください</string>
     <string name="pinohub_clip_gone">サーバーにありません（30 日を過ぎたか、取り消されました）</string>
 </resources>

@@ -1,26 +1,38 @@
 package dev.pinohub.hub.copy
 
+import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
 import android.content.ClipboardManager
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.Process
 import android.os.SystemClock
 import dev.pinohub.hub.AppLog
-import dev.threepino.shizuku.ShizukuShell
-import rikka.shizuku.Shizuku
-import rikka.shizuku.ShizukuRemoteProcess
+import dev.pinohub.hub.Hub
+import dev.pinohub.hub.R
+import dev.pinohub.hub.copy.CopyRules.WatchState
 
 /**
  * Notices a copy in any app (development/push.md, "Android でコピーしたもの"). Android does not tell an app in the
  * background that the clipboard changed; it skips the app's listener and writes so to the system's log. So the core's
- * process keeps a listener, and reads the log (`logcat`, as the shell through Shizuku: the shell may read the log with
- * no question to the user) for that line ([CopyRules.isClipChange]). Then the button shows ([CopyButton]).
+ * process keeps a listener and reads `logcat` directly using the app's own `READ_LOGS` permission (granted once
+ * through Shizuku, persisted across reboots). Then the button shows ([CopyButton]).
  *
- * Runs while the button is on. Without Shizuku (it stops on every reboot without root), it waits and tries again.
+ * On Android 13+, LogcatManagerService prompts only while the app is in the foreground (PROCESS_STATE_TOP), caches
+ * allow/deny for 60 s for new readers, and silently restricts a denied reader to the app's own UID without closing
+ * the stream. So a short probe runs first to confirm cross-UID access (and trigger the prompt once), then the
+ * long-running stream opens inside the 60 s window and stays open while the core process lives. On denial or
+ * unexpected end, it notifies the user to reopen Pinohub instead of retrying in the background.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"
-    private const val RETRY_MS = 15_000L
+    private const val CHANNEL = "pinohub-copy"
+    private const val NOTIFICATION_ID = 4001
 
     /** A change within this after Pinohub put something on the clipboard itself is its own. */
     private const val OWN_MS = 3_000L
@@ -31,8 +43,14 @@ object CopyWatch {
     private val main = Handler(Looper.getMainLooper())
     private val listener = ClipboardManager.OnPrimaryClipChangedListener {}
 
+    @Volatile var state: WatchState = WatchState.OFF
+        private set
+    @Volatile var deniedAtMs: Long? = null
+        private set
     @Volatile private var running = false
-    @Volatile private var process: ShizukuRemoteProcess? = null
+    @Volatile private var sessionId = 0L
+    @Volatile private var activeProcess: java.lang.Process? = null
+    @Volatile private var listenerRegistered = false
     @Volatile private var ownAt = 0L
     @Volatile private var shownAt = 0L
     private var thread: Thread? = null
@@ -42,76 +60,220 @@ object CopyWatch {
         ownAt = SystemClock.elapsedRealtime()
     }
 
+    /** Called when the core process starts: runs immediately on Android 12-, or waits for foreground on Android 13+. */
     @Synchronized
-    fun start(ctx: Context) {
-        if (running) return
-        running = true
-        val app = ctx.applicationContext
-        // The listener must be there for Android to write the line (it is never called while Pinohub is behind)
-        main.post { runCatching { app.getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(listener) } }
-        thread = Thread({ loop(app) }, "pinohub-copy-watch").apply {
-            isDaemon = true
-            start()
+    fun onResumeProcess(ctx: Context, wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean) {
+        val next = CopyRules.statusOnResume(wanted, hasOverlay, hasReadLogs, Build.VERSION.SDK_INT)
+        when (next) {
+            WatchState.OFF -> {
+                state = WatchState.OFF
+                cancelNotice(ctx)
+            }
+            WatchState.NO_PERMISSION -> {
+                state = WatchState.NO_PERMISSION
+                if (!isAppInForeground(ctx)) postNotice(ctx, WatchState.NO_PERMISSION)
+            }
+            WatchState.STARTING -> launchLocked(ctx)
+            WatchState.NEEDS_OPEN -> {
+                if (state == WatchState.OFF || state == WatchState.NO_PERMISSION) {
+                    state = WatchState.NEEDS_OPEN
+                    if (!isAppInForeground(ctx)) postNotice(ctx, WatchState.NEEDS_OPEN)
+                }
+            }
+            else -> Unit
         }
-        AppLog.i(TAG, "started")
+    }
+
+    /** Called when the app is open in the foreground; starts only if needed and never reopens an active stream. */
+    @Synchronized
+    fun startFromForeground(ctx: Context, wanted: Boolean, hasOverlay: Boolean, hasReadLogs: Boolean) {
+        if (!wanted) {
+            stopLocked(ctx, WatchState.OFF)
+            return
+        }
+        val hasPermissions = hasOverlay && hasReadLogs
+        if (!hasPermissions) {
+            stopLocked(ctx, WatchState.NO_PERMISSION)
+            postNotice(ctx, WatchState.NO_PERMISSION)
+            return
+        }
+        val now = SystemClock.elapsedRealtime()
+        if (!CopyRules.shouldStartFromForeground(wanted, true, state, Build.VERSION.SDK_INT, now, deniedAtMs)) {
+            return
+        }
+        launchLocked(ctx)
     }
 
     @Synchronized
-    fun stop(ctx: Context) {
-        if (!running) return
+    fun stop(ctx: Context, nextState: WatchState = WatchState.OFF) {
+        stopLocked(ctx, nextState)
+    }
+
+    fun notifyNeedsOpen(ctx: Context) {
+        postNotice(ctx, WatchState.NEEDS_OPEN)
+    }
+
+    fun cancelNotice(ctx: Context) {
+        runCatching { ctx.applicationContext.getSystemService(NotificationManager::class.java).cancel(NOTIFICATION_ID) }
+    }
+
+    private fun stopLocked(ctx: Context, nextState: WatchState) {
+        val wasActive = running || state == WatchState.STARTING || state == WatchState.RUNNING
         running = false
-        val app = ctx.applicationContext
-        main.post { runCatching { app.getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(listener) } }
-        runCatching { process?.destroy() }
+        sessionId++
+        state = nextState
+        if (nextState == WatchState.OFF) deniedAtMs = null
+        removeListener(ctx.applicationContext)
+        runCatching { activeProcess?.destroy() }
+        activeProcess = null
         thread?.interrupt()
         thread = null
         CopyButton.hide()
-        AppLog.i(TAG, "stopped")
+        if (nextState == WatchState.OFF) cancelNotice(ctx)
+        if (wasActive) AppLog.i(TAG, "stopped ($nextState)")
     }
 
-    private fun loop(ctx: Context) {
-        var told = ""
-        while (running) {
-            val why = try {
-                if (ShizukuShell.state(ctx) != ShizukuShell.State.READY) "Shizuku is not ready" else read(ctx)
-            } catch (t: Throwable) {
-                t.message ?: t.javaClass.simpleName
-            }
-            if (!running) break
-            // The same reason once in the log, not every 15 seconds
-            if (why != told) AppLog.w(TAG, "the log is not read: $why")
-            told = why
-            try {
-                Thread.sleep(RETRY_MS)
-            } catch (_: InterruptedException) {
-                break
-            }
+    private fun launchLocked(ctx: Context) {
+        val app = ctx.applicationContext
+        running = true
+        val mySession = ++sessionId
+        state = WatchState.STARTING
+        thread = Thread({ runSession(app, mySession) }, "pinohub-copy-watch").apply {
+            isDaemon = true
+            start()
         }
+        AppLog.i(TAG, "starting probe")
     }
 
-    /** Reads the clipboard service's errors from now on, until logcat ends. Returns why it ended. */
-    private fun read(ctx: Context): String {
-        val args = arrayOf("logcat", "-v", "brief", "-T", CopyRules.logcatSince(System.currentTimeMillis()), "ClipboardService:E", "*:S")
-        // newProcess is hidden (as in tauri-kit's ShizukuShell.exec): a long-running logcat needs its stream
-        val m = Shizuku::class.java.getDeclaredMethod(
-            "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,
-        )
-        m.isAccessible = true
-        val p = m.invoke(null, args, null, null) as ShizukuRemoteProcess
-        process = p
-        try {
-            runCatching { p.outputStream.close() }
-            p.inputStream.bufferedReader().useLines { lines ->
-                for (line in lines) {
-                    if (!running) break
-                    if (CopyRules.isClipChange(line, ctx.packageName)) changed(ctx)
+    private fun runSession(ctx: Context, mySession: Long) {
+        val probe = probe(ctx, mySession)
+        if (!isCurrent(mySession)) return
+        if (probe != WatchState.RUNNING) {
+            finishSession(ctx, mySession, probe)
+            return
+        }
+        val ended = readStream(ctx, mySession)
+        if (!isCurrent(mySession)) return
+        finishSession(ctx, mySession, ended)
+    }
+
+    /** Probes whether logd grants cross-UID access (and triggers the Android 13+ prompt while in the foreground). */
+    private fun probe(ctx: Context, mySession: Long): WatchState {
+        return try {
+            val myUid = Process.myUid()
+            val p = ProcessBuilder(*CopyRules.probeArgs()).redirectErrorStream(true).start()
+            synchronized(this) {
+                if (!isCurrent(mySession)) {
+                    runCatching { p.destroy() }
+                    return WatchState.OFF
+                }
+                activeProcess = p
+            }
+            var sawOtherUid = false
+            try {
+                runCatching { p.outputStream.close() }
+                p.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (!isCurrent(mySession)) break
+                        if (!sawOtherUid && CopyRules.hasOtherUidLog(line, myUid)) {
+                            sawOtherUid = true
+                        }
+                    }
+                }
+                val exit = p.waitFor()
+                val result = CopyRules.resolveProbe(exit, sawOtherUid)
+                if (result != WatchState.RUNNING) {
+                    AppLog.w(TAG, "logcat probe ended as $result (exit=$exit, sawOtherUid=$sawOtherUid)")
+                }
+                result
+            } finally {
+                runCatching { p.destroy() }
+                synchronized(this) {
+                    if (activeProcess === p) activeProcess = null
                 }
             }
-        } finally {
-            runCatching { p.destroy() }
-            process = null
+        } catch (t: Throwable) {
+            if (isCurrent(mySession)) AppLog.w(TAG, "logcat probe failed: ${t.message ?: t.javaClass.simpleName}")
+            WatchState.STOPPED
         }
-        return "logcat ended"
+    }
+
+    /** Opens the long-running ClipboardService logcat stream until it ends or [stop] is called. */
+    private fun readStream(ctx: Context, mySession: Long): WatchState {
+        // The listener must be registered for Android to emit the denial line while Pinohub is in the background
+        addListener(ctx)
+        val args = CopyRules.logcatArgs(CopyRules.logcatSince(System.currentTimeMillis()), Build.VERSION.SDK_INT)
+        return try {
+            val p = ProcessBuilder(*args).redirectErrorStream(true).start()
+            synchronized(this) {
+                if (!isCurrent(mySession)) {
+                    runCatching { p.destroy() }
+                    return WatchState.OFF
+                }
+                activeProcess = p
+                state = WatchState.RUNNING
+                deniedAtMs = null
+            }
+            cancelNotice(ctx)
+            AppLog.i(TAG, "reading logcat (${CopyRules.logcatFilter(Build.VERSION.SDK_INT)})")
+            try {
+                runCatching { p.outputStream.close() }
+                p.inputStream.bufferedReader().useLines { lines ->
+                    for (line in lines) {
+                        if (!isCurrent(mySession)) break
+                        if (CopyRules.isClipChange(line, ctx.packageName)) changed(ctx)
+                    }
+                }
+                if (isCurrent(mySession)) {
+                    val exit = runCatching { p.waitFor() }.getOrDefault(-1)
+                    AppLog.w(TAG, "logcat stream ended (exit=$exit)")
+                }
+            } finally {
+                runCatching { p.destroy() }
+                synchronized(this) {
+                    if (activeProcess === p) activeProcess = null
+                }
+            }
+            WatchState.STOPPED
+        } catch (t: Throwable) {
+            if (isCurrent(mySession)) AppLog.w(TAG, "logcat stream failed: ${t.message ?: t.javaClass.simpleName}")
+            WatchState.STOPPED
+        }
+    }
+
+    private fun finishSession(ctx: Context, mySession: Long, nextState: WatchState) {
+        val shouldNotify = synchronized(this) {
+            if (!isCurrent(mySession)) return@synchronized false
+            running = false
+            state = nextState
+            if (nextState == WatchState.DENIED) {
+                deniedAtMs = SystemClock.elapsedRealtime()
+            }
+            thread = null
+            true
+        }
+        if (!shouldNotify) return
+        removeListener(ctx)
+        CopyButton.hide()
+        postNotice(ctx, nextState)
+    }
+
+    private fun isCurrent(mySession: Long): Boolean = running && sessionId == mySession
+
+    private fun addListener(ctx: Context) {
+        if (listenerRegistered) return
+        listenerRegistered = true
+        main.post {
+            runCatching { ctx.getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(listener) }
+        }
+    }
+
+    private fun removeListener(ctx: Context) {
+        if (!listenerRegistered) return
+        listenerRegistered = false
+        main.post {
+            runCatching { ctx.getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(listener) }
+        }
     }
 
     private fun changed(ctx: Context) {
@@ -119,5 +281,42 @@ object CopyWatch {
         if (now - ownAt < OWN_MS || now - shownAt < SAME_COPY_MS) return
         shownAt = now
         CopyButton.show(ctx)
+    }
+
+    private fun isAppInForeground(ctx: Context): Boolean = runCatching {
+        val myUid = Process.myUid()
+        val am = ctx.getSystemService(ActivityManager::class.java) ?: return false
+        am.runningAppProcesses.orEmpty().any {
+            it.uid == myUid && it.importance == ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND
+        }
+    }.getOrDefault(false)
+
+    private fun postNotice(ctx: Context, watchState: WatchState) {
+        val textRes = when (watchState) {
+            WatchState.NEEDS_OPEN -> R.string.pinohub_copy_needs_open
+            WatchState.DENIED -> R.string.pinohub_copy_denied
+            WatchState.STOPPED -> R.string.pinohub_copy_stopped
+            WatchState.NO_PERMISSION -> R.string.pinohub_copy_no_permission
+            WatchState.OFF, WatchState.STARTING, WatchState.RUNNING -> return
+        }
+        val app = ctx.applicationContext
+        runCatching {
+            val nm = app.getSystemService(NotificationManager::class.java)
+            nm.createNotificationChannel(
+                NotificationChannel(CHANNEL, app.getString(R.string.pinohub_channel_copy), NotificationManager.IMPORTANCE_LOW),
+            )
+            val b = Notification.Builder(app, CHANNEL)
+                .setSmallIcon(R.drawable.pinohub_ic_stat)
+                .setContentTitle("Pinohub")
+                .setContentText(app.getString(textRes))
+                .setAutoCancel(true)
+                .setOnlyAlertOnce(true)
+            Hub.launchIntent()?.let { launch ->
+                b.setContentIntent(
+                    PendingIntent.getActivity(app, 0, launch, PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT),
+                )
+            }
+            nm.notify(NOTIFICATION_ID, b.build())
+        }.onFailure { AppLog.w(TAG, "notice not posted: ${it.message ?: it.javaClass.simpleName}") }
     }
 }

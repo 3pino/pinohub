@@ -32,6 +32,7 @@ permissions = [
   "allow-set-onboarded",
   "allow-set-beta",
   "allow-copy-button",
+  "allow-copy-watch-start",
   "allow-set-copy-button",
   "allow-server-test",
   "allow-pending-setup",

@@ -16,9 +16,15 @@
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { pcTunLabel } from '../lib/checks';
+  import {
+    canResumeCopyWatch,
+    copyButtonDescription,
+    copyButtonNeedsPoll,
+    needsCopyGrantConfirm,
+  } from '../lib/copyStatus';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { ANDROID_SETTINGS, hubSettings, isAndroid, native } from '../lib/native';
+  import { ANDROID_SETTINGS, hubSettings, isAndroid, native, type CopyButtonStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import AndroidDisplay from './AndroidDisplay.svelte';
@@ -37,23 +43,54 @@
     if (!isAndroid) return;
     // The permission to draw over other apps can be taken back in Android's settings: read it again when the screen comes back
     const readCopy = () => {
-      if (document.visibilityState === 'visible' && !copySaving) void native.copyButton().then((on) => (copyButton = on)).catch(() => {});
+      if (document.visibilityState === 'visible' && !copySaving) {
+        void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
+      }
     };
     readCopy();
     document.addEventListener('visibilitychange', readCopy);
     return () => document.removeEventListener('visibilitychange', readCopy);
   });
 
-  // Android: the button shown after a copy (the log read through Shizuku, the button over the other apps)
-  let copyButton = $state<boolean | null>(null);
+  // Android: the button shown after a copy (permissions granted once via Shizuku, then read directly via READ_LOGS)
+  let copyStatus = $state<CopyButtonStatus | null>(null);
   let copySaving = $state(false);
+  $effect(() => {
+    if (!isAndroid || !copyStatus || !copyButtonNeedsPoll(copyStatus)) return;
+    const timer = setInterval(() => {
+      if (document.visibilityState === 'visible' && !copySaving) {
+        void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
+      }
+    }, 1000);
+    return () => clearInterval(timer);
+  });
+
   async function setCopyButton(on: boolean) {
+    if (!copyStatus) return;
+    if (needsCopyGrantConfirm(copyStatus, on)) {
+      const ok = await ui.confirm({
+        title: 'コピー時に送信ボタンを表示',
+        body: '初回のみ Shizuku で「他のアプリの上に重ねて表示」とログの読み取り権限を付与します。付与後は Shizuku が停止していても動作します。権限の反映のため、初回のみ Pinohub が終了します。終了後はアプリを開いてください。',
+        okLabel: '許可する',
+      });
+      if (!ok) return;
+    }
     copySaving = true;
-    copyButton = on;
     try {
-      copyButton = await native.setCopyButton(on);
+      copyStatus = await native.setCopyButton(on);
     } catch (e) {
-      copyButton = !on;
+      ui.toast(errorText(e), 'error');
+      void native.copyButton().then((s) => (copyStatus = s)).catch(() => {});
+    } finally {
+      copySaving = false;
+    }
+  }
+
+  async function resumeCopyWatch() {
+    copySaving = true;
+    try {
+      copyStatus = await native.copyWatchStart();
+    } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
       copySaving = false;
@@ -123,11 +160,21 @@
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
 
-      {#if copyButton !== null}
+      {#if copyStatus !== null}
+        {@const cs = copyStatus}
         <Section title="Pinohub Clip">
-          <SettingRow name="コピー時に送信ボタンを表示" icon={ClipboardCopy}>
+          <SettingRow
+            name="コピー時に送信ボタンを表示"
+            description={copyButtonDescription(cs)}
+            icon={ClipboardCopy}
+          >
             {#snippet control()}
-              <Toggle label="コピー時に送信ボタンを表示" checked={copyButton ?? false} disabled={copySaving} onchange={setCopyButton} />
+              <div class="row">
+                {#if canResumeCopyWatch(cs)}
+                  <Button disabled={copySaving} onclick={resumeCopyWatch}>再開</Button>
+                {/if}
+                <Toggle label="コピー時に送信ボタンを表示" checked={cs.on} disabled={copySaving} onchange={setCopyButton} />
+              </div>
             {/snippet}
           </SettingRow>
         </Section>

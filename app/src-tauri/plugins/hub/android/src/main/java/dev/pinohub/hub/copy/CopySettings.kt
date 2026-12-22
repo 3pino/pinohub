@@ -13,6 +13,11 @@ class CopySettings(context: Context) {
         get() = prefs.getBoolean("wanted", false)
         set(v) = prefs.edit().putBoolean("wanted", v).apply()
 
+    /** Writes [wanted] synchronously (used before granting READ_LOGS, which may kill the app UID). */
+    fun setWantedSync(v: Boolean) {
+        prefs.edit().putBoolean("wanted", v).commit()
+    }
+
     /** The last dragged position of the button (fractions in 0..1 of the allowed range), or null for the default. */
     var position: CopyRules.Position?
         get() {
