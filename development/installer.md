@@ -1,12 +1,12 @@
 # アプリのインストールと更新（installer）
 
-Android の開発者の認証の制度が始まると、認証の無いアプリは、ふつうのインストーラーでは入れにくくなる。ただし adb で入れるのは対象外。Pinohub は [Shizuku](https://github.com/RikkaApps/Shizuku) を使って、adb と同じ権限（shell）で `pm install` する。
+最終更新: v0.3.15-beta.2
 
-Pinohub 自身は、最初の 1 回だけ adb で入れる（`adb install pinohub_<版>_android-arm64.apk`）。
+Android の「Apps」では [Shizuku](https://github.com/RikkaApps/Shizuku) を使い、shell 権限で `pm install` する。Pinohub の初回導入は [README](../README.md#インストールと初期設定) を参照。
 
 ## Shizuku
 
-Shizuku の API（`moe.shizuku.privileged.api`）に応えるものなら、どれでもよい。動作しているかは、API が応えるか（`ShizukuShell.state`）で見るので、下のどれでも検知する。画面（初期設定と「アプリ」）で紹介するのは、Shizuku と Shizuku-Next だけ（`lib/apps.ts` の `SHIZUKU_SOURCES`）。
+Shizuku の API（`moe.shizuku.privileged.api`）に応えるものなら、どれでもよい。動作しているかは、API が応えるか（`ShizukuShell.state`）で見るので、下のどれでも検知する。画面（初期設定と「アプリ」）で紹介するのは、Shizuku と Shizuku-Next のみ（`lib/apps.ts` の `SHIZUKU_SOURCES`）。
 
 | アプリ | メモ |
 | --- | --- |
@@ -19,10 +19,10 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 
 ## 入れる手順（`installer/Installer.kt`）
 
-アプリが自分の更新を頼んだときは、1 の版の代わりに、アプリが渡したタグを使う（`installer/AppUpdates.kt`。入っている版より新しいものだけ）。2 から先は同じ。
+アプリが自分の更新を頼んだときは、1 の版の代わりに、アプリが渡したタグを使う（`installer/AppUpdates.kt`。入っている版より新しいものに限る）。2 から先は同じ。
 
-1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）。新しい順に 3 つまで見て、**入れるファイル（APK）が取れるいちばん新しいもの**を使う。下書き（ドラフト）や、ビルドの途中で見えているタグは、ファイルが取れない（404）ので、紹介しない（`latest.json` ではなくファイルそのものを見る。Android だけのアプリ（Widfull）には `latest.json` が無いため）
-2. APK を取る: 名前は works の `android-apk` アクションの決まり（`<アプリ>_<版>_android-arm64.apk`）。取ってよいのは `github.com` と、その資産の置き場（`*.githubusercontent.com`）だけ。アプリの外部ファイルの置き場（`Android/data/dev.pinohub.app/files/apks`）に置き、入れたら消す
+1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）。新しい順に 3 つまで見て、**入れるファイル（APK）が取れるいちばん新しいもの**を使う。下書き（ドラフト）や、ビルドの途中で見えているタグは、ファイルが取れない（404）ので、紹介しない（`latest.json` ではなくファイルそのものを見る。Android 専用アプリ（Widfull）には `latest.json` が無いため）
+2. APK を取る: 名前は [works のリリース規約](https://github.com/3pino/works/blob/main/docs/release.md) に従う（`<アプリ>_<版>_android-arm64.apk`）。GitHub と配布ファイルのホストに限定し、アプリの外部ファイル領域の更新ごとのフォルダに置く。処理後は削除する
 3. Android 自身に APK を読ませて確認する: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
 4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
 
@@ -40,11 +40,11 @@ Pinohub 自身の更新では、Android が Pinohub を入れ替えるときに�
 
 `widfull` はベータ版がオンのときのみ一覧に出ます。
 
-中身（名前・パッケージ・リポジトリ・証明書の SHA-256・説明・ベータ版か）は、[3pino/works の apps.json](https://github.com/3pino/works/blob/main/apps.json) から `scripts/works-apps.mjs` が書く `installer/CatalogEntries.kt`（手で直さない）。APK を出すアプリが全部入る。pinohub の説明だけ「このアプリ」にする。アプリの鍵や説明を変えるときは、apps.json を変えて works をリリースし、`scripts/works-apps.mjs` の固定を上げて実行する（CI の `--check` が、ずれを見つける）。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
+中身（名前・パッケージ・リポジトリ・証明書の SHA-256・説明・ベータ版か）は、[3pino/works の apps.json](https://github.com/3pino/works/blob/main/apps.json) から `scripts/works-apps.mjs` が書く `installer/CatalogEntries.kt`（手で直さない）。APK を出すアプリが全部入る。Pinohub の説明は「このアプリ」に置き換える。アプリの鍵や説明を変えるときは、apps.json を変えて works をリリースし、`scripts/works-apps.mjs` の固定を上げて実行する（CI の `--check` が、ずれを見つける）。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
 
 ## AdGuard と AdGuard VPN（`Companions.kt`、`Installer.installCompanion`）
 
-公式サイトのダウンロードボタンと同じリンクから APK を取り、Shizuku で入れる（初期設定と「アプリ」の画面。入っていないときだけ）。版は比べない。リンクが返したものを、パッケージ名と署名が合えば入れる。入れたあとの更新は、それぞれのアプリが自分で行う。
+公式サイトのダウンロードボタンと同じリンクから APK を取り、Shizuku で入れる（初期設定と「アプリ」の画面。未インストール時のみ）。版は比べない。リンクが返したものを、パッケージ名と署名が合えば入れる。入れたあとの更新は、それぞれのアプリが自分で行う。
 
 | アプリ | リンク | リダイレクト先 | 証明書の SHA-256 |
 | --- | --- | --- | --- |
@@ -59,8 +59,8 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 手順は Android と同じ形:
 
-1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`。入れるファイルが取れるものだけ）
-2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` だけ。https のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
+1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`。配布ファイルを取得できる版に限る）
+2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` に限定。HTTPS のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
 3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（apps.json の `updaterPubkey`。各アプリの `tauri.conf.json` の `plugins.updater.pubkey` と同じ）で確認する。合わなければ入れない。一覧は `apps/catalog_entries.rs`（`scripts/works-apps.mjs` が書く。どのアプリを載せるかは、そのスクリプトの `PC_APPS`）
 4. OS ごとに入れる
 
@@ -68,7 +68,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 | --- | --- | --- |
 | Linux（deb） | `dpkg-query` | `pkexec dpkg -i`（パスワードを聞かれる） |
 | Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（Pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
-| Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進み具合だけ見せる）で動かす |
+| Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進捗のみ表示）で動かす |
 
 - deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる。AppImage を出さないアプリ（Pinohub・Kakiume）は、いつも deb
 - アプリごとの違い（インストーラーが付ける名前 `product`、AppImage の有無、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
@@ -76,10 +76,10 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 - ベータ版の設定は、`<設定のフォルダ>/pinohub/config.json` の `beta`（Linux は `~/.config`、Windows は `%APPDATA%`）。同じファイルに、アプリが読むサーバーのアドレス（`server_url`）も入る
 - 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
 - 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
-- Windows の実機での確認は、まだ（Kakiume の管理者権限での起動を含む）
 
-## これから
+## 並行更新と一括更新
 
-- 3pino のアプリから Pinohub に更新を頼む機能（[development/link.md](link.md#更新を頼むandroid)）は入った。実機で確認する: アプリが頼んで、入れ替わるまで進むか。アプリが Shizuku を直接使う道は作らない（Shizuku を許すのは Pinohub だけにする）
-- Shizuku 自身の更新（Shizuku 自身を Shizuku で入れ替えられるか）を確認する
-- 実機で: shell が `Android/data` のファイルを読めるか、Pinohub 自身の更新が終わるまで進むか
+- ダウンロードと検証はアプリごとに並行する。インストール直前にファイルを再検証する。各行の状態は `install_status` で取得する。
+- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行う。
+- PC の一括更新は `install_apps` が処理する。Linux の `.deb` は `pkexec dpkg -i` 1 回でまとめて処理し、Windows の全ユーザー向けインストーラーでは個別に UAC の承認が必要になる。
+- 対応アプリは [Pinohub に自分の更新を依頼](link.md#更新を頼むandroid)できる。アプリ自身が Shizuku の許可を持つ必要はない。
