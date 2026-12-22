@@ -20,6 +20,7 @@ const COMMANDS: &[&str] = &[
     "shizuku_request",
     "catalog",
     "install_app",
+    "install_status",
     "open_catalog_app",
     "open_saved",
     "adguard_read_backup",

@@ -3,9 +3,9 @@
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
 import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE_WATCH_TICK_MS } from '@3pino/app-kit-web/updater';
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
-import { appAction, installErrorText, keepLatest } from './apps';
+import { appAction, installErrorText, keepLatest, type AppUpdateResult } from './apps';
 import { errorText } from './errors';
-import { isAndroid, native, type CatalogApp, type ShizukuStatus } from './native';
+import { isAndroid, native, type BatchInstallResult, type CatalogApp, type InstallPhase, type ShizukuStatus } from './native';
 import { ui } from './ui.svelte';
 
 /** When the latest versions were last read by the watch (localStorage). */
@@ -17,8 +17,14 @@ class CatalogState {
   /** Pre-releases count as the latest too. Null until read (the switch waits). */
   beta = $state<boolean | null>(null);
   checking = $state(false);
-  /** The app being installed (one at a time). */
-  installing = $state<string | null>(null);
+  /** Active installs and their phase (`downloading`, `waiting`, `installing`), keyed by app id. */
+  jobs = $state<Record<string, InstallPhase>>({});
+  /** Last install/update outcome per app id, kept visible until the user checks again or retries. */
+  results = $state<Record<string, AppUpdateResult>>({});
+  /** True while at least one app is being installed or updated. */
+  installing = $derived(Object.keys(this.jobs).length > 0);
+  /** True while Pinohub itself is updating (installing it closes or restarts the app). */
+  selfUpdating = $derived('pinohub' in this.jobs);
   /** The latest versions have been read once (until then, no app counts as having an update). */
   checked = $state(false);
   /** How many installed apps have a newer version (the Apps tab's badge, a PC's taskbar). */
@@ -27,6 +33,10 @@ class CatalogState {
   private generation = 0;
   /** A check was asked for while one ran: one more follows it. */
   private again = false;
+  private pollTimer: ReturnType<typeof setInterval> | null = null;
+  private polling = false;
+  private statusSeq = 0;
+  private jobSeq: Record<string, number> = {};
 
   async loadShizuku(): Promise<void> {
     if (!isAndroid) return;
@@ -89,19 +99,180 @@ class CatalogState {
     await this.loadApps(true);
   }
 
-  /** Installs or updates; runs on while the screen is closed (the result comes as a toast). */
-  async install(app: CatalogApp): Promise<void> {
-    if (this.installing) return;
-    this.installing = app.id;
+  private syncPolling(): void {
+    const hasJobs = Object.keys(this.jobs).length > 0;
+    if (hasJobs && this.pollTimer === null) {
+      this.pollTimer = setInterval(() => void this.pollStatus(), 250);
+    } else if (!hasJobs && this.pollTimer !== null) {
+      clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
+  }
+
+  /** Asks the backend for each active install's current phase. */
+  async pollStatus(): Promise<void> {
+    if (this.polling || !this.installing) return;
+    this.polling = true;
+    const seq = ++this.statusSeq;
+    try {
+      const r = await native.installStatus();
+      for (const [id, phase] of Object.entries(r.states)) {
+        // Ignore entries that already finished or were restarted after this poll began
+        if (!(id in this.jobs) || (this.jobSeq[id] ?? 0) > seq) continue;
+        if (this.jobs[id] !== phase) this.jobs[id] = phase;
+      }
+    } catch {
+      // Status polling is best-effort; the install call itself reports failures.
+    } finally {
+      this.polling = false;
+    }
+  }
+
+  private recordResult(app: CatalogApp, r: BatchInstallResult): AppUpdateResult {
+    const entry: AppUpdateResult = r.ok
+      ? { ok: true, text: r.needsRestart ? '更新しました（再起動すると反映されます）' : `v${r.version} に更新しました` }
+      : { ok: false, text: installErrorText(r.code, r.message) };
+    this.results[app.id] = entry;
+    return entry;
+  }
+
+  private async runSingle(app: CatalogApp, opts: { quiet?: boolean; refresh?: boolean } = {}): Promise<BatchInstallResult> {
+    delete this.results[app.id];
+    this.jobSeq[app.id] = ++this.statusSeq;
+    this.jobs[app.id] = 'downloading';
+    this.syncPolling();
+    let result: BatchInstallResult;
     try {
       const r = await native.installApp(app.id);
-      if (r.ok) ui.toast(`${app.name} v${r.version} をインストールしました`);
-      else ui.toast(installErrorText(r.code, r.message), 'error');
+      if (r.ok) {
+        result = { id: app.id, ok: true, version: r.version };
+        if (!opts.quiet) ui.toast(`${app.name} v${r.version} をインストールしました`);
+      } else {
+        result = { id: app.id, ok: false, code: r.code, message: r.message };
+        if (!opts.quiet) ui.toast(installErrorText(r.code, r.message), 'error');
+      }
+      this.recordResult(app, result);
     } catch (e) {
-      ui.toast(errorText(e), 'error');
+      const msg = errorText(e);
+      result = { id: app.id, ok: false, code: 'install_failed', message: msg };
+      this.results[app.id] = { ok: false, text: msg };
+      if (!opts.quiet) ui.toast(msg, 'error');
     } finally {
-      this.installing = null;
-      await this.loadApps(false).then(() => this.loadApps(true));
+      delete this.jobs[app.id];
+      delete this.jobSeq[app.id];
+      this.syncPolling();
+      if (opts.refresh !== false) {
+        await this.loadApps(false);
+        if (Object.keys(this.jobs).length === 0) await this.loadApps(true);
+      }
+    }
+    return result;
+  }
+
+  /** Clears the per-app result notices (called when the user presses 確認). */
+  clearResults(): void {
+    this.results = {};
+  }
+
+  /** Installs or updates; runs on while the screen is closed (the result comes as a toast). */
+  async install(app: CatalogApp): Promise<void> {
+    if (app.id in this.jobs) return;
+    await this.runSingle(app);
+  }
+
+  private toastBatchSummary(targets: CatalogApp[], results: BatchInstallResult[]): void {
+    const okList = results.filter((r) => r.ok);
+    const failList = results.filter((r) => !r.ok);
+    if (results.length === 1) {
+      const only = results[0];
+      const app = targets.find((a) => a.id === only.id);
+      if (only.ok) {
+        const msg = only.needsRestart
+          ? `${app?.name ?? only.id} v${only.version} に更新しました（再起動すると反映されます）`
+          : `${app?.name ?? only.id} v${only.version} をインストールしました`;
+        ui.toast(msg);
+      } else {
+        ui.toast(installErrorText(only.code, only.message), 'error');
+      }
+      return;
+    }
+    if (failList.length === 0) {
+      ui.toast(`${okList.length} 件のアプリを更新しました`);
+      return;
+    }
+    ui.toast(`${okList.length} 件成功、${failList.length} 件失敗しました`, 'error');
+  }
+
+  /**
+   * Updates all given apps, skipping duplicates and apps already running.
+   * On desktop, delegates to `install_apps` so Linux `.deb` packages share one `pkexec dpkg -i` call.
+   * On Android, runs non-self apps concurrently (Shizuku queues only `pm install`) and runs Pinohub last.
+   */
+  async updateAll(targets: CatalogApp[]): Promise<void> {
+    const seen = new Set<string>();
+    const filtered = targets.filter((a) => {
+      if (seen.has(a.id) || a.id in this.jobs) return false;
+      seen.add(a.id);
+      return true;
+    });
+    if (filtered.length === 0) return;
+
+    if (isAndroid) {
+      const others = filtered.filter((a) => a.id !== 'pinohub');
+      const self = filtered.find((a) => a.id === 'pinohub');
+      const results: BatchInstallResult[] = await Promise.all(
+        others.map((a) => this.runSingle(a, { quiet: true, refresh: false })),
+      );
+      let finalResults: BatchInstallResult[] = results;
+      if (self) {
+        const allOk = results.every((r): boolean => r.ok);
+        let selfResult: BatchInstallResult;
+        if (allOk) {
+          selfResult = await this.runSingle(self, { quiet: true, refresh: false });
+        } else {
+          selfResult = {
+            id: self.id,
+            ok: false,
+            code: 'skipped',
+            message: '他のアプリの更新に失敗したため、Pinohub の更新を中止しました',
+          };
+          this.recordResult(self, selfResult);
+        }
+        finalResults = [...results, selfResult];
+      }
+      this.toastBatchSummary(filtered, finalResults);
+      await this.loadApps(false);
+      if (Object.keys(this.jobs).length === 0) await this.loadApps(true);
+      return;
+    }
+
+    for (const app of filtered) {
+      delete this.results[app.id];
+      this.jobSeq[app.id] = ++this.statusSeq;
+      this.jobs[app.id] = 'downloading';
+    }
+    this.syncPolling();
+    try {
+      const { results } = await native.installApps(filtered.map((a) => a.id));
+      for (const r of results) {
+        const app = filtered.find((a) => a.id === r.id);
+        if (app) this.recordResult(app, r);
+      }
+      this.toastBatchSummary(filtered, results);
+    } catch (e) {
+      const msg = errorText(e);
+      for (const app of filtered) {
+        this.results[app.id] = { ok: false, text: msg };
+      }
+      ui.toast(msg, 'error');
+    } finally {
+      for (const app of filtered) {
+        delete this.jobs[app.id];
+        delete this.jobSeq[app.id];
+      }
+      this.syncPolling();
+      await this.loadApps(false);
+      if (Object.keys(this.jobs).length === 0) await this.loadApps(true);
     }
   }
 }

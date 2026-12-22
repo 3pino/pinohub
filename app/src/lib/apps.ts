@@ -1,6 +1,6 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
 import { isNewer } from '@3pino/app-kit-web/core/semver';
-import type { CatalogApp, ShizukuState } from './native';
+import type { CatalogApp, InstallPhase, ShizukuState } from './native';
 import { WORKS_APPS } from './worksApps';
 
 export type AppAction = 'install' | 'update' | 'none';
@@ -25,6 +25,17 @@ export function appAction(app: CatalogApp): AppAction {
   if (!app.latest) return 'none';
   return isNewer(app.latest, app.installed) ? 'update' : 'none';
 }
+
+export interface AppUpdateResult {
+  ok: boolean;
+  text: string;
+}
+
+export const PHASE_TEXT: Record<InstallPhase, string> = {
+  downloading: 'ダウンロード中',
+  waiting: '待機中',
+  installing: 'インストール中',
+};
 
 export const SHIZUKU_TEXT: Record<ShizukuState, string> = {
   not_installed: 'Shizuku がインストールされていません',

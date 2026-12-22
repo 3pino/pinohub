@@ -638,6 +638,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         core(invoke, "install_app", JSONObject().put("id", id))
     }
 
+    /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). Answers at once. */
+    @Command
+    fun installStatus(invoke: Invoke) = core(invoke, "install_status")
+
     @Command
     fun requestNotifications(invoke: Invoke) {
         if (Build.VERSION.SDK_INT >= 33) {

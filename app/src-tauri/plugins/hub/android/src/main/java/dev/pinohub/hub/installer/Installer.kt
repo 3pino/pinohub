@@ -99,41 +99,60 @@ object Installer {
     interface Progress {
         /** [total] is -1 when the server does not say. */
         fun downloading(downloaded: Long, total: Long) {}
+        /** Another install holds Shizuku; this one waits for its turn. */
+        fun waiting() {}
         fun installing() {}
     }
 
-    /** One install at a time (they share the download dir). */
-    @Synchronized
-    fun install(ctx: Context, entry: Catalog.Entry, beta: Boolean): Latest {
+    /** Downloads concurrently with other apps; only `pm install` waits its turn ([InstallJobs]). */
+    fun install(
+        ctx: Context,
+        entry: Catalog.Entry,
+        beta: Boolean,
+        progress: Progress = object : Progress {},
+    ): Latest {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
         val latest = latest(entry, beta) ?: throw Failure("no_release", "no release in ${entry.repo}")
-        return installRelease(ctx, entry, latest, object : Progress {})
+        return installRelease(ctx, entry, latest, progress, subdir = entry.id)
     }
 
     /** Installs the release [latest] of [entry] (an app asked for it: [AppUpdates]). */
-    @Synchronized
-    fun installRelease(ctx: Context, entry: Catalog.Entry, latest: Latest, progress: Progress): Latest {
+    fun installRelease(
+        ctx: Context,
+        entry: Catalog.Entry,
+        latest: Latest,
+        progress: Progress,
+        subdir: String = "app-${entry.id}",
+    ): Latest {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
-        val dir = File(ctx.getExternalFilesDir(null), "apks").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val apk = File(dir, entry.assetName(latest.version))
-        AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
-        // Only GitHub's release downloads (the redirect goes to its asset host).
-        download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
+        return InstallJobs.withDir("apks/$subdir") {
+            val dir = File(ctx.getExternalFilesDir(null), "apks/$subdir").apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val apk = File(dir, entry.assetName(latest.version))
+            AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
+            // Only GitHub's release downloads (the redirect goes to its asset host).
+            download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
 
-        try {
-            verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
-            AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
-            progress.installing()
-            pmInstall(ctx, apk)
-            AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
-            return latest
-        } finally {
-            apk.delete()
+            try {
+                verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
+                InstallJobs.withInstallLock(onWait = { progress.waiting() }) {
+                    val ready = ShizukuShell.state(ctx)
+                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
+                    // Once more, now that it is this file's turn (it waited while another app installed)
+                    verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
+                    AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
+                    progress.installing()
+                    pmInstall(ctx, apk)
+                    AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
+                    latest
+                }
+            } finally {
+                apk.delete()
+            }
         }
     }
 
@@ -141,24 +160,32 @@ object Installer {
      * Installs AdGuard or AdGuard VPN from its official APK (no version to compare: whatever the
      * link serves, if the package and the signer are right). Returns the installed version.
      */
-    @Synchronized
     fun installCompanion(ctx: Context, app: Companions.App): String {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
 
-        val dir = File(ctx.getExternalFilesDir(null), "apks").apply { mkdirs() }
-        dir.listFiles()?.forEach { it.delete() }
-        val apk = File(dir, "${app.id}.apk")
-        AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
-        download(app.apkUrl, apk, object : Progress {}) { it in app.apkHosts }
-        try {
-            val version = verify(ctx, app.pkg, app.certSha256, apk, null)
-            AppLog.i(TAG, "installing ${app.id} $version")
-            pmInstall(ctx, apk)
-            AppLog.i(TAG, "installed ${app.id} $version")
-            return version
-        } finally {
-            apk.delete()
+        val subdir = "apks/companion-${app.id}"
+        return InstallJobs.withDir(subdir) {
+            val dir = File(ctx.getExternalFilesDir(null), subdir).apply { mkdirs() }
+            dir.listFiles()?.forEach { it.delete() }
+            val apk = File(dir, "${app.id}.apk")
+            AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
+            download(app.apkUrl, apk, object : Progress {}) { it in app.apkHosts }
+            try {
+                verify(ctx, app.pkg, app.certSha256, apk, null)
+                InstallJobs.withInstallLock {
+                    val ready = ShizukuShell.state(ctx)
+                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
+                    // Once more, now that it is this file's turn (it waited while another app installed)
+                    val version = verify(ctx, app.pkg, app.certSha256, apk, null)
+                    AppLog.i(TAG, "installing ${app.id} $version")
+                    pmInstall(ctx, apk)
+                    AppLog.i(TAG, "installed ${app.id} $version")
+                    version
+                }
+            } finally {
+                apk.delete()
+            }
         }
     }
 

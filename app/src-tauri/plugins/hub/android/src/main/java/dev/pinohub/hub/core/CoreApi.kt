@@ -14,6 +14,7 @@ import dev.pinohub.hub.copy.CopyFeature
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.installer.InstallJobs
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.ServerFinder
@@ -116,6 +117,7 @@ object CoreApi {
         "automation" -> automation(ctx, a.getString("action"))
         "catalog" -> catalog(ctx, a.optBoolean("checkLatest"))
         "install_app" -> installApp(ctx, a.getString("id"))
+        "install_status" -> installStatus()
         "install_companion" -> installCompanion(ctx, a.getString("id"))
         "shizuku_status" -> JSONObject().put("state", ShizukuShell.state(ctx).code)
         "shizuku_request" -> JSONObject().put("state", ShizukuShell.awaitPermission(ctx, SHIZUKU_WAIT_S).code)
@@ -384,18 +386,46 @@ object CoreApi {
         return JSONObject().put("apps", list).put("beta", beta)
     }
 
+    private fun installStatus(): JSONObject {
+        val states = JSONObject()
+        InstallJobs.snapshot().forEach { (id, phase) -> states.put(id, phase) }
+        return JSONObject().put("states", states)
+    }
+
     /**
      * Installs or updates a catalog app through Shizuku. `{ ok: true, version }` or
      * `{ ok: false, code, message }`. Updating pinohub itself ends both processes when Android replaces it.
      */
     private fun installApp(ctx: Context, id: String): JSONObject {
         val entry = Catalog.byId(id) ?: throw IllegalArgumentException("unknown app")
+        if (!InstallJobs.begin(entry.id)) {
+            return JSONObject().put("ok", false).put("code", "busy").put("message", "このアプリのインストールを実行中です")
+        }
         return try {
-            val latest = Installer.install(ctx, entry, TunnelSettings(ctx).beta)
+            val latest = Installer.install(
+                ctx,
+                entry,
+                TunnelSettings(ctx).beta,
+                object : Installer.Progress {
+                    override fun downloading(downloaded: Long, total: Long) {
+                        InstallJobs.setPhase(entry.id, InstallJobs.DOWNLOADING)
+                    }
+
+                    override fun waiting() {
+                        InstallJobs.setPhase(entry.id, InstallJobs.WAITING)
+                    }
+
+                    override fun installing() {
+                        InstallJobs.setPhase(entry.id, InstallJobs.INSTALLING)
+                    }
+                },
+            )
             JSONObject().put("ok", true).put("version", latest.version)
         } catch (f: Installer.Failure) {
             AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
             JSONObject().put("ok", false).put("code", f.code).put("message", f.message)
+        } finally {
+            InstallJobs.end(entry.id)
         }
     }
 

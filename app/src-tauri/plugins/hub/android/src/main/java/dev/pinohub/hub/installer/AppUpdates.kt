@@ -44,7 +44,12 @@ object AppUpdates {
         return answer(why == null, why ?: "")
     }
 
-    /** `update`: starts installing [tag] of the asking app. Answers at once; the install goes on in the background. */
+    /**
+     * `update`: starts installing [tag] of the asking app. Answers at once; the install goes on in the background.
+     * Synchronized: the check for a running job and the new job are one step, so two calls at once for the same
+     * app cannot both start (installs of different apps no longer wait for each other in [Installer]).
+     */
+    @Synchronized
     fun start(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle {
         val installed = runCatching { installedVersion(ctx, entry.pkg) }.getOrNull()
         UpdateRules.refusal(entry, tag, installed)?.let { return answer(false, it) }

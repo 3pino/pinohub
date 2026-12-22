@@ -10,6 +10,7 @@
   import {
     appAction,
     isPrerelease,
+    PHASE_TEXT,
     SHIZUKU_SOURCES,
     SHIZUKU_TEXT,
     WORKS_LOGOS,
@@ -29,6 +30,10 @@
   const apps = $derived(catalog.apps);
   const checking = $derived(catalog.checking);
   const installing = $derived(catalog.installing);
+  const selfUpdating = $derived(catalog.selfUpdating);
+  const jobs = $derived(catalog.jobs);
+  const results = $derived(catalog.results);
+  const updatable = $derived(apps.filter((a) => appAction(a) === 'update' && !(a.id in jobs)));
 
   onMount(() => {
     void catalog.loadShizuku();
@@ -71,7 +76,7 @@
     if (app.id === 'pinohub') {
       const ok = await ui.confirm({
         title: 'Pinohub を更新しますか？',
-        body: 'アプリが一度閉じます。',
+        body: installing ? 'アプリが一度閉じます。他のアプリの更新も中断されます。' : 'アプリが一度閉じます。',
         okLabel: '更新する',
       });
       if (!ok) return;
@@ -89,8 +94,25 @@
 
   const openUrl = (url: string) => openExternal(url);
 
+  async function updateAll() {
+    const targets = updatable;
+    if (targets.length === 0) return;
+    if (targets.some((a) => a.id === 'pinohub')) {
+      const ok = await ui.confirm({
+        title: 'Pinohub を含めてすべて更新しますか？',
+        body: installing
+          ? '最後に Pinohub を更新して再起動します。実行中の他の更新も中断されます。'
+          : 'すべての更新が終わると Pinohub が再起動します。',
+        okLabel: 'すべて更新',
+      });
+      if (!ok) return;
+    }
+    await catalog.updateAll(targets);
+  }
+
   /** The 確認 button: the catalog's latest versions. */
   function checkAll() {
+    catalog.clearResults();
     void catalog.loadApps(true);
   }
 
@@ -161,7 +183,7 @@
             {#if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
             {:else}
-              <Button variant="primary" icon={Download} disabled={installing !== null} onclick={() => setUpCompanion(app)}>
+              <Button variant="primary" icon={Download} disabled={selfUpdating} onclick={() => setUpCompanion(app)}>
                 インストール
               </Button>
             {/if}
@@ -177,19 +199,26 @@
         <Toggle
           label="ベータ版"
           checked={catalog.beta ?? false}
-          disabled={catalog.beta === null || installing !== null}
+          disabled={catalog.beta === null || installing}
           onchange={(on) => catalog.setBeta(on)}
         />
       {/snippet}
     </SettingRow>
     <div class="row">
       <span class="grow"></span>
-      <Button icon={RefreshCw} disabled={checking || installing !== null} onclick={checkAll}>
+      {#if updatable.length > 0}
+        <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={updateAll}>
+          すべて更新（{updatable.length}）
+        </Button>
+      {/if}
+      <Button icon={RefreshCw} disabled={checking || installing} onclick={checkAll}>
         {checking ? '確認中' : '確認'}
       </Button>
     </div>
     {#each apps as app (app.id)}
       {@const action = appAction(app)}
+      {@const phase = jobs[app.id]}
+      {@const result = results[app.id]}
       <div class="setting-row">
         <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
         <div class="setting-row-info">
@@ -198,12 +227,15 @@
             {#if isPrerelease(app.installed)}<span class="pill pill-accent">ベータ版</span>{/if}
           </div>
           <div class="setting-row-description">{describe(app, action)}</div>
+          {#if result && !phase}
+            <div class="setting-row-description" class:ok-text={result.ok} class:warn-text={!result.ok}>{result.text}</div>
+          {/if}
         </div>
         <div class="setting-row-control">
-          {#if installing === app.id}
-            <StatusLine busy>インストール中</StatusLine>
+          {#if phase}
+            <StatusLine busy>{PHASE_TEXT[phase]}</StatusLine>
           {:else if action !== 'none'}
-            <Button variant="primary" icon={Download} disabled={!ready || installing !== null} onclick={() => install(app)}>
+            <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={() => install(app)}>
               {actionLabel[action]}
             </Button>
           {:else if app.installed && app.id !== 'pinohub'}
@@ -218,6 +250,9 @@
 </Page>
 
 <style>
+  .ok-text {
+    color: var(--success);
+  }
   .warn-text {
     color: var(--warning);
   }

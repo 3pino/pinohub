@@ -23,6 +23,7 @@ permissions = [
   "allow-shizuku-request",
   "allow-catalog",
   "allow-install-app",
+  "allow-install-status",
   "allow-open-catalog-app",
   "allow-open-saved",
   "allow-adguard-read-backup",

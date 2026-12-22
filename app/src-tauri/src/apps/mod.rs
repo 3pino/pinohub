@@ -1,10 +1,12 @@
 //! Installing and updating the 3pino Works apps on a PC (Linux and Windows). The Android side is the
-//! Kotlin plugin (installer/, through Shizuku); the screen calls the same four commands on both:
-//! `catalog`, `set_beta`, `install_app`, `open_catalog_app`.
+//! Kotlin plugin (installer/, through Shizuku); the screen calls the same commands on both:
+//! `catalog`, `set_beta`, `install_app`, `install_status`, `open_catalog_app` (and `install_apps`
+//! for a batch on a PC, which installs Linux `.deb` packages in one `pkexec dpkg -i` call).
 //!
 //! The steps of an install: the latest version (`release`) -> the file and its `.sig` from GitHub ->
 //! the signature against the key pinned in the catalog (`signature`) -> the OS's way to install
-//! (`linux`, `windows`). A file with a wrong signature is never installed.
+//! (`linux`, `windows`). A file with a wrong signature is never installed. Downloads run in parallel
+//! across apps; only the OS install step waits its turn so package managers and prompts do not collide.
 
 mod catalog;
 #[cfg(target_os = "linux")]
@@ -25,8 +27,9 @@ use catalog::Entry;
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
-    path::PathBuf,
-    sync::atomic::{AtomicBool, Ordering},
+    collections::BTreeMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
 };
 use tauri::AppHandle;
 
@@ -140,43 +143,146 @@ pub fn set_beta(value: bool) -> Result<(), String> {
     store::set_beta(value)
 }
 
-static BUSY: AtomicBool = AtomicBool::new(false);
+/// Where an active install is: downloading/verifying, waiting for the install lock, or installing.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Phase {
+    Downloading,
+    Waiting,
+    Installing,
+}
 
-struct Busy;
+#[derive(Serialize)]
+pub struct InstallStatusReply {
+    states: BTreeMap<String, Phase>,
+}
 
-impl Busy {
-    fn take() -> Option<Self> {
-        (!BUSY.swap(true, Ordering::SeqCst)).then_some(Busy)
+/// Active installs from the apps screen, keyed by app id.
+struct InstallJobs {
+    states: Mutex<BTreeMap<String, Phase>>,
+}
+
+impl InstallJobs {
+    const fn new() -> Self {
+        Self {
+            states: Mutex::new(BTreeMap::new()),
+        }
+    }
+
+    /// Marks `id` as downloading. Returns `false` when `id` is already running.
+    fn begin(&self, id: &str) -> bool {
+        let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        if states.contains_key(id) {
+            return false;
+        }
+        states.insert(id.to_string(), Phase::Downloading);
+        true
+    }
+
+    fn set_phase(&self, id: &str, phase: Phase) {
+        let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(slot) = states.get_mut(id) {
+            *slot = phase;
+        }
+    }
+
+    fn end(&self, id: &str) {
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
+    }
+
+    fn snapshot(&self) -> BTreeMap<String, Phase> {
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
     }
 }
 
-impl Drop for Busy {
+struct JobGuard<'a> {
+    jobs: &'a InstallJobs,
+    id: &'a str,
+}
+
+impl<'a> JobGuard<'a> {
+    fn start(jobs: &'a InstallJobs, id: &'a str) -> Option<Self> {
+        jobs.begin(id).then(|| Self { jobs, id })
+    }
+}
+
+impl Drop for JobGuard<'_> {
     fn drop(&mut self) {
-        BUSY.store(false, Ordering::SeqCst);
+        self.jobs.end(self.id);
     }
 }
 
-/// A private folder for the files being installed (the file must not change between the check and the install).
-fn downloads_dir() -> Result<PathBuf, String> {
-    let dir = dirs::cache_dir()
-        .ok_or("no cache folder")?
-        .join("pinohub")
-        .join("downloads");
-    let _ = std::fs::remove_dir_all(&dir);
-    std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
+struct DirGuard {
+    path: PathBuf,
+    keep: bool,
+}
+
+impl Drop for DirGuard {
+    fn drop(&mut self) {
+        if !self.keep {
+            let _ = std::fs::remove_dir_all(&self.path);
+        }
+    }
+}
+
+static JOBS: InstallJobs = InstallJobs::new();
+/// Fair FIFO lock around the OS install step (`dpkg`, NSIS, UAC/polkit prompts).
+static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+fn make_private_dir(dir: &Path) -> Result<(), String> {
+    std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        std::fs::set_permissions(dir, std::fs::Permissions::from_mode(0o700))
             .map_err(|e| e.to_string())?;
     }
+    Ok(())
+}
+
+/// A private per-app folder for the files being installed (files must not change between check and
+/// install, and concurrent apps must not wipe each other's downloads).
+fn download_dir_in(base: &Path, id: &str) -> Result<PathBuf, String> {
+    make_private_dir(base)?;
+    let dir = base.join(id);
+    let _ = std::fs::remove_dir_all(&dir);
+    make_private_dir(&dir)?;
     Ok(dir)
+}
+
+fn downloads_dir(id: &str) -> Result<PathBuf, String> {
+    let base = dirs::cache_dir()
+        .ok_or("no cache folder")?
+        .join("pinohub")
+        .join("downloads");
+    download_dir_in(&base, id)
+}
+
+/// Reads the file and checks it against its signature. It runs once after the download and once more
+/// right before the install, with the install lock held: the file waits in the cache while other apps
+/// download or install, and what is installed must be what was checked.
+fn verify_file(pubkey: &str, sig: &str, file: &Path) -> Result<(), Failure> {
+    let data = std::fs::read(file).map_err(|e| Failure::new("download_failed", e.to_string()))?;
+    signature::verify(pubkey, sig, &data).map_err(|e| Failure::new("bad_signature", e))
+}
+
+/// Pinohub's own installer has started and the app is ending: the install lock stays taken, so no
+/// queued install starts another installer (or a UAC prompt) while the app closes.
+fn hold_until_exit(guard: tokio::sync::MutexGuard<'static, ()>) {
+    std::mem::forget(guard);
 }
 
 async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     let entry = catalog::by_id(id)
         .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
-    let _busy = Busy::take().ok_or_else(|| Failure::new("busy", "別のインストールを実行中です"))?;
+    let _job = JobGuard::start(&JOBS, entry.id)
+        .ok_or_else(|| Failure::new("busy", "このアプリのインストールを実行中です"))?;
 
     let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
         .await
@@ -192,7 +298,11 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     }
     let name = entry.asset_name(&version, package);
 
-    let dir = downloads_dir().map_err(|e| Failure::new("download_failed", e))?;
+    let dir = downloads_dir(entry.id).map_err(|e| Failure::new("download_failed", e))?;
+    let mut dir_guard = DirGuard {
+        path: dir.clone(),
+        keep: false,
+    };
     let file = dir.join(&name);
     let url = entry.download_url(&tag, &name);
     release::download(&url, &file)
@@ -203,15 +313,30 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .map_err(|e| Failure::new("download_failed", format!("署名: {e}")))?;
 
     let pubkey = entry.pubkey;
+    {
+        let file = file.clone();
+        let sig = sig.clone();
+        tauri::async_runtime::spawn_blocking(move || verify_file(pubkey, &sig, &file))
+            .await
+            .map_err(|e| Failure::install(e.to_string()))??;
+    }
+
+    let install_guard = match INSTALL_LOCK.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => {
+            JOBS.set_phase(entry.id, Phase::Waiting);
+            INSTALL_LOCK.lock().await
+        }
+    };
+    JOBS.set_phase(entry.id, Phase::Installing);
+
     let installed = {
         let file = file.clone();
         tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
-            let data =
-                std::fs::read(&file).map_err(|e| Failure::new("download_failed", e.to_string()))?;
-            signature::verify(pubkey, &sig, &data).map_err(|e| Failure::new("bad_signature", e))?;
-            drop(data);
+            // Once more, now that it is this file's turn
+            verify_file(pubkey, &sig, &file)?;
             if is_self {
-                // The app ends and starts again (what is left of the file is cleared by the next download)
+                // The app ends and starts again (the detached installer on Windows still reads the file)
                 return platform::install_self(entry, package, &file, &app);
             }
             platform::install(entry, package, &file)
@@ -219,13 +344,441 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         .await
         .map_err(|e| Failure::install(e.to_string()))?
     };
-    if is_self {
-        installed?;
-        return Ok(version);
+    if is_self && installed.is_ok() {
+        dir_guard.keep = true;
+        hold_until_exit(install_guard);
     }
-    let _ = std::fs::remove_dir_all(&dir);
     installed?;
     Ok(version)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchItemResult {
+    id: String,
+    ok: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    message: Option<String>,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    needs_restart: bool,
+}
+
+impl BatchItemResult {
+    fn ok(id: &str, version: String, needs_restart: bool) -> Self {
+        Self {
+            id: id.to_string(),
+            ok: true,
+            version: Some(version),
+            code: None,
+            message: None,
+            needs_restart,
+        }
+    }
+
+    fn err(id: &str, f: Failure) -> Self {
+        Self {
+            id: id.to_string(),
+            ok: false,
+            version: None,
+            code: Some(f.code.to_string()),
+            message: Some(f.message),
+            needs_restart: false,
+        }
+    }
+}
+
+/// Pinohub's own update ends or restarts the app, so a batch installs it only when every other app in
+/// the batch made it (the user sees the failure first).
+fn self_held_back(results: &[BatchItemResult]) -> bool {
+    results.iter().any(|r| !r.ok)
+}
+
+fn skipped_self() -> BatchItemResult {
+    BatchItemResult::err(
+        SELF_ID,
+        Failure::new(
+            "skipped",
+            "他のアプリの更新に失敗したため、Pinohub の更新を中止しました",
+        ),
+    )
+}
+
+#[derive(Serialize)]
+pub struct BatchInstallReply {
+    results: Vec<BatchItemResult>,
+}
+
+struct PreparedApp {
+    entry: &'static Entry,
+    package: catalog::Package,
+    version: String,
+    file: PathBuf,
+    /// The signature the file was checked against (checked again right before the install).
+    sig: String,
+    dir_guard: DirGuard,
+    job_guard: JobGuard<'static>,
+}
+
+/// Deduplicates app ids preserving order and moves `self_id` to the end.
+fn dedupe_targets(ids: Vec<String>, self_id: &str) -> Vec<String> {
+    let mut out = Vec::new();
+    let mut has_self = false;
+    for id in ids {
+        if id == self_id {
+            has_self = true;
+            continue;
+        }
+        if !out.iter().any(|existing: &String| existing == &id) {
+            out.push(id);
+        }
+    }
+    if has_self {
+        out.push(self_id.to_string());
+    }
+    out
+}
+
+async fn prepare_app(
+    entry: &'static Entry,
+    beta: bool,
+    job_guard: JobGuard<'static>,
+) -> Result<PreparedApp, BatchItemResult> {
+    let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::install(e.to_string())))?;
+    let tag = release::latest_tag(entry, beta, package)
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?
+        .ok_or_else(|| BatchItemResult::err(entry.id, Failure::new("no_release", "")))?;
+    let version = catalog::version_of(&tag).to_string();
+    let is_self = entry.id == SELF_ID;
+    if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
+        return Err(BatchItemResult::err(entry.id, Failure::new("no_release", "")));
+    }
+    let name = entry.asset_name(&version, package);
+
+    let dir = downloads_dir(entry.id)
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?;
+    let dir_guard = DirGuard {
+        path: dir.clone(),
+        keep: false,
+    };
+    let file = dir.join(&name);
+    let url = entry.download_url(&tag, &name);
+    release::download(&url, &file)
+        .await
+        .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?;
+    let sig = release::fetch_text(&format!("{url}.sig"))
+        .await
+        .map_err(|e| {
+            BatchItemResult::err(entry.id, Failure::new("download_failed", format!("署名: {e}")))
+        })?;
+
+    let pubkey = entry.pubkey;
+    {
+        let file = file.clone();
+        let sig = sig.clone();
+        tauri::async_runtime::spawn_blocking(move || verify_file(pubkey, &sig, &file))
+            .await
+            .map_err(|e| BatchItemResult::err(entry.id, Failure::install(e.to_string())))?
+            .map_err(|f| BatchItemResult::err(entry.id, f))?;
+    }
+
+    JOBS.set_phase(entry.id, Phase::Waiting);
+    Ok(PreparedApp {
+        entry,
+        package,
+        version,
+        file,
+        sig,
+        dir_guard,
+        job_guard,
+    })
+}
+
+/// Downloads and verifies all target apps in parallel, then installs them.
+/// On Linux, all `.deb` packages share one `pkexec dpkg -i` call (at most one auth prompt).
+#[tauri::command]
+pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply {
+    let beta = store::beta();
+    let ordered = dedupe_targets(ids, SELF_ID);
+    let mut results = Vec::new();
+    let mut tasks = Vec::new();
+
+    for id in ordered {
+        let Some(entry) = catalog::by_id(&id) else {
+            results.push(BatchItemResult::err(
+                &id,
+                Failure::new("unknown_app", format!("unknown app: {id}")),
+            ));
+            continue;
+        };
+        let Some(job_guard) = JobGuard::start(&JOBS, entry.id) else {
+            results.push(BatchItemResult::err(
+                entry.id,
+                Failure::new("busy", "このアプリのインストールを実行中です"),
+            ));
+            continue;
+        };
+        tasks.push(prepare_app(entry, beta, job_guard));
+    }
+
+    let mut prepared = Vec::new();
+    for outcome in futures_util::future::join_all(tasks).await {
+        match outcome {
+            Ok(item) => prepared.push(item),
+            Err(fail) => results.push(fail),
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    {
+        let (debs, others): (Vec<PreparedApp>, Vec<PreparedApp>) = prepared
+            .into_iter()
+            .partition(|p| p.package == catalog::Package::Deb);
+
+        for item in others {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                sig,
+                dir_guard,
+                job_guard,
+            } = item;
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
+                verify_file(entry.pubkey, &sig, &file)?;
+                platform::install(entry, package, &file)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+
+        if !debs.is_empty() {
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    for p in &debs {
+                        JOBS.set_phase(p.entry.id, Phase::Waiting);
+                    }
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            for p in &debs {
+                JOBS.set_phase(p.entry.id, Phase::Installing);
+            }
+            // Each file once more right before dpkg, with the lock held (they waited in the cache)
+            let checks: Vec<(&'static str, String, PathBuf)> = debs
+                .iter()
+                .map(|p| (p.entry.pubkey, p.sig.clone(), p.file.clone()))
+                .collect();
+            let count = checks.len();
+            let rechecked: Vec<Result<(), Failure>> =
+                tauri::async_runtime::spawn_blocking(move || {
+                    checks
+                        .iter()
+                        .map(|(pubkey, sig, file)| verify_file(pubkey, sig, file))
+                        .collect::<Vec<_>>()
+                })
+                .await
+                .unwrap_or_else(|e| {
+                    let msg = e.to_string();
+                    (0..count)
+                        .map(|_| Err(Failure::install(msg.clone())))
+                        .collect()
+                });
+            let mut ready = Vec::new();
+            for (item, check) in debs.into_iter().zip(rechecked) {
+                match check {
+                    Ok(()) => ready.push(item),
+                    Err(f) => results.push(BatchItemResult::err(item.entry.id, f)),
+                }
+            }
+            // Pinohub restarts the app once installed: it goes in only when nothing else has failed
+            // (as on Windows and Android), else it waits for the next update
+            let self_at = ready.iter().position(|p| p.entry.id == SELF_ID);
+            if let Some(i) = self_at.filter(|_| self_held_back(&results)) {
+                drop(ready.remove(i));
+                results.push(skipped_self());
+            }
+            // (When nothing is left, install_debs runs nothing and answers no outcome)
+            let debs = ready;
+            let args: Vec<(&'static Entry, String, PathBuf)> = debs
+                .iter()
+                .map(|p| (p.entry, p.version.clone(), p.file.clone()))
+                .collect();
+            let outcomes = tauri::async_runtime::spawn_blocking(move || {
+                let refs: Vec<(&Entry, &str, &Path)> = args
+                    .iter()
+                    .map(|(e, v, f)| (*e, v.as_str(), f.as_path()))
+                    .collect();
+                platform::install_debs(&refs)
+            })
+            .await
+            .unwrap_or_else(|e| {
+                let msg = e.to_string();
+                debs.iter()
+                    .map(|_| Err(Failure::install(msg.clone())))
+                    .collect()
+            });
+
+            let mut self_succeeded = false;
+            let mut other_failed = results.iter().any(|r| !r.ok);
+            let mut deb_results = Vec::new();
+            for (item, outcome) in debs.into_iter().zip(outcomes) {
+                let PreparedApp {
+                    entry,
+                    version,
+                    dir_guard,
+                    job_guard,
+                    ..
+                } = item;
+                drop(dir_guard);
+                drop(job_guard);
+                match outcome {
+                    Ok(()) => {
+                        if entry.id == SELF_ID {
+                            self_succeeded = true;
+                        }
+                        deb_results.push((entry.id, Ok(version)));
+                    }
+                    Err(f) => {
+                        if entry.id != SELF_ID {
+                            other_failed = true;
+                        }
+                        deb_results.push((entry.id, Err(f)));
+                    }
+                }
+            }
+            for (id, outcome) in deb_results {
+                match outcome {
+                    Ok(version) => results.push(BatchItemResult::ok(
+                        id,
+                        version,
+                        id == SELF_ID && other_failed,
+                    )),
+                    Err(f) => results.push(BatchItemResult::err(id, f)),
+                }
+            }
+            if self_succeeded && !other_failed {
+                platform::restart_self(&app);
+            }
+        }
+    }
+
+    #[cfg(windows)]
+    {
+        let (self_items, regular): (Vec<PreparedApp>, Vec<PreparedApp>) =
+            prepared.into_iter().partition(|p| p.entry.id == SELF_ID);
+
+        for item in regular {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                sig,
+                dir_guard,
+                job_guard,
+            } = item;
+            let _install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
+                verify_file(entry.pubkey, &sig, &file)?;
+                platform::install(entry, package, &file)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+
+        let other_failed = self_held_back(&results);
+        for item in self_items {
+            let PreparedApp {
+                entry,
+                package,
+                version,
+                file,
+                sig,
+                mut dir_guard,
+                job_guard,
+            } = item;
+            if other_failed {
+                drop(dir_guard);
+                drop(job_guard);
+                results.push(skipped_self());
+                continue;
+            }
+            let install_guard = match INSTALL_LOCK.try_lock() {
+                Ok(guard) => guard,
+                Err(_) => {
+                    JOBS.set_phase(entry.id, Phase::Waiting);
+                    INSTALL_LOCK.lock().await
+                }
+            };
+            JOBS.set_phase(entry.id, Phase::Installing);
+            let app_handle = app.clone();
+            let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
+                verify_file(entry.pubkey, &sig, &file)?;
+                platform::install_self(entry, package, &file, &app_handle)
+            })
+            .await
+            .map_err(|e| Failure::install(e.to_string()))
+            .and_then(|r| r);
+            if res.is_ok() {
+                dir_guard.keep = true;
+                hold_until_exit(install_guard);
+            }
+            drop(dir_guard);
+            drop(job_guard);
+            match res {
+                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
+            }
+        }
+    }
+
+    BatchInstallReply { results }
+}
+
+/// Active installs and their phase (`downloading`, `waiting`, `installing`).
+#[tauri::command]
+pub fn install_status() -> InstallStatusReply {
+    InstallStatusReply {
+        states: JOBS.snapshot(),
+    }
 }
 
 /// Downloads the latest version of the app, checks its signature and installs it.
@@ -251,6 +804,106 @@ pub async fn open_catalog_app(id: String) -> Value {
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn dedupe_targets_preserves_order_and_puts_self_last() {
+        let ids = vec![
+            "pinohub".to_string(),
+            "disnans".to_string(),
+            "fixplor".to_string(),
+            "disnans".to_string(),
+            "pinohub".to_string(),
+        ];
+        assert_eq!(
+            dedupe_targets(ids, "pinohub"),
+            vec!["disnans", "fixplor", "pinohub"]
+        );
+    }
+
+    #[test]
+    fn different_apps_run_together_and_same_app_is_refused() {
+        let jobs = InstallJobs::new();
+        let disnans = JobGuard::start(&jobs, "disnans").unwrap();
+        let fixplor = JobGuard::start(&jobs, "fixplor").unwrap();
+        assert!(JobGuard::start(&jobs, "disnans").is_none());
+
+        assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Downloading));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Downloading));
+
+        jobs.set_phase("disnans", Phase::Installing);
+        jobs.set_phase("fixplor", Phase::Waiting);
+        assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Installing));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
+
+        drop(disnans);
+        assert!(!jobs.snapshot().contains_key("disnans"));
+        assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
+
+        jobs.set_phase("disnans", Phase::Installing);
+        assert!(!jobs.snapshot().contains_key("disnans"));
+
+        drop(fixplor);
+        assert!(jobs.snapshot().is_empty());
+    }
+
+    #[test]
+    fn download_dirs_are_isolated_per_app() {
+        let base = std::env::temp_dir().join(format!("pinohub-downloads-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&base);
+        let dir_a = download_dir_in(&base, "disnans").unwrap();
+        let file_a = dir_a.join("disnans.deb");
+        std::fs::write(&file_a, b"a").unwrap();
+
+        let dir_b = download_dir_in(&base, "fixplor").unwrap();
+        let file_b = dir_b.join("fixplor.deb");
+        std::fs::write(&file_b, b"b").unwrap();
+
+        assert!(file_a.exists());
+        assert!(file_b.exists());
+        drop(DirGuard {
+            path: dir_a,
+            keep: false,
+        });
+        assert!(!file_a.exists());
+        assert!(file_b.exists());
+        let _ = std::fs::remove_dir_all(&base);
+    }
+
+    /// The check before the install reads the file as it is then: a missing file or a signature that
+    /// does not match stops the install.
+    #[test]
+    fn the_check_before_the_install_refuses_what_it_cannot_verify() {
+        let dir = std::env::temp_dir().join(format!("pinohub-verify-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let pubkey = catalog::by_id("fixplor").unwrap().pubkey;
+
+        let missing = verify_file(pubkey, "aGVsbG8=", &dir.join("gone.deb")).unwrap_err();
+        assert_eq!(missing.code, "download_failed");
+
+        let file = dir.join("fixplor.deb");
+        std::fs::write(&file, b"not the signed file").unwrap();
+        let wrong = verify_file(pubkey, "aGVsbG8=", &file).unwrap_err();
+        assert_eq!(wrong.code, "bad_signature");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn pinohub_waits_when_another_app_of_the_batch_failed() {
+        let ok = BatchItemResult::ok("disnans", "1.0.0".into(), false);
+        let failed = BatchItemResult::err("fixplor", Failure::new("download_failed", "x"));
+        assert!(!self_held_back(&[]));
+        assert!(!self_held_back(std::slice::from_ref(&ok)));
+        assert!(self_held_back(&[ok, failed]));
+
+        let skipped = skipped_self();
+        assert_eq!(skipped.id, SELF_ID);
+        assert!(!skipped.ok);
+        assert_eq!(skipped.code.as_deref(), Some("skipped"));
+        assert!(!skipped.needs_restart);
+    }
+
     /// On this PC, against GitHub: `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]
