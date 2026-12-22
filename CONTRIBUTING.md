@@ -1,11 +1,13 @@
 # 開発の手引き
 
+最終更新: v0.3.15-beta.2
+
 Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [development/tunnel.md](development/tunnel.md) にあります。
 
 ## 構成
 
 - `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（Disnans・Offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
-- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`copy`（コピーの自動送信。[development/push.md](development/push.md#android-でコピーしたものcopy)）、`link`（アプリがサーバーを尋ねる口。[development/link.md](development/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
+- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`copy`（コピーの自動送信。[development/push.md](development/push.md#android-でコピーしたものcopy)）、`link`（アプリがサーバーを尋ねるインターフェース。[development/link.md](development/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
 - `development`: 開発者向けの設計の文書。[サーバー連携の分担と決めたこと](development/server-link.md)。
 - `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
 - `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[development/tunnel.md](development/tunnel.md#pc)。
@@ -13,15 +15,15 @@ Pinohub の開発・リリースの手順です。利用の説明は [README.md]
 - 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（Offsave と同じ）。
 - Android のアプリ更新（APK を取ってインストーラーを開く）は、共通の [3pino/tauri-kit](https://github.com/3pino/tauri-kit) の `apk-updater`。
 
-## テスト
+## 確認
 
 ```sh
-git config core.hooksPath .githooks                         # 一度だけ。commit の前に check-typos --staged（誤字・画面の言葉）を動かす
+git config core.hooksPath .githooks  # 初回のみ。コミット前に check-typos --staged を実行
 npx --yes -p github:3pino/works#v0.21.0 check-docs
-npx --yes -p github:3pino/works#v0.21.0 check-typos         # 誤字と画面の言葉（共通の語と scripts/typos.tsv）
-cd app && npm install && npm run check && npm test          # 画面の型検査・試験
-cd app/src-tauri/gen/android && ./gradlew :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
+npx --yes -p github:3pino/works#v0.21.0 check-typos
 ```
+
+[CI](.github/workflows/ci.yml) は PR と `main` への push で動きます。文書・依存・版・アプリカタログを確認し、Svelte の型検査と試験、Android のデバッグビルドと Kotlin の単体試験、Linux・Windows のビルドと Rust の試験を行います。Clippy は Linux のみです。
 
 ## ビルド
 
@@ -34,7 +36,7 @@ export ANDROID_HOME=$HOME/Android/Sdk NDK_HOME=$ANDROID_HOME/ndk/<版> JAVA_HOME
 npx tauri android build --debug --target aarch64 --apk
 ```
 
-コアだけを作り直すとき（Go が要る。Android は JDK 17・NDK も。ふだんは CI の `core.yml` に任せる）: `core/build.sh android`（`libbox.aar`）・`core/build.sh desktop`（PC の `pinohub-core-*`）。
+コアのビルドは [Core ワークフロー](.github/workflows/core.yml) を使います。`core/build.sh android`（`libbox.aar`）は JDK 17 と NDK が必要で、Tauri アプリ本体の JDK 21 とは異なります。PC 用は `core/build.sh desktop` です。
 
 デスクトップ（tailnet のコアを先に取る。ビルドにも `cargo test` にも要る）:
 
@@ -45,8 +47,8 @@ cd app && npx tauri build --no-bundle
 
 ## 更新の仕組み
 
-- **Android**: 「設定」の「バージョン」が、GitHub の最新リリースを見て、APK を取ってインストーラーを開く。APK はリリースの鍵で署名してあり、Android のインストーラーが「入っているアプリと同じ鍵」でないと入れない。
-- **Windows / Linux**: Tauri のアップデーター。`latest.json` を見て、署名（minisign）を確かめてから入れる。
+- **Android**: 「Apps」では Shizuku で入れます。「設定」の「バージョン」からは共通の `apk-updater` を使い、Android のインストーラーを開きます。詳しくは [インストールと更新](development/installer.md)。
+- **Windows / Linux**: 「設定」の「バージョン」からは Tauri のアップデーター。`latest.json` を見て、署名（minisign）を確認してから入れる。「Apps」からの更新は [インストールと更新](development/installer.md) を参照。
 
 ## リリースの作り方
 
