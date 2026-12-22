@@ -1,6 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
-<manifest xmlns:android="http://schemas.android.com/apk/res/android"
-    xmlns:tools="http://schemas.android.com/tools">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
     <uses-permission android:name="android.permission.INTERNET" />
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
     <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE" />
@@ -12,11 +11,6 @@
     <!-- Invisible 1x1 overlay window used to briefly take focus and read the clipboard on Android 10+
          (copy/CopyReader.kt). Granted once through Shizuku. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- Copy detection reads ClipboardService denials from logcat directly (copy/CopyWatch.kt).
-         Granted once through Shizuku; Android keeps it across reboots. -->
-    <uses-permission
-        android:name="android.permission.READ_LOGS"
-        tools:ignore="ProtectedPermissions" />
 
     <!-- Only pinohub may hand messages from the server to the 3pino Works apps: their receivers
          require this permission, and only an app signed like pinohub can hold it (push/Delivery.kt). -->
@@ -114,13 +108,6 @@
             android:permission="android.permission.DUMP" />
         <activity
             android:name="dev.pinohub.hub.display.OfferActivity"
-            android:exported="false"
-            android:excludeFromRecents="true"
-            android:theme="@android:style/Theme.NoDisplay" />
-
-        <!-- Missing-permission notification for clipboard auto-send: opens Pinohub on Settings. -->
-        <activity
-            android:name="dev.pinohub.hub.copy.CopySettingsActivity"
             android:exported="false"
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />

@@ -12,9 +12,4 @@ class CopySettings(context: Context) {
     var wanted: Boolean
         get() = prefs.getBoolean("wanted", false)
         set(v) = prefs.edit().putBoolean("wanted", v).apply()
-
-    /** Writes [wanted] synchronously (used before granting READ_LOGS, which may kill the app UID). */
-    fun setWantedSync(v: Boolean) {
-        prefs.edit().putBoolean("wanted", v).commit()
-    }
 }

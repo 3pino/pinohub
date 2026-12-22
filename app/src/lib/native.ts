@@ -185,29 +185,9 @@ export interface CompanionApp {
   downloadUrl: string;
 }
 
-export type CopyWatchState = 'off' | 'no_permission' | 'needs_open' | 'starting' | 'running' | 'denied' | 'stopped';
-
 export interface CopyButtonStatus {
   on: boolean;
-  state: CopyWatchState;
-  hasReadLogs: boolean;
-  hasOverlay: boolean;
-  cooldownMs: number;
-}
-
-export interface CopyWatchStartResult extends CopyButtonStatus {
-  openSettings?: boolean;
-}
-
-let copyRetryPending = false;
-function trackCopyRetry<T extends CopyButtonStatus>(s: T): T {
-  const waiting = s.state === 'starting' && s.cooldownMs > 0;
-  copyRetryPending = waiting;
-  if (waiting && typeof document !== 'undefined' && document.visibilityState === 'hidden') {
-    copyRetryPending = false;
-    void call<CopyButtonStatus>('copy_watch_pause').catch(() => {});
-  }
-  return s;
+  hasShizuku: boolean;
 }
 
 export type ShizukuState = 'not_installed' | 'not_running' | 'too_old' | 'no_permission' | 'denied' | 'ready';
@@ -308,17 +288,9 @@ export const native = {
   catalog: (checkLatest: boolean) => call<{ apps: CatalogApp[]; beta: boolean }>('catalog', { checkLatest }),
   setBeta: (value: boolean) => call<void>('set_beta', { value }),
   /** Android: clipboard auto-send status (sends copies to my other devices). */
-  copyButton: () => call<CopyButtonStatus>('copy_button').then(trackCopyRetry),
-  /** Starts or resumes clipboard auto-send's logcat watch while the app is open in the foreground. */
-  copyWatchStart: (manual = false) =>
-    call<CopyWatchStartResult>('copy_watch_start', { manual }).then(trackCopyRetry),
-  /** Pauses a pending denial-cooldown retry when leaving the screen (no-op unless waiting). */
-  copyWatchPause: () =>
-    copyRetryPending
-      ? ((copyRetryPending = false), call<CopyButtonStatus>('copy_watch_pause'))
-      : Promise.resolve(null),
-  /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
-  setCopyButton: (value: boolean) => call<CopyButtonStatus>('set_copy_button', { value }).then(trackCopyRetry),
+  copyButton: () => call<CopyButtonStatus>('copy_button'),
+  /** Turns clipboard auto-send on (grants the overlay permission through Shizuku if needed) or off. */
+  setCopyButton: (value: boolean) => call<CopyButtonStatus>('set_copy_button', { value }),
   /** Asks the server for a test message; it comes back as a notification. */
   serverTest: () => call<void>('server_test'),
   /** Looks for 3pino Works Servers among the online devices of the tailnet (only when asked). */
