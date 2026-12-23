@@ -19,9 +19,11 @@ Pinohub の開発・リリースの手順です。利用の説明は [README.md]
 
 ```sh
 git config core.hooksPath .githooks  # 初回のみ。コミット前に check-typos --staged を実行
-npx --yes -p github:3pino/works#v0.21.0 check-docs
-npx --yes -p github:3pino/works#v0.21.0 check-typos
+npx --yes -p github:3pino/works#v0.22.0 check-docs
+npx --yes -p github:3pino/works#v0.22.0 check-typos
 ```
+
+push の前には、`.githooks/pre-push` が CI の検査のうちコンパイルの要らないものを動かします。
 
 [CI](.github/workflows/ci.yml) は PR と `main` への push で動きます。文書・依存・版・アプリカタログを確認し、Svelte の型検査と試験、Android のデバッグビルドと Kotlin の単体試験、Linux・Windows のビルドと Rust の試験を行います。Clippy は Linux のみです。
 
@@ -53,7 +55,7 @@ cd app && npx tauri build --no-bundle
 ## リリースの作り方
 
 ```sh
-npx --yes -p github:3pino/works#v0.21.0 release-version bump 0.2.0   # 版をそろえる（scripts/version-files.txt の全ファイルと Cargo.lock）
+npx --yes -p github:3pino/works#v0.22.0 release-version bump 0.2.0   # 版をそろえる（scripts/version-files.txt の全ファイルと Cargo.lock）
 git commit -am "v0.2.0" && git push
 git tag -a v0.2.0 -m "..." && git push origin v0.2.0   # Actions がビルドし、署名して、Release を公開する
 ```
