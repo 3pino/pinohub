@@ -23,4 +23,4 @@ PC では、アプリは Pinohub の設定ファイルを読める。Android で
 
 ## Fixplor のネットワークの場所
 
-Fixplor は Pinohub に設定されたサーバーと同じホストの SMB を、ネットワークの場所に追加する。Disnans の共有フォルダ（`smb://<ホスト>/disnans/`）は固定し、ファイルサーバー（`smb://<ホスト>/`）は利用者が削除したら再追加しない。接続先が変わった場合は URL を更新する。OS による設定読み出しの違いは `tauri-plugin-pinohub` が扱う。
+Fixplor は Pinohub に設定されたサーバーと同じホストの SMB を、ネットワークの場所に追加する。Pinohub Share（`smb://<ホスト>/pinohub-share/`）は固定し、ファイルサーバー（`smb://<ホスト>/`）は利用者が削除したら再追加しない。接続先が変わった場合は URL を更新する。OS による設定読み出しの違いは `tauri-plugin-pinohub` が扱う。
