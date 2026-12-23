@@ -1,6 +1,6 @@
 # サーバー連携（Pinohub が受け持つこと）
 
-最終更新: v0.3.15-beta.2
+最終更新: v0.3.15
 
 Pinohub は 3pino Works Server の共通アドレスを管理し、サーバーからのメッセージを対応アプリに配達する。連携のインターフェースは [link.md](link.md)、配達とクリップボード同期は [push.md](push.md) を参照。
 
@@ -9,7 +9,7 @@ Pinohub は 3pino Works Server の共通アドレスを管理し、サーバー�
 | アプリ | Pinohub に任せる範囲 | アプリ自身の通信 |
 | --- | --- | --- |
 | Disnans | サーバーのアドレス、Android の通知と既読の位置の配達 | REST・チャットのイベント・通話。通話の音声は Pinohub のメッセージ接続を通さない |
-| Fixplor | サーバーのアドレスから WebDAV と SMB の接続先を組み立てる | ファイル通信 |
+| Fixplor | サーバーのアドレスから SMB の接続先を組み立てる | ファイル通信 |
 | Offsave | Android で、設定済みの接続先と一致すればハートビートと方針の応答を Pinohub 経由にする。友達のイベントも受け取る | サーバー設定と認証はアプリが持つ。Pinohub を使えない場合は自分の WebSocket を使う |
 
 PC では、アプリは Pinohub の設定ファイルを読める。Android では ContentProvider がアドレス・利用者・接続状態を返す。アプリ側は tauri-kit の `tauri-plugin-pinohub` を使う。Pinohub が保持する共通アドレスは 1 つ。切り替えは Pinohub の設定で行う。`pinohub://setup?server=…` でアドレスを渡すと、利用者が確認してから保存される。
@@ -23,4 +23,4 @@ PC では、アプリは Pinohub の設定ファイルを読める。Android で
 
 ## Fixplor のネットワークの場所
 
-Fixplor は Pinohub に設定されたサーバーから、Disnans の共有フォルダ（`<サーバー>/disnans/dav/`）と同じホストの SMB（`smb://<ホスト>/`）をネットワークの場所に追加する。OS による設定読み出しの違いは `tauri-plugin-pinohub` が扱う。利用者が場所を削除した場合は再追加せず、接続先が変わった場合は URL を更新する。
+Fixplor は Pinohub に設定されたサーバーと同じホストの SMB を、ネットワークの場所に追加する。Pinohub Share（`smb://<ホスト>/pinohub-share/`）は固定し、ファイルサーバー（`smb://<ホスト>/`）は利用者が削除したら再追加しない。接続先が変わった場合は URL を更新する。OS による設定読み出しの違いは `tauri-plugin-pinohub` が扱う。
