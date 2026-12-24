@@ -5,6 +5,7 @@
   "platforms": ["linux", "windows"],
   "windows": ["main"],
   "permissions": [
+    "dev:default",
     "updater:default",
     "process:allow-restart",
     "notification:default",

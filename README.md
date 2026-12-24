@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.15-beta.2
+最終更新: v0.3.16-beta.1
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -52,6 +52,17 @@ Tailscale アプリとは同時に使えません。Tailscale アプリが動作
 ### 拡張画面（Windows）
 
 デバイスで USB デバッグを有効にして PC に接続すると、PC とデバイスの両方に「拡張画面モードにしますか？」と通知が出ます。通知を押すとダイアログが開くので、解像度とフレームレートを選んで「接続」を押します。ホームのデバイス一覧の、USB でつないだデバイスの行にあるボタン（コピーの左隣）からも開けます。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。画面の向きは、デバイスの Pinohub の「設定」の「拡張画面」で選べます。実装の詳細は [development/display.md](development/display.md)。
+
+### 開発者 CLI（Windows・Linux）
+
+起動中のデスクトップ版 3pino Works アプリを操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。
+
+```sh
+pinohub dev pinohub screenshot
+pinohub dev pinohub mobile on
+pinohub dev disnans dom html --css --accent
+pinohub dev pinohub eval 'document.title'
+```
 
 ## ライセンス
 

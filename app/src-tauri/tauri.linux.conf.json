@@ -1,4 +1,8 @@
 {
+  "build": {
+    "beforeDevCommand": "node ../scripts/prepare-cli.mjs && npm run dev",
+    "beforeBuildCommand": "node ../scripts/prepare-cli.mjs && npm run build"
+  },
   "app": {
     "windows": [
       {
@@ -13,7 +17,7 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/pinohub-core"],
+    "externalBin": ["binaries/pinohub-core", "binaries/pinohub"],
     "linux": {
       "deb": {
         "depends": ["libcap2-bin"],

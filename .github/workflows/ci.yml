@@ -26,6 +26,7 @@ jobs:
       - run: npx --yes -p github:3pino/works#v0.23.1 release-version check
       # The apps' tables (scripts/works-apps.mjs) and this app (icon, hue, keys) against 3pino/works apps.json
       - run: node scripts/works-apps.mjs --check
+      - run: node --test scripts/prepare-cli.test.mjs
       - run: npx --yes -p github:3pino/works#v0.23.1 check-app pinohub
       - uses: actions/setup-node@v7
         with:
@@ -56,6 +57,69 @@ jobs:
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           gradle-tests: :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
 
+  cli:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: crates/cli -> target
+          shared-key: cli
+      - run: cargo clippy --manifest-path crates/cli/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path crates/cli/Cargo.toml --locked
+
+  nsis-hook:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Install NSIS
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          function Find-Makensis {
+            $command = Get-Command makensis.exe -ErrorAction SilentlyContinue
+            if ($command) { return $command.Source }
+            foreach ($base in @(${env:ProgramFiles(x86)}, $env:ProgramFiles)) {
+              $candidate = Join-Path $base 'NSIS\makensis.exe'
+              if (Test-Path -LiteralPath $candidate -PathType Leaf) { return $candidate }
+            }
+          }
+          for ($attempt = 1; $attempt -le 3; $attempt++) {
+            $makensis = Find-Makensis
+            if ($makensis) { break }
+            choco install nsis -y --no-progress
+            $installExit = $LASTEXITCODE
+            $makensis = Find-Makensis
+            if ($makensis) { break }
+            if ($attempt -eq 3) { throw "NSIS could not be installed (exit code: $installExit)" }
+            Start-Sleep -Seconds (10 * $attempt)
+          }
+          "NSIS_MAKENSIS=$makensis" >> $env:GITHUB_ENV
+          $global:LASTEXITCODE = 0
+      - name: Compile and run cli-path harness
+        working-directory: scripts/nsis
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:NSIS_MAKENSIS -INPUTCHARSET UTF8 /WX cli-path-harness.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'makensis failed' }
+          $harness = Start-Process -FilePath .\cli-path-harness.exe -Wait -PassThru
+          if (-not (Test-Path cli-path-results.txt)) {
+            throw "harness did not write results (exit code: $($harness.ExitCode))"
+          }
+          node check-cli-path-results.mjs cli-path-results.txt
+          if ($LASTEXITCODE -ne 0) { throw 'unexpected harness results' }
+
   # デスクトップ版がビルドできるか（署名つきの配布物は release.yml。署名の鍵が要らないよう、バンドルは作らない）
   desktop:
     strategy:
@@ -76,6 +140,9 @@ jobs:
           job: desktop-check
           app: pinohub
           project-path: app
+          rust-workspaces: |
+            crates/cli -> target
+            app/src-tauri -> target
           linux-packages: libayatana-appindicator3-dev
           rust-components: clippy
       # 他のアプリのインストール・更新（src-tauri/src/apps）の試験。GitHub に触れるものは --ignored なので走らない

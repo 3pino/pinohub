@@ -1,0 +1,62 @@
+mod args;
+mod dev;
+mod output;
+
+use std::ffi::OsString;
+use std::io;
+use std::process::ExitCode;
+
+use args::{Cli, Command};
+use clap::Parser;
+
+fn is_dev_dom(args: &[OsString]) -> bool {
+    let mut words = args.iter().skip(1);
+    matches!(words.next().and_then(|w| w.to_str()), Some("dev"))
+        && words.next().is_some()
+        && matches!(words.next().and_then(|w| w.to_str()), Some("dom"))
+}
+
+#[tokio::main]
+async fn main() -> ExitCode {
+    let argv: Vec<_> = std::env::args_os().collect();
+    let cli = match Cli::try_parse_from(&argv) {
+        Ok(cli) => cli,
+        Err(error) if error.use_stderr() && is_dev_dom(&argv) => {
+            // Clap normally prints the argument that failed to parse; it may contain a secret.
+            eprintln!("エラー: DOM の指定が不正です");
+            return ExitCode::from(2);
+        }
+        Err(error) => error.exit(),
+    };
+    match &cli.command {
+        Command::Dev(args) => ExitCode::from(
+            dev::run(
+                args,
+                &mut io::stdin().lock(),
+                &mut io::stdout().lock(),
+                &mut io::stderr().lock(),
+            )
+            .await,
+        ),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn argv(items: &[&str]) -> Vec<OsString> {
+        items.iter().map(OsString::from).collect()
+    }
+
+    #[test]
+    fn detects_dev_dom_invocations_only() {
+        assert!(is_dev_dom(&argv(&["pinohub", "dev", "pinohub", "dom", "p"])));
+        assert!(is_dev_dom(&argv(&["pinohub", "dev", "disnans", "dom"])));
+        assert!(!is_dev_dom(&argv(&[
+            "pinohub", "dev", "pinohub", "eval", "1"
+        ])));
+        assert!(!is_dev_dom(&argv(&["pinohub", "dev", "dom", "p"])));
+        assert!(!is_dev_dom(&argv(&["pinohub", "--help"])));
+    }
+}
