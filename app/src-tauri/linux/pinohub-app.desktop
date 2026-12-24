@@ -1,0 +1,12 @@
+[Desktop Entry]
+# KDE（Wayland）は、ウィンドウの app_id（実行ファイル名 pinohub-app）と同じ名前の .desktop から、ウィンドウのアイコンを引く。
+# 本体の pinohub.desktop（Tauri が作る）は名前が違うため、同じ中身の項目を、メニューには出さずに足す。
+Categories=Utility;
+Comment=pinohub
+Exec=pinohub-app
+StartupWMClass=pinohub-app
+Icon=pinohub-app
+Name=pinohub
+NoDisplay=true
+Terminal=false
+Type=Application
