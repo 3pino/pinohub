@@ -4,7 +4,9 @@
 //!
 //! - device -> PC `HELLO` `[version, landscape: u8]` (landscape: 1 when the screen is wider than it is tall)
 //! - device -> PC `ORIENTATION` `[landscape: u8]` (the screen turned: the monitor is made that shape)
-//! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8]` (again when the monitor turned)
+//! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8, flags: u8]` (again when the monitor turned,
+//!   and when a hidden screen is shown again; flags bit 0: this PC keeps the use while the screen is hidden)
+//! - device -> PC `VISIBILITY` `[visible: u8]` (another app came in front of the screen, or it is shown again)
 //! - PC -> device `VIDEO` one H.264 access unit (Annex B, starts with an access unit delimiter)
 //! - device -> PC `TOUCH` `[action: u8, pointer: u8, x: u16, y: u16]` (x and y: 0..=65535 over the picture)
 //! - both ways `PING` (no payload): sent every 2 seconds. A cable that broke can leave a connection that never says
@@ -20,6 +22,11 @@ pub const HELLO: u8 = 16;
 pub const TOUCH: u8 = 17;
 pub const ORIENTATION: u8 = 18;
 pub const PING: u8 = 19;
+pub const VISIBILITY: u8 = 20;
+
+/// A flag of `CONFIG`. A device of before does not read the byte, and a PC of before does not send it: the device
+/// ends the use when it is hidden then, as it did.
+const KEEPS_HIDDEN: u8 = 1;
 
 /// How often each end sends a ping, and how long silence is borne before the connection is taken as gone.
 pub const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -41,6 +48,7 @@ pub fn config(width: u16, height: u16, fps: u8) -> Vec<u8> {
     payload.extend_from_slice(&width.to_be_bytes());
     payload.extend_from_slice(&height.to_be_bytes());
     payload.push(fps);
+    payload.push(KEEPS_HIDDEN);
     frame(CONFIG, &payload)
 }
 
@@ -70,6 +78,11 @@ pub fn parse_hello(payload: &[u8]) -> Option<Hello> {
 
 /// Whether the screen is held wide now.
 pub fn parse_orientation(payload: &[u8]) -> Option<bool> {
+    Some(*payload.first()? == 1)
+}
+
+/// Whether the screen is in front on the device.
+pub fn parse_visibility(payload: &[u8]) -> Option<bool> {
     Some(*payload.first()? == 1)
 }
 
@@ -255,7 +268,7 @@ mod tests {
     fn the_config_carries_the_version_the_size_and_the_rate() {
         assert_eq!(
             config(2560, 1600, 60),
-            vec![1, 0, 0, 0, 6, 3, 0x0a, 0x00, 0x06, 0x40, 60]
+            vec![1, 0, 0, 0, 7, 3, 0x0a, 0x00, 0x06, 0x40, 60, 1]
         );
     }
 
@@ -297,6 +310,14 @@ mod tests {
         assert_eq!(parse_orientation(&[0]), Some(false));
         assert_eq!(parse_orientation(&[]), None);
         assert_eq!(ORIENTATION, 18);
+    }
+
+    #[test]
+    fn a_visibility_is_one_byte() {
+        assert_eq!(parse_visibility(&[1]), Some(true));
+        assert_eq!(parse_visibility(&[0]), Some(false));
+        assert_eq!(parse_visibility(&[]), None);
+        assert_eq!(VISIBILITY, 20);
     }
 
     #[tokio::test]

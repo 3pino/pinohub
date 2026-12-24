@@ -13,7 +13,10 @@ import java.io.OutputStream
  *
  *   device -> PC  HELLO        [version, landscape: u8] (landscape: 1 when the screen is wider than it is tall)
  *   device -> PC  ORIENTATION  [landscape: u8] (the screen turned; the PC makes its monitor that shape)
- *   PC -> device  CONFIG       [version, width: u16, height: u16, fps: u8] (again when the monitor turned)
+ *   PC -> device  CONFIG       [version, width: u16, height: u16, fps: u8, flags: u8] (again when the monitor turned,
+ *                              and when a hidden screen is shown again; flags bit 0: the PC keeps the use while the
+ *                              screen is hidden)
+ *   device -> PC  VISIBILITY   [visible: u8] (another app came in front of the screen, or it is shown again)
  *   PC -> device  VIDEO        one H.264 access unit (Annex B, starts with an access unit delimiter)
  *   device -> PC  TOUCH        [action: u8, pointer: u8, x: u16, y: u16] (x, y: 0..65535 over the picture)
  *   both ways     PING         (no payload) every 2 seconds. A cable that broke can leave a connection that never says
@@ -28,6 +31,9 @@ object DisplayProtocol {
     const val TOUCH = 17
     const val ORIENTATION = 18
     const val PING = 19
+    const val VISIBILITY = 20
+
+    private const val KEEPS_HIDDEN = 1
 
     /** How often a ping is sent, and how long the PC may say nothing before the connection is taken as gone. */
     const val PING_EVERY_MS = 2_000L
@@ -43,7 +49,7 @@ object DisplayProtocol {
 
     class Frame(val type: Int, val payload: ByteArray)
 
-    class Config(val width: Int, val height: Int, val fps: Int)
+    class Config(val width: Int, val height: Int, val fps: Int, val keepsHidden: Boolean)
 
     fun frame(type: Int, payload: ByteArray): ByteArray {
         val out = ByteArray(5 + payload.size)
@@ -61,6 +67,8 @@ object DisplayProtocol {
     fun orientation(landscape: Boolean): ByteArray = frame(ORIENTATION, byteArrayOf(flag(landscape)))
 
     fun ping(): ByteArray = frame(PING, ByteArray(0))
+
+    fun visibility(visible: Boolean): ByteArray = frame(VISIBILITY, byteArrayOf(flag(visible)))
 
     private fun flag(on: Boolean): Byte = if (on) 1 else 0
 
@@ -114,7 +122,9 @@ object DisplayProtocol {
         val height = ((payload[3].toInt() and 0xff) shl 8) or (payload[4].toInt() and 0xff)
         val fps = payload[5].toInt() and 0xff
         if (width <= 0 || height <= 0) return null
-        return Config(width, height, if (fps == 0) 60 else fps)
+        // A PC of before says nothing: it ends the use when the screen is hidden, as before
+        val keepsHidden = payload.size > 6 && (payload[6].toInt() and KEEPS_HIDDEN) != 0
+        return Config(width, height, if (fps == 0) 60 else fps, keepsHidden)
     }
 
     /** The NAL unit types in an Annex B access unit, in order. */
