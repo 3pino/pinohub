@@ -22,6 +22,7 @@
       "deb": {
         "depends": ["libcap2-bin"],
         "files": {
+          "/usr/share/applications/pinohub-app.desktop": "linux/pinohub-app.desktop",
           "/usr/share/polkit-1/rules.d/50-pinohub.rules": "linux/50-pinohub.rules",
           "/usr/lib/pinohub/pinohub-core": "binaries/pinohub-core-x86_64-unknown-linux-gnu"
         },
