@@ -15,8 +15,9 @@ use super::adb::{Adb, Device};
 use super::encoder::{self, Settings};
 use super::inject::Input;
 use super::options::Options;
-use super::protocol::{self, AccessUnits};
-use super::{tools, vdd, Update};
+use super::protocol::{self, Pictures};
+use super::settle::Settle;
+use super::{repaint, tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -39,10 +40,6 @@ const RECOVERIES: u32 = 3;
 
 /// A capture that ran this long was well: what ends the next one is the first of a row again.
 const STEADY: Duration = Duration::from_secs(30);
-
-/// Nothing from ffmpeg for this long: the picture that is held back is whole. ffmpeg writes a picture in one go,
-/// so this is far above the time between the bytes of one.
-const QUIET: Duration = Duration::from_millis(4);
 
 /// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
 fn last_line(text: &str) -> String {
@@ -488,40 +485,24 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     super::desktop::step("running");
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut cutter = AccessUnits::new();
+    let mut cutter = Pictures::new();
+    let mut settle = Still(Settle::new(
+        encoder::bitrate_kbps(mode.width, mode.height, options.fps),
+        options.fps,
+    ));
+    let mut corner = corner_of(&monitor);
     let mut chunk = vec![0u8; 1 << 16];
     let mut recoveries = 0u32;
     let mut since = Instant::now();
     // What came with the start goes first
-    for unit in cutter.push(&capture.first) {
-        if writer.write_all(&protocol::video(&unit)).await.is_err() {
-            break;
-        }
-    }
+    send_pictures(&writer, &mut cutter, &capture.first, &mut settle.0).await;
     loop {
-        // A picture is held back until the next one starts. A screen that stands still sends no next one, so
-        // when nothing comes for a moment, the held one is whole: it goes out then.
-        let held = cutter.has_pending();
+        let due = settle.0.due();
         tokio::select! {
-            read = async {
-                if held {
-                    tokio::time::timeout(QUIET, capture.picture.read(&mut chunk)).await.ok()
-                } else {
-                    Some(capture.picture.read(&mut chunk).await)
-                }
-            } => {
+            read = capture.picture.read(&mut chunk) => {
                 match read {
-                    None => {
-                        if let Some(unit) = cutter.finish() {
-                            let _ = writer.write_all(&protocol::video(&unit)).await;
-                        }
-                    }
-                    Some(Ok(n)) if n > 0 => {
-                        for unit in cutter.push(&chunk[..n]) {
-                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                break;
-                            }
-                        }
+                    Ok(n) if n > 0 => {
+                        send_pictures(&writer, &mut cutter, &chunk[..n], &mut settle.0).await;
                     }
                     _ => {
                         let text = capture.said().await;
@@ -539,16 +520,14 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         ));
                         step("仮想モニターを作成中");
                         match capture_again(&ffmpeg, encoder, mode, options.fps).await {
-                            Ok(next) => {
+                            Ok((next, monitor)) => {
+                                corner = corner_of(&monitor);
                                 capture = next;
-                                cutter = AccessUnits::new();
+                                cutter = Pictures::new();
+                                settle.0.reset();
                                 since = Instant::now();
                                 report(Update::Running(device.name()));
-                                for unit in cutter.push(&capture.first) {
-                                    if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                        break;
-                                    }
-                                }
+                                send_pictures(&writer, &mut cutter, &capture.first, &mut settle.0).await;
                             }
                             Err(why) => {
                                 touches.abort();
@@ -578,24 +557,27 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         super::log::line("the monitor turned");
                         mode = wanted;
                         input.follow(&monitor);
+                        corner = corner_of(&monitor);
                         capture = next;
-                        cutter = AccessUnits::new();
+                        cutter = Pictures::new();
+                        settle.0.reset();
                         since = Instant::now();
                         let config = protocol::config(mode.width as u16, mode.height as u16, options.fps as u8);
                         if writer.write_all(&config).await.is_err() {
                             break;
                         }
-                        for unit in cutter.push(&capture.first) {
-                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                break;
-                            }
-                        }
+                        send_pictures(&writer, &mut cutter, &capture.first, &mut settle.0).await;
                     }
                     Err(why) => {
                         super::log::line(&format!("the monitor could not turn: {why}"));
                         touches.abort();
                         return Err(why);
                     }
+                }
+            }
+            _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
+                if settle.0.fire(Instant::now()) {
+                    repaint::burst(corner.0, corner.1);
                 }
             }
             _ = silence.tick() => {
@@ -623,6 +605,38 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)
+}
+
+/// [Settle] of one use: what it did is logged when the use ends, however it ends. No picture from the painting
+/// means that Windows did not compose the screen again, and the last picture stayed as it was.
+struct Still(Settle);
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        super::log::line(&format!(
+            "still screen: painted again {} times, {} pictures came of it",
+            self.0.bursts, self.0.came
+        ));
+    }
+}
+
+/// The place on the desktop where the screen is painted again: the lower right corner of the monitor.
+fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
+    (
+        monitor.left + monitor.width - 2,
+        monitor.top + monitor.height - 2,
+    )
+}
+
+/// Sends the pictures that are complete with `data`. A write that fails is left: the loop learns of the
+/// connection from the device's side, or from the writer being stalled.
+async fn send_pictures(writer: &Writer, cutter: &mut Pictures, data: &[u8], settle: &mut Settle) {
+    for picture in cutter.push(data) {
+        if writer.write_all(&protocol::video(&picture)).await.is_err() {
+            break;
+        }
+        settle.picture(Instant::now(), picture.len());
+    }
 }
 
 /// ffmpeg, with the first bytes of its picture.
@@ -682,9 +696,10 @@ async fn capture_again(
     encoder: encoder::Encoder,
     mode: vdd::Mode,
     fps: u32,
-) -> Result<Capture, String> {
+) -> Result<(Capture, vdd::Monitor), String> {
     let monitor = blocking(move || vdd::open(mode)).await??;
-    start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await
+    let capture = start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await?;
+    Ok((capture, monitor))
 }
 
 /// Starts ffmpeg and waits for its first picture. The capture fails when it starts while Windows makes the monitor

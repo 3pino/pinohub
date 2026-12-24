@@ -133,82 +133,117 @@ pub fn parse_touch(payload: &[u8]) -> Option<Touch> {
     })
 }
 
-/// Cuts a raw H.264 stream (Annex B) into access units. ffmpeg puts an access unit delimiter (NAL type 9) at
-/// the start of each one (`h264_metadata=aud=insert`), and a delimiter is where the next unit starts.
+/// The pictures in ffmpeg's FLV output, each as an Annex B access unit. FLV says how long a picture is, so a
+/// picture goes out as soon as it is whole, and never before: a raw H.264 stream only shows where the next one
+/// starts, and ffmpeg writes a large picture in pieces that can be far apart on a busy PC.
 #[derive(Default)]
-pub struct AccessUnits {
+pub struct Pictures {
     buffer: Vec<u8>,
+    /// The header of the file has been passed.
+    started: bool,
+    /// The bytes of a NAL's length, once the stream has said its configuration (0: the pictures are Annex B).
+    length_size: usize,
 }
 
-/// A unit that never ends would fill the memory: this is far beyond any real picture.
-const MAX_UNIT: usize = 32 * 1024 * 1024;
+/// FLV's header and the size of the tag before the first one, the header of a tag, the size after it.
+const FLV_HEADER: usize = 13;
+const TAG_HEADER: usize = 11;
+const TAG_TRAILER: usize = 4;
+const TAG_VIDEO: u8 = 9;
 
-impl AccessUnits {
+impl Pictures {
     pub fn new() -> Self {
         Self::default()
     }
 
-    /// Takes the next bytes of the stream; the units that are complete now.
+    /// Takes the next bytes of the stream; the pictures that are complete now.
     pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         self.buffer.extend_from_slice(data);
-        let starts = boundaries(&self.buffer);
-        let Some(&last) = starts.last() else {
-            if self.buffer.len() > MAX_UNIT {
-                self.buffer.clear();
+        let mut at = 0;
+        let mut pictures = Vec::new();
+        if !self.started {
+            if self.buffer.len() < FLV_HEADER {
+                return pictures;
             }
-            return Vec::new();
-        };
-        let units = starts
-            .windows(2)
-            .map(|pair| self.buffer[pair[0]..pair[1]].to_vec())
-            .collect();
-        self.buffer.drain(..last);
-        units
-    }
-
-    /// Whether a unit is held back (it starts with a delimiter, and the next one has not come).
-    pub fn has_pending(&self) -> bool {
-        !boundaries(&self.buffer).is_empty()
-    }
-
-    /// The unit that is held back, when the stream is quiet: ffmpeg writes a picture whole, so what is there when
-    /// nothing comes for a moment is the whole of it. Without this the last picture of a change waits for the next
-    /// change.
-    pub fn finish(&mut self) -> Option<Vec<u8>> {
-        let start = *boundaries(&self.buffer).first()?;
-        let unit = self.buffer.split_off(start);
-        self.buffer.clear();
-        Some(unit)
+            self.started = true;
+            at = FLV_HEADER;
+        }
+        while let Some(head) = self.buffer.get(at..at + TAG_HEADER) {
+            let size = u32::from_be_bytes([0, head[1], head[2], head[3]]) as usize;
+            let kind = head[0];
+            let start = at + TAG_HEADER;
+            if self.buffer.len() < start + size + TAG_TRAILER {
+                break;
+            }
+            let body = &self.buffer[start..start + size];
+            // A video tag: the codec, what the packet is, the composition time, the packet
+            if kind == TAG_VIDEO && body.len() > 5 {
+                let packet = &body[5..];
+                match body[1] {
+                    // The configuration (`AVCDecoderConfigurationRecord`); the parameter sets are in the key
+                    // frames too (`dump_extra`)
+                    0 if packet.len() > 4 && packet[0] == 1 => {
+                        self.length_size = usize::from(packet[4] & 3) + 1;
+                    }
+                    1 if self.length_size == 0 => pictures.push(packet.to_vec()),
+                    1 => pictures.push(annex_b(packet, self.length_size)),
+                    _ => {}
+                }
+            }
+            at = start + size + TAG_TRAILER;
+        }
+        self.buffer.drain(..at);
+        pictures
     }
 }
 
-/// Where the access units start: at an access unit delimiter's start code (with its leading zero byte, if any).
-fn boundaries(data: &[u8]) -> Vec<usize> {
-    let mut starts = Vec::new();
-    let mut i = 0;
-    while i + 3 < data.len() {
-        if data[i] == 0 && data[i + 1] == 0 && data[i + 2] == 1 {
-            if data[i + 3] & 0x1f == 9 {
-                starts.push(if i > 0 && data[i - 1] == 0 { i - 1 } else { i });
-            }
-            i += 3;
-        } else {
-            i += 1;
-        }
+/// The NAL units that each follow their length, with start codes instead.
+fn annex_b(mut packet: &[u8], length_size: usize) -> Vec<u8> {
+    let mut out = Vec::with_capacity(packet.len() + 16);
+    while packet.len() >= length_size {
+        let (head, rest) = packet.split_at(length_size);
+        let length = head.iter().fold(0usize, |n, b| (n << 8) | usize::from(*b));
+        let (nal, rest) = rest.split_at(length.min(rest.len()));
+        out.extend_from_slice(&[0, 0, 0, 1]);
+        out.extend_from_slice(nal);
+        packet = rest;
     }
-    starts
+    out
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
 
-    const AUD: [u8; 6] = [0, 0, 0, 1, 0x09, 0x10];
+    fn flv_header() -> Vec<u8> {
+        vec![b'F', b'L', b'V', 1, 1, 0, 0, 0, 9, 0, 0, 0, 0]
+    }
 
-    fn unit(tag: u8) -> Vec<u8> {
-        let mut u = AUD.to_vec();
-        u.extend_from_slice(&[0, 0, 1, 0x41, tag, tag]);
-        u
+    fn tag(kind: u8, body: &[u8]) -> Vec<u8> {
+        let mut t = vec![kind];
+        t.extend_from_slice(&(body.len() as u32).to_be_bytes()[1..]);
+        t.extend_from_slice(&[0; 7]);
+        t.extend_from_slice(body);
+        t.extend_from_slice(&(body.len() as u32 + 11).to_be_bytes());
+        t
+    }
+
+    fn config_tag() -> Vec<u8> {
+        tag(9, &[0x17, 0, 0, 0, 0, 1, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0])
+    }
+
+    /// A video tag of a picture with an access unit delimiter and one slice.
+    fn picture(slice: u8) -> Vec<u8> {
+        tag(
+            9,
+            &[
+                0x27, 1, 0, 0, 0, 0, 0, 0, 2, 0x09, 0x10, 0, 0, 0, 2, 0x41, slice,
+            ],
+        )
+    }
+
+    fn expected(slice: u8) -> Vec<u8> {
+        vec![0, 0, 0, 1, 0x09, 0x10, 0, 0, 0, 1, 0x41, slice]
     }
 
     #[test]
@@ -307,72 +342,39 @@ mod tests {
     }
 
     #[test]
-    fn cuts_the_stream_at_each_delimiter() {
-        let mut stream = unit(1);
-        stream.extend(unit(2));
-        stream.extend(unit(3));
-        let mut cutter = AccessUnits::new();
-        let units = cutter.push(&stream);
-        // The last one may go on: it is held back until the next delimiter
-        assert_eq!(units, vec![unit(1), unit(2)]);
-        let more = cutter.push(&unit(4));
-        assert_eq!(more, vec![unit(3)]);
+    fn a_picture_comes_out_as_soon_as_it_is_whole() {
+        let mut stream = flv_header();
+        stream.extend(tag(18, &[1, 2, 3]));
+        stream.extend(config_tag());
+        stream.extend(picture(1));
+        stream.extend(picture(2));
+        let mut pictures = Pictures::new();
+        assert_eq!(pictures.push(&stream), vec![expected(1), expected(2)]);
+        // The end of the stream is not a picture
+        assert!(pictures.push(&tag(9, &[0x17, 2, 0, 0, 0])).is_empty());
     }
 
     #[test]
-    fn a_unit_that_arrives_in_pieces_is_whole_when_it_comes_out() {
-        let mut stream = unit(1);
-        stream.extend(unit(2));
-        stream.extend(unit(3));
-        let mut cutter = AccessUnits::new();
-        let mut units = Vec::new();
+    fn a_picture_in_pieces_is_not_cut_short() {
+        let mut stream = flv_header();
+        stream.extend(config_tag());
+        stream.extend(picture(1));
+        stream.extend(picture(2));
+        let mut pictures = Pictures::new();
+        let mut out = Vec::new();
         for piece in stream.chunks(3) {
-            units.extend(cutter.push(piece));
+            out.extend(pictures.push(piece));
         }
-        assert_eq!(units, vec![unit(1), unit(2)]);
+        assert_eq!(out, vec![expected(1), expected(2)]);
     }
 
     #[test]
-    fn a_three_byte_start_code_and_bytes_before_the_first_delimiter_are_handled() {
-        let mut stream = vec![9, 9, 9];
-        stream.extend_from_slice(&[0, 0, 1, 0x09, 0x10, 0, 0, 1, 0x65, 7]);
-        stream.extend_from_slice(&[0, 0, 1, 0x09, 0x30, 0, 0, 1, 0x41, 8]);
-        stream.extend_from_slice(&[0, 0, 1, 0x09, 0x30]);
-        let mut cutter = AccessUnits::new();
-        let units = cutter.push(&stream);
-        assert_eq!(units.len(), 2);
-        assert_eq!(units[0], vec![0, 0, 1, 0x09, 0x10, 0, 0, 1, 0x65, 7]);
-        assert_eq!(units[1], vec![0, 0, 1, 0x09, 0x30, 0, 0, 1, 0x41, 8]);
-    }
-
-    #[test]
-    fn the_unit_that_is_held_comes_out_when_the_stream_is_quiet() {
-        let mut stream = unit(1);
-        stream.extend(unit(2));
-        let mut cutter = AccessUnits::new();
-        assert!(!cutter.has_pending());
-        assert_eq!(cutter.push(&stream), vec![unit(1)]);
-        assert!(cutter.has_pending());
-        assert_eq!(cutter.finish(), Some(unit(2)));
-        // Nothing is left, and the next picture starts the count again
-        assert!(!cutter.has_pending());
-        assert_eq!(cutter.finish(), None);
-        assert!(cutter.push(&unit(3)).is_empty());
-        assert_eq!(cutter.finish(), Some(unit(3)));
-    }
-
-    #[test]
-    fn bytes_without_a_delimiter_are_not_a_unit() {
-        let mut cutter = AccessUnits::new();
-        cutter.push(&[0, 0, 1, 0x65, 1, 2]);
-        assert!(!cutter.has_pending());
-        assert_eq!(cutter.finish(), None);
-    }
-
-    #[test]
-    fn a_stream_without_a_delimiter_is_held() {
-        let mut cutter = AccessUnits::new();
-        assert!(cutter.push(&[0, 0, 1, 0x65, 1, 2, 3]).is_empty());
-        assert!(cutter.push(&[4, 5]).is_empty());
+    fn without_a_configuration_a_picture_is_taken_as_it_is() {
+        let unit = [0, 0, 0, 1, 0x09, 0x10];
+        let mut body = vec![0x17, 1, 0, 0, 0];
+        body.extend_from_slice(&unit);
+        let mut stream = flv_header();
+        stream.extend(tag(9, &body));
+        assert_eq!(Pictures::new().push(&stream), vec![unit.to_vec()]);
     }
 }

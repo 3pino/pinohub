@@ -6,6 +6,7 @@
 //! - `protocol`: what goes over the USB cable (the Kotlin side is `display/DisplayProtocol.kt`)
 //! - `options`: the size and the rate of the picture, as the user chose them
 //! - `touch`, `inject`: the touches of the device as the PC's mouse
+//! - `settle`, `repaint`: the last picture of a change is made again until it is sharp
 //! - `encoder`: ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
 //! - `vdd`: the virtual monitor (the Virtual Display Driver)
 //! - `usb`, `offer`, `toast`: the question, when a device with USB debugging is joined, whether it is to be the
@@ -28,7 +29,10 @@ mod offer;
 mod options;
 mod protocol;
 #[cfg(windows)]
+mod repaint;
+#[cfg(windows)]
 mod session;
+mod settle;
 #[cfg(windows)]
 mod toast;
 mod tools;
