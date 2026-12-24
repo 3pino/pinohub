@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.16-beta.3
+最終更新: v0.3.16-beta.4
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -39,11 +39,15 @@ AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/o
 Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。
 
 1. **tailnet にログイン**: デバイスの名前を決めて、ブラウザでログイン。Pinohub が自分で tailnet に接続するので、Tailscale アプリは不要です
-2. **サーバー**: 3pino Works Server のアドレスを指定します
-3. **他のアプリケーションでも使えるようにする**: オンにすると、Pinohub 以外のアプリケーションも tailnet に接続できます。tailnet からこの PC のアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。管理者権限が必要です
+2. **他のアプリケーション**（Windows）: 「許可」を押して、管理者権限を付けます
+3. **サーバー**: 3pino Works Server のアドレスを指定します
 4. **ログイン時に起動**: オンにすると、ログイン時にウィンドウを表示せず、トレイに常駐します
 
 これらは、あとから「設定」の「tailnet」「サーバー」「ログイン時に起動」でも変えられます。
+
+Pinohub 以外のアプリケーション（SSH・ファイル共有など）も tailnet に接続できます。tailnet からこの PC のアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。
+
+管理者でないユーザーや、管理者権限を付けられない Linux では、tailnet に接続するのは Pinohub のみです。Windows では、更新で管理者権限がもう一度必要になることがあります。ホームの「許可」を押すまでは、更新前の接続を使います。
 
 Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間は、Pinohub の内蔵コアを起動せず、OS のネットワークを使います。「設定」→「tailnet」の「Tailscale を終了」で終了できます。
 

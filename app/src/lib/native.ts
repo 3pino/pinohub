@@ -82,10 +82,11 @@ export interface TunnelStatus {
   /** Why the core stopped (state `error`). */
   error: string;
   /**
-   * The tun device (every program reaches the tailnet): `off` (not asked for), `on`, `setup` (Windows: the
-   * administrator's approval is needed, or needed again), `unavailable` (see `tunNote`).
+   * The tun device (every program reaches the tailnet): `off` (no core to make it), `on`, `setup` (Windows:
+   * administrator rights are needed), `outdated` (Windows: the core set up before runs, the rights are needed to
+   * update it), `unavailable` (see `tunNote`). Empty until it is decided.
    */
-  tun: 'off' | 'on' | 'setup' | 'unavailable';
+  tun: '' | 'off' | 'on' | 'setup' | 'outdated' | 'unavailable';
   tunNote: string;
   /** This device's address on the tailnet and the other devices (state `running`). */
   selfIp: string;
@@ -99,8 +100,6 @@ export interface TunnelOptions {
   authKey: string;
   /** Another control server (Headscale); empty: Tailscale's. */
   controlUrl: string;
-  /** Also route the tailnet into a tun device (needs a privilege). */
-  tun: boolean;
 }
 
 export interface ReportProgress {
@@ -344,7 +343,7 @@ export const native = {
   tunnelOptions: () => call<TunnelOptions>('tunnel_options'),
   /** Saves the options; the core starts again with them. */
   setTunnelOptions: (options: TunnelOptions) => call<void>('set_tunnel_options', { options }),
-  /** Windows: sets the elevated core up (the administrator's approval is asked once). */
+  /** Windows: sets the elevated core up (administrator rights are asked). Nothing is asked when it is not needed. */
   tunnelSetup: () => call<void>('tunnel_setup'),
   /** Stops the Tailscale app (administrator rights are asked). It can start again at the next boot. */
   tunnelStopOsTailscale: () => call<void>('tunnel_stop_os_tailscale'),

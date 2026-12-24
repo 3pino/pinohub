@@ -3,12 +3,12 @@
 //! Tailscale of its own: the core is the tailnet node (development/tunnel.md, "PC").
 //!
 //! It is a local proxy: SOCKS5/HTTP on `127.0.0.1:<port>`, which needs no privilege. pinohub's own connection to the
-//! server goes through it (`server/link.rs`, by [`Route`]). Other apps use the OS network and need the tun device.
+//! server goes through it (`server/link.rs`, by [`Route`]).
 //!
-//! With the option `tun`, the tailnet's addresses are also routed into a tun device, so any program (ssh, SMB, ...)
-//! reaches the tailnet. That needs a privilege: on Linux the core has CAP_NET_ADMIN (the .deb's postinst gives it;
-//! Pinohub is shipped as a .deb only), and the core is a child process as before; on Windows the core runs elevated as a
-//! scheduled task that the user approved once (`elevated.rs`). Without the privilege the core runs as the proxy
+//! The tailnet's addresses are also routed into a tun device, so any program (ssh, SMB, ...) reaches the tailnet (the
+//! other apps use the OS network). That needs a privilege: on Linux the core has CAP_NET_ADMIN (the .deb's postinst
+//! gives it; Pinohub is shipped as a .deb only), and the core is a child process; on Windows the core runs elevated as
+//! a scheduled task that the user approved once (`elevated.rs`). Without the privilege the core runs as the proxy
 //! only, and the status says why.
 //!
 //! The state comes from the core's own command `sing-box api tailscale status`, asked of the `api` service the
@@ -44,6 +44,9 @@ const POLL_LOGIN: Duration = Duration::from_secs(2);
 const POLL_RUNNING: Duration = Duration::from_secs(15);
 const POLL_TIMEOUT: Duration = Duration::from_secs(8);
 const SECTION: &str = "tunnel";
+/// What the last notification about the administrator rights was for.
+#[cfg(any(windows, test))]
+const NOTICE_SECTION: &str = "tunnelNotice";
 
 /// How the PC's own network traffic of pinohub (the server) goes out.
 #[derive(Debug, Clone, PartialEq)]
@@ -70,8 +73,6 @@ pub struct Options {
     pub auth_key: String,
     /// Another control server (Headscale). Empty: Tailscale's.
     pub control_url: String,
-    /// Also route the tailnet into a tun device, for every program of the OS (needs a privilege).
-    pub tun: bool,
 }
 
 impl Default for Options {
@@ -81,7 +82,6 @@ impl Default for Options {
             hostname: String::new(),
             auth_key: String::new(),
             control_url: String::new(),
-            tun: false,
         }
     }
 }
@@ -134,8 +134,9 @@ pub struct TunnelStatus {
     pub auth_url: String,
     /// Why the core stopped (state `error`).
     pub error: String,
-    /// The tun device: `off` (not asked for), `on`, `setup` (Windows: the administrator's approval is needed, or
-    /// needed again), `unavailable` (see `tun_note`).
+    /// The tun device (the other applications): `off` (no core to make it), `on`, `setup` (Windows: administrator
+    /// rights are needed), `outdated` (Windows: the core set up before runs, administrator rights are needed to
+    /// update it), `unavailable` (see `tun_note`). Empty until it is decided.
     pub tun: &'static str,
     pub tun_note: String,
     /// This device's address on the tailnet and the other devices (state `running`).
@@ -154,7 +155,7 @@ struct Tun {
 /// How the core is run this time.
 #[derive(Debug, Clone, PartialEq)]
 enum Plan {
-    /// A child process, the proxy only.
+    /// A child process, the proxy only (no privilege).
     Proxy,
     /// A child process with the tun device (Linux, the core has the capability).
     ChildTun,
@@ -179,14 +180,15 @@ struct Inner {
     pid: Mutex<Option<u32>>,
     /// The core runs as the elevated task (Windows), not as a child.
     elevated: AtomicBool,
-    /// Why the tun device could not be made (the core ended at once with it): the proxy only until the options change.
+    /// Why the tun device could not be made (the core ended at once with it): not tried again until the options
+    /// change or the administrator rights are given.
     tun_failed: Mutex<Option<String>>,
 }
 
 impl Tunnel {
     pub fn start(on_setup_needed: impl FnOnce() + Send + 'static) -> Self {
         let options = Options::read();
-        let setup_notice = options.tun.then(|| (options.clone(), on_setup_needed));
+        let setup_notice = Some((options.clone(), on_setup_needed));
         let core = core_path();
         let route = initial_route(&options, core.is_some());
         let status = TunnelStatus {
@@ -282,7 +284,7 @@ impl Tunnel {
             #[cfg(windows)]
             self.inner.approval_needed.send_if_modified(|needed| {
                 let before = *needed;
-                *needed = s.tun == "setup";
+                *needed = needs_approval(s.tun);
                 *needed != before
             });
         }
@@ -315,17 +317,14 @@ const MSG_APPROVAL: &str = "サーバーの管理者にお問い合わせくだ�
 const MSG_RESTART: &str = "tailnet を再起動中";
 
 #[cfg(windows)]
-const MSG_SETUP: &str = "管理者権限が必要";
-
-#[cfg(windows)]
 pub fn notify_setup_needed(app: tauri::AppHandle) {
     tauri::async_runtime::spawn_blocking(move || {
         use tauri_plugin_notification::NotificationExt;
         if let Err(e) = app
             .notification()
             .builder()
-            .title("他のアプリケーションでも使えるようにする")
-            .body(MSG_SETUP)
+            .title("Pinohub")
+            .body("管理者権限が必要")
             .show()
         {
             eprintln!("pinohub: cannot show the administrator approval notification: {e}");
@@ -348,8 +347,8 @@ pub fn set_tunnel_options(tunnel: State<'_, Tunnel>, options: Options) -> Result
     tunnel.set_options(options)
 }
 
-/// Windows: sets the elevated core up (administrator rights, asked once) for the options as they are now. Nothing
-/// is asked when it is set up for them already (the switch was off and on again).
+/// Windows: sets the elevated core up (administrator rights, asked once) for the app's core and the options as they
+/// are now. Nothing is asked when it is set up for them already, or when the rights would not help.
 #[tauri::command]
 pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
@@ -358,7 +357,7 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     tauri::async_runtime::spawn_blocking(move || {
         if let Some(core) = core_path() {
             let node = options.node_name();
-            if decide(&inner, &options, &core, &node).1.state != "setup" {
+            if !needs_approval(decide(&inner, &options, &core, &node).1.state) {
                 return Ok(());
             }
         }
@@ -655,6 +654,8 @@ async fn run(
     mut setup_notice: Option<(Options, impl FnOnce() + Send + 'static)>,
 ) {
     let mut backoff = MIN_BACKOFF;
+    // Runs with the tun device that ended at once, one after another
+    let mut quick_ends = 0;
     loop {
         let o = options.borrow_and_update().clone();
         let node = o.node_name();
@@ -719,12 +720,17 @@ async fn run(
                 ..Default::default()
             }
         });
-        // Only notify for an unchanged preference saved before launch, not for a switch the user just turned on.
-        if let Some((_, notify)) = setup_notice
-            .take()
-            .filter(|(saved, _)| *saved == o && tun.state == "setup")
-        {
-            notify();
+        // At launch only (a change made on the screen asks by itself), and not before the first-run setup, which asks
+        if let Some((saved, notify)) = setup_notice.take() {
+            #[cfg(windows)]
+            if saved == o && needs_approval(tun.state) && store::onboarded() {
+                let hash = elevated::file_hash(&core).unwrap_or_default();
+                if first_notice(&elevated::fingerprint(&hash, &o, &o.node_name())) {
+                    notify();
+                }
+            }
+            #[cfg(not(windows))]
+            let _ = (saved, notify);
         }
         tunnel.set_route(Route::Waiting(MSG_STARTING.into()));
         let started = Instant::now();
@@ -742,15 +748,28 @@ async fn run(
         let _ = tauri::async_runtime::spawn_blocking(move || stopping.stop_now()).await;
         let Some(why) = why else {
             backoff = MIN_BACKOFF;
+            quick_ends = 0;
             continue;
         };
         eprintln!("pinohub: the tailnet core stopped: {why}");
-        if plan == Plan::ChildTun && started.elapsed() < TUN_GRACE {
-            // It ended at once with the tun device: no privilege (or no device). The proxy only, for now.
-            if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
-                *failed = Some(why);
+        let tries = match plan {
+            Plan::Proxy => None,
+            Plan::ChildTun => Some(1),
+            // A task can fail to start once for a passing reason, and there is no other way back than a restart
+            Plan::Elevated(_) => Some(ELEVATED_TRIES),
+        };
+        if started.elapsed() >= TUN_GRACE {
+            quick_ends = 0;
+        } else if let Some(tries) = tries {
+            quick_ends += 1;
+            if quick_ends >= tries {
+                // It ends at once with the tun device: no privilege (or no device). Decide again without it.
+                quick_ends = 0;
+                if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
+                    *failed = Some(why);
+                }
+                continue;
             }
-            continue;
         }
         tunnel.set_status(|s| {
             s.state = "error";
@@ -814,19 +833,38 @@ async fn os_tailscale_changes(before: bool) {
 
 /// A core that ends this soon after it started with the tun device had none to use.
 const TUN_GRACE: Duration = Duration::from_secs(20);
+/// How many times in a row the elevated core may end at once before it is given up.
+const ELEVATED_TRIES: u32 = 3;
+
+/// Whether the state of the tun device is one the administrator rights would change.
+pub(crate) fn needs_approval(tun: &str) -> bool {
+    matches!(tun, "setup" | "outdated")
+}
+
+/// Whether to notify that administrator rights are needed: once for each thing to approve, not at every start.
+#[cfg(any(windows, test))]
+fn first_notice(what: &str) -> bool {
+    if store::section(NOTICE_SECTION).is_some_and(|v| v.as_str() == Some(what)) {
+        return false;
+    }
+    let _ = store::set_section(NOTICE_SECTION, what.into());
+    true
+}
+
+/// Linux: one sentence on why the other applications cannot use the tailnet.
+#[cfg(any(target_os = "linux", test))]
+fn unavailable_note(why: &str) -> String {
+    let lower = why.to_lowercase();
+    if lower.contains("permission denied") || lower.contains("not permitted") {
+        "管理者権限がないため、他のアプリケーションは tailnet に接続できません".into()
+    } else {
+        format!("他のアプリケーションは tailnet に接続できません（{why}）")
+    }
+}
 
 /// How the core is run, and what to say of the tun device.
 fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) {
-    let off = (
-        Plan::Proxy,
-        Tun {
-            state: "off",
-            note: String::new(),
-        },
-    );
-    if !o.tun {
-        return off;
-    }
+    let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
     let unavailable = |note: String| {
         (
             Plan::Proxy,
@@ -838,10 +876,9 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     };
     #[cfg(target_os = "linux")]
     {
-        let _ = (core, node);
-        let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
+        let _ = (core, node, o);
         if let Some(why) = failed {
-            return unavailable(format!("他のアプリケーションでは使えません（{why}）"));
+            return unavailable(unavailable_note(&why));
         }
         (
             Plan::ChildTun,
@@ -853,47 +890,55 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     }
     #[cfg(windows)]
     {
-        let _ = tunnel;
         let Some(layout) = elevated::Layout::current() else {
             return unavailable("ProgramData がありません".into());
         };
-        let setup = || {
-            (
-                Plan::Proxy,
-                Tun {
-                    state: "setup",
-                    note: MSG_SETUP.into(),
-                },
-            )
-        };
-        let Some(installed) = elevated::installed(&layout) else {
-            return setup();
-        };
-        let hash = elevated::file_hash(core).unwrap_or_default();
-        if installed.fingerprint != elevated::fingerprint(&hash, o, node) || !layout.exe.is_file() {
-            return setup();
-        }
+        let installed = elevated::installed(&layout);
         // Windows reserves ranges of ports (Hyper-V, WSL, Docker) and moves them at a restart: the core cannot listen
         // on a port in one, and ends at once. While the task runs, its own ports are in use, which is not that.
-        let reserved =
-            port_is_reserved(installed.proxy_port) || port_is_reserved(installed.api_port);
-        if reserved && elevated::state() != "Running" {
+        let ports_reserved = installed
+            .as_ref()
+            .is_some_and(|i| port_is_reserved(i.proxy_port) || port_is_reserved(i.api_port))
+            && elevated::state() != "Running";
+        if ports_reserved {
             eprintln!(
                 "pinohub: a port of the elevated core is reserved by Windows: set it up again"
             );
-            return setup();
         }
-        (
-            Plan::Elevated(installed),
-            Tun {
-                state: "on",
-                note: String::new(),
-            },
-        )
+        let app_core = elevated::file_hash(core).unwrap_or_default();
+        let elevated_core = elevated::file_hash(&layout.exe).ok();
+        let choice = elevated::choose(elevated::Facts {
+            administrator: elevated::administrator(),
+            installed,
+            app_core: &app_core,
+            elevated_core: elevated_core.as_deref(),
+            options: o,
+            node,
+            ports_reserved,
+            // A task that is not there is made again by the approval
+            failed: failed.is_some() && elevated::state() != "Missing",
+        });
+        let tun = |state| Tun {
+            state,
+            note: String::new(),
+        };
+        match choice {
+            elevated::Choice::Current(installed) => (Plan::Elevated(installed), tun("on")),
+            elevated::Choice::Outdated(installed) => (Plan::Elevated(installed), tun("outdated")),
+            elevated::Choice::Approval => (Plan::Proxy, tun("setup")),
+            elevated::Choice::NotAdministrator => unavailable(
+                "このユーザーは管理者でないため、他のアプリケーションは tailnet に接続できません"
+                    .into(),
+            ),
+            elevated::Choice::Failed => unavailable(format!(
+                "他のアプリケーションは tailnet に接続できません（{}）",
+                failed.unwrap_or_default()
+            )),
+        }
     }
     #[cfg(not(any(target_os = "linux", windows)))]
     {
-        let _ = (tunnel, core, node);
+        let _ = (failed, core, node, o);
         unavailable("この OS は未対応".into())
     }
 }
@@ -1587,6 +1632,8 @@ mod tests {
         std::env::set_var("PINOHUB_CORE", &core);
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        // What an older version stored with the switch off
+        store::set_section(SECTION, serde_json::json!({ "tun": false })).unwrap();
 
         let tunnel = Tunnel::start(|| {});
         let mut route = tunnel.route();
@@ -1612,6 +1659,8 @@ mod tests {
         let config_path = dir.join("config/tunnel/config.json");
         let config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
         assert_eq!(config["inbounds"][0]["listen_port"], port);
+        assert_eq!(config["inbounds"][1]["type"], "tun");
+        assert_eq!(status.tun, "on");
         let mode = std::fs::metadata(&config_path)
             .unwrap()
             .permissions()
@@ -1658,15 +1707,6 @@ mod tests {
         std::env::set_var("PINOHUB_CORE", &core);
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
-        store::set_section(
-            SECTION,
-            serde_json::to_value(Options {
-                tun: true,
-                ..Default::default()
-            })
-            .unwrap(),
-        )
-        .unwrap();
 
         let tunnel = Tunnel::start(|| panic!("Linux never needs administrator approval"));
         let mut route = tunnel.route();
@@ -1683,10 +1723,9 @@ mod tests {
             .expect("the proxy came up without the tun device");
         let status = tunnel.status();
         assert_eq!(status.tun, "unavailable");
-        assert!(
-            status.tun_note.contains("operation not permitted"),
-            "{}",
-            status.tun_note
+        assert_eq!(
+            status.tun_note,
+            "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
         );
         assert_eq!(status.state, "running");
         // Asking again (the options saved) tries the device again
@@ -1695,7 +1734,6 @@ mod tests {
         tunnel
             .set_options(Options {
                 enabled: false,
-                tun: true,
                 ..Default::default()
             })
             .unwrap();
@@ -1862,9 +1900,135 @@ mod tests {
         let part: Options = serde_json::from_str(r#"{"hostname":"x"}"#).unwrap();
         assert!(part.enabled);
         assert_eq!(part.hostname, "x");
-        // There is no switch any more: what an older version stored is ignored, and not written again
-        let old: Options = serde_json::from_str(r#"{"enabled":false,"tun":true}"#).unwrap();
-        assert!(old.enabled && old.tun);
-        assert!(serde_json::to_value(&old).unwrap().get("enabled").is_none());
+        // There are no switches any more: what an older version stored is ignored, and not written again
+        let old: Options = serde_json::from_str(r#"{"enabled":false,"tun":false}"#).unwrap();
+        assert_eq!(old, Options::default());
+        let written = serde_json::to_value(&old).unwrap();
+        assert!(written.get("enabled").is_none() && written.get("tun").is_none());
+    }
+
+    #[test]
+    fn why_the_other_applications_cannot_connect_is_one_sentence() {
+        for why in [
+            "tailnet の接続を起動できません（Permission denied (os error 13)）",
+            "終了コード 1: configure tun interface: operation not permitted",
+        ] {
+            assert_eq!(
+                unavailable_note(why),
+                "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
+            );
+        }
+        assert!(unavailable_note("no such device").contains("no such device"));
+    }
+
+    #[tokio::test]
+    async fn the_administrator_rights_are_notified_once_for_each_thing_to_approve() {
+        #[cfg(target_os = "linux")]
+        let _env = ENV.lock().await;
+        let dir = std::env::temp_dir().join(format!("pinohub-notice-test-{}", std::process::id()));
+        std::env::set_var("PINOHUB_CONFIG_DIR", &dir);
+        assert!(first_notice("a"));
+        assert!(!first_notice("a"));
+        assert!(first_notice("b"));
+        assert!(needs_approval("setup") && needs_approval("outdated"));
+        assert!(!needs_approval("on") && !needs_approval("unavailable") && !needs_approval("off"));
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The administrator's part on a real Windows, without the UAC question: an elevated CI runner only (it registers
+    /// tasks and writes `%ProgramData%\Pinohub`). `PINOHUB_CORE` is the real core.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "changes the machine: run by CI"]
+    async fn privileged_windows_keeps_the_old_elevated_core_until_approved() {
+        let real = core_path().expect("PINOHUB_CORE");
+        let dir = std::env::temp_dir().join(format!("pinohub-admin-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let layout = elevated::Layout::current().unwrap();
+        assert!(elevated::administrator());
+
+        // The approval, then the app with the same core
+        setup(&Options::default()).unwrap();
+        let first = elevated::installed(&layout).unwrap();
+        let tunnel = Tunnel::start(|| {});
+        wait_for_tun(&tunnel, "on").await;
+        let adapter = elevated_powershell("(Get-NetAdapter -Name 'pinohub').Status");
+        assert!(adapter.contains("Up"), "{adapter}");
+
+        // An update: another core in the app's folder (bytes after an .exe do not change what it does)
+        let newer = dir.join("pinohub-core.exe");
+        let mut bytes = std::fs::read(&real).unwrap();
+        bytes.push(0);
+        std::fs::write(&newer, bytes).unwrap();
+        std::env::set_var("PINOHUB_CORE", &newer);
+        tunnel.kick();
+        wait_for_tun(&tunnel, "outdated").await;
+        assert_eq!(elevated::installed(&layout).unwrap(), first);
+
+        // Approved: the new core replaces the old one while Pinohub runs
+        setup(&Options::default()).unwrap();
+        tunnel.kick();
+        wait_for_tun(&tunnel, "on").await;
+        assert_eq!(
+            elevated::file_hash(&layout.exe).unwrap(),
+            elevated::file_hash(&newer).unwrap()
+        );
+        // Stop the loop before the uninstall
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
+        wait_for_tun(&tunnel, "off").await;
+
+        // The uninstaller's own command (NSIS writes `$` as `$$`)
+        let hooks = include_str!("../../windows/hooks.nsh");
+        let command = hooks
+            .split_once("-Command $\\\"")
+            .and_then(|(_, rest)| rest.split_once("$\\\"\" SW_HIDE"))
+            .expect("the uninstall command")
+            .0
+            .replace("$$", "$");
+        elevated_powershell(&command);
+        assert!(!layout.dir.exists());
+        assert_eq!(
+            elevated_powershell(&elevated::state_script()).trim(),
+            "Missing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(windows)]
+    async fn wait_for_tun(tunnel: &Tunnel, tun: &str) {
+        let wait = async {
+            loop {
+                let s = tunnel.status();
+                // `login`: the core answers over its API (nobody signs in here)
+                if s.tun == tun && (tun == "off" || s.state == "login") {
+                    return;
+                }
+                tokio::time::sleep(Duration::from_millis(200)).await;
+            }
+        };
+        tokio::time::timeout(Duration::from_secs(90), wait)
+            .await
+            .unwrap_or_else(|_| panic!("{tun}: {:?}", tunnel.status()));
+    }
+
+    #[cfg(windows)]
+    fn elevated_powershell(script: &str) -> String {
+        let out = std::process::Command::new("powershell.exe")
+            .args([
+                "-NoProfile",
+                "-NonInteractive",
+                "-EncodedCommand",
+                &elevated::encode_command(script),
+            ])
+            .output()
+            .unwrap();
+        String::from_utf8_lossy(&out.stdout).into_owned()
     }
 }

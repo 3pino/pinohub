@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.15-beta.2
+最終更新: v0.3.16-beta.4
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -143,7 +143,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
   └─ pinohub-core（sing-box-lx + パッチ。子プロセス）     core/build.sh desktop
        ├─ mixed inbound 127.0.0.1:<ポート>（SOCKS5・HTTP）
        ├─ tailscale endpoint（ユーザー空間）
-       ├─ tun inbound（設定でオンのとき。tailnet のアドレスのみを入れる。権限が要る）
+       ├─ tun inbound（tailnet のアドレスのみを入れる。権限が要り、無ければ作らない）
        └─ api サービス 127.0.0.1:<ポート>（状態を尋ねる API）
 
 サーバーとの接続 ──> SOCKS5（名前もコアに解かせる） ──> tailnet
@@ -156,14 +156,32 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
-- **tun**: 「他のアプリケーションでも使えるようにする」で有効にします。tailnet のアドレスと DNS のみを tun に入れます。オンのときは、tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。オフのときは着信を受け付けません。
+- **tun**: 常に使います（設定はありません。以前の設定ファイルの `tunnel.tun` は無視します）。tailnet のアドレスと DNS のみを tun に入れます。tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。権限が無くて tun を作れないときは、プロキシのみで動き、着信を受け付けません。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
 - **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
 - **権限**:
-  - **Linux**: `.deb` の postinst は、`root` と `sudo` グループのみが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無ければプロキシに戻ります。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスには限定されません。
-  - **Windows**: 管理者権限（UAC）を 1 回のみ求める（トグルを入れたとき）。`%ProgramData%\Pinohub\core\`（管理者のみが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」のみで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」のみにし、タスクが動かすコアと設定も管理者のみが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアや管理者用の設定が更新されたりしたときは、許可をもう一度求める（`setup.json` の指紋と合わない間はプロキシのみ）。ポートと `api` の秘密は、設定のときに決めて固定する。Windows は Hyper-V・WSL・Docker のために、使えないポートの範囲を予約し、再起動で動かす。固定したポートがその範囲に入ると、コアは `listen … bind: An attempt was made to access a socket in a way forbidden by its access permissions` で、すぐ終わる（タスクの結果は 1）。Pinohub は、起動の前にポートを自分で開いてみて、拒まれたら、許可をもう一度求める状態に戻す（新しいポートを決め直す）。タスクが動いている間は、ポートが使用中なので調べない。アンインストールで全部消す（NSIS のフック）
+  - **Linux**: `.deb` の postinst は、`root` と `sudo` グループのみが実行できる `/usr/lib/pinohub/pinohub-core` に `CAP_NET_ADMIN` を付けます。通常の `/usr/bin/pinohub-core` には付けません。権限が無い、または tun を付けたコアがすぐ終わるときは、プロキシに戻り、理由をホームに出します（オプションの保存か、Pinohub の再起動で、もう一度試します）。`50-pinohub.rules` はローカルでアクティブな `sudo` グループのセッションに限り、リンクの DNS 設定を許可します。この許可は Pinohub のプロセスには限定されません。
+  - **Windows**: 管理者権限（UAC）を 1 回のみ求める（初期設定のログインの次の画面か、ホーム・設定の「許可」を押したとき。起動や更新の直後には出さない）。`%ProgramData%\Pinohub\core\`（管理者のみが書ける）にコアのコピー・設定・ノードの状態を置き、タスク `Pinohub Core`（最上位の特権・S4U。トリガーなし）と `Pinohub Core Stop` を登録する。以降、Pinohub はタスクを「始める」のみで、確認なしにコアを動かせる。**利用者がタスクを変えられたら、確認なしの管理者権限になる**ので、タスクの権限は「読む・始める」のみにし、タスクが動かすコアと設定も管理者のみが書ける場所に置く。その代わり、名前・認証キー・コントロールサーバーを変えたり、コアや管理者用の設定が更新されたりしたときは、許可をもう一度求める（下の「Windows の状態」）。ポートと `api` の秘密は、設定のときに決めて固定する。Windows は Hyper-V・WSL・Docker のために、使えないポートの範囲を予約し、再起動で動かす。固定したポートがその範囲に入ると、コアは `listen … bind: An attempt was made to access a socket in a way forbidden by its access permissions` で、すぐ終わる（タスクの結果は 1）。Pinohub は、起動の前にポートを自分で開いてみて、拒まれたら、許可をもう一度求める状態に戻す（新しいポートを決め直す）。タスクが動いている間は、ポートが使用中なので調べない。アンインストールで全部消す（NSIS のフック）
   - タスク `Pinohub Core` が動かすのは、コアではなく `run-core.cmd`。コアを起動し、標準エラーを `core.stderr.log` に残す（タスクは捨てる）。起動のたびに、前の回の `core.log` と `core.stderr.log` を `core.prev.log`・`core.stderr.prev.log` に移す。コアの終了コードが、タスクの結果になる
   - このタスクのコアを Pinohub が終わるときに止めるのは `Pinohub Core Stop`（SYSTEM で `stop-core.ps1`）。`schtasks /End` が止めるのは `run-core.cmd` のみで、起動したコアは残る（実機で確認）。`stop-core.ps1` は、パスが `%ProgramData%\Pinohub\core\pinohub-core.exe` のコアを止めてから、タスクを止める。利用者の `pinohub-core`（tun なし）は止めない。強制終了後のコアは、同じ設定なら次の起動で再利用し、別の設定なら停止する
+- **Windows の状態**（`elevated::choose`。試験は `what_runs_for_each_state_of_a_windows_pc`）:
+
+  | 状態 | 動くもの | 画面 |
+  | --- | --- | --- |
+  | 初回、断った、許可なしで更新した（以前のスイッチがオフ） | プロキシ | 管理者権限が必要（許可） |
+  | 許可した、コアが同じ版への更新 | 管理者用のコア | ― |
+  | 更新でコアが新しくなった（断っても同じ） | 前に許可した管理者用のコア | 管理者権限が必要（許可） |
+  | 名前・認証キー・コントロールサーバーを変えて、断った | プロキシ | 管理者権限が必要（許可） |
+  | 残せないほど古い設定、固定ポートが予約された | プロキシ | 管理者権限が必要（許可） |
+  | 前の管理者用のコアが起動できない | プロキシ | 管理者権限が必要（許可） |
+  | 許可した今のコアが起動できない | プロキシ | 理由（ボタンなし） |
+  | 管理者でないユーザー | プロキシ | 理由（ボタンなし） |
+  | Tailscale アプリが動作中 | コアなし | Tailscale アプリが動作中 |
+  | アンインストール | タスクと `%ProgramData%\Pinohub\core` を削除 | ― |
+
+  通知は、起動のときに、許可するものが前に通知したものと違う場合のみ出す（`tunnelNotice`）。管理者かどうかは、`whoami /groups` の `S-1-5-32-544` で見る。
+- **古い管理者用のコア**: 残すのは、`%ProgramData%` のコアのハッシュと今のオプションから、`setup.json` の指紋が作れるときのみ（許可で置いたファイルのまま、同じオプション）。状態を尋ねるのは、アプリに同梱した新しいコアの `api` コマンド。新しいアプリで前の設定や API が使えなくなる変更、または前のコアを動かしてはいけない修正（セキュリティ）を入れるときは、`SETUP_VERSION` を上げて、`OLDEST_USABLE_SETUP` も同じ値にする。そうすると、許可するまではプロキシになる。
+- **CI**: Linux は、本物のコアが権限なしで失敗し、`CAP_NET_ADMIN` ありで tun の経路を作ることを確認する（`scripts/test-tun-privilege.sh`）。Windows は、管理者のランナーで、設定・タスクの起動・更新後に前のコアが動くこと・許可での置き換え・アンインストールのコマンドを確認する（`privileged_windows_…`）。UAC の画面・管理者でないユーザー・NSIS のアンインストーラーは、実機で確認する。
 - **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身のみが使う
 - **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` のみで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
 - **デバイスの名前**: 既定は `pinohub-<PC の名前>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。

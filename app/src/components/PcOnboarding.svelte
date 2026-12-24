@@ -4,6 +4,7 @@
   import LogIn from '@lucide/svelte/icons/log-in';
   import Power from '@lucide/svelte/icons/power';
   import X from '@lucide/svelte/icons/x';
+  import { isLinuxDesktop } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
@@ -16,7 +17,7 @@
   import { native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import PcLoginDialog from './PcLoginDialog.svelte';
-  import PcUseByOtherApps from './PcUseByOtherApps.svelte';
+  import PcOtherApps from './PcOtherApps.svelte';
   import ServerPicker from './ServerPicker.svelte';
 
   // A PC's first-run setup, one step per screen. The steps whose result can be read move on by themselves once
@@ -24,11 +25,13 @@
   let { mode, onclose }: { mode: 'first' | 'again'; onclose: () => void } = $props();
 
   type StepId = 'welcome' | 'login' | 'server' | 'apps' | 'startup';
-  const STEPS: { id: StepId; title: string; auto?: boolean }[] = [
+  type Step = { id: StepId; title: string; auto?: boolean };
+  // Windows asks for the administrator rights right after the login; on Linux the .deb has given them
+  const STEPS: Step[] = [
     { id: 'welcome', title: 'Pinohub' },
     { id: 'login', title: 'tailnet にログイン', auto: true },
+    ...(isLinuxDesktop() ? [] : [{ id: 'apps', title: '他のアプリケーション' } satisfies Step]),
     { id: 'server', title: 'サーバー', auto: true },
-    { id: 'apps', title: '他のアプリケーション' },
     { id: 'startup', title: 'ログイン時に起動' },
   ];
 
@@ -56,13 +59,16 @@
       case 'server':
         // Not the address alone: the connection must work
         return server?.state === 'connected';
+      case 'apps':
+        // Allowed, or nothing to allow (not an administrator, the Tailscale app)
+        return tunnel?.tun === 'on' || tunnel?.tun === 'unavailable' || tunnel?.state === 'conflict';
       default:
         return true;
     }
   });
   // Both connections can also be configured later: e.g. a custom control server is set outside the wizard.
-  const canSkip = $derived(current.id === 'login' || current.id === 'server');
-  const loaded = $derived(current.id === 'login' ? !!tunnel : current.id === 'server' ? !!server : true);
+  const canSkip = $derived(current.id === 'login' || current.id === 'apps' || current.id === 'server');
+  const loaded = $derived(current.id === 'login' || current.id === 'apps' ? !!tunnel : current.id === 'server' ? !!server : true);
 
   // A step that becomes done while it is shown moves on by itself. One that was done already when it was first
   // read does not (set up before, or going back): the user presses 次へ.
@@ -172,7 +178,7 @@
         <ServerPicker />
       {:else if current.id === 'apps'}
         <Section title="tailnet">
-          <PcUseByOtherApps />
+          <PcOtherApps />
         </Section>
       {:else if current.id === 'startup'}
         <Section title="PC の設定">

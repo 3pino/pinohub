@@ -9,7 +9,8 @@
 //!   of the user cannot swap what runs with the privilege.
 //! - `config.json`, `setup.json`: the core's config (the ports and the secret are fixed in it) and what it was made
 //!   from. The user cannot change them either; a changed option (the node's name, the auth key, ...) or a new core
-//!   needs the approval again (`fingerprint`).
+//!   needs the approval again (`fingerprint`). After an update the core set up before goes on until the user approves
+//!   (`choose`).
 //! - `state\`: the node's state (the node's key): administrators only.
 //! - `run-core.cmd`: what the task `Pinohub Core` runs. It starts the core and keeps what the core says on stderr in
 //!   `core.stderr.log` (a task drops it), and sets the last run's `core.log` and `core.stderr.log` aside as `.prev`.
@@ -37,6 +38,10 @@ pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
 const SETUP_VERSION: u32 = 5;
+/// The oldest `SETUP_VERSION` whose elevated core goes on until the user approves again (`Choice::Outdated`). Raise it
+/// (and `SETUP_VERSION`) when this app no longer works with what an older one set up (the config, the core's API), or
+/// when an older elevated core must not run any more (a security fix).
+const OLDEST_USABLE_SETUP: u32 = 5;
 
 /// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The core's path and arguments are the ones the
 /// task used to run directly; the folder is the one the file is in, without its last backslash (a path that ends in
@@ -161,11 +166,79 @@ fn hex(bytes: &[u8]) -> String {
 
 /// What the setup depends on. When it differs from the installed one, the approval is needed again.
 pub fn fingerprint(core_hash: &str, o: &Options, node: &str) -> String {
+    fingerprint_of(SETUP_VERSION, core_hash, o, node)
+}
+
+fn fingerprint_of(version: u32, core_hash: &str, o: &Options, node: &str) -> String {
     let text = format!(
-        "{SETUP_VERSION}\n{core_hash}\n{node}\n{}\n{}",
+        "{version}\n{core_hash}\n{node}\n{}\n{}",
         o.auth_key, o.control_url
     );
     hex(&Sha256::digest(text.as_bytes()))
+}
+
+/// What to do with the administrator's setup.
+#[derive(Debug, Clone, PartialEq)]
+pub enum Choice {
+    /// The user is not an administrator: approving cannot help. The proxy only.
+    NotAdministrator,
+    /// The proxy only until the user approves.
+    Approval,
+    /// The setup is the one for this app and these options.
+    Current(Installed),
+    /// Only the app's core (or the setup's version) is newer: the elevated core set up before goes on until the user
+    /// approves.
+    Outdated(Installed),
+    /// The elevated core of this very setup ends at once: approving again would not help. The proxy only.
+    Failed,
+}
+
+/// What `choose` looks at.
+pub struct Facts<'a> {
+    pub administrator: bool,
+    pub installed: Option<Installed>,
+    /// The hash of the core in the app's folder.
+    pub app_core: &'a str,
+    /// The hash of the elevated copy, the one the task runs; `None` when it is not there.
+    pub elevated_core: Option<&'a str>,
+    pub options: &'a Options,
+    pub node: &'a str,
+    /// A port of the setup is reserved by Windows.
+    pub ports_reserved: bool,
+    /// The elevated core ended at once.
+    pub failed: bool,
+}
+
+pub fn choose(f: Facts) -> Choice {
+    if !f.administrator {
+        return Choice::NotAdministrator;
+    }
+    let (Some(installed), Some(elevated_core)) = (f.installed, f.elevated_core) else {
+        return Choice::Approval;
+    };
+    if f.ports_reserved {
+        return Choice::Approval;
+    }
+    if installed.fingerprint == fingerprint(f.app_core, f.options, f.node) {
+        return if f.failed {
+            Choice::Failed
+        } else {
+            Choice::Current(installed)
+        };
+    }
+    // The old core goes on only if it is the very file the approval put there, set up from these same options
+    let usable = (OLDEST_USABLE_SETUP..=SETUP_VERSION)
+        .any(|v| installed.fingerprint == fingerprint_of(v, elevated_core, f.options, f.node));
+    if usable && !f.failed {
+        Choice::Outdated(installed)
+    } else {
+        Choice::Approval
+    }
+}
+
+/// Whether `whoami /groups /fo csv /nh` lists the local Administrators (listed, as "deny only", while not elevated).
+pub fn lists_administrators(groups: &str) -> bool {
+    groups.contains("\"S-1-5-32-544\"")
 }
 
 /// A PowerShell string in single quotes.
@@ -297,10 +370,11 @@ try {{
   New-ProtectedFolder $parent $reader
   New-ProtectedFolder $dir $reader
   Assert-Tree $dir
-  Stop-Core
-  Stop-ScheduledTask -TaskName $dnsName -ErrorAction SilentlyContinue
+  # The metadata goes first: Pinohub does not start the old core again while it is replaced
   $metadata = Join-Path $dir 'setup.json'
   if (Test-Path -LiteralPath $metadata) {{ Remove-Item -LiteralPath $metadata -Force }}
+  Stop-Core
+  Stop-ScheduledTask -TaskName $dnsName -ErrorAction SilentlyContinue
   Copy-Retry $source $exe
   $state = Join-Path $dir 'state'
   $importState = -not (Test-Path -LiteralPath $state)
@@ -461,6 +535,13 @@ mod run {
             .creation_flags(0x0800_0000)
             .output()
     }
+
+    pub fn groups() -> std::io::Result<Output> {
+        std::process::Command::new("whoami.exe")
+            .args(["/groups", "/fo", "csv", "/nh"])
+            .creation_flags(0x0800_0000)
+            .output()
+    }
 }
 
 /// Runs `inner` elevated. The error is what to tell the user.
@@ -494,6 +575,19 @@ pub fn identity() -> Result<(String, String), String> {
     let out = run::whoami().map_err(|e| e.to_string())?;
     parse_whoami(&String::from_utf8_lossy(&out.stdout))
         .ok_or_else(|| "利用者を確認できません".to_owned())
+}
+
+/// Whether the user is an administrator of this PC (the tasks run with the user's own highest privilege, so another
+/// administrator's password does not help). Taken as one when it cannot be told.
+#[cfg(windows)]
+pub fn administrator() -> bool {
+    static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
+    *IS.get_or_init(|| match run::groups() {
+        Ok(out) if out.status.success() => {
+            lists_administrators(&String::from_utf8_lossy(&out.stdout))
+        }
+        _ => true,
+    })
 }
 
 /// Whether the service of that name is running (`sc query` needs no privilege).
@@ -604,11 +698,116 @@ mod tests {
         };
         assert_ne!(base, fingerprint("aa", &keyed, "n"));
         // A choice that does not reach the core's config does not need the approval again
-        let named = Options {
-            tun: true,
+        let idle = Options {
+            enabled: false,
             ..Options::default()
         };
-        assert_eq!(base, fingerprint("aa", &named, "n"));
+        assert_eq!(base, fingerprint("aa", &idle, "n"));
+    }
+
+    /// The states of a Windows PC (development/tunnel.md, "PC"). The OS's Tailscale is looked at before this
+    /// (`the_core_waits_while_the_os_tailscale_runs`).
+    #[test]
+    fn what_runs_for_each_state_of_a_windows_pc() {
+        let o = Options::default();
+        let renamed = Options {
+            auth_key: "tskey-new".into(),
+            ..Options::default()
+        };
+        let setup = |version: u32| Installed {
+            fingerprint: fingerprint_of(version, "old", &o, "n"),
+            proxy_port: 1,
+            api_port: 2,
+            secret: "s".into(),
+        };
+        let was = setup(SETUP_VERSION);
+        let facts = |installed: Option<Installed>, app_core: &'static str| Facts {
+            administrator: true,
+            elevated_core: installed.as_ref().map(|_| "old"),
+            installed,
+            app_core,
+            options: &o,
+            node: "n",
+            ports_reserved: false,
+            failed: false,
+        };
+        // First run, declined (nothing changes), and an update from "off" without an approval
+        assert_eq!(choose(facts(None, "old")), Choice::Approval);
+        // Approved, and an update from "on" with the same core
+        assert_eq!(
+            choose(facts(Some(was.clone()), "old")),
+            Choice::Current(was.clone())
+        );
+        // A newer core: the old one goes on until the approval (declined: still the old one)
+        assert_eq!(
+            choose(facts(Some(was.clone()), "new")),
+            Choice::Outdated(was.clone())
+        );
+        // A setup too old to keep, an elevated copy that is not the approved file, and changed options
+        let older = setup(OLDEST_USABLE_SETUP - 1);
+        assert_eq!(choose(facts(Some(older), "new")), Choice::Approval);
+        let swapped = Facts {
+            elevated_core: Some("other"),
+            ..facts(Some(was.clone()), "new")
+        };
+        assert_eq!(choose(swapped), Choice::Approval);
+        let changed = Facts {
+            options: &renamed,
+            ..facts(Some(was.clone()), "new")
+        };
+        assert_eq!(choose(changed), Choice::Approval);
+        let gone = Facts {
+            elevated_core: None,
+            ..facts(Some(was.clone()), "old")
+        };
+        assert_eq!(choose(gone), Choice::Approval);
+        let reserved = Facts {
+            ports_reserved: true,
+            ..facts(Some(was.clone()), "old")
+        };
+        assert_eq!(choose(reserved), Choice::Approval);
+        // Not an administrator, set up before or not
+        for installed in [None, Some(was.clone())] {
+            let user = Facts {
+                administrator: false,
+                ..facts(installed, "new")
+            };
+            assert_eq!(choose(user), Choice::NotAdministrator);
+        }
+        // The core ends at once: an old one asks for the approval, the current one does not ask again
+        let old_fails = Facts {
+            failed: true,
+            ..facts(Some(was.clone()), "new")
+        };
+        assert_eq!(choose(old_fails), Choice::Approval);
+        let new_fails = Facts {
+            failed: true,
+            ..facts(Some(was), "old")
+        };
+        assert_eq!(choose(new_fails), Choice::Failed);
+    }
+
+    #[test]
+    fn the_administrators_group_is_found_by_its_sid() {
+        let admin = r#""BUILTIN\Administrators","Alias","S-1-5-32-544","Group used for deny only""#;
+        let user = r#""BUILTIN\Users","Alias","S-1-5-32-545","Mandatory group""#;
+        assert!(lists_administrators(admin));
+        assert!(!lists_administrators(user));
+    }
+
+    #[test]
+    fn the_uninstaller_removes_what_the_approval_set_up() {
+        let hooks = include_str!("../../windows/hooks.nsh");
+        // Every task, by the names the setup registers, and the folder; not at an update
+        assert!(hooks.contains("foreach ($$s in @('',' Stop',' Dns'))"));
+        assert!(hooks.contains("$$n='Pinohub Core'+$$s"));
+        assert_eq!(
+            [TASK, TASK_STOP, TASK_DNS],
+            ["Pinohub Core", "Pinohub Core Stop", "Pinohub Core Dns"]
+        );
+        assert!(hooks.contains("Unregister-ScheduledTask"));
+        assert!(hooks.contains("[IO.Directory]::Delete($$d,$$true)"));
+        assert!(hooks.contains("${If} $UpdateMode <> 1"));
     }
 
     #[test]
@@ -633,6 +832,11 @@ mod tests {
         assert!(
             script.find("Assert-Tree $dir").unwrap()
                 < script.find("Copy-Retry $source $exe").unwrap()
+        );
+        // The old setup is no longer offered to Pinohub while its core is replaced
+        assert!(
+            script.find("Remove-Item -LiteralPath $metadata").unwrap()
+                < script.find("\n  Stop-Core\n").unwrap()
         );
         assert!(
             script.find(".SetSecurityDescriptor(").unwrap()

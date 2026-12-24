@@ -15,7 +15,7 @@
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
-  import { pcTunLabel } from '../lib/checks';
+  import { pcTunProblem } from '../lib/checks';
   import { copyButtonDescription } from '../lib/copyStatus';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
@@ -199,7 +199,7 @@
         <SettingRow
           name="tailnet"
           icon={Network}
-          description={hub.pcTunnel?.tun === 'setup' ? pcTunLabel(hub.pcTunnel) : undefined}
+          description={pcTunProblem(hub.pcTunnel)?.approve ? pcTunProblem(hub.pcTunnel)?.name : undefined}
           onclick={() => (ui.settingsSub = 'tunnel')}
         />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />

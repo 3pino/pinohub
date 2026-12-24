@@ -3,7 +3,7 @@
 //! tailnet goes to the tailscale endpoint, the rest goes out directly. The `api` service on a local port lets
 //! pinohub ask the core for the tailnet's state (`sing-box api tailscale status`).
 //!
-//! With `tun`, the tailnet's addresses (only those: the rest of the network is not touched) are routed into a tun
+//! With `tun` (always, unless there is no privilege for it), the tailnet's addresses (only those: the rest of the network is not touched) are routed into a tun
 //! device too, so any program of the OS (ssh, SMB, a browser) reaches the tailnet without the proxy. Making the
 //! device needs a privilege (Linux: CAP_NET_ADMIN on the core; Windows: the elevated task, `elevated.rs`).
 //!

@@ -6,6 +6,7 @@
   import LogIn from '@lucide/svelte/icons/log-in';
   import LoginDialog from './LoginDialog.svelte';
   import PcLoginDialog from './PcLoginDialog.svelte';
+  import PcOtherApps from './PcOtherApps.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -134,6 +135,7 @@
       {@const t = hub.pcTunnel}
       {@const list = t.state === 'running' ? devices(t.hostname, t.selfIp, t.selfDns, t.peers) : []}
       <Section title="tailnet">
+        <PcOtherApps problemsOnly />
         {#if list.length > 0}
           <TailnetDevices devices={list} console={controlUrl === ''} />
         {:else}
