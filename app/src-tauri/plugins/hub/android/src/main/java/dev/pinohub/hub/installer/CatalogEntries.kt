@@ -21,12 +21,12 @@ internal val CATALOG_ENTRIES = listOf(
     Catalog.Entry(
         "offsave", "Offsave", "dev.offsave.app", "3pino/offsave",
         "c8320a2ab0a5f898665a9ee64f3b285338293af4bc60c641b5392c31bb1ade0a",
-        "友達どうしで、スクリーンタイムを見守る",
+        "相互監視型スクリーンタイム",
     ),
     Catalog.Entry(
         "widfull", "Widfull", "dev.widfull.app", "3pino/widfull",
         "702ec5db7b391964865458e3456b9b87348e3c33a499aafd2ac21a1680085d37",
-        "ロック画面・通知・ランチャーのカスタム",
+        "ロック画面・通知・ランチャーのカスタム (Android)",
         betaOnly = true,
     ),
 )
