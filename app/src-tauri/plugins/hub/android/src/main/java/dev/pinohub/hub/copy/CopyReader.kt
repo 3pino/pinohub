@@ -1,5 +1,6 @@
 package dev.pinohub.hub.copy
 
+import android.app.KeyguardManager
 import android.content.ClipData
 import android.content.ClipboardManager
 import android.content.Context
@@ -9,12 +10,14 @@ import android.net.Uri
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import android.provider.Settings
 import android.view.Gravity
 import android.view.View
 import android.view.WindowManager
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.push.Clips
+import dev.pinohub.hub.push.PushClient
 import java.util.concurrent.Executors
 
 /**
@@ -73,7 +76,7 @@ object CopyReader {
             // Wait for the already-attached overlay to gain focus and read the latest primary clip.
             if (activeView != null) return@post
             if (!Settings.canDrawOverlays(app)) {
-                AppLog.w(TAG, "no permission to draw over other apps")
+                AppLog.w(TAG, "not sent: no permission to draw over other apps")
                 return@post
             }
             try {
@@ -118,7 +121,8 @@ object CopyReader {
                 val timeout = Runnable {
                     if (!handled) {
                         handled = true
-                        AppLog.w(TAG, "focus overlay timed out")
+                        val locked = app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
+                        AppLog.w(TAG, "not sent: no focus in $FOCUS_TIMEOUT_MS ms (screen locked: ${if (locked) "yes" else "no"})")
                         detach(probeView)
                     }
                 }
@@ -128,7 +132,7 @@ object CopyReader {
                 timeoutRunnable = timeout
                 main.postDelayed(timeout, FOCUS_TIMEOUT_MS)
             } catch (t: Throwable) {
-                AppLog.w(TAG, "could not attach focus overlay", t)
+                AppLog.w(TAG, "not sent: could not attach focus overlay", t)
                 cancel()
             }
         }
@@ -154,8 +158,13 @@ object CopyReader {
     }
 
     private fun readAndDispatch(ctx: Context) {
-        val clip = runCatching { ctx.getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull() ?: return
-        val snapshot = extract(ctx, clip) ?: return
+        val clip = runCatching { ctx.getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
+        val snapshot = clip?.let { extract(ctx, it) }
+        if (snapshot == null) {
+            AppLog.i(TAG, "not sent: the clipboard gave nothing to read")
+            return
+        }
+        if (inFlightSignature != null) AppLog.i(TAG, "waiting: an earlier send has not finished")
         sender.execute { send(ctx, snapshot) }
     }
 
@@ -165,34 +174,43 @@ object CopyReader {
         if (clip.itemCount <= 0) return null
         val sensitive = clip.description?.extras?.getBoolean(CopyRules.EXTRA_IS_SENSITIVE, false) == true
         val item = clip.getItemAt(0)
-        val uri = item.uri
-        val text = item.text?.toString() ?: if (uri == null) item.coerceToText(ctx)?.toString() else null
+        var uri = item.uri
+        var text = item.text?.toString() ?: if (uri == null) item.coerceToText(ctx)?.toString() else null
+        // A web or app link put there as an address is not a file to open: send the address itself
+        if (text.isNullOrBlank() && uri != null && !CopyRules.isFileAddress(uri.scheme)) {
+            text = uri.toString()
+            uri = null
+        }
         val signature = CopyRules.clipSignature(text, uri?.toString())
         return Snapshot(text = text, uri = uri, signature = signature, sensitive = sensitive)
     }
 
     private fun send(ctx: Context, snapshot: Snapshot) {
         if (!CopyRules.shouldSendClip(snapshot.signature, snapshot.sensitive, lastSignature, inFlightSignature)) {
-            if (snapshot.sensitive) AppLog.i(TAG, "skipped sensitive clipboard content")
+            AppLog.i(TAG, "not sent: ${CopyRules.skipReason(snapshot.signature, snapshot.sensitive)}")
             return
         }
         val sig = snapshot.signature ?: return
         inFlightSignature = sig
+        val isFile = snapshot.text.isNullOrBlank()
+        val started = SystemClock.elapsedRealtime()
+        fun took() = "${SystemClock.elapsedRealtime() - started} ms"
         try {
             when {
                 !snapshot.text.isNullOrBlank() -> {
                     Clips.sendText(ctx, snapshot.text, emptyList())
                     lastSignature = sig
-                    AppLog.i(TAG, "auto-sent text clip")
+                    AppLog.i(TAG, "sent: text, ${snapshot.text.length} chars, ${took()}")
                 }
                 snapshot.uri != null -> {
                     Clips.sendFile(ctx, snapshot.uri, emptyList())
                     lastSignature = sig
-                    AppLog.i(TAG, "auto-sent file clip")
+                    AppLog.i(TAG, "sent: file, ${took()}")
                 }
             }
         } catch (t: Throwable) {
-            AppLog.w(TAG, "auto-send failed: ${t.message ?: t.javaClass.simpleName}")
+            val why = CopyRules.failureReason(t, isFile, offline = PushClient.http() == null)
+            AppLog.w(TAG, "not sent: $why, ${took()}")
         } finally {
             if (inFlightSignature == sig) inFlightSignature = null
         }
