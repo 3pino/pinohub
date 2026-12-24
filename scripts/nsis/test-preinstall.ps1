@@ -77,6 +77,7 @@ try {
   $procs += $p1
   Start-Sleep -Milliseconds 300
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 exited early' }
+  $beforeMove = (Get-Item -LiteralPath $cliPath).CreationTimeUtc.Ticks
   Invoke-Harness
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 stopped unexpectedly' }
   $dirListing = (Get-ChildItem -LiteralPath $dir | ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
@@ -84,8 +85,21 @@ try {
   Assert-Hash $cliPath $sleeperHash 'case2-running-cancel-keeps-cli'
   $oldFiles = @(Get-ChildItem -LiteralPath $dir -Filter 'pinohub.exe.old*')
   if ($oldFiles.Count -eq 0) {
-    $mod = try { $p1.MainModule.FileName } catch { "error: $_" }
-    throw "case2-running: expected a renamed pinohub.exe.old* file (dir: $dirListing, p1.MainModule: $mod)"
+    $afterMove = (Get-Item -LiteralPath $cliPath).CreationTimeUtc.Ticks
+    $overwriteResult = try {
+      [System.IO.File]::WriteAllBytes($cliPath, [System.Text.Encoding]::ASCII.GetBytes('overwrite-probe'))
+      'ok'
+    } catch { "ERR: $($_.Exception.Message)" }
+    $probePath = Join-Path $dir 'probe.exe'
+    Copy-Item -LiteralPath $sleeper -Destination $probePath -Force
+    $pp = Start-Process -FilePath $probePath -PassThru
+    $procs += $pp
+    Start-Sleep -Milliseconds 300
+    $probeMove = try { [System.IO.File]::Move($probePath, "$probePath.old"); 'ok' } catch { "ERR: $($_.Exception.Message)" }
+    $probeCopy = try { [System.IO.File]::Copy("$probePath.old", $probePath, $true); 'ok' } catch { "ERR: $($_.Exception.Message)" }
+    $probeDel = try { [System.IO.File]::Delete("$probePath.old"); 'ok' } catch { "ERR: $($_.Exception.Message)" }
+    $probeListing = (Get-ChildItem -LiteralPath $dir -Filter 'probe*' | ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
+    throw "case2-running: no .old* (dir: $dirListing; created before=$beforeMove after=$afterMove; overwrite=$overwriteResult; probe move=$probeMove copy=$probeCopy del=$probeDel listing=$probeListing)"
   }
   Write-Host "case 2 (running cancel keeps pinohub.exe, no reboot flag, old=$($oldFiles.Name -join ',')): passed"
 
