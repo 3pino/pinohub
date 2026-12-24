@@ -10,7 +10,6 @@ pub const ENTRIES: [Entry; 5] = [
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEVCNEE0MEQwMjUwNzJFQ0EKUldUS0xnY2wwRUJLNjh0c0JXZ2pHUWdDNWhSWGFOMmhxSXZvK2FlcGVyakFVMyt6L1g5bDY5am0K",
         description: "スーパーアプリ: tailnet と AdGuard の常駐、Shizuku でのアプリのインストールと更新、3pino Works Server のアドレスの管理",
         product: "pinohub",
-        appimage: false,
         machine_wide: false,
     },
     Entry {
@@ -21,7 +20,6 @@ pub const ENTRIES: [Entry; 5] = [
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEM0Q0ZENDdBREMwM0E4NzUKUldSMXFBUGNldFRQeEE3THkzejBUQzZoTm0ySnBwNU5vWkRKenlpeUVKMGRiUkx4c0ZPWnZsNHMK",
         description: "Discord の代わりの SNS",
         product: "disnans",
-        appimage: true,
         machine_wide: false,
     },
     Entry {
@@ -32,7 +30,6 @@ pub const ENTRIES: [Entry; 5] = [
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IDZCMjI1MkMxNUZENDQ5NzcKUldSM1NkUmZ3VklpYS81MFBHL3JFZGVRZStlYVJHMVFLS2dMNVpSNFIxTHdRTWpTSEhRd3FrbTMK",
         description: "ファイルエクスプローラー",
         product: "fixplor",
-        appimage: true,
         machine_wide: false,
     },
     Entry {
@@ -43,7 +40,6 @@ pub const ENTRIES: [Entry; 5] = [
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEYxQjE2QkNGNkNENDk5QUUKUldTdW1kUnN6MnV4OFVWcmhIOFBnZG52TGF3RFdxOHN2Q21xZUI1VzNtVGRsVEdXVGhodGc0TkYK",
         description: "日本語 IME（fcitx5, Windows）",
         product: "kakiume-tool",
-        appimage: false,
         machine_wide: true,
     },
     Entry {
@@ -54,7 +50,6 @@ pub const ENTRIES: [Entry; 5] = [
         pubkey: "dW50cnVzdGVkIGNvbW1lbnQ6IG1pbmlzaWduIHB1YmxpYyBrZXk6IEEyQTY4NDc0NDdFOEZFNEMKUldSTS91aEhkSVNtb3YxdHlUU3lYb3NJYjI4RWJVZ1BpbnNsOHBkMjg2Y2tjSG1STzk2RlhFelcK",
         description: "友達どうしで、スクリーンタイムを見守る",
         product: "offsave",
-        appimage: true,
         machine_wide: false,
     },
 ];

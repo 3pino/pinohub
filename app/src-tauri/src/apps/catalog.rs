@@ -16,10 +16,6 @@ pub struct Entry {
     /// The name the app's installer gives it: the deb's package and its executable, and the Windows uninstall key
     /// (the `productName` of its `tauri.conf.json`). The id for most apps.
     pub product: &'static str,
-    /// Whether the release has an AppImage (an input method goes into the system, so Kakiume does not; Pinohub's
-    /// core needs the deb's capability). Without one, a PC without dpkg cannot install it.
-    #[cfg_attr(windows, allow(dead_code))]
-    pub appimage: bool,
     /// Whether the installer is for every user of the PC (it needs the administrator's rights on Windows).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub machine_wide: bool,
@@ -37,7 +33,6 @@ pub fn by_id(id: &str) -> Option<&'static Entry> {
 #[allow(dead_code)]
 pub enum Package {
     Deb,
-    AppImage,
     /// The NSIS installer (Windows).
     Setup,
 }
@@ -47,7 +42,6 @@ impl Entry {
     pub fn asset_name(&self, version: &str, package: Package) -> String {
         let suffix = match package {
             Package::Deb => "amd64.deb",
-            Package::AppImage => "amd64.AppImage",
             Package::Setup => "x64-setup.exe",
         };
         format!("{}_{}_{}", self.id, version, suffix)
@@ -286,11 +280,10 @@ mod tests {
     }
 
     #[test]
-    fn kakiume_is_a_deb_and_an_installer_for_every_user() {
+    fn kakiume_is_installed_for_every_user_under_its_product_name() {
         let e = by_id("kakiume").unwrap();
         // Its deb package, executable and Windows uninstall key are the product name, not the id
         assert_eq!(e.product, "kakiume-tool");
-        assert!(!e.appimage);
         assert!(e.machine_wide);
         assert_eq!(
             e.asset_name("0.11.11-beta.1", Package::Deb),
@@ -300,10 +293,10 @@ mod tests {
             e.asset_name("0.11.10", Package::Setup),
             "kakiume_0.11.10_x64-setup.exe"
         );
-        // The others are named by their id, and come in every form
+        // The others are named by their id, and are installed for the user
         let f = by_id("fixplor").unwrap();
         assert_eq!(f.product, "fixplor");
-        assert!(f.appimage && !f.machine_wide);
+        assert!(!f.machine_wide);
     }
 
     #[test]
@@ -312,10 +305,6 @@ mod tests {
         assert_eq!(
             e.asset_name("0.1.45", Package::Deb),
             "fixplor_0.1.45_amd64.deb"
-        );
-        assert_eq!(
-            e.asset_name("0.1.45", Package::AppImage),
-            "fixplor_0.1.45_amd64.AppImage"
         );
         assert_eq!(
             e.asset_name("0.1.45", Package::Setup),
