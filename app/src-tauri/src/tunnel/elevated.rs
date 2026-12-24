@@ -330,7 +330,9 @@ fn b64(bytes: &[u8]) -> String {
 
 fn script_head(layout: &Layout) -> String {
     format!(
-        r"$ErrorActionPreference = 'Stop'
+        r"# Global: the ScheduledTasks commands are a module's and do not see the variable of this script block, so a
+# task that could not be registered would pass for a setup that worked
+$global:ErrorActionPreference = 'Stop'
 $log = Join-Path $env:TEMP 'pinohub-setup.log'
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
 $dir = {dir}
@@ -556,7 +558,7 @@ pub fn launcher(inner: &str) -> String {
 
 pub fn start_script() -> String {
     format!(
-        "$ErrorActionPreference = 'Stop'; Start-ScheduledTask -TaskName {}",
+        "$ErrorActionPreference = 'Stop'; $ProgressPreference = 'SilentlyContinue'; Start-ScheduledTask -TaskName {}",
         quote(TASK)
     )
 }
@@ -993,6 +995,7 @@ mod tests {
         );
         // The new core is checked beside the old one, before the old setup is touched; a failure after that goes back
         assert!(script.contains("$sourceHash = 'ab'"));
+        assert!(script.contains("$global:ErrorActionPreference = 'Stop'"));
         let order = [
             "Assert-Tree $dir",
             "Copy-Retry $source $newExe",
