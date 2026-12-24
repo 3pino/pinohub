@@ -106,63 +106,111 @@ jobs:
           $envKey = 'HKCU:\Environment'
           $markKey = 'HKCU:\Software\pinohub-cli-path'
 
-          function Get-UserPath { (Get-ItemProperty -Path $envKey -Name Path -ErrorAction SilentlyContinue).Path }
-          function Test-SameValue($a, $b) {
-            if ($null -eq $a -or $null -eq $b) { return ($null -eq $a) -and ($null -eq $b) }
-            return ([string]$a) -ceq ([string]$b)
+          # The value as stored (%VARIABLES% not expanded) and its type
+          function Get-UserPath { (Get-Item $envKey).GetValue('Path', $null, 'DoNotExpandEnvironmentNames') }
+          function Get-UserPathKind {
+            $key = Get-Item $envKey
+            if ($key.GetValueNames() -contains 'Path') { [string]$key.GetValueKind('Path') } else { 'None' }
           }
-          function Test-PathEntry([string]$path, [string]$dir) {
-            if (-not $path) { return $false }
-            return (($path -split ';') -contains $dir)
+          function Set-UserPath($value, [string]$kind) {
+            if ($kind -eq 'None') { Remove-ItemProperty -Path $envKey -Name Path -ErrorAction SilentlyContinue }
+            else { Set-ItemProperty -Path $envKey -Name Path -Value $value -Type $kind }
+          }
+          function New-LongPath([int]$length) {
+            $text = '%USERPROFILE%\length-test;' + ('C:\length-test\padding-entry;' * [int][math]::Ceiling($length / 29))
+            return $text.Substring(0, $length - 1) + ';'
           }
 
-          function Invoke-RoundTrip([bool]$expectAdded, [string]$label) {
-            if (Test-Path $markKey) { throw "${label}: mark key already exists" }
-            $before = Get-UserPath
-            Start-Process -FilePath $setup -ArgumentList '/S' -Wait
-            if (-not (Test-Path $cli)) { throw "${label}: missing CLI $cli" }
+          function Install([string[]]$extra) {
+            Start-Process -FilePath $setup -ArgumentList (@('/S') + $extra) -Wait
+            if (-not (Test-Path $cli)) { throw "missing CLI $cli" }
             $size = (Get-Item $cli).Length
-            if ($size -lt 100000) { throw "${label}: CLI looks like a stub ($size bytes)" }
+            if ($size -lt 100000) { throw "CLI looks like a stub ($size bytes)" }
             & $cli --version
-            if ($LASTEXITCODE -ne 0) { throw "${label}: pinohub --version failed" }
-            $afterInstall = Get-UserPath
-            if ($expectAdded) {
-              if (-not (Test-PathEntry $afterInstall $installDir)) { throw "${label}: PATH missing $installDir" }
-              if (-not (Test-Path $markKey)) { throw "${label}: missing mark key $markKey" }
-            } else {
-              if (-not (Test-SameValue $afterInstall $before)) {
-                throw "${label}: over-long PATH changed"
-              }
-              if (Test-Path $markKey) { throw "${label}: mark key created for over-long PATH" }
-            }
-            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+            if ($LASTEXITCODE -ne 0) { throw 'pinohub --version failed' }
+          }
+          function Uninstall([string[]]$extra) {
+            Start-Process -FilePath $uninstaller -ArgumentList (@('/S') + $extra) -Wait
             $deadline = (Get-Date).AddSeconds(120)
-            while ((Test-Path $cli) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 2 }
-            if (Test-Path $cli) { throw "${label}: uninstaller did not finish" }
-            $after = Get-UserPath
-            if (-not (Test-SameValue $after $before)) {
-              throw "${label}: PATH not restored. before=[$before] after=[$after]"
+            while (((Test-Path $cli) -or (Test-Path $uninstaller)) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 2 }
+            if ((Test-Path $cli) -or (Test-Path $uninstaller)) { throw 'uninstaller did not finish' }
+          }
+
+          function Assert-Path($value, [string]$kind, [string]$label) {
+            $actual = Get-UserPath
+            $actualKind = Get-UserPathKind
+            if ($actualKind -ne $kind -or [string]$actual -cne [string]$value) {
+              throw "${label}: expected $kind of $(([string]$value).Length) chars, got $actualKind of $(([string]$actual).Length): [$actual]"
             }
+          }
+          function Assert-Added($before, [string]$kind, [string]$label) {
+            $added = if ([string]::IsNullOrEmpty($before)) { $installDir } else { "$before;$installDir" }
+            $addedKind = if ($kind -eq 'None') { 'ExpandString' } else { $kind }
+            Assert-Path $added $addedKind $label
+            $entry = (Get-ItemProperty -Path $markKey -ErrorAction SilentlyContinue).Entry
+            if ($entry -cne $installDir) { throw "${label}: wrong mark [$entry]" }
+          }
+          function Assert-Restored($before, [string]$kind, [string]$label) {
+            Assert-Path $before $kind $label
             if (Test-Path $markKey) { throw "${label}: mark key left behind" }
             Write-Host "${label}: OK"
           }
 
-          Invoke-RoundTrip -expectAdded $true -label 'normal PATH'
+          function Invoke-RoundTrip([string]$label) {
+            if (Test-Path $markKey) { throw "${label}: mark key already exists" }
+            $before = Get-UserPath
+            $kind = Get-UserPathKind
+            Install @()
+            Assert-Added $before $kind $label
+            Uninstall @()
+            Assert-Restored $before $kind $label
+          }
 
           $original = Get-UserPath
+          $originalKind = Get-UserPathKind
           try {
-            $segment = 'C:\pinohub-length-test\padding-entry;'
-            $base = if ($original) { ([string]$original).TrimEnd(';') + ';' } else { '' }
-            $pad = $segment * [int][math]::Ceiling(9225 / $segment.Length)
-            $long = ($base + $pad).TrimEnd(';')
-            Set-ItemProperty -Path $envKey -Name Path -Value $long -Type ExpandString
-            Invoke-RoundTrip -expectAdded $false -label 'long PATH (9225 chars)'
-          } finally {
-            if ($null -eq $original) {
-              Remove-ItemProperty -Path $envKey -Name Path -ErrorAction SilentlyContinue
-            } else {
-              Set-ItemProperty -Path $envKey -Name Path -Value ([string]$original) -Type ExpandString
+            Invoke-RoundTrip 'PATH of the runner'
+            foreach ($case in @(@(2732, 'ExpandString'), @(9225, 'ExpandString'), @(9225, 'String'))) {
+              Set-UserPath (New-LongPath $case[0]) $case[1]
+              Invoke-RoundTrip "PATH of $($case[0]) chars ($($case[1]))"
             }
+
+            $before = New-LongPath 2732
+            Set-UserPath $before 'ExpandString'
+            Install @()
+            # As left by an older installer, which skipped a long PATH: the next update adds it
+            Set-UserPath $before 'ExpandString'
+            Remove-Item -Path $markKey
+            Install @('/UPDATE')
+            Assert-Added $before 'ExpandString' 'update adds a missing entry'
+            Uninstall @('/UPDATE')
+            Assert-Added $before 'ExpandString' 'uninstall for an update keeps the entry'
+            Install @('/UPDATE')
+            Assert-Added $before 'ExpandString' 'update does not add it twice'
+            # Removed by the user: updates leave it out
+            Set-UserPath $before 'ExpandString'
+            Install @('/UPDATE')
+            Assert-Path $before 'ExpandString' 'update after the user removed it'
+            Uninstall @()
+            Assert-Restored $before 'ExpandString' 'updates'
+
+            # TEMPORARY: upgrade from the released installer
+            $env:GH_TOKEN = '${{ github.token }}'
+            gh release download v0.3.16-beta.2 --repo 3pino/pinohub --pattern '*x64-setup.exe' --dir old
+            $old = @(Get-ChildItem old/*-setup.exe)[0].FullName
+            foreach ($length in @(2732, 100)) {
+              $before = New-LongPath $length
+              Set-UserPath $before 'ExpandString'
+              Start-Process -FilePath $old -ArgumentList '/S' -Wait
+              if ($length -gt 1000) { Assert-Path $before 'ExpandString' 'old installer skips'; if (Test-Path $markKey) { throw 'old mark' } }
+              else { Assert-Added $before 'ExpandString' 'old installer adds' }
+              Install @('/UPDATE')
+              Assert-Added $before 'ExpandString' "update from released version ($length)"
+              Uninstall @()
+              Assert-Restored $before 'ExpandString' "released version ($length)"
+            }
+          } finally {
+            Set-UserPath $original $originalKind
           }
 
   android:

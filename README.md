@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.16-beta.1
+最終更新: v0.3.16-beta.2
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -55,7 +55,7 @@ Tailscale アプリとは同時に使えません。Tailscale アプリが動作
 
 ### 開発者 CLI（Windows・Linux）
 
-起動中のデスクトップ版 Pinohub と Disnans を操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。
+起動中のデスクトップ版 Pinohub と Disnans を操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。Windows では、インストールの後に開いたターミナルで `pinohub` が使えます。
 
 ```sh
 pinohub dev pinohub screenshot
