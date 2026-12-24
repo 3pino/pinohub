@@ -58,6 +58,28 @@ class CopyRulesTest {
         assertEquals(null, CopyRules.clipSignature(null, ""))
     }
 
+    @Test fun onlyFileAddressesAreOpenedAsFiles() {
+        assertTrue(CopyRules.isFileAddress("content"))
+        assertTrue(CopyRules.isFileAddress("file"))
+        assertTrue(CopyRules.isFileAddress("android.resource"))
+        assertFalse(CopyRules.isFileAddress("https"))
+        assertFalse(CopyRules.isFileAddress("geo"))
+        assertFalse(CopyRules.isFileAddress(null))
+    }
+
+    @Test fun theLogSaysWhyWithoutTheContent() {
+        assertEquals("marked sensitive", CopyRules.skipReason("text:a", isSensitive = true))
+        assertEquals("empty", CopyRules.skipReason(null, isSensitive = false))
+        assertEquals("same as the last clip sent or received", CopyRules.skipReason("text:a", isSensitive = false))
+        val secret = java.io.FileNotFoundException("content://com.example/secret.pdf")
+        assertEquals("file or network error (FileNotFoundException)", CopyRules.failureReason(secret, isFile = true, offline = false))
+        assertEquals("not connected to the server", CopyRules.failureReason(secret, isFile = true, offline = true))
+        assertEquals(
+            "SocketTimeoutException: timeout",
+            CopyRules.failureReason(java.net.SocketTimeoutException("timeout"), isFile = false, offline = false),
+        )
+    }
+
     @Test fun autoSendSkipsSensitiveEmptyDuplicateAndInFlight() {
         val sigA = CopyRules.clipSignature("alpha", null)
         val sigB = CopyRules.clipSignature("beta", null)
