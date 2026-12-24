@@ -48,7 +48,9 @@ jobs:
       - uses: dtolnay/rust-toolchain@stable
       - uses: swatinem/rust-cache@v2
         with:
-          workspaces: app/src-tauri -> target
+          workspaces: |
+            crates/cli -> target
+            app/src-tauri -> target
           shared-key: release-desktop
       - name: Linux の依存ライブラリ
         if: runner.os == 'Linux'
@@ -84,6 +86,84 @@ jobs:
           test -z "$(getcap /usr/bin/pinohub-core)"
           sudo -u nobody test ! -x /usr/lib/pinohub/pinohub-core
           test -r /usr/share/polkit-1/rules.d/50-pinohub.rules
+          test -x /usr/bin/pinohub-app
+          test -x /usr/bin/pinohub
+          test "$(stat -c %s /usr/bin/pinohub)" -ge 100000
+          /usr/bin/pinohub --version
+          /usr/bin/pinohub --help > /dev/null
+      - name: Check Windows NSIS CLI binary and PATH hooks
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $version = (Get-Content app/src-tauri/tauri.conf.json -Raw | ConvertFrom-Json).version
+          $setups = @(Get-ChildItem "app/src-tauri/target/release/bundle/nsis/pinohub_$($version)_*-setup.exe")
+          if ($setups.Count -ne 1) { throw "Expected 1 installer for $version, found $($setups.Count)" }
+          $setup = $setups[0].FullName
+          $installDir = Join-Path $env:LOCALAPPDATA 'pinohub'
+          $cli = Join-Path $installDir 'pinohub.exe'
+          $uninstaller = Join-Path $installDir 'uninstall.exe'
+          $envKey = 'HKCU:\Environment'
+          $markKey = 'HKCU:\Software\pinohub-cli-path'
+
+          function Get-UserPath { (Get-ItemProperty -Path $envKey -Name Path -ErrorAction SilentlyContinue).Path }
+          function Test-SameValue($a, $b) {
+            if ($null -eq $a -or $null -eq $b) { return ($null -eq $a) -and ($null -eq $b) }
+            return ([string]$a) -ceq ([string]$b)
+          }
+          function Test-PathEntry([string]$path, [string]$dir) {
+            if (-not $path) { return $false }
+            return (($path -split ';') -contains $dir)
+          }
+
+          function Invoke-RoundTrip([bool]$expectAdded, [string]$label) {
+            if (Test-Path $markKey) { throw "${label}: mark key already exists" }
+            $before = Get-UserPath
+            Start-Process -FilePath $setup -ArgumentList '/S' -Wait
+            if (-not (Test-Path $cli)) { throw "${label}: missing CLI $cli" }
+            $size = (Get-Item $cli).Length
+            if ($size -lt 100000) { throw "${label}: CLI looks like a stub ($size bytes)" }
+            & $cli --version
+            if ($LASTEXITCODE -ne 0) { throw "${label}: pinohub --version failed" }
+            $afterInstall = Get-UserPath
+            if ($expectAdded) {
+              if (-not (Test-PathEntry $afterInstall $installDir)) { throw "${label}: PATH missing $installDir" }
+              if (-not (Test-Path $markKey)) { throw "${label}: missing mark key $markKey" }
+            } else {
+              if (-not (Test-SameValue $afterInstall $before)) {
+                throw "${label}: over-long PATH changed"
+              }
+              if (Test-Path $markKey) { throw "${label}: mark key created for over-long PATH" }
+            }
+            Start-Process -FilePath $uninstaller -ArgumentList '/S' -Wait
+            $deadline = (Get-Date).AddSeconds(120)
+            while ((Test-Path $cli) -and ((Get-Date) -lt $deadline)) { Start-Sleep -Seconds 2 }
+            if (Test-Path $cli) { throw "${label}: uninstaller did not finish" }
+            $after = Get-UserPath
+            if (-not (Test-SameValue $after $before)) {
+              throw "${label}: PATH not restored. before=[$before] after=[$after]"
+            }
+            if (Test-Path $markKey) { throw "${label}: mark key left behind" }
+            Write-Host "${label}: OK"
+          }
+
+          Invoke-RoundTrip -expectAdded $true -label 'normal PATH'
+
+          $original = Get-UserPath
+          try {
+            $segment = 'C:\pinohub-length-test\padding-entry;'
+            $base = if ($original) { ([string]$original).TrimEnd(';') + ';' } else { '' }
+            $pad = $segment * [int][math]::Ceiling(9225 / $segment.Length)
+            $long = ($base + $pad).TrimEnd(';')
+            Set-ItemProperty -Path $envKey -Name Path -Value $long -Type ExpandString
+            Invoke-RoundTrip -expectAdded $false -label 'long PATH (9225 chars)'
+          } finally {
+            if ($null -eq $original) {
+              Remove-ItemProperty -Path $envKey -Name Path -ErrorAction SilentlyContinue
+            } else {
+              Set-ItemProperty -Path $envKey -Name Path -Value ([string]$original) -Type ExpandString
+            }
+          }
 
   android:
     needs: create-release

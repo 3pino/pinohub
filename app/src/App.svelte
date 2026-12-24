@@ -28,6 +28,24 @@
 
   onMount(() => hub.start());
 
+  // Developer CLI bridge (desktop Windows/Linux only; no-op elsewhere).
+  onMount(() => {
+    if (isAndroid || !isTauri()) return;
+    let active = true;
+    let stop: (() => void) | undefined;
+    void import('@3pino/app-kit-web/dev')
+      .then(({ startDevCliBridge }) => startDevCliBridge({ mobile: ui }))
+      .then((unlisten) => {
+        if (active) stop = unlisten;
+        else unlisten();
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      stop?.();
+    };
+  });
+
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
 

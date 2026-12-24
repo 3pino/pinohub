@@ -777,6 +777,18 @@ dependencies = [
 ]
 
 [[package]]
+name = "dev-ipc"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.10.0#ed055cd8c0fe4a88c98cb29eed66872ba98cc2d5"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
+ "tokio",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -2946,6 +2958,7 @@ dependencies = [
  "tauri-plugin-apk-updater",
  "tauri-plugin-autostart",
  "tauri-plugin-clipboard-manager",
+ "tauri-plugin-dev",
  "tauri-plugin-dialog",
  "tauri-plugin-hub",
  "tauri-plugin-notification",
@@ -4340,6 +4353,25 @@ dependencies = [
  "tauri",
  "tauri-plugin",
  "thiserror 2.0.21",
+]
+
+[[package]]
+name = "tauri-plugin-dev"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.10.0#ed055cd8c0fe4a88c98cb29eed66872ba98cc2d5"
+dependencies = [
+ "base64 0.22.1",
+ "dev-ipc",
+ "gdk",
+ "image",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+ "tokio",
+ "webkit2gtk",
+ "webview2-com",
+ "windows",
 ]
 
 [[package]]

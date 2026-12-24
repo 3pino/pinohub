@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.15-beta.2
+最終更新: v0.3.16-beta.1
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -12,7 +12,7 @@
   - 更新があれば、「Apps」にその数を表示します。PC ではトレイと Windows のタスクバーにも印を付けます。ウィンドウを閉じている間は更新を確認せず、開いたときに確認します。
 - Tailscale の公式アプリなしで、tailnet のデバイスに接続する
 - AdGuard・AdGuard VPN と同時に使う（任意）
-- **接続確認**: 通信のどこが切れているかと、直す場所を示します
+- **接続確認**: 通信のどこが切れているかと、修正する場所を示します
 - **Pinohub Clip**: 3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます。PC でコピーしたテキストは、自分の他のデバイスのクリップボードにも入ります。Android でも、コピーした内容を自動で送ります（「設定」→「Android の設定」→「Pinohub Clip 送信」。Shizuku が動作し、Pinohub にその使用が許可されている間に送信します）。テキストとファイルを友達に送ることもできます（Android・PC）
 - **拡張画面**（Windows）: USB で接続した Android デバイスを、PC の拡張画面にします。タッチで操作できます
 - PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
@@ -27,7 +27,7 @@
 1. **Shizuku**: [Shizuku](https://github.com/RikkaApps/Shizuku/releases) か [Shizuku-Next](https://github.com/rushiranpise/Shizuku-Next/releases) をインストールして起動し、Pinohub を許可する
 2. **Android の設定**: 通知の許可・電池の最適化からの除外・自動起動。Shizuku が使えれば、Pinohub がまとめて設定します（できなかったものは「修正」ボタンで、もう一度 Shizuku を通して付ける）
 3. **AdGuard VPN**（任意。使わない人はスキップ）: Pinohub からインストールし、AdGuard VPN の初期設定を済ませる。動作モードを SOCKS5 にし、そのポート・ユーザー名・パスワードを Pinohub で指定して、AdGuard VPN のホームで「接続する」
-4. **AdGuard**（任意）: Pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを Pinohub で選ぶ。直すところがあれば、Pinohub が直したファイルを AdGuard でインポートする。最後に AdGuard を開始
+4. **AdGuard**（任意）: Pinohub からインストール。AdGuard で設定をエクスポートし、そのファイルを Pinohub で選択。修正するところがあれば、Pinohub が修正したファイルを AdGuard でインポートする。最後に AdGuard を開始
 5. **tailnet にログイン**: このデバイスの名前を決めて、ブラウザでログイン
 6. **サーバー**: 3pino Works Server のアドレス（Disnans と同じサーバー。例 `http://100.x.y.z:8100`）を指定し、接続できると次へ進めます。「探す」で、tailnet のオンラインのデバイスから見つけられます（8100・保存してあるアドレスのポート・Tailscale Serve の https を試します。他のポートのときは、アドレスを直接入力します）
 7. **起動**: 「動作中」の下に問題が出たら、上から直す。VPN を持つアプリ（AdGuard か Pinohub）を、Android の「VPN の常時接続」にする。「設定」→「サーバー」の「テスト」で通知が出れば、接続できています
@@ -51,7 +51,18 @@ Tailscale アプリとは同時に使えません。Tailscale アプリが動作
 
 ### 拡張画面（Windows）
 
-デバイスで USB デバッグを有効にして PC に接続すると、PC とデバイスの両方に「拡張画面モードにしますか？」と通知が出ます。通知を押すとダイアログが開くので、解像度とフレームレートを選んで「接続」を押します。ホームのデバイス一覧の、USB でつないだデバイスの行にあるボタン（コピーの左隣）からも開けます。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。画面の向きは、デバイスの Pinohub の「設定」の「拡張画面」で選べます。実装の詳細は [development/display.md](development/display.md)。
+デバイスで USB デバッグを有効にして PC に接続すると、PC とデバイスの両方に「拡張画面モードにしますか？」と通知が出ます。通知を押すとダイアログが開くので、解像度とフレームレートを選択して「接続」を押します。ホームのデバイス一覧の、USB でつないだデバイスの行にあるボタン（コピーの左隣）からも開けます。初回は、仮想モニターのドライバーのインストールに管理者権限が必要です。画面の向きは、デバイスの Pinohub の「設定」の「拡張画面」で選択できます。実装の詳細は [development/display.md](development/display.md)。
+
+### 開発者 CLI（Windows・Linux）
+
+起動中のデスクトップ版 Pinohub と Disnans を操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。
+
+```sh
+pinohub dev pinohub screenshot
+pinohub dev pinohub mobile on
+pinohub dev disnans dom html --css --accent
+pinohub dev pinohub eval 'document.title'
+```
 
 ## ライセンス
 

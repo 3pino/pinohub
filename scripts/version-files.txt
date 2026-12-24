@@ -4,3 +4,4 @@ app/src-tauri/tauri.conf.json
 app/package.json
 app/package-lock.json
 app/src-tauri/Cargo.toml
+crates/cli/Cargo.toml
