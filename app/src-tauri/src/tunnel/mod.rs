@@ -1990,6 +1990,7 @@ mod tests {
             elevated_powershell(&elevated::state_script()).trim(),
             "Missing"
         );
+        std::env::set_var("PINOHUB_CORE", &real);
         let _ = std::fs::remove_dir_all(&dir);
     }
 
