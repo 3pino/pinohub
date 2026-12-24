@@ -92,19 +92,6 @@ jobs:
           test ! -e /usr/bin/pinohub
           [[ $(/usr/bin/3pino-works --version) == '3pino-works '* ]]
           /usr/bin/3pino-works --help > /dev/null
-      # TEMPORARY: upgrade from the released .deb
-      - name: Check the upgrade from the released Linux package
-        if: runner.os == 'Linux'
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          sudo dpkg -r pinohub
-          gh release download v0.3.16-beta.3 --repo 3pino/pinohub --pattern '*.deb' --dir old
-          sudo dpkg -i old/*.deb
-          test -x /usr/bin/pinohub
-          sudo dpkg -i app/src-tauri/target/release/bundle/deb/*.deb
-          test ! -e /usr/bin/pinohub
-          /usr/bin/3pino-works --version
       - name: Check Windows NSIS CLI binary and PATH hooks
         if: runner.os == 'Windows'
         shell: pwsh
@@ -208,44 +195,6 @@ jobs:
             Assert-Path $before 'ExpandString' 'update after the user removed it'
             Uninstall @()
             Assert-Restored $before 'ExpandString' 'updates'
-
-            # TEMPORARY: upgrade from the released installers, with pinohub.exe running
-            $env:GH_TOKEN = '${{ github.token }}'
-            $legacy = Join-Path $installDir 'pinohub.exe'
-            foreach ($case in @(@('v0.3.16-beta.2', '/UPDATE'), @('v0.3.16-beta.3', '/UPDATE'), @('v0.3.16-beta.3', ''))) {
-              $tag = $case[0]
-              $label = "$tag $($case[1])"
-              gh release download $tag --repo 3pino/pinohub --pattern '*x64-setup.exe' --dir "old-$tag" --clobber
-              $old = @(Get-ChildItem "old-$tag/*-setup.exe")[0].FullName
-              $before = New-LongPath 2732
-              Set-UserPath $before 'ExpandString'
-              Start-Process -FilePath $old -ArgumentList '/S' -Wait
-              if (-not (Test-Path $legacy)) { throw "${label}: old installer left no pinohub.exe" }
-              Write-Host "${label}: PATH after the old installer: $((Get-UserPath).Length) chars"
-              # `eval -` reads stdin to the end first: it stays running while stdin is open
-              $info = [System.Diagnostics.ProcessStartInfo]::new($legacy, 'dev pinohub eval -')
-              $info.UseShellExecute = $false
-              $info.RedirectStandardInput = $true
-              $running = [System.Diagnostics.Process]::Start($info)
-              try {
-                Start-Sleep -Seconds 2
-                if ($running.HasExited) { throw "${label}: pinohub.exe exited early" }
-                Install @($case[1] | Where-Object { $_ })
-                if ($running.HasExited) { throw "${label}: the running pinohub.exe was stopped" }
-                Assert-Added $before 'ExpandString' "$label, running"
-                Write-Host "${label}: left while running: $((Get-ChildItem $installDir -Filter 'pinohub*.old*').Name -join ', ')"
-              } finally {
-                if (-not $running.HasExited) { $running.Kill(); $running.WaitForExit() }
-              }
-              Start-Sleep -Seconds 1
-              Install @('/UPDATE')
-              $left = @(Get-ChildItem $installDir -Filter 'pinohub.exe*')
-              if ($left.Count -ne 0) { throw "${label}: left behind: $($left.Name -join ', ')" }
-              Assert-Added $before 'ExpandString' "$label, again"
-              Uninstall @()
-              Assert-Restored $before 'ExpandString' "upgrade from $label"
-              if (Test-Path $installDir) { Write-Host "${label}: install folder keeps: $((Get-ChildItem $installDir -Recurse).Name -join ', ')" }
-            }
           } finally {
             Set-UserPath $original $originalKind
           }
