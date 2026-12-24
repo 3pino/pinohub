@@ -9,8 +9,9 @@ publish = false
 # Kept separate from app/src-tauri so building the CLI never requires webkit2gtk or Tauri.
 [workspace]
 
+# A package name cannot start with a digit, so only the binary is named.
 [[bin]]
-name = "pinohub"
+name = "3pino-works"
 path = "src/main.rs"
 
 [dependencies]

@@ -87,10 +87,11 @@ jobs:
           sudo -u nobody test ! -x /usr/lib/pinohub/pinohub-core
           test -r /usr/share/polkit-1/rules.d/50-pinohub.rules
           test -x /usr/bin/pinohub-app
-          test -x /usr/bin/pinohub
-          test "$(stat -c %s /usr/bin/pinohub)" -ge 100000
-          /usr/bin/pinohub --version
-          /usr/bin/pinohub --help > /dev/null
+          test -x /usr/bin/3pino-works
+          test "$(stat -c %s /usr/bin/3pino-works)" -ge 100000
+          test ! -e /usr/bin/pinohub
+          [[ $(/usr/bin/3pino-works --version) == '3pino-works '* ]]
+          /usr/bin/3pino-works --help > /dev/null
       - name: Check Windows NSIS CLI binary and PATH hooks
         if: runner.os == 'Windows'
         shell: pwsh
@@ -101,7 +102,7 @@ jobs:
           if ($setups.Count -ne 1) { throw "Expected 1 installer for $version, found $($setups.Count)" }
           $setup = $setups[0].FullName
           $installDir = Join-Path $env:LOCALAPPDATA 'pinohub'
-          $cli = Join-Path $installDir 'pinohub.exe'
+          $cli = Join-Path $installDir '3pino-works.exe'
           $uninstaller = Join-Path $installDir 'uninstall.exe'
           $envKey = 'HKCU:\Environment'
           $markKey = 'HKCU:\Software\pinohub-cli-path'
@@ -126,8 +127,9 @@ jobs:
             if (-not (Test-Path $cli)) { throw "missing CLI $cli" }
             $size = (Get-Item $cli).Length
             if ($size -lt 100000) { throw "CLI looks like a stub ($size bytes)" }
-            & $cli --version
-            if ($LASTEXITCODE -ne 0) { throw 'pinohub --version failed' }
+            $out = & $cli --version
+            if ($LASTEXITCODE -ne 0 -or $out -notlike '3pino-works *') { throw "3pino-works --version failed: $out" }
+            if (Test-Path (Join-Path $installDir 'pinohub.exe')) { throw 'pinohub.exe is there' }
           }
           function Uninstall([string[]]$extra) {
             Start-Process -FilePath $uninstaller -ArgumentList (@('/S') + $extra) -Wait

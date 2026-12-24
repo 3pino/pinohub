@@ -1,10 +1,10 @@
-# 開発者 CLI（`pinohub dev`）
+# 開発者 CLI（`3pino-works dev`）
 
-最終更新: v0.3.16-beta.1
+最終更新: v0.3.16-beta.3
 
 起動中の Windows・Linux のデスクトップ版 3pino Works アプリを、ターミナルから操作します。
 
-Windows では、インストーラーが PATH に追加する `pinohub.exe` が `pinohub` として動きます。アプリ本体とは別のファイルです。
+Windows では、インストーラーが PATH に追加する `3pino-works.exe` が `3pino-works` として動きます。アプリ本体とは別のファイルです。
 
 > アプリの起動中は、同じデバイスであなたが動かす他のプログラムも、アプリを操作して内容を取得できます。
 
@@ -17,10 +17,10 @@ Windows では、インストーラーが PATH に追加する `pinohub.exe` が
 ## コマンド
 
 ```sh
-pinohub dev <アプリ> screenshot [PATH]
-pinohub dev <アプリ> mobile [on|off]
-pinohub dev <アプリ> dom <SELECTOR> [--all] [--text | --inner | --attr <NAME> | --css <PROP> | --count]
-pinohub dev <アプリ> eval <CODE>
+3pino-works dev <アプリ> screenshot [PATH]
+3pino-works dev <アプリ> mobile [on|off]
+3pino-works dev <アプリ> dom <SELECTOR> [--all] [--text | --inner | --attr <NAME> | --css <PROP> | --count]
+3pino-works dev <アプリ> eval <CODE>
 ```
 
 各コマンドで `--json` を指定できます。Pinohub のウィンドウを閉じてトレイに常駐している間は、ウィンドウを開かずエラーを返します。
@@ -28,8 +28,8 @@ pinohub dev <アプリ> eval <CODE>
 ### screenshot
 
 ```sh
-pinohub dev pinohub screenshot              # pinohub-20260101-120000.png
-pinohub dev disnans screenshot theme.png    # 既存のファイルは上書き
+3pino-works dev pinohub screenshot              # pinohub-20260101-120000.png
+3pino-works dev disnans screenshot theme.png    # 既存のファイルは上書き
 ```
 
 アプリの画面を PNG で保存し、パスを表示します。
@@ -37,9 +37,9 @@ pinohub dev disnans screenshot theme.png    # 既存のファイルは上書き
 ### mobile
 
 ```sh
-pinohub dev pinohub mobile on     # 幅に関係なくモバイルの表示
-pinohub dev pinohub mobile off    # 幅で決まる表示に戻す
-pinohub dev pinohub mobile        # on / off
+3pino-works dev pinohub mobile on     # 幅に関係なくモバイルの表示
+3pino-works dev pinohub mobile off    # 幅で決まる表示に戻す
+3pino-works dev pinohub mobile        # on / off
 ```
 
 ウィンドウの大きさは変わりません。`--json` は `forced` と `is_mobile` を返します。モバイル表示に対応していないアプリはエラーを返します。
@@ -47,11 +47,11 @@ pinohub dev pinohub mobile        # on / off
 ### dom
 
 ```sh
-pinohub dev pinohub dom main
-pinohub dev disnans dom '.message .author' --all --text
-pinohub dev pinohub dom 'a' --attr href
-pinohub dev disnans dom html --css --accent
-pinohub dev pinohub dom button --count
+3pino-works dev pinohub dom main
+3pino-works dev disnans dom '.message .author' --all --text
+3pino-works dev pinohub dom 'a' --attr href
+3pino-works dev disnans dom html --css --accent
+3pino-works dev pinohub dom button --count
 ```
 
 | オプション | 内容 | 既定 |
@@ -65,9 +65,9 @@ pinohub dev pinohub dom button --count
 ### eval
 
 ```sh
-pinohub dev pinohub eval '1 + 2'
-pinohub dev pinohub eval 'const n = 2; return n * 3;'
-echo 'document.title' | pinohub dev pinohub eval -
+3pino-works dev pinohub eval '1 + 2'
+3pino-works dev pinohub eval 'const n = 2; return n * 3;'
+echo 'document.title' | 3pino-works dev pinohub eval -
 ```
 
 式はその値が結果になります。複数の文は `return` で値を返します。Promise は完了を待ちます。待つ時間は `--timeout-ms`（100〜30000、既定 5000）で、時間切れのあともコードは動き続けることがあります。結果と例外は伏せ字にしません。

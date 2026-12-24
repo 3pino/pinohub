@@ -8,6 +8,7 @@ Pinohub の開発・リリースの手順です。利用の説明は [README.md]
 
 - `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（Disnans・Offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
 - `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`copy`（コピーの自動送信。[development/push.md](development/push.md#android-でコピーしたものcopy)）、`link`（アプリがサーバーを尋ねるインターフェース。[development/link.md](development/link.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
+- `crates/cli`: PC の `3pino-works` コマンド（[docs/dev-cli.md](docs/dev-cli.md)）。`scripts/prepare-cli.mjs` がビルドして、deb・NSIS に同梱する（Tauri の `externalBin`）。
 - `development`: 開発者向けの設計の文書。[サーバー連携の分担と決めたこと](development/server-link.md)。
 - `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
 - `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[development/tunnel.md](development/tunnel.md#pc)。

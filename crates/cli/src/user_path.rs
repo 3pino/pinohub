@@ -7,7 +7,7 @@
 //!   order, `%VARIABLES%` and the value type stay as they are.
 //! - Anything unexpected (read error, non-string type, embedded NUL, a value that changed in the
 //!   meantime) ends without writing.
-//! - The mark (`HKCU\Software\<cli>-cli-path`: `Entry`, `Created`) records what was added. Only
+//! - The mark (`HKCU\Software\pinohub-cli-path`: `Entry`, `Created`) records what was added. Only
 //!   that entry is ever removed. A mark whose entry is gone from PATH means the user removed it,
 //!   so an update does not add it again. Older installers wrote the same mark.
 
@@ -395,7 +395,8 @@ mod win {
     pub fn run(action: Option<&OsString>) -> ExitCode {
         let mut registry = Registry {
             environment: "Environment".into(),
-            mark: format!(r"Software\{}-cli-path", env!("CARGO_BIN_NAME")),
+            // Named after the app, not the command: installed versions wrote this key.
+            mark: r"Software\pinohub-cli-path".into(),
         };
         let result = match action.and_then(|a| a.to_str()) {
             Some("add") => match std::env::current_exe().ok().and_then(|exe| {

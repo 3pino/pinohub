@@ -17,7 +17,7 @@
     ]
   },
   "bundle": {
-    "externalBin": ["binaries/pinohub-core", "binaries/pinohub"],
+    "externalBin": ["binaries/pinohub-core", "binaries/3pino-works"],
     "linux": {
       "deb": {
         "depends": ["libcap2-bin"],
