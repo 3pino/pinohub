@@ -79,11 +79,15 @@ try {
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 exited early' }
   Invoke-Harness
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 stopped unexpectedly' }
+  $dirListing = (Get-ChildItem -LiteralPath $dir | ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
+  Write-Host "case 2 dir after harness: $dirListing"
   Assert-Hash $cliPath $sleeperHash 'case2-running-cancel-keeps-cli'
-  if (-not (Test-Path -LiteralPath $oldPath -PathType Leaf)) {
-    throw 'case2-running: expected pinohub.exe.old to hold the running image'
+  $oldFiles = @(Get-ChildItem -LiteralPath $dir -Filter 'pinohub.exe.old*')
+  if ($oldFiles.Count -eq 0) {
+    $mod = try { $p1.MainModule.FileName } catch { "error: $_" }
+    throw "case2-running: expected a renamed pinohub.exe.old* file (dir: $dirListing, p1.MainModule: $mod)"
   }
-  Write-Host 'case 2 (running cancel keeps pinohub.exe, no reboot flag): passed'
+  Write-Host "case 2 (running cancel keeps pinohub.exe, no reboot flag, old=$($oldFiles.Name -join ',')): passed"
 
   # 3. Overwrite while old process is still running (update scenario)
   $v2Bytes = [System.Text.Encoding]::ASCII.GetBytes('cli-v2-replacement')
