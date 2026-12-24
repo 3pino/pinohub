@@ -19,7 +19,7 @@
   import PcOnboarding from './components/PcOnboarding.svelte';
   import Settings_ from './components/Settings.svelte';
   import { catalog, startCatalogWatch } from './lib/catalog.svelte';
-  import { checkSummary, pcTunLabel } from './lib/checks';
+  import { checkSummary, pcTunProblem } from './lib/checks';
   import { hub } from './lib/hub.svelte';
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
@@ -154,9 +154,12 @@
     return checkSummary(s.checks).kind === 'error' ? '要対応' : null;
   });
 
-  const settingsAlert = $derived(
-    hub.pcTunnel?.tun === 'setup' ? pcTunLabel(hub.pcTunnel) : showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null,
-  );
+  // Not for what a button cannot change (a user who is not an administrator): that mark would never go away
+  const approval = $derived.by(() => {
+    const problem = pcTunProblem(hub.pcTunnel);
+    return problem?.approve ? problem.name : null;
+  });
+  const settingsAlert = $derived(approval ?? (showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null));
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },

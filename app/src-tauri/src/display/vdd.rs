@@ -161,6 +161,7 @@ pub fn install_script(dir: &std::path::Path) -> String {
     let dir = dir.to_string_lossy().replace('\'', "''");
     let device_script = base64_of(DEVICE_SCRIPT.as_bytes());
     INSTALL_SCRIPT
+        .replace("@PROTECT@", crate::tunnel::PROTECT_FOLDER)
         .replace("@DIR@", &dir)
         .replace("@SETTINGS@", SETTINGS_DIR)
         .replace("@DRIVER_URL@", DRIVER_URL)
@@ -177,11 +178,17 @@ $log = Join-Path $env:TEMP 'pinohub-setup.log'
 Remove-Item -LiteralPath $log -ErrorAction SilentlyContinue
 $dir = '@DIR@'
 $settings = '@SETTINGS@'
-$work = Join-Path $env:TEMP 'pinohub-vdd'
+$parent = Split-Path -Parent $dir
+# What is downloaded is checked and run from a folder that only administrators and the system change
+$work = Join-Path $parent ('vdd-' + [Guid]::NewGuid().ToString('N'))
+@PROTECT@
 try {
   $ProgressPreference = 'SilentlyContinue'
   [Net.ServicePointManager]::SecurityProtocol = [Net.SecurityProtocolType]::Tls12
-  New-Item -ItemType Directory -Path $work -Force | Out-Null
+  # The tailnet's approval puts its folder in the parent too
+  $everyUser = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')
+  Set-ProtectedFolder $parent @($everyUser) $false
+  Set-ProtectedFolder $work @() $false
   function Get-Checked($url, $hash, $name) {
     $file = Join-Path $work $name
     Invoke-WebRequest -UseBasicParsing -Uri $url -OutFile $file
@@ -195,13 +202,12 @@ try {
   $nefcon = Join-Path $work 'nefcon\x64\nefconc.exe'
 
   # The folder of the scripts: administrators and the system write, the users only read
-  $admin = '*S-1-5-32-544'
-  $system = '*S-1-5-18'
   $users = '*S-1-5-32-545'
-  New-Item -ItemType Directory -Path $dir -Force | Out-Null
-  & icacls.exe $dir /inheritance:r /grant:r "${system}:(OI)(CI)F" "${admin}:(OI)(CI)F" "${users}:(OI)(CI)RX" | Out-Null
-  if ($LASTEXITCODE -ne 0) { throw 'icacls (scripts)' }
-  [IO.File]::WriteAllBytes((Join-Path $dir 'device.ps1'), [Convert]::FromBase64String('@DEVICE_SCRIPT@'))
+  Set-ProtectedFolder $dir @($everyUser) $true
+  # A file that was there keeps its owner: make it anew
+  $deviceScript = Join-Path $dir 'device.ps1'
+  if (Test-Path -LiteralPath $deviceScript) { Remove-Item -LiteralPath $deviceScript -Force }
+  [IO.File]::WriteAllBytes($deviceScript, [Convert]::FromBase64String('@DEVICE_SCRIPT@'))
 
   # The driver's settings: the user writes the modes of the screen of the device in use
   New-Item -ItemType Directory -Path $settings -Force | Out-Null
@@ -924,6 +930,7 @@ mod tests {
     fn the_install_script_has_what_it_needs_and_nothing_left_to_fill() {
         let script = install_script(std::path::Path::new(r"C:\ProgramData\Pinohub\display"));
         for placeholder in [
+            "@PROTECT@",
             "@DIR@",
             "@SETTINGS@",
             "@DRIVER_URL@",
@@ -941,5 +948,15 @@ mod tests {
         assert!(script.contains("Register-ScheduledTask -TaskName 'Pinohub Display On'"));
         assert!(script.contains("Register-ScheduledTask -TaskName 'Pinohub Display Off'"));
         assert!(script.contains(r"$dir = 'C:\ProgramData\Pinohub\display'"));
+        // Nothing is downloaded into, or run from, a folder the user can change
+        assert!(!script.contains("$env:TEMP 'pinohub-vdd'"));
+        assert!(
+            script.find("Set-ProtectedFolder $parent").unwrap()
+                < script.find("Set-ProtectedFolder $work").unwrap()
+        );
+        assert!(
+            script.find("Set-ProtectedFolder $work").unwrap()
+                < script.find("Get-Checked '").unwrap()
+        );
     }
 }

@@ -10,7 +10,7 @@
   import { hub } from '../lib/hub.svelte';
   import { native, type TunnelOptions } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
-  import PcUseByOtherApps from './PcUseByOtherApps.svelte';
+  import PcOtherApps from './PcOtherApps.svelte';
 
   // A PC: the tailnet connection pinohub makes itself (no Tailscale app is needed). Saving starts it again.
   let { onback }: { onback: () => void } = $props();
@@ -50,13 +50,12 @@
     if (!draft) return;
     saving = true;
     try {
-      // The switch below the status saves by itself: what is stored is the truth for it
-      const tun = (await native.tunnelOptions()).tun;
-      draft.tun = tun;
+      const elevated = status?.tun === 'on' || status?.tun === 'outdated';
+      const before = JSON.stringify(await native.tunnelOptions());
       await native.setTunnelOptions(draft);
-      // Windows: the name, the key and the server are part of the administrator's setup, which is out of date now (asked
-      // again only then). Without it the running connection keeps the old ones.
-      if (tun && !isLinuxDesktop()) await native.tunnelSetup();
+      // Windows: the name, the key and the server are part of the administrator's setup, which is out of date now.
+      // Asked only when it was in use: a user who has not allowed it uses the button above.
+      if (elevated && !isLinuxDesktop() && JSON.stringify(await native.tunnelOptions()) !== before) await native.tunnelSetup();
       ui.toast('保存しました');
     } catch (e) {
       ui.toast(errorText(e), 'error');
@@ -79,7 +78,7 @@
           <p class="small" role="alert"><strong>失敗:</strong> {stopError}</p>
         {/if}
       {/if}
-      <PcUseByOtherApps />
+      <PcOtherApps />
     </Section>
 
     <Section title="このデバイス">

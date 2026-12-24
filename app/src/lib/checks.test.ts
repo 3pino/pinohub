@@ -5,7 +5,7 @@ import {
   checkSummary,
   foundNote,
   parsePort,
-  pcTunLabel,
+  pcTunProblem,
   pcTunnelLabel,
   routeGroups,
   searchNothing,
@@ -149,13 +149,17 @@ describe('pcTunnelLabel', () => {
     peers: [],
     ...over,
   });
-  it('says what the tun device is', () => {
-    expect(pcTunLabel(null)).toBe('');
-    expect(pcTunLabel(tunnel({}))).toBe('');
-    expect(pcTunLabel(tunnel({ tun: 'on' }))).toBe('');
-    expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者権限が必要' }))).toBe('管理者権限が必要');
-    expect(pcTunLabel(tunnel({ tun: 'setup' }))).toBe('管理者権限が必要');
-    expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: '使えません' }))).toBe('使えません');
+  it('says why other applications cannot connect, with a button only when it helps', () => {
+    expect(pcTunProblem(null)).toBeNull();
+    // Nothing to say: working, the Tailscale app carries them, not decided yet
+    for (const tun of ['on', 'off', ''] as const) expect(pcTunProblem(tunnel({ tun }))).toBeNull();
+    expect(pcTunProblem(tunnel({ tun: 'setup' }))).toEqual({
+      name: '管理者権限が必要',
+      detail: '他のアプリケーションは tailnet に接続できません',
+      approve: true,
+    });
+    expect(pcTunProblem(tunnel({ tun: 'outdated' }))).toMatchObject({ detail: 'tailnet の接続の更新', approve: true });
+    expect(pcTunProblem(tunnel({ tun: 'unavailable', tunNote: '使えません' }))).toEqual({ name: '使えません', detail: '', approve: false });
     expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toBe('Tailscale アプリが動作中');
   });
   it('describes the states', () => {

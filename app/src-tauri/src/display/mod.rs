@@ -38,7 +38,7 @@ mod toast;
 mod tools;
 mod touch;
 mod usb;
-mod vdd;
+pub(crate) mod vdd;
 
 use options::Options as Chosen;
 use serde::Serialize;

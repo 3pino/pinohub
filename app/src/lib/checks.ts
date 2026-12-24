@@ -130,16 +130,23 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
   }
 }
 
-/** A PC: what to say of the tun device (the line under its switch). */
-export function pcTunLabel(t: TunnelStatus | null): string {
-  if (!t) return '';
-  switch (t.tun) {
+/** Why other applications cannot use the tailnet of a PC, and whether administrator rights would change it. */
+export interface PcTunProblem {
+  name: string;
+  detail: string;
+  approve: boolean;
+}
+
+export function pcTunProblem(t: TunnelStatus | null): PcTunProblem | null {
+  switch (t?.tun) {
     case 'setup':
-      return t.tunNote || '管理者権限が必要';
+      return { name: '管理者権限が必要', detail: '他のアプリケーションは tailnet に接続できません', approve: true };
+    case 'outdated':
+      return { name: '管理者権限が必要', detail: 'tailnet の接続の更新', approve: true };
     case 'unavailable':
-      return t.tunNote || '未対応';
+      return { name: t.tunNote || '未対応', detail: '', approve: false };
     default:
-      return '';
+      return null;
   }
 }
 

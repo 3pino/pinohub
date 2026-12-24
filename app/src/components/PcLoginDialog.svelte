@@ -31,9 +31,11 @@
     }
     waiting = true;
     try {
-      const options = await native.tunnelOptions();
-      await native.setTunnelOptions({ ...options, hostname: wanted });
-      if (options.tun && !isLinuxDesktop()) await native.tunnelSetup();
+      const elevated = hub.pcTunnel?.tun === 'on' || hub.pcTunnel?.tun === 'outdated';
+      await native.setTunnelOptions({ ...(await native.tunnelOptions()), hostname: wanted });
+      // Windows: the name is part of the administrator's setup. Before the rights are given, the first-run setup and
+      // the home screen ask for them.
+      if (elevated && !isLinuxDesktop()) await native.tunnelSetup();
       // Wait for the connection with the saved name, even if the core reuses the login URL.
       for (let i = 0; i < 40 && !closed; i++) {
         await sleep(750);
