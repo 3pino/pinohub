@@ -76,7 +76,7 @@ object Checks {
         if (pm != null && !pm.isIgnoringBatteryOptimizations(ctx.packageName)) {
             out += Item(
                 Level.WARN, "電池の最適化がオンです",
-                action = "battery", actionLabel = "オフにする",
+                action = "battery", actionLabel = "オフ",
             )
         }
         return out
