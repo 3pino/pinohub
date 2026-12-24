@@ -38,6 +38,7 @@ Function .onInit
 
   ; Reference $UpdateMode before Quit so /WX does not flag it as unused.
   StrCpy $UpdateMode 0
+  SetErrorLevel 0
   Quit
 FunctionEnd
 
