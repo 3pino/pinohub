@@ -1973,6 +1973,7 @@ mod tests {
 
     #[test]
     fn why_the_other_applications_cannot_connect_is_one_sentence() {
+        #[cfg(target_os = "linux")]
         for why in [
             "tailnet の接続を起動できません（Permission denied (os error 13)）",
             "終了コード 1: configure tun interface: operation not permitted",
