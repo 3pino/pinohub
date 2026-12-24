@@ -40,6 +40,10 @@ Function .onInit
   StrCpy $UpdateMode 0
   SetErrorLevel 0
   Quit
+
+  ; Compile-check the other hooks without running them.
+  !insertmacro NSIS_HOOK_POSTINSTALL
+  !insertmacro NSIS_HOOK_PREUNINSTALL
 FunctionEnd
 
 Section
