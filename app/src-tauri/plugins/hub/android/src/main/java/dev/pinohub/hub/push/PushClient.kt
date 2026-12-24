@@ -26,6 +26,8 @@ object PushClient {
     private const val TAG = "PushClient"
     private const val MIN_BACKOFF_MS = 2_000L
     private const val MAX_BACKOFF_MS = 60_000L
+    /** How long an HTTP API call may stay silent (not the whole transfer: files have no size limit). */
+    private const val API_IDLE_SECONDS = 120L
 
     enum class State { OFF, CONNECTING, CONNECTED }
 
@@ -43,6 +45,7 @@ object PushClient {
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var context: Context? = null
     private var client: OkHttpClient? = null
+    private var api: OkHttpClient? = null
     private var server = ""
     private var socket: WebSocket? = null
     private var retry: ScheduledFuture<*>? = null
@@ -63,6 +66,7 @@ object PushClient {
             .readTimeout(0, TimeUnit.MILLISECONDS)
             .pingInterval(45, TimeUnit.SECONDS)
             .build()
+        api = client?.let { apiClient(it) }
         backoffMs = MIN_BACKOFF_MS
         connect(generation)
     }
@@ -75,6 +79,7 @@ object PushClient {
         socket?.close(1000, null)
         socket = null
         client = null
+        api = null
         state = State.OFF
         error = ""
         login = ""
@@ -94,7 +99,14 @@ object PushClient {
     }
 
     /** The client for the server's HTTP API (same proxy), while running. */
-    fun http(): Pair<OkHttpClient, String>? = synchronized(this) { client?.let { it to server } }
+    fun http(): Pair<OkHttpClient, String>? = synchronized(this) { api?.let { it to server } }
+
+    /**
+     * The WebSocket waits for messages with no read timeout; an HTTP call must not, or one that gets no
+     * answer holds back every later copy (CopyReader sends one at a time).
+     */
+    internal fun apiClient(socketClient: OkHttpClient): OkHttpClient =
+        socketClient.newBuilder().readTimeout(API_IDLE_SECONDS, TimeUnit.SECONDS).build()
 
     @Synchronized
     private fun connect(gen: Int) {

@@ -59,6 +59,26 @@ object CopyRules {
         else -> null
     }
 
+    /** Whether a clip's address can be opened and sent as a file; others (`https:` etc.) are sent as text. */
+    fun isFileAddress(scheme: String?): Boolean = scheme == "content" || scheme == "file" || scheme == "android.resource"
+
+    /** For the log: why [shouldSendClip] said no. */
+    fun skipReason(signature: String?, isSensitive: Boolean): String = when {
+        isSensitive -> "marked sensitive"
+        signature == null -> "empty"
+        else -> "same as the last clip sent or received"
+    }
+
+    /**
+     * For the log: why a send failed. A file's error message can name the other app and its file, so only
+     * the error's class is kept for files.
+     */
+    fun failureReason(t: Throwable, isFile: Boolean, offline: Boolean): String = when {
+        offline -> "not connected to the server"
+        isFile || t.message == null -> "file or network error (${t.javaClass.simpleName})"
+        else -> "${t.javaClass.simpleName}: ${t.message}"
+    }
+
     /** Whether a captured clip should be sent automatically (skips sensitive, empty, duplicate, and echoed clips). */
     fun shouldSendClip(
         signature: String?,

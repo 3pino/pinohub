@@ -7,6 +7,7 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.ProcessMemory
+import dev.pinohub.hub.copy.CopyWatch
 import dev.pinohub.hub.push.PushClient
 import java.io.File
 import java.io.RandomAccessFile
@@ -85,6 +86,10 @@ object Report {
         ReportProgress.advance("サーバーへの接続を確認しています")
         section("server (push)")
         sb.append(serverState(context)).append('\n')
+
+        // Why each copy was or was not sent is in the hub log (CopyWatch, CopyReader)
+        section("Pinohub Clip")
+        sb.append(runCatching { CopyWatch.describe(context) }.getOrElse { "failed: ${it.message}" }).append('\n')
 
         if (withInternetTest) {
             ReportProgress.advance("通信を試しています")

@@ -8,6 +8,7 @@ import android.os.Looper
 import android.os.SystemClock
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.copy.CopyWatchGate.Action
+import dev.threepino.shizuku.ShizukuShell
 import rikka.shizuku.Shizuku
 import java.io.InputStream
 
@@ -15,13 +16,13 @@ import java.io.InputStream
  * Watches ClipboardService denials through Shizuku's logcat process (development/push.md).
  * The clipboard listener makes Android emit a denial while Pinohub is in the background; the line
  * triggers [CopyReader], which briefly focuses an invisible overlay to read and send the clipboard.
+ * While Pinohub is in front there is no denial: the listener itself is called, and triggers the same read.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"
     private val main = Handler(Looper.getMainLooper())
-    private val listener = ClipboardManager.OnPrimaryClipChangedListener {}
     private val gate = CopyWatchGate()
-    private var listenerRegistered = false
+    private var listener: ClipboardManager.OnPrimaryClipChangedListener? = null
     private var process: java.lang.Process? = null
     private var input: InputStream? = null
     @Volatile private var ownAtMs: Long? = null
@@ -52,6 +53,7 @@ object CopyWatch {
                 start()
             }
             Action.STOP -> {
+                AppLog.i(TAG, "stopping the watch (${describe(app)})")
                 cleanUpCapture(app)
                 runCatching { process?.destroy() }
                 runCatching { input?.close() }
@@ -60,6 +62,13 @@ object CopyWatch {
         }
         if (!wanted) CopyReader.reset()
     }
+
+    /** One line for the log and the report: why copies are or are not being watched. */
+    @Synchronized
+    fun describe(ctx: Context): String =
+        "auto-send: ${if (CopySettings(ctx).wanted) "on" else "off"}, " +
+            "overlay permission: ${if (CopyFeature.hasOverlay(ctx)) "yes" else "no"}, " +
+            "Shizuku: ${ShizukuShell.state(ctx).code}, watching: ${if (gate.accepting) "yes" else "no"}"
 
     private fun read(app: Context) {
         var child: java.lang.Process? = null
@@ -77,9 +86,12 @@ object CopyWatch {
                 runCatching { p.outputStream.close() }
                 p.inputStream.also {
                     input = it
-                    listenerRegistered = true
+                    // Called only while Pinohub is in front, where Android logs no denial
+                    val added = ClipboardManager.OnPrimaryClipChangedListener { changed(app) }
+                    listener = added
                     main.post {
-                        runCatching { app.getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(listener) }
+                        runCatching { app.getSystemService(ClipboardManager::class.java).addPrimaryClipChangedListener(added) }
+                            .onFailure { t -> AppLog.w(TAG, "no clipboard listener: ${t.javaClass.simpleName}") }
                     }
                 }
             }
@@ -96,6 +108,10 @@ object CopyWatch {
         } finally {
             runCatching { child?.destroy() }
             synchronized(this) {
+                if (child != null && gate.accepting) {
+                    val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
+                    AppLog.w(TAG, "watch ended by itself, not restarted (Shizuku running: ${if (running) "yes" else "no"})")
+                }
                 process = null
                 input = null
                 cleanUpCapture(app)
@@ -107,10 +123,10 @@ object CopyWatch {
     private fun cleanUpCapture(app: Context) {
         cancelPendingRead()
         CopyReader.cancel()
-        if (!listenerRegistered) return
-        listenerRegistered = false
+        val added = listener ?: return
+        listener = null
         main.post {
-            runCatching { app.getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(listener) }
+            runCatching { app.getSystemService(ClipboardManager::class.java).removePrimaryClipChangedListener(added) }
         }
     }
 
@@ -122,7 +138,14 @@ object CopyWatch {
 
     @Synchronized
     private fun changed(ctx: Context) {
-        if (!gate.accepting || CopyRules.isWithinOwnCopy(SystemClock.elapsedRealtime(), ownAtMs)) return
+        if (!gate.accepting) return
+        val now = SystemClock.elapsedRealtime()
+        val own = ownAtMs
+        if (own != null && CopyRules.isWithinOwnCopy(now, own)) {
+            // A few ms: Pinohub's own write. Longer: possibly the user's copy, dropped by the same rule.
+            AppLog.i(TAG, "not sent: ${now - own} ms after Pinohub's own copy")
+            return
+        }
         cancelPendingRead()
         val capture = object : Runnable {
             override fun run() {
