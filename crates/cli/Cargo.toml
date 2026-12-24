@@ -1,0 +1,26 @@
+[package]
+name = "pinohub-cli"
+version = "0.3.16-beta.1"
+description = "Developer CLI for Pinohub and 3pino Works desktop apps"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+# Kept separate from app/src-tauri so building the CLI never requires webkit2gtk or Tauri.
+[workspace]
+
+[[bin]]
+name = "pinohub"
+path = "src/main.rs"
+
+[dependencies]
+base64 = "0.22"
+clap = { version = "4", features = ["derive"] }
+dev-ipc = { git = "https://github.com/3pino/tauri-kit", tag = "v0.10.0" }
+jiff = "0.2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+
+[dev-dependencies]
+tempfile = "3"

@@ -45,6 +45,7 @@ pub fn run() {
 
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder
+        .plugin(tauri_plugin_dev::init("pinohub"))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
