@@ -187,7 +187,7 @@ fn write_dom(
         return Ok(());
     }
     let attr = match mode {
-        DomMode::Attr { name } => Some(output::escape_human_multiline(name)),
+        DomMode::Attr { name } => Some(output::escape_human(name)),
         _ => None,
     };
     for (index, found) in result.matches.iter().enumerate() {
@@ -643,6 +643,12 @@ mod tests {
             .await;
         assert_eq!((code, out.as_str()), (0, ""));
         assert!(err.contains("属性 \"title\" がありません"), "{err}");
+
+        let (code, out, err) = test
+            .run(&["pinohub", "dom", ".bare", "--attr", "a\nb"], "")
+            .await;
+        assert_eq!((code, out.as_str()), (0, ""));
+        assert!(err.contains(r#"属性 "a\nb" がありません"#), "{err}");
 
         let (code, out, err) = test
             .run(&["pinohub", "dom", ".cut", "--all", "--limit", "1"], "")

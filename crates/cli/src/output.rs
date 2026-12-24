@@ -1,6 +1,5 @@
 /// Untrusted text is never written raw to a terminal. Newlines are escaped to keep one line.
 /// Never use this for JSON output; pass raw values to `json_value`.
-#[cfg(test)]
 pub fn escape_human(input: &str) -> String {
     let mut safe = String::with_capacity(input.len());
     for c in input.chars() {

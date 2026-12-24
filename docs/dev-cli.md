@@ -10,7 +10,9 @@ Windows では、インストーラーが PATH に追加する `pinohub.exe` が
 
 ## 対象アプリ
 
-`disnans`・`pinohub`・`fixplor`・`offsave`・`kakiume`
+`pinohub`・`disnans`
+
+`fixplor`・`offsave`・`kakiume` は、対応する版が未公開のため「起動していないか、対応していない版です」を返します。
 
 ## コマンド
 
@@ -79,4 +81,4 @@ echo 'document.title' | pinohub dev pinohub eval -
 | `2` | 引数や CSS セレクターの誤り |
 | `3` | アプリが起動していない、未対応の版、応答がない、処理中 |
 
-Linux では、アプリと CLI の `XDG_RUNTIME_DIR` が同じである必要があります。
+Linux では、アプリと CLI の `XDG_RUNTIME_DIR` が同じである必要があります。Windows でアプリを管理者として実行している場合（UAC が無効な環境を含む）は、接続できません。

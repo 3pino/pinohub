@@ -1,8 +1,9 @@
 ; NSIS hooks (Tauri's `installerHooks`).
 ;
 ; 1. Pre-install: if `pinohub.exe` (CLI) is running during an install/update, rename it on the
-;    same volume so extracting the new binary succeeds. Delete the old file immediately when
-;    unlocked, or schedule removal at reboot.
+;    same volume so extracting the new binary succeeds, then copy it back so cancelling the
+;    installer keeps `pinohub.exe` in place. Remove the renamed copy without `/REBOOTOK` so
+;    manual updates do not prompt for a reboot; any locked copy is cleaned up next time.
 ; 2. Post-install / pre-uninstall: add/remove `$INSTDIR` on the user's PATH using the same
 ;    length-checked RegQueryValueExW logic as Disnans (`cli-path.nsh`), so an over-long or
 ;    unreadable PATH is never truncated or overwritten.
@@ -141,9 +142,22 @@
       Rename "$INSTDIR\pinohub.exe" "$R0"
     ${EndIf}
     ${IfNot} ${Errors}
-      Delete /REBOOTOK "$R0"
+      ; Restore the original path via CopyFileW (exact file target) so cancelling after this
+      ; hook keeps pinohub.exe; the copy is unlocked and can be overwritten by extraction.
+      StrCpy $0 "$R0"
+      StrCpy $1 "$INSTDIR\pinohub.exe"
+      System::Call 'kernel32::CopyFileW(w r0, w r1, i 0) i .r2'
+      ${If} $2 != 0
+        ; No /REBOOTOK: a running copy stays until the next update or uninstall instead of
+        ; setting the reboot flag.
+        Delete "$R0"
+      ${Else}
+        DetailPrint "CLI を元の名前に戻せませんでした（更新は続けます）"
+      ${EndIf}
+      ClearErrors
     ${EndIf}
   ${EndIf}
+  ClearErrors
 !macroend
 
 !macro NSIS_HOOK_POSTINSTALL

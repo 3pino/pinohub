@@ -119,6 +119,17 @@ jobs:
           }
           node check-cli-path-results.mjs cli-path-results.txt
           if ($LASTEXITCODE -ne 0) { throw 'unexpected harness results' }
+      - name: Compile and run preinstall harness
+        working-directory: scripts/nsis
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          & $env:NSIS_MAKENSIS -INPUTCHARSET UTF8 /WX cli-preinstall-sleeper.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'makensis sleeper failed' }
+          & $env:NSIS_MAKENSIS -INPUTCHARSET UTF8 /WX cli-preinstall-harness.nsi
+          if ($LASTEXITCODE -ne 0) { throw 'makensis preinstall harness failed' }
+          pwsh -NoProfile -File .\test-preinstall.ps1
+          if ($LASTEXITCODE -ne 0) { throw 'preinstall harness failed' }
 
   # デスクトップ版がビルドできるか（署名つきの配布物は release.yml。署名の鍵が要らないよう、バンドルは作らない）
   desktop:

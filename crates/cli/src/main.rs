@@ -10,9 +10,14 @@ use args::{Cli, Command};
 use clap::Parser;
 
 fn is_dev_dom(args: &[OsString]) -> bool {
+    use clap::ValueEnum as _;
+
     let mut words = args.iter().skip(1);
     matches!(words.next().and_then(|w| w.to_str()), Some("dev"))
-        && words.next().is_some()
+        && words
+            .next()
+            .and_then(|w| w.to_str())
+            .is_some_and(|w| args::DevApp::from_str(w, false).is_ok())
         && matches!(words.next().and_then(|w| w.to_str()), Some("dom"))
 }
 
@@ -53,6 +58,9 @@ mod tests {
     fn detects_dev_dom_invocations_only() {
         assert!(is_dev_dom(&argv(&["pinohub", "dev", "pinohub", "dom", "p"])));
         assert!(is_dev_dom(&argv(&["pinohub", "dev", "disnans", "dom"])));
+        assert!(!is_dev_dom(&argv(&[
+            "pinohub", "dev", "disnan", "dom", "html"
+        ])));
         assert!(!is_dev_dom(&argv(&[
             "pinohub", "dev", "pinohub", "eval", "1"
         ])));
