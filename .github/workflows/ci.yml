@@ -212,5 +212,5 @@ jobs:
           # pwsh 7's module path would keep Windows PowerShell (what Pinohub runs) from loading Get-Acl
           $env:PSModulePath = [Environment]::GetEnvironmentVariable('PSModulePath', 'Machine')
           $env:PINOHUB_CORE = (Resolve-Path binaries/pinohub-core-x86_64-pc-windows-msvc.exe).Path
-          cargo test --locked privileged_windows -- --ignored --nocapture
+          cargo test --locked privileged_windows -- --ignored --nocapture --test-threads=1
         timeout-minutes: 15

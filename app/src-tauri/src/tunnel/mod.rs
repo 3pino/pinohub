@@ -1984,7 +1984,18 @@ mod tests {
             .unwrap();
         wait_for_tun(&tunnel, "off").await;
 
-        // The uninstaller's own command (NSIS writes `$` as `$$`)
+        uninstall();
+        assert!(!layout.dir.exists());
+        assert_eq!(
+            elevated_powershell(&elevated::state_script()).trim(),
+            "Missing"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The uninstaller's own command (NSIS writes `$` as `$$`).
+    #[cfg(windows)]
+    fn uninstall() {
         let hooks = include_str!("../../windows/hooks.nsh");
         let command = hooks
             .split_once("-Command $\\\"")
@@ -1993,10 +2004,46 @@ mod tests {
             .0
             .replace("$$", "$");
         elevated_powershell(&command);
-        assert!(!layout.dir.exists());
-        assert_eq!(
-            elevated_powershell(&elevated::state_script()).trim(),
-            "Missing"
+    }
+
+    /// `cmd.exe` runs the user's `AutoRun` value unless it is started with `/d`: a program of the user's could then run
+    /// anything with the privilege of the task that the user may start.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "changes the machine: run by CI"]
+    async fn privileged_windows_task_does_not_run_the_users_autorun() {
+        core_path().expect("PINOHUB_CORE");
+        let dir = std::env::temp_dir().join(format!("pinohub-autorun-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        let marker = dir.join("autorun.txt");
+        let layout = elevated::Layout::current().unwrap();
+        setup(&Options::default()).unwrap();
+        let installed = elevated::installed(&layout).unwrap();
+        let key = r"'HKCU:\Software\Microsoft\Command Processor'";
+        elevated_powershell(&format!(
+            "if (-not (Test-Path {key})) {{ New-Item -Path {key} -Force | Out-Null }}; Set-ItemProperty -Path {key} -Name AutoRun -Value 'whoami /groups >> \"{}\"'",
+            marker.display()
+        ));
+        let started = elevated::start();
+        let core = core_path().unwrap();
+        let mut answered = false;
+        for _ in 0..60 {
+            if ask(&core, installed.api_port, &installed.secret).await.is_ok() {
+                answered = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        elevated::stop();
+        elevated_powershell(&format!("Remove-ItemProperty -Path {key} -Name AutoRun"));
+        let said = std::fs::read_to_string(&marker).unwrap_or_default();
+        uninstall();
+        assert!(started.is_ok() && answered, "the core did not run: {started:?}");
+        assert!(
+            !marker.exists(),
+            "AutoRun ran with the task (high integrity: {}):\n{said}",
+            said.contains("S-1-16-12288")
         );
         let _ = std::fs::remove_dir_all(&dir);
     }
