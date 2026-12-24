@@ -262,9 +262,9 @@
 
   async function remove(clip: Clip) {
     const ok = await ui.confirm({
-      title: 'このクリップを消しますか？',
+      title: 'このクリップを削除しますか？',
       body: '送った相手の履歴からも消えます。',
-      okLabel: '消す',
+      okLabel: '削除',
       danger: true,
     });
     if (!ok) return;
@@ -341,7 +341,7 @@
               {/if}
               <IconButton label="保存" icon={Download} onclick={() => save(clip)} />
               {#if canDelete(clip, me)}
-                <IconButton label="消す" icon={Trash2} onclick={() => remove(clip)} />
+                <IconButton label="削除" icon={Trash2} onclick={() => remove(clip)} />
               {/if}
             {/if}
           </div>

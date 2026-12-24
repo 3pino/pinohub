@@ -474,7 +474,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun adguardSaveFixed(invoke: Invoke) {
         background(invoke) {
-            val src = backupUri ?: error("AdGuard の設定ファイルを選んでください")
+            val src = backupUri ?: error("AdGuard の設定ファイルを選択してください")
             val r = Core.call(activity, "adguard_save_fixed", JSONObject().put("uri", src.toString()))
             remember(r, "application/zip")
             JSONObject().put("path", r.getString("path"))

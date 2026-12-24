@@ -576,9 +576,9 @@
           {/if}
           {#if adguardApp?.installed}
             {@render openRow(`${agNo('export')}. 設定をエクスポート`, 'AdGuard → 設定 → ︙ → 設定のエクスポート', adguardApp, 'adguard')}
-            <SettingRow name={`${agNo('pick')}. エクスポートしたファイルを選ぶ`}>
+            <SettingRow name={`${agNo('pick')}. エクスポートしたファイルを選択`}>
               {#snippet control()}
-                <Button variant={backup ? 'default' : 'primary'} disabled={busy} onclick={readBackup}>選ぶ</Button>
+                <Button variant={backup ? 'default' : 'primary'} disabled={busy} onclick={readBackup}>選択</Button>
               {/snippet}
             </SettingRow>
             {#if backup}
@@ -586,15 +586,15 @@
                 <SettingRow name={c.what} description={c.fix || undefined} icon={levelIcon(c)} class={`check-${c.level}`} />
               {/each}
               {#if !backup.needsFix}
-                <SettingRow name="直すところはありません" icon={CircleCheck} class="check-ok" />
+                <SettingRow name="修正は不要です" icon={CircleCheck} class="check-ok" />
               {:else}
-                <SettingRow name={`${agNo('save')}. 直したファイルを保存`} description={savedPath ?? undefined}>
+                <SettingRow name={`${agNo('save')}. 修正したファイルを保存`} description={savedPath ?? undefined}>
                   {#snippet control()}
                     <Button variant={savedPath ? 'default' : 'primary'} disabled={busy} onclick={saveFixed}>保存</Button>
                   {/snippet}
                 </SettingRow>
                 {#if savedPath}
-                  {@render openRow(`${agNo('import')}. 直したファイルをインポート`, 'AdGuard → 設定 → ︙ → 設定のインポート', adguardApp, 'adguard')}
+                  {@render openRow(`${agNo('import')}. 修正したファイルをインポート`, 'AdGuard → 設定 → ︙ → 設定のインポート', adguardApp, 'adguard')}
                   <SettingRow name="インポートしました">
                     {#snippet control()}
                       <Toggle label="インポートしました" bind:checked={imported} />

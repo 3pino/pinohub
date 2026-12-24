@@ -82,7 +82,7 @@
   <Section title="AdGuard 側で必要な設定">
     <SettingRow name="設定ファイルで確認" description="AdGuard でエクスポートした zip" icon={FileArchive}>
       {#snippet control()}
-        <Button disabled={reading} onclick={readBackup}>選ぶ</Button>
+        <Button disabled={reading} onclick={readBackup}>選択</Button>
       {/snippet}
     </SettingRow>
     {#if backup}
@@ -99,7 +99,7 @@
       {:else if backup.needsFix}
         <div class="row">
           <span class="grow"></span>
-          <Button variant="primary" disabled={reading} onclick={saveFixed}>直したファイルを保存</Button>
+          <Button variant="primary" disabled={reading} onclick={saveFixed}>修正したファイルを保存</Button>
         </div>
       {/if}
     {:else}
