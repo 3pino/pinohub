@@ -38,14 +38,11 @@ impl RawValue {
 
     /// The text without its terminating NUL. `None` if this is not a plain string.
     fn units(&self) -> Option<Vec<u16>> {
-        if !matches!(self.kind, REG_SZ | REG_EXPAND_SZ) || !self.data.len().is_multiple_of(2) {
+        let (pairs, odd) = self.data.as_chunks::<2>();
+        if !matches!(self.kind, REG_SZ | REG_EXPAND_SZ) || !odd.is_empty() {
             return None;
         }
-        let mut units: Vec<u16> = self
-            .data
-            .chunks_exact(2)
-            .map(|b| u16::from_le_bytes([b[0], b[1]]))
-            .collect();
+        let mut units: Vec<u16> = pairs.iter().map(|&b| u16::from_le_bytes(b)).collect();
         if units.last() == Some(&0) {
             units.pop();
         }
