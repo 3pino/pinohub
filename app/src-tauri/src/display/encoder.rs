@@ -95,6 +95,10 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
                 "cbr",
                 "-bf",
                 "0",
+                // Without it the encoder holds several pictures back until the next ones come, which a screen
+                // that stands still never sends
+                "-delay",
+                "0",
             ]));
         }
         Encoder::Amf => {
@@ -154,13 +158,17 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
         "-fps_mode",
         "passthrough",
         // The decoder starts from a key frame and needs the parameter sets in it; each picture starts with a
-        // delimiter, which is where the PC cuts the stream
+        // delimiter
         "-bsf:v",
         "dump_extra=freq=keyframe,h264_metadata=aud=insert",
         "-flush_packets",
         "1",
+        // FLV says how long each picture is, which is how the PC cuts the stream (`protocol::Pictures`). The
+        // header of a pipe cannot be written again at the end: without the flag ffmpeg says so as an error
+        "-flvflags",
+        "no_duration_filesize",
         "-f",
-        "h264",
+        "flv",
         "pipe:1",
     ]));
     args
@@ -363,6 +371,8 @@ mod tests {
         ));
         assert!(args.contains(&"h264_nvenc".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
+        let at = args.iter().position(|a| a == "-delay").unwrap();
+        assert_eq!(args[at + 1], "0");
     }
 
     #[test]
@@ -409,6 +419,7 @@ mod tests {
     fn the_stream_has_delimiters_and_goes_to_stdout() {
         let args = capture_args(Encoder::X264, &settings());
         assert_eq!(args.last().map(String::as_str), Some("pipe:1"));
+        assert_eq!(args[args.len() - 2], "flv");
         let at = args.iter().position(|a| a == "-bsf:v").unwrap();
         assert_eq!(
             args[at + 1],

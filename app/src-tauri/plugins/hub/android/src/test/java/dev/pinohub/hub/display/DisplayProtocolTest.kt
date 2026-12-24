@@ -88,6 +88,19 @@ class DisplayProtocolTest {
     }
 
     @Test
+    fun aPcThatKeepsAHiddenScreenSaysSo() {
+        assertFalse(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60))!!.keepsHidden)
+        assertFalse(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 0))!!.keepsHidden)
+        assertTrue(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 1))!!.keepsHidden)
+    }
+
+    @Test
+    fun theScreenTellsWhetherItIsShown() {
+        assertArrayEquals(byteArrayOf(20, 0, 0, 0, 1, 0), DisplayProtocol.visibility(false))
+        assertArrayEquals(byteArrayOf(20, 0, 0, 0, 1, 1), DisplayProtocol.visibility(true))
+    }
+
+    @Test
     fun refusesAnotherVersionOrAShortConfig() {
         assertNull(DisplayProtocol.parseConfig(byteArrayOf(2, 0x0a, 0x00, 0x06, 0x40, 60)))
         assertNull(DisplayProtocol.parseConfig(byteArrayOf(4, 0x0a, 0x00, 0x06, 0x40, 60)))

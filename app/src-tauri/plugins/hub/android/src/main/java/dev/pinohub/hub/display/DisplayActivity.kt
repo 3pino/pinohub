@@ -1,7 +1,11 @@
 package dev.pinohub.hub.display
 
 import android.app.Activity
+import android.app.KeyguardManager
+import android.content.BroadcastReceiver
+import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
 import android.os.Build
@@ -21,6 +25,7 @@ import android.widget.ImageView
 import android.window.OnBackInvokedDispatcher
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.R
+import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
 import java.io.DataInputStream
 import java.net.InetAddress
@@ -37,7 +42,9 @@ import java.util.concurrent.TimeUnit
  * The way up it is held in is the user's setting ([DisplayOrientation], read when the screen opens). The PC is told
  * how it is held at the start and whenever it turns; the PC makes its monitor that shape and sends the picture again.
  *
- * Leaving the screen (Home, the PC's end) ends the session: the PC takes the extra screen away with it.
+ * Another app in front does not end the use: the picture stops (the PC takes and sends none, the decoder is let go)
+ * and comes again when this screen is shown. Back, the screen's lock and the PC's end still end it, and the PC takes
+ * the extra screen away with it. With a PC that cannot keep a hidden screen, leaving ends it too.
  */
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
@@ -50,8 +57,16 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     @Volatile private var pictureWidth = 0
     @Volatile private var pictureHeight = 0
 
+    /** The screen's lock ends the use of a hidden screen too (a shown one hears of it in onStop). */
+    private val screenOff = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (session?.hidden == true) leave("the screen went off")
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        registerReceiver(screenOff, IntentFilter(Intent.ACTION_SCREEN_OFF))
         requestedOrientation = DisplayOrientation.requested(TunnelSettings(this).displayOrientation)
         // The screen is open: the question whether it should be is answered
         DisplayOffer.cancel(this)
@@ -117,20 +132,46 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceCreated(holder: SurfaceHolder) {
-        begin(holder)
+        val active = session
+        if (active == null) begin(holder) else show(active)
     }
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {}
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
-        end("the picture's surface went away (${if (screenOn()) "the screen is on" else "the screen went off"})")
+        val active = session ?: return
+        if (active.keeps && !isFinishing) {
+            active.hide()
+        } else {
+            end("the picture's surface went away (${if (screenOn()) "the screen is on" else "the screen went off"})")
+        }
     }
+
+    private fun show(active: Session) {
+        // The spinner until the first picture: the last one is gone with the surface
+        spin(true)
+        active.show()
+    }
+
+    private fun locked(): Boolean = getSystemService(KeyguardManager::class.java)?.isKeyguardLocked ?: false
 
     private fun screenOn(): Boolean = getSystemService(PowerManager::class.java)?.isInteractive ?: true
 
     override fun onStop() {
         super.onStop()
-        leave(if (screenOn()) "another screen came in front" else "the screen went off")
+        val active = session
+        if (!isFinishing && active != null && active.keeps && screenOn() && !locked()) {
+            active.hide()
+        } else {
+            leave(if (screenOn()) "another screen came in front" else "the screen went off")
+        }
+    }
+
+    override fun onResume() {
+        super.onResume()
+        // In case the surface stayed while the screen was stopped (surfaceCreated does not come then)
+        val active = session
+        if (active != null && active.hidden && surfaceView.holder.surface.isValid) show(active)
     }
 
     /** Back on an Android before 13 (later ones use the callback of onCreate). */
@@ -148,6 +189,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onDestroy() {
         end("the screen was closed")
+        unregisterReceiver(screenOff)
         super.onDestroy()
     }
 
@@ -270,7 +312,19 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         @Volatile private var socket: Socket? = null
         private val started = System.nanoTime()
         private var pictures = 0
+        /** The decoder, and whether the screen is hidden, are changed under this lock (two threads). */
+        private val decoderLock = Any()
         private var decoder: VideoDecoder? = null
+        private var key = false
+        private var pts = 0L
+        private var frameStep = 16_667L
+        /** What the last decoder did, for the log. */
+        private var decoded = "no picture"
+        @Volatile var hidden = false
+            private set
+        /** The PC keeps the use while the screen is hidden (it says so with the picture's size). */
+        @Volatile var keeps = false
+            private set
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val reader = Thread({ readLoop() }, "display-read")
         private val writer = Thread({ writeLoop() }, "display-write")
@@ -308,6 +362,68 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
+        /** Another app is in front: the decoder goes with the surface, and the PC is told to send no picture. */
+        fun hide() {
+            synchronized(decoderLock) {
+                if (hidden || closed) return
+                hidden = true
+                releaseDecoder()
+                // The resident service is what keeps this process going behind other apps
+                AppLog.i(TAG, "hidden: the use stays (service: ${TunnelService.state}); the picture: $decoded")
+            }
+            send(DisplayProtocol.visibility(false))
+        }
+
+        /** Shown again: the PC sends the size and the picture anew. */
+        fun show() {
+            synchronized(decoderLock) {
+                if (!hidden || closed) return
+                hidden = false
+                AppLog.i(TAG, "shown again")
+            }
+            send(DisplayProtocol.visibility(true))
+        }
+
+        private fun releaseDecoder() {
+            decoder?.let {
+                decoded = it.stats()
+                it.close()
+            }
+            decoder = null
+        }
+
+        private fun configure(config: DisplayProtocol.Config) {
+            AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
+            keeps = config.keepsHidden
+            synchronized(decoderLock) {
+                releaseDecoder()
+                // What was on its way when the screen was hidden: the PC sends it again when it is shown
+                if (hidden) return
+                activity.fit(config.width, config.height)
+                activity.waitForPicture(true)
+                decoder = VideoDecoder(holder.surface, config.width, config.height) {
+                    activity.waitForPicture(false)
+                }
+                key = false
+                pts = 0
+                frameStep = 1_000_000L / config.fps
+            }
+        }
+
+        private fun draw(picture: ByteArray) {
+            synchronized(decoderLock) {
+                val active = decoder ?: return
+                // A picture to start from first: what comes before it cannot be decoded
+                if (!key) {
+                    if (!DisplayProtocol.isKeyFrame(picture)) return
+                    key = true
+                }
+                active.feed(picture, pts)
+                pictures++
+                pts += frameStep
+            }
+        }
+
         /** Why this screen closed the session (empty: it did not). */
         @Volatile private var closedWhy = ""
 
@@ -325,11 +441,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
 
         private fun readLoop() {
-            var key = false
-            var pts = 0L
             // Why the session ended, for the log (when this screen closed it, closedWhy says why)
             var why = ""
-            var decoded = "no picture"
             try {
                 val connection = try {
                     Socket(InetAddress.getByName("127.0.0.1"), port)
@@ -358,29 +471,9 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                                 why = "the PC sent a size that cannot be read"
                                 break
                             }
-                            AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
-                            decoder?.let { decoded = it.stats() }
-                            decoder?.close()
-                            activity.fit(config.width, config.height)
-                            activity.waitForPicture(true)
-                            decoder = VideoDecoder(holder.surface, config.width, config.height) {
-                                activity.waitForPicture(false)
-                            }
-                            key = false
-                            pts = 0
-                            frameStep = 1_000_000L / config.fps
+                            configure(config)
                         }
-                        DisplayProtocol.VIDEO -> {
-                            val active = decoder ?: continue
-                            // A picture to start from first: what comes before it cannot be decoded
-                            if (!key) {
-                                if (!DisplayProtocol.isKeyFrame(frame.payload)) continue
-                                key = true
-                            }
-                            active.feed(frame.payload, pts)
-                            pictures++
-                            pts += frameStep
-                        }
+                        DisplayProtocol.VIDEO -> draw(frame.payload)
                     }
                 }
             } catch (_: SocketTimeoutException) {
@@ -389,12 +482,10 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 // The PC went away, or the session was closed here
                 if (!closed && why.isEmpty()) why = "the connection broke: ${e.javaClass.simpleName}: ${e.message}"
             } finally {
-                decoder?.let { decoded = it.stats() }
+                synchronized(decoderLock) { releaseDecoder() }
                 val seconds = (System.nanoTime() - started) / 1_000_000_000
                 val reason = closedWhy.ifEmpty { why }.ifEmpty { "closed here" }
                 AppLog.i(TAG, "the session ended ($reason) after $seconds s: $pictures pictures; the last size: $decoded")
-                decoder?.close()
-                decoder = null
                 closed = true
                 outgoing.offer(ByteArray(0))
                 try {
@@ -407,8 +498,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 }
             }
         }
-
-        private var frameStep = 16_667L
 
         private fun writeLoop() {
             try {

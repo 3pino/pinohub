@@ -19,8 +19,9 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
     private val drain: Thread
     private val made = System.nanoTime()
 
-    // For the log: what came, what was dropped (the decoder was behind), what was drawn
+    // For the log: what came, what had to wait for the decoder, what was dropped, what was drawn
     private val fed = AtomicInteger()
+    private val waited = AtomicInteger()
     private val dropped = AtomicInteger()
     private val drawnCount = AtomicInteger()
     @Volatile private var firstMs = -1L
@@ -38,9 +39,15 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
 
     fun feed(accessUnit: ByteArray, presentationUs: Long) {
         if (!running) return
-        val index = codec.dequeueInputBuffer(INPUT_WAIT_US)
-        // No free buffer: the decoder is behind. Dropping this picture shows a smear until the next key frame,
-        // but waiting makes the whole screen late.
+        var index = codec.dequeueInputBuffer(INPUT_WAIT_US)
+        // No free buffer: the decoder is behind, and this waits for it. A dropped picture would leave the screen
+        // broken until the next key frame, which a still screen never sends; while this waits, the PC takes
+        // fewer pictures. Only a decoder that takes nothing for long gets one dropped.
+        if (index < 0) {
+            waited.incrementAndGet()
+            var tries = 1
+            while (index < 0 && running && tries++ < INPUT_TRIES) index = codec.dequeueInputBuffer(INPUT_WAIT_US)
+        }
         if (index < 0) {
             dropped.incrementAndGet()
             return
@@ -80,9 +87,9 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
         }
     }
 
-    /** For the log: `120 fed, 2 dropped, 118 drawn, the first after 850 ms`. */
+    /** For the log: `120 fed, 3 waited, 0 dropped, 118 drawn, the first after 850 ms`. */
     fun stats(): String =
-        "${fed.get()} fed, ${dropped.get()} dropped, ${drawnCount.get()} drawn, " +
+        "${fed.get()} fed, ${waited.get()} waited, ${dropped.get()} dropped, ${drawnCount.get()} drawn, " +
             if (firstMs >= 0) "the first after $firstMs ms" else "none drawn"
 
     fun close() {
@@ -107,6 +114,8 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
         const val MIME = "video/avc"
         const val MAX_INPUT = 4 * 1024 * 1024
         const val INPUT_WAIT_US = 20_000L
+        /** A second in all. */
+        const val INPUT_TRIES = 50
         const val OUTPUT_WAIT_US = 10_000L
     }
 }

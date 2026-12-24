@@ -7,6 +7,8 @@
 //! 4. ffmpeg takes the monitor and encodes it; the pictures go to the device, the touches come back as the mouse
 //!
 //! When the device turns, it says so: the monitor takes the other shape and the capture starts again.
+//! When another app comes in front on the device, it says so: the capture stops, the monitor and the connection
+//! stay, and the capture starts again when the screen is shown.
 //!
 //! Whatever was set up is undone when it ends, however it ends, even when the future is dropped to stop it (`Undo`,
 //! and ffmpeg's `kill_on_drop`).
@@ -15,8 +17,9 @@ use super::adb::{Adb, Device};
 use super::encoder::{self, Settings};
 use super::inject::Input;
 use super::options::Options;
-use super::protocol::{self, AccessUnits};
-use super::{tools, vdd, Update};
+use super::protocol::{self, Pictures};
+use super::settle::Settle;
+use super::{repaint, tools, vdd, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
@@ -39,10 +42,6 @@ const RECOVERIES: u32 = 3;
 
 /// A capture that ran this long was well: what ends the next one is the first of a row again.
 const STEADY: Duration = Duration::from_secs(30);
-
-/// Nothing from ffmpeg for this long: the picture that is held back is whole. ffmpeg writes a picture in one go,
-/// so this is far above the time between the bytes of one.
-const QUIET: Duration = Duration::from_millis(4);
 
 /// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
 fn last_line(text: &str) -> String {
@@ -442,8 +441,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         .await
         .map_err(|e| e.to_string())?;
 
-    // The device turning comes along with the touches, and is for the loop below to act on
-    let (turned, mut turns) = tokio::sync::mpsc::unbounded_channel::<bool>();
+    // The device turning and hiding come along with the touches, and are for the loop below to act on
+    let (said, mut sayings) = tokio::sync::mpsc::unbounded_channel::<Said>();
     let mut touches = tokio::spawn({
         let (input, heard) = (input.clone(), heard.clone());
         async move {
@@ -461,7 +460,12 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     Ok(Some((protocol::ORIENTATION, payload))) => {
                         if let Some(landscape) = protocol::parse_orientation(&payload) {
                             super::log::line(&format!("the device turned: landscape={landscape}"));
-                            let _ = turned.send(landscape);
+                            let _ = said.send(Said::Turned(landscape));
+                        }
+                    }
+                    Ok(Some((protocol::VISIBILITY, payload))) => {
+                        if let Some(visible) = protocol::parse_visibility(&payload) {
+                            let _ = said.send(Said::Visible(visible));
                         }
                     }
                     Ok(Some(_)) => {}
@@ -476,7 +480,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let _stop_touches = AbortOnDrop(touches.abort_handle());
 
     progress(96);
-    let mut capture =
+    let capture =
         match start_capture(&ffmpeg, encoder, mode, options.fps, monitor.output_index).await {
             Ok(capture) => capture,
             Err(why) => {
@@ -488,43 +492,39 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     super::desktop::step("running");
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut cutter = AccessUnits::new();
+    let mut cutter = Pictures::new();
+    let mut settle = Still(Settle::new(
+        encoder::bitrate_kbps(mode.width, mode.height, options.fps),
+        options.fps,
+    ));
+    let mut corner = corner_of(&monitor);
+    // The way the device is held, for when a hidden screen is shown again
+    let mut held = landscape;
     let mut chunk = vec![0u8; 1 << 16];
     let mut recoveries = 0u32;
     let mut since = Instant::now();
     // What came with the start goes first
-    for unit in cutter.push(&capture.first) {
-        if writer.write_all(&protocol::video(&unit)).await.is_err() {
-            break;
-        }
-    }
+    send_pictures(&writer, &mut cutter, &capture.first, &mut settle.0).await;
+    // None while the screen is hidden on the device: nothing is taken or encoded
+    let mut capture = Some(capture);
     loop {
-        // A picture is held back until the next one starts. A screen that stands still sends no next one, so
-        // when nothing comes for a moment, the held one is whole: it goes out then.
-        let held = cutter.has_pending();
+        let due = settle.0.due();
         tokio::select! {
             read = async {
-                if held {
-                    tokio::time::timeout(QUIET, capture.picture.read(&mut chunk)).await.ok()
-                } else {
-                    Some(capture.picture.read(&mut chunk).await)
+                match capture.as_mut() {
+                    Some(capture) => capture.picture.read(&mut chunk).await,
+                    None => std::future::pending().await,
                 }
             } => {
                 match read {
-                    None => {
-                        if let Some(unit) = cutter.finish() {
-                            let _ = writer.write_all(&protocol::video(&unit)).await;
-                        }
-                    }
-                    Some(Ok(n)) if n > 0 => {
-                        for unit in cutter.push(&chunk[..n]) {
-                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                break;
-                            }
-                        }
+                    Ok(n) if n > 0 => {
+                        send_pictures(&writer, &mut cutter, &chunk[..n], &mut settle.0).await;
                     }
                     _ => {
-                        let text = capture.said().await;
+                        let text = match capture.take() {
+                            Some(ended) => ended.said().await,
+                            None => String::new(),
+                        };
                         if since.elapsed() >= STEADY {
                             recoveries = 0;
                         }
@@ -539,16 +539,15 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         ));
                         step("仮想モニターを作成中");
                         match capture_again(&ffmpeg, encoder, mode, options.fps).await {
-                            Ok(next) => {
-                                capture = next;
-                                cutter = AccessUnits::new();
+                            Ok((mut next, monitor)) => {
+                                corner = corner_of(&monitor);
+                                cutter = Pictures::new();
+                                settle.0.reset();
                                 since = Instant::now();
                                 report(Update::Running(device.name()));
-                                for unit in cutter.push(&capture.first) {
-                                    if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                        break;
-                                    }
-                                }
+                                let first = std::mem::take(&mut next.first);
+                                capture = Some(next);
+                                send_pictures(&writer, &mut cutter, &first, &mut settle.0).await;
                             }
                             Err(why) => {
                                 touches.abort();
@@ -558,56 +557,85 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     }
                 }
             }
-            Some(landscape) = turns.recv() => {
-                // Turned more than once while it was busy: the last way up is the one
-                let mut landscape = landscape;
-                while let Ok(newer) = turns.try_recv() {
-                    landscape = newer;
+            Some(saying) = sayings.recv() => {
+                let shown = match saying {
+                    Said::Turned(landscape) => {
+                        held = landscape;
+                        // A hidden screen takes its shape when it is shown; a shape that is there already stays
+                        if capture.is_none() || vdd::shaped(base, held) == mode {
+                            continue;
+                        }
+                        false
+                    }
+                    Said::Visible(false) => {
+                        if let Some(mut hidden) = capture.take() {
+                            let _ = hidden.child.kill().await;
+                        }
+                        settle.0.reset();
+                        super::log::line("the screen is hidden on the device: the capture stops");
+                        continue;
+                    }
+                    Said::Visible(true) => true,
+                };
+                if let Some(mut old) = capture.take() {
+                    let _ = old.child.kill().await;
                 }
-                let wanted = vdd::shaped(base, landscape);
-                if wanted == mode {
-                    continue;
-                }
-                super::log::line(&format!(
-                    "the monitor turns: {}x{} -> {}x{}",
-                    mode.width, mode.height, wanted.width, wanted.height
-                ));
-                let _ = capture.child.kill().await;
-                match turned_capture(&ffmpeg, encoder, wanted, options.fps).await {
-                    Ok((next, monitor)) => {
-                        super::log::line("the monitor turned");
+                let wanted = vdd::shaped(base, held);
+                let next = if wanted != mode {
+                    super::log::line(&format!(
+                        "the monitor turns: {}x{} -> {}x{}",
+                        mode.width, mode.height, wanted.width, wanted.height
+                    ));
+                    turned_capture(&ffmpeg, encoder, wanted, options.fps).await
+                } else {
+                    capture_again(&ffmpeg, encoder, mode, options.fps).await
+                };
+                match next {
+                    Ok((mut next, monitor)) => {
+                        super::log::line(if shown {
+                            "the screen is shown on the device: the capture started again"
+                        } else {
+                            "the monitor turned"
+                        });
                         mode = wanted;
                         input.follow(&monitor);
-                        capture = next;
-                        cutter = AccessUnits::new();
+                        corner = corner_of(&monitor);
+                        cutter = Pictures::new();
+                        settle.0.reset();
                         since = Instant::now();
                         let config = protocol::config(mode.width as u16, mode.height as u16, options.fps as u8);
                         if writer.write_all(&config).await.is_err() {
                             break;
                         }
-                        for unit in cutter.push(&capture.first) {
-                            if writer.write_all(&protocol::video(&unit)).await.is_err() {
-                                break;
-                            }
-                        }
+                        let first = std::mem::take(&mut next.first);
+                        capture = Some(next);
+                        send_pictures(&writer, &mut cutter, &first, &mut settle.0).await;
                     }
                     Err(why) => {
-                        super::log::line(&format!("the monitor could not turn: {why}"));
+                        super::log::line(&format!("the capture could not start again: {why}"));
                         touches.abort();
                         return Err(why);
                     }
+                }
+            }
+            _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
+                if settle.0.fire(Instant::now()) {
+                    repaint::burst(corner.0, corner.1);
                 }
             }
             _ = silence.tick() => {
                 let quiet = (epoch.elapsed().as_millis() as u64)
                     .saturating_sub(heard.load(Ordering::Relaxed));
                 if quiet > protocol::SILENCE.as_millis() as u64 || writer.stalled() {
+                    let screen = if capture.is_none() { " (its screen was hidden)" } else { "" };
                     super::log::line(&if writer.stalled() {
-                        format!("the device has not taken what was sent for {} s (heard {quiet} ms ago)", protocol::SILENCE.as_secs())
+                        format!("the device has not taken what was sent for {} s (heard {quiet} ms ago){screen}", protocol::SILENCE.as_secs())
                     } else {
-                        format!("nothing from the device for {quiet} ms")
+                        format!("nothing from the device for {quiet} ms{screen}")
                     });
-                    let _ = capture.child.kill().await;
+                    if let Some(mut capture) = capture.take() {
+                        let _ = capture.child.kill().await;
+                    }
                     return Err("デバイスとの接続が切れました".to_string());
                 }
             }
@@ -618,11 +646,51 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         }
     }
     super::desktop::step("stopping ffmpeg");
-    let _ = capture.child.kill().await;
+    if let Some(mut capture) = capture.take() {
+        let _ = capture.child.kill().await;
+    }
     super::log::line("ffmpeg stopped");
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)
+}
+
+/// What the device says that the loop of the use acts on.
+enum Said {
+    Turned(bool),
+    Visible(bool),
+}
+
+/// [Settle] of one use: what it did is logged when the use ends, however it ends. No picture from the painting
+/// means that Windows did not compose the screen again, and the last picture stayed as it was.
+struct Still(Settle);
+
+impl Drop for Still {
+    fn drop(&mut self) {
+        super::log::line(&format!(
+            "still screen: painted again {} times, {} pictures came of it",
+            self.0.bursts, self.0.came
+        ));
+    }
+}
+
+/// The place on the desktop where the screen is painted again: the lower right corner of the monitor.
+fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
+    (
+        monitor.left + monitor.width - 2,
+        monitor.top + monitor.height - 2,
+    )
+}
+
+/// Sends the pictures that are complete with `data`. A write that fails is left: the loop learns of the
+/// connection from the device's side, or from the writer being stalled.
+async fn send_pictures(writer: &Writer, cutter: &mut Pictures, data: &[u8], settle: &mut Settle) {
+    for picture in cutter.push(data) {
+        if writer.write_all(&protocol::video(&picture)).await.is_err() {
+            break;
+        }
+        settle.picture(Instant::now(), picture.len());
+    }
 }
 
 /// ffmpeg, with the first bytes of its picture.
@@ -682,9 +750,10 @@ async fn capture_again(
     encoder: encoder::Encoder,
     mode: vdd::Mode,
     fps: u32,
-) -> Result<Capture, String> {
+) -> Result<(Capture, vdd::Monitor), String> {
     let monitor = blocking(move || vdd::open(mode)).await??;
-    start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await
+    let capture = start_capture(ffmpeg, encoder, mode, fps, monitor.output_index).await?;
+    Ok((capture, monitor))
 }
 
 /// Starts ffmpeg and waits for its first picture. The capture fails when it starts while Windows makes the monitor

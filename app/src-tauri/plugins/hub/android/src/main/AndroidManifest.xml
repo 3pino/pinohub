@@ -87,12 +87,12 @@
              cannot start what is not exported, and only it holds DUMP, so no app can start this. The way up it is held in
              is the user's setting, which the activity asks for itself (DisplayOrientation); a turn does not remake it
              (`configChanges`): the PC is told and sends the picture in the new shape. It has a task of its own
-             (`taskAffinity`): back ends it, and nothing of it is left in the app's own task -->
+             (`taskAffinity`): back ends it, and nothing of it is left in the app's own task. It is in the recent apps:
+             another app in front does not end it, and that is one of the ways back (the other is Pinohub's icon) -->
         <activity
             android:name="dev.pinohub.hub.display.DisplayActivity"
             android:exported="true"
             android:permission="android.permission.DUMP"
-            android:excludeFromRecents="true"
             android:launchMode="singleTask"
             android:taskAffinity=""
             android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden"
