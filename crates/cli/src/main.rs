@@ -63,15 +63,29 @@ mod tests {
 
     #[test]
     fn detects_dev_dom_invocations_only() {
-        assert!(is_dev_dom(&argv(&["pinohub", "dev", "pinohub", "dom", "p"])));
-        assert!(is_dev_dom(&argv(&["pinohub", "dev", "disnans", "dom"])));
+        assert!(is_dev_dom(&argv(&[
+            "3pino-works",
+            "dev",
+            "pinohub",
+            "dom",
+            "p"
+        ])));
+        assert!(is_dev_dom(&argv(&["3pino-works", "dev", "disnans", "dom"])));
         assert!(!is_dev_dom(&argv(&[
-            "pinohub", "dev", "disnan", "dom", "html"
+            "3pino-works",
+            "dev",
+            "disnan",
+            "dom",
+            "html"
         ])));
         assert!(!is_dev_dom(&argv(&[
-            "pinohub", "dev", "pinohub", "eval", "1"
+            "3pino-works",
+            "dev",
+            "pinohub",
+            "eval",
+            "1"
         ])));
-        assert!(!is_dev_dom(&argv(&["pinohub", "dev", "dom", "p"])));
-        assert!(!is_dev_dom(&argv(&["pinohub", "--help"])));
+        assert!(!is_dev_dom(&argv(&["3pino-works", "dev", "dom", "p"])));
+        assert!(!is_dev_dom(&argv(&["3pino-works", "--help"])));
     }
 }

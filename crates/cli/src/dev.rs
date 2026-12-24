@@ -1,4 +1,4 @@
-//! `pinohub dev <app>`: talks to a running 3pino Works desktop app over local IPC.
+//! `3pino-works dev <app>`: talks to a running 3pino Works desktop app over local IPC.
 
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
@@ -558,7 +558,7 @@ mod tests {
 
     impl Test {
         async fn run(&self, args: &[&str], input: &str) -> (u8, String, String) {
-            let args = ["pinohub", "dev"].iter().chain(args);
+            let args = ["3pino-works", "dev"].iter().chain(args);
             let Command::Dev(dev) = Cli::try_parse_from(args).unwrap().command;
             let context = Context {
                 app: dev.app,

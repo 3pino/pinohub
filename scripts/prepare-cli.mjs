@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Places the `pinohub` CLI binary in app/src-tauri/binaries/ for Tauri's externalBin.
+// Places the `3pino-works` CLI binary in app/src-tauri/binaries/ for Tauri's externalBin.
 //
 //   node scripts/prepare-cli.mjs            Build the real release CLI and copy it (used by tauri build / dev)
 //   node scripts/prepare-cli.mjs --stub     Write an empty placeholder only (for cargo test / clippy / check)
@@ -53,11 +53,11 @@ export function isWindowsTriple(triple) {
 }
 
 export function sidecarFileName(triple) {
-  return `pinohub-${triple}${isWindowsTriple(triple) ? '.exe' : ''}`;
+  return `3pino-works-${triple}${isWindowsTriple(triple) ? '.exe' : ''}`;
 }
 
 export function builtCliName(triple) {
-  return `pinohub${isWindowsTriple(triple) ? '.exe' : ''}`;
+  return `3pino-works${isWindowsTriple(triple) ? '.exe' : ''}`;
 }
 
 export function plan({

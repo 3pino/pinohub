@@ -12,6 +12,8 @@ Var UpdateMode
 Function .onInit
   ClearErrors
   !insertmacro NSIS_HOOK_PREINSTALL
+  ; The part of the post-install hook that deletes the old CLI name (the rest runs the new CLI).
+  !insertmacro PINOHUB_REMOVE_OLD_CLI
   ${If} ${Errors}
     StrCpy $1 "1"
   ${Else}

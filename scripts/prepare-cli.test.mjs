@@ -68,10 +68,10 @@ test('the host triple is read from rustc -vV', () => {
 test('Windows triples get .exe in both the sidecar and the built file names', () => {
   assert.equal(isWindowsTriple('x86_64-pc-windows-msvc'), true);
   assert.equal(isWindowsTriple('x86_64-unknown-linux-gnu'), false);
-  assert.equal(sidecarFileName('x86_64-pc-windows-msvc'), 'pinohub-x86_64-pc-windows-msvc.exe');
-  assert.equal(sidecarFileName('x86_64-unknown-linux-gnu'), 'pinohub-x86_64-unknown-linux-gnu');
-  assert.equal(builtCliName('x86_64-pc-windows-msvc'), 'pinohub.exe');
-  assert.equal(builtCliName('x86_64-unknown-linux-gnu'), 'pinohub');
+  assert.equal(sidecarFileName('x86_64-pc-windows-msvc'), '3pino-works-x86_64-pc-windows-msvc.exe');
+  assert.equal(sidecarFileName('x86_64-unknown-linux-gnu'), '3pino-works-x86_64-unknown-linux-gnu');
+  assert.equal(builtCliName('x86_64-pc-windows-msvc'), '3pino-works.exe');
+  assert.equal(builtCliName('x86_64-unknown-linux-gnu'), '3pino-works');
 });
 
 test('plan: a real build uses crates/cli/Cargo.toml with --locked and copies to the sidecar name', () => {
@@ -93,14 +93,14 @@ test('plan: a real build uses crates/cli/Cargo.toml with --locked and copies to 
     '--target',
     'x86_64-pc-windows-msvc',
   ]);
-  assert.equal(p.source, '/t/x86_64-pc-windows-msvc/release/pinohub.exe');
-  assert.equal(p.dest, '/app/binaries/pinohub-x86_64-pc-windows-msvc.exe');
+  assert.equal(p.source, '/t/x86_64-pc-windows-msvc/release/3pino-works.exe');
+  assert.equal(p.dest, '/app/binaries/3pino-works-x86_64-pc-windows-msvc.exe');
 });
 
 test('plan: the stub mode never runs cargo', () => {
   const p = plan({ stub: true, target: null, host: 'x86_64-unknown-linux-gnu', appBinaries: '/a' });
   assert.equal(p.mode, 'stub');
-  assert.equal(p.dest, '/a/pinohub-x86_64-unknown-linux-gnu');
+  assert.equal(p.dest, '/a/3pino-works-x86_64-unknown-linux-gnu');
   assert.equal(p.cargo, undefined);
 });
 
@@ -111,7 +111,7 @@ test('run --stub writes an empty placeholder at the host name and does not call 
   assert.equal(calls.cargo.length, 0);
   assert.equal(calls.copy.length, 0);
   assert.equal(calls.writeEmpty.length, 1);
-  assert.match(calls.writeEmpty[0], /pinohub-x86_64-unknown-linux-gnu$/);
+  assert.match(calls.writeEmpty[0], /3pino-works-x86_64-unknown-linux-gnu$/);
 });
 
 test('run (real) builds the CLI and copies it over the sidecar', () => {

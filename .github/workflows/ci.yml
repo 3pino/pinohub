@@ -74,6 +74,62 @@ jobs:
           shared-key: cli
       - run: cargo clippy --manifest-path crates/cli/Cargo.toml --all-targets --locked -- -D warnings
       - run: cargo test --manifest-path crates/cli/Cargo.toml --locked
+      # 数字で始まるコマンド名が、引用符なしで各シェルから動くか。dev は、アプリが動いていないので終了コード 3。
+      - run: cargo build --manifest-path crates/cli/Cargo.toml --locked
+      - shell: pwsh
+        run: |
+          "$env:GITHUB_WORKSPACE/crates/cli/target/debug" >> $env:GITHUB_PATH
+      - name: bash
+        shell: bash
+        run: |
+          set -eu
+          out=$(3pino-works --version); echo "$out"; [[ $out == '3pino-works '* ]]
+          3pino-works --help
+          code=0; 3pino-works dev pinohub mobile on || code=$?
+          [ "$code" = 3 ]
+      - name: zsh
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y zsh
+          cat > "$RUNNER_TEMP/check.zsh" <<'EOF'
+          set -eu
+          out=$(3pino-works --version); echo "$out"; [[ $out == '3pino-works '* ]]
+          3pino-works --help
+          code=0; 3pino-works dev pinohub mobile on || code=$?
+          [[ $code == 3 ]]
+          EOF
+          zsh -f "$RUNNER_TEMP/check.zsh"
+      - name: PowerShell
+        shell: pwsh
+        run: |
+          $out = 3pino-works --version
+          $out
+          if ($out -notlike '3pino-works *') { throw "unexpected: $out" }
+          3pino-works --help
+          3pino-works dev pinohub mobile on
+          if ($LASTEXITCODE -ne 3) { throw "exit code $LASTEXITCODE" }
+          exit 0
+      - name: Windows PowerShell
+        if: runner.os == 'Windows'
+        shell: powershell
+        run: |
+          $out = 3pino-works --version
+          $out
+          if ($out -notlike '3pino-works *') { throw "unexpected: $out" }
+          3pino-works --help
+          3pino-works dev pinohub mobile on
+          if ($LASTEXITCODE -ne 3) { throw "exit code $LASTEXITCODE" }
+          exit 0
+      - name: cmd
+        if: runner.os == 'Windows'
+        shell: cmd
+        run: |
+          3pino-works --version | findstr /b /c:"3pino-works " || exit /b 1
+          3pino-works --help || exit /b 1
+          3pino-works dev pinohub mobile on
+          if not "%errorlevel%"=="3" exit /b 1
+          exit /b 0
 
   nsis-hook:
     runs-on: windows-latest

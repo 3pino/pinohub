@@ -7,7 +7,7 @@ use dev_ipc::{
 
 /// Pinohub のコマンドラインクライアント。
 #[derive(Debug, Parser)]
-#[command(name = "pinohub", version, about, arg_required_else_help = true)]
+#[command(name = "3pino-works", version, about, arg_required_else_help = true)]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -227,7 +227,7 @@ mod tests {
     use clap::error::ErrorKind;
 
     fn dev(args: &[&str]) -> Result<DevArgs, clap::Error> {
-        let args = ["pinohub", "dev"].iter().chain(args);
+        let args = ["3pino-works", "dev"].iter().chain(args);
         Cli::try_parse_from(args).map(|cli| match cli.command {
             Command::Dev(dev) => dev,
         })
@@ -388,14 +388,14 @@ mod tests {
         ] {
             assert!(dev(bad).is_err(), "{bad:?}");
         }
-        let missing_app = Cli::try_parse_from(["pinohub", "dev", "dom", "p"]).unwrap_err();
+        let missing_app = Cli::try_parse_from(["3pino-works", "dev", "dom", "p"]).unwrap_err();
         assert_eq!(missing_app.kind(), ErrorKind::MissingRequiredArgument);
     }
 
     #[test]
     fn help_and_version_are_successful() {
         for flag in ["--help", "--version"] {
-            let error = Cli::try_parse_from(["pinohub", flag]).unwrap_err();
+            let error = Cli::try_parse_from(["3pino-works", flag]).unwrap_err();
             assert_eq!(
                 error.kind(),
                 if flag == "--help" {
