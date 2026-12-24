@@ -93,6 +93,9 @@ Function .onInit
 
   FileClose $0
 
+  ; Reference $UpdateMode before Quit so /WX does not flag it as unused.
+  StrCpy $UpdateMode 0
+
   ; Compile-check all three installer hooks without running them.
   Quit
   !insertmacro NSIS_HOOK_PREINSTALL

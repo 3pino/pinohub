@@ -389,7 +389,7 @@ mod tests {
             assert!(dev(bad).is_err(), "{bad:?}");
         }
         let missing_app = Cli::try_parse_from(["pinohub", "dev", "dom", "p"]).unwrap_err();
-        assert_eq!(missing_app.kind(), ErrorKind::InvalidValue);
+        assert_eq!(missing_app.kind(), ErrorKind::MissingRequiredArgument);
     }
 
     #[test]
