@@ -15,6 +15,9 @@ use std::{
 };
 use tauri::{AppHandle, Manager};
 
+/// What this OS downloads for an app.
+pub const PACKAGE: Package = Package::Setup;
+
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
@@ -40,14 +43,7 @@ fn registry(entry: &Entry) -> Option<String> {
 
 pub fn installed(entry: &Entry) -> Option<Installed> {
     let version = parse::reg_value(&registry(entry)?, "DisplayVersion")?;
-    Some(Installed {
-        version,
-        package: Package::Setup,
-    })
-}
-
-pub fn package_for(_entry: &Entry) -> Package {
-    Package::Setup
+    Some(Installed { version })
 }
 
 /// The installer's arguments. `/P`: passive. `/UPDATE`: the app is already installed, so the installer does not
@@ -95,7 +91,7 @@ fn run_setup(entry: &Entry, file: &Path, args: &[&str]) -> std::io::Result<i32> 
     Ok(status.code().unwrap_or(-1))
 }
 
-pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Failure> {
+pub fn install(entry: &Entry, file: &Path) -> Result<(), Failure> {
     let code = run_setup(entry, file, installer_args(installed(entry).is_some()))
         .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
     match code {
@@ -111,12 +107,7 @@ pub fn install(entry: &Entry, _package: Package, file: &Path) -> Result<(), Fail
 
 /// Pinohub itself: the installer runs on its own (`/R`: it starts the new version when it is done) while this app
 /// ends, core included (its file is replaced). The installer ends what is still running, as the Tauri updater's does.
-pub fn install_self(
-    _entry: &Entry,
-    _package: Package,
-    file: &Path,
-    app: &AppHandle,
-) -> Result<(), Failure> {
+pub fn install_self(_entry: &Entry, file: &Path, app: &AppHandle) -> Result<(), Failure> {
     Command::new(file)
         .args(["/P", "/UPDATE", "/R"])
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)

@@ -60,18 +60,17 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 手順は Android と同じ形:
 
 1. 最新の版: Android と同じ（`releases/latest` のリダイレクトと、ベータ版のときは `releases.atom`。配布ファイルを取得できる版に限る）
-2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` に限定。HTTPS のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_amd64.AppImage`・`_x64-setup.exe`
+2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` に限定。HTTPS のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_x64-setup.exe`
 3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（apps.json の `updaterPubkey`。各アプリの `tauri.conf.json` の `plugins.updater.pubkey` と同じ）で確認する。合わなければ入れない。一覧は `apps/catalog_entries.rs`（`scripts/works-apps.mjs` が書く。どのアプリを載せるかは、そのスクリプトの `PC_APPS`）
 4. OS ごとに入れる
 
 | OS | 入っているかの見分け方 | 入れ方 |
 | --- | --- | --- |
-| Linux（deb） | `dpkg-query` | `pkexec dpkg -i`（パスワードを聞かれる） |
-| Linux（AppImage） | `~/.local/share/pinohub/apps/<アプリ>_<版>_amd64.AppImage`（Pinohub が置いたもの） | そこへ置いて実行権限を付け、古い版を消す |
+| Linux | `dpkg-query` | `pkexec dpkg -i`（パスワードを聞かれる） |
 | Windows | レジストリの `Software\Microsoft\Windows\CurrentVersion\Uninstall\<アプリ>`（`DisplayVersion`・`InstallLocation`・`MainBinaryName`。HKCU の次に HKLM） | インストーラーを `/P`（進捗のみ表示）で動かす |
 
-- deb が入っていればそれを更新し、AppImage があればそれを更新する。どちらも無ければ、dpkg のある Linux は deb、無ければ AppImage、Windows は setup.exe を入れる。AppImage を出さないアプリ（Pinohub・Kakiume）は、いつも deb
-- アプリごとの違い（インストーラーが付ける名前 `product`、AppImage の有無、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
+- Linux は `.deb`、Windows は setup.exe を入れる
+- アプリごとの違い（インストーラーが付ける名前 `product`、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
 - ベータ版のスイッチは、Kakiume にも効く（`v0.11.11-beta.1` のようなタグが入る）
 - ベータ版の設定は、`<設定のフォルダ>/pinohub/config.json` の `beta`（Linux は `~/.config`、Windows は `%APPDATA%`）。同じファイルに、アプリが読むサーバーのアドレス（`server_url`）も入る
 - 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める

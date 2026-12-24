@@ -36,9 +36,6 @@ use tauri::AppHandle;
 /// What is installed on this PC.
 pub struct Installed {
     pub version: String,
-    /// How it was installed (only Linux has to tell: a deb or an AppImage).
-    #[cfg_attr(windows, allow(dead_code))]
-    pub package: catalog::Package,
 }
 
 /// Why an install did not happen. `code` is one the screen has words for (lib/apps.ts `installErrorText`).
@@ -85,22 +82,18 @@ pub struct CatalogReply {
 const SELF_ID: &str = "pinohub";
 
 async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App {
-    // What is installed and which file this PC takes (the release is offered only when that file is there)
-    let (found, package) = tauri::async_runtime::spawn_blocking(move || {
-        (
-            platform::installed(entry).map(|i| i.version),
-            platform::package_for(entry),
-        )
-    })
-    .await
-    .unwrap_or((None, catalog::Package::Deb));
+    let found =
+        tauri::async_runtime::spawn_blocking(move || platform::installed(entry).map(|i| i.version))
+            .await
+            .unwrap_or(None);
     let installed = if entry.id == SELF_ID {
         Some(env!("CARGO_PKG_VERSION").to_string())
     } else {
         found
     };
     let (latest, latest_error) = if check_latest {
-        match release::latest_tag(entry, beta, package).await {
+        // The release is offered only when the file this OS takes is there
+        match release::latest_tag(entry, beta, platform::PACKAGE).await {
             Ok(tag) => (tag.map(|t| catalog::version_of(&t).to_string()), None),
             Err(e) => (None, Some(e)),
         }
@@ -284,10 +277,7 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     let _job = JobGuard::start(&JOBS, entry.id)
         .ok_or_else(|| Failure::new("busy", "このアプリのインストールを実行中です"))?;
 
-    let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
-        .await
-        .map_err(|e| Failure::install(e.to_string()))?;
-    let tag = release::latest_tag(entry, store::beta(), package)
+    let tag = release::latest_tag(entry, store::beta(), platform::PACKAGE)
         .await
         .map_err(|e| Failure::new("download_failed", e))?
         .ok_or_else(|| Failure::new("no_release", ""))?;
@@ -296,7 +286,7 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
     if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
         return Err(Failure::new("no_release", ""));
     }
-    let name = entry.asset_name(&version, package);
+    let name = entry.asset_name(&version, platform::PACKAGE);
 
     let dir = downloads_dir(entry.id).map_err(|e| Failure::new("download_failed", e))?;
     let mut dir_guard = DirGuard {
@@ -337,9 +327,9 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
             verify_file(pubkey, &sig, &file)?;
             if is_self {
                 // The app ends and starts again (the detached installer on Windows still reads the file)
-                return platform::install_self(entry, package, &file, &app);
+                return platform::install_self(entry, &file, &app);
             }
-            platform::install(entry, package, &file)
+            platform::install(entry, &file)
         })
         .await
         .map_err(|e| Failure::install(e.to_string()))?
@@ -414,7 +404,6 @@ pub struct BatchInstallReply {
 
 struct PreparedApp {
     entry: &'static Entry,
-    package: catalog::Package,
     version: String,
     file: PathBuf,
     /// The signature the file was checked against (checked again right before the install).
@@ -447,10 +436,7 @@ async fn prepare_app(
     beta: bool,
     job_guard: JobGuard<'static>,
 ) -> Result<PreparedApp, BatchItemResult> {
-    let package = tauri::async_runtime::spawn_blocking(move || platform::package_for(entry))
-        .await
-        .map_err(|e| BatchItemResult::err(entry.id, Failure::install(e.to_string())))?;
-    let tag = release::latest_tag(entry, beta, package)
+    let tag = release::latest_tag(entry, beta, platform::PACKAGE)
         .await
         .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?
         .ok_or_else(|| BatchItemResult::err(entry.id, Failure::new("no_release", "")))?;
@@ -459,7 +445,7 @@ async fn prepare_app(
     if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
         return Err(BatchItemResult::err(entry.id, Failure::new("no_release", "")));
     }
-    let name = entry.asset_name(&version, package);
+    let name = entry.asset_name(&version, platform::PACKAGE);
 
     let dir = downloads_dir(entry.id)
         .map_err(|e| BatchItemResult::err(entry.id, Failure::new("download_failed", e)))?;
@@ -491,7 +477,6 @@ async fn prepare_app(
     JOBS.set_phase(entry.id, Phase::Waiting);
     Ok(PreparedApp {
         entry,
-        package,
         version,
         file,
         sig,
@@ -537,43 +522,7 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
 
     #[cfg(target_os = "linux")]
     {
-        let (debs, others): (Vec<PreparedApp>, Vec<PreparedApp>) = prepared
-            .into_iter()
-            .partition(|p| p.package == catalog::Package::Deb);
-
-        for item in others {
-            let PreparedApp {
-                entry,
-                package,
-                version,
-                file,
-                sig,
-                dir_guard,
-                job_guard,
-            } = item;
-            let _install_guard = match INSTALL_LOCK.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    JOBS.set_phase(entry.id, Phase::Waiting);
-                    INSTALL_LOCK.lock().await
-                }
-            };
-            JOBS.set_phase(entry.id, Phase::Installing);
-            let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
-                verify_file(entry.pubkey, &sig, &file)?;
-                platform::install(entry, package, &file)
-            })
-            .await
-            .map_err(|e| Failure::install(e.to_string()))
-            .and_then(|r| r);
-            drop(dir_guard);
-            drop(job_guard);
-            match res {
-                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
-                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
-            }
-        }
-
+        let debs = prepared;
         if !debs.is_empty() {
             let _install_guard = match INSTALL_LOCK.try_lock() {
                 Ok(guard) => guard,
@@ -694,7 +643,6 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
         for item in regular {
             let PreparedApp {
                 entry,
-                package,
                 version,
                 file,
                 sig,
@@ -711,7 +659,7 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             JOBS.set_phase(entry.id, Phase::Installing);
             let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
                 verify_file(entry.pubkey, &sig, &file)?;
-                platform::install(entry, package, &file)
+                platform::install(entry, &file)
             })
             .await
             .map_err(|e| Failure::install(e.to_string()))
@@ -728,7 +676,6 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
         for item in self_items {
             let PreparedApp {
                 entry,
-                package,
                 version,
                 file,
                 sig,
@@ -752,7 +699,7 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             let app_handle = app.clone();
             let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
                 verify_file(entry.pubkey, &sig, &file)?;
-                platform::install_self(entry, package, &file, &app_handle)
+                platform::install_self(entry, &file, &app_handle)
             })
             .await
             .map_err(|e| Failure::install(e.to_string()))

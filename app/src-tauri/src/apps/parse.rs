@@ -40,13 +40,6 @@ pub fn deb_error_for(stderr: &str, product: &str) -> String {
     lines.last().copied().unwrap_or("dpkg").to_string()
 }
 
-/// The version in the name of a file pinohub placed: `<id>_<version>_amd64.AppImage`.
-pub fn appimage_version(id: &str, file_name: &str) -> Option<String> {
-    let rest = file_name.strip_prefix(id)?.strip_prefix('_')?;
-    let version = rest.strip_suffix("_amd64.AppImage")?;
-    super::catalog::is_tag(version).then(|| version.to_string())
-}
-
 /// A value of `reg query <key>`: `    DisplayVersion    REG_SZ    0.1.45`.
 pub fn reg_value(out: &str, name: &str) -> Option<String> {
     for line in out.lines() {
@@ -114,30 +107,6 @@ Errors were encountered while processing:
             "dpkg: error: dpkg frontend lock was locked"
         );
         assert_eq!(deb_error_for("", "disnans"), "dpkg");
-    }
-
-    #[test]
-    fn appimage_names() {
-        assert_eq!(
-            appimage_version("fixplor", "fixplor_0.1.45_amd64.AppImage").as_deref(),
-            Some("0.1.45")
-        );
-        assert_eq!(
-            appimage_version("fixplor", "fixplor_0.1.46-beta.1_amd64.AppImage").as_deref(),
-            Some("0.1.46-beta.1")
-        );
-        assert_eq!(
-            appimage_version("fixplor", "disnans_0.2.89_amd64.AppImage"),
-            None
-        );
-        assert_eq!(
-            appimage_version("fixplor", "fixplor_x_amd64.AppImage"),
-            None
-        );
-        assert_eq!(
-            appimage_version("fixplor", "fixplor_0.1.45_amd64.AppImage.sig"),
-            None
-        );
     }
 
     #[test]

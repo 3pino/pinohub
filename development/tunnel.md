@@ -167,7 +167,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身のみが使う
 - **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` のみで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
 - **デバイスの名前**: 既定は `pinohub-<PC の名前>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
-- **配布と更新**: `.deb` と NSIS のインストーラーのみ（`release.yml` の `bundles: deb nsis`）。AppImage は、コアに権限を付けられないので出しません。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
+- **配布と更新**: `.deb` と NSIS のインストーラーのみ（`release.yml` の `bundles: deb nsis`）。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
 - **アンインストール**: NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` では動かない）、UAC の承認を得て、タスクと `%ProgramData%\Pinohub` を消します。
 - **強制終了のあと**: Windows の管理者権限のコアは残りますが、tailnet を保つのみで害は無いので、残してよいことにしています。止めるのは、アンインストールか、`Pinohub Core Stop`。
 - **設定の失敗**: 管理者権限での設定（`tunnel/elevated.rs`）の記録は `%TEMP%\pinohub-setup.log`。コアのファイルが使用中で上書きできないことがあるので、コアを止めたあと、解放を待ってからコピーし直します。

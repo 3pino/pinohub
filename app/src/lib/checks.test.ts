@@ -155,7 +155,7 @@ describe('pcTunnelLabel', () => {
     expect(pcTunLabel(tunnel({ tun: 'on' }))).toBe('');
     expect(pcTunLabel(tunnel({ tun: 'setup', tunNote: '管理者権限が必要' }))).toBe('管理者権限が必要');
     expect(pcTunLabel(tunnel({ tun: 'setup' }))).toBe('管理者権限が必要');
-    expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: 'AppImage' }))).toBe('AppImage');
+    expect(pcTunLabel(tunnel({ tun: 'unavailable', tunNote: '使えません' }))).toBe('使えません');
     expect(pcTunnelLabel(tunnel({ state: 'conflict' }))).toBe('Tailscale アプリが動作中');
   });
   it('describes the states', () => {

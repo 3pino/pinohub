@@ -6,7 +6,7 @@ use reqwest::{redirect::Policy, Client};
 use std::{io::Write, path::Path, time::Duration};
 
 const USER_AGENT: &str = concat!("pinohub/", env!("CARGO_PKG_VERSION"));
-/// The biggest file taken (an AppImage is the largest, a little over 100 MB).
+/// The biggest file taken (far above what the apps' packages are).
 const MAX_BYTES: u64 = 600 * 1024 * 1024;
 const MAX_SIG_BYTES: usize = 16 * 1024;
 
