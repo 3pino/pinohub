@@ -22,6 +22,7 @@ mod elevated;
 // The display's driver is installed the same way (the approval asks once)
 #[cfg(windows)]
 pub(crate) use elevated::run_elevated;
+pub(crate) use elevated::PROTECT_FOLDER;
 
 use crate::apps::store;
 use serde::{Deserialize, Serialize};
@@ -180,9 +181,23 @@ struct Inner {
     pid: Mutex<Option<u32>>,
     /// The core runs as the elevated task (Windows), not as a child.
     elevated: AtomicBool,
-    /// Why the tun device could not be made (the core ended at once with it): not tried again until the options
-    /// change or the administrator rights are given.
-    tun_failed: Mutex<Option<String>>,
+    /// Why the tun device could not be made (the core ended at once with it): not tried again until `TUN_RETRY`
+    /// has passed, the options change or the administrator rights are given.
+    tun_failed: Mutex<Option<TunFailure>>,
+}
+
+#[derive(Debug, Clone)]
+struct TunFailure {
+    why: String,
+    /// When to try again; `None` when trying would not help (no privilege).
+    retry_at: Option<Instant>,
+}
+
+impl TunFailure {
+    fn new(why: String) -> Self {
+        let retry_at = (!no_privilege(&why)).then(|| Instant::now() + TUN_RETRY);
+        Self { why, retry_at }
+    }
 }
 
 impl Tunnel {
@@ -354,7 +369,7 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
     let options = t.options();
     let inner = t.clone();
-    tauri::async_runtime::spawn_blocking(move || {
+    let result = tauri::async_runtime::spawn_blocking(move || {
         if let Some(core) = core_path() {
             let node = options.node_name();
             if !needs_approval(decide(&inner, &options, &core, &node).1.state) {
@@ -364,9 +379,12 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
         setup(&options)
     })
     .await
-    .map_err(|e| e.to_string())??;
-    t.kick();
-    Ok(())
+    .map_err(|e| e.to_string())?;
+    // A script that failed half way may have left the core stopped: decide again, unless nothing ran at all
+    if !matches!(&result, Err(e) if e == elevated::DECLINED) {
+        t.kick();
+    }
+    result
 }
 
 /// Stops the OS's Tailscale (administrator rights are asked). It is not disabled: it starts again at the next boot,
@@ -424,9 +442,15 @@ fn stop_os_tailscale() -> Result<(), String> {
 
 #[cfg(windows)]
 fn setup(o: &Options) -> Result<(), String> {
+    let (user, sid) = elevated::identity()?;
+    elevated::run_elevated(&setup_script(o, &user, &sid)?)
+}
+
+/// The script that runs elevated, for the app's core and the options.
+#[cfg(windows)]
+fn setup_script(o: &Options, user: &str, sid: &str) -> Result<String, String> {
     let core = core_path().ok_or("この版は未対応")?;
     let layout = elevated::Layout::current().ok_or("ProgramData がありません")?;
-    let (user, sid) = elevated::identity()?;
     let node = o.node_name();
     let (proxy_port, api_port) = free_ports().map_err(|e| e.to_string())?;
     let secret = secret();
@@ -441,27 +465,24 @@ fn setup(o: &Options) -> Result<(), String> {
         api_secret: &secret,
         tun: true,
     });
+    let core_hash = elevated::file_hash(&core).map_err(|e| e.to_string())?;
     let installed = elevated::Installed {
-        fingerprint: elevated::fingerprint(
-            &elevated::file_hash(&core).map_err(|e| e.to_string())?,
-            o,
-            &node,
-        ),
+        fingerprint: elevated::fingerprint(&core_hash, o, &node),
         proxy_port,
         api_port,
         secret,
     };
     let old_state = Paths::new()?.state;
-    let script = elevated::install_script(&elevated::Setup {
+    Ok(elevated::install_script(&elevated::Setup {
         layout: &layout,
-        user: &user,
-        sid: &sid,
+        user,
+        sid,
         source: &core,
+        source_hash: &core_hash,
         old_state: &old_state,
         config_json: &serde_json::to_string(&config).map_err(|e| e.to_string())?,
         setup_json: &serde_json::to_string(&installed).map_err(|e| e.to_string())?,
-    });
-    elevated::run_elevated(&script)
+    }))
 }
 
 #[cfg(not(windows))]
@@ -555,9 +576,10 @@ fn is_reserved(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::PermissionDenied
 }
 
+/// Whether the port cannot be listened on: reserved by Windows, or (`any`) for whatever reason.
 #[cfg(windows)]
-fn port_is_reserved(port: u16) -> bool {
-    matches!(std::net::TcpListener::bind(("127.0.0.1", port)), Err(e) if is_reserved(&e))
+fn port_is_taken(port: u16, any: bool) -> bool {
+    matches!(std::net::TcpListener::bind(("127.0.0.1", port)), Err(e) if any || is_reserved(&e))
 }
 
 fn secret() -> String {
@@ -741,6 +763,7 @@ async fn run(
                 why = session(&tunnel, &core, &o, &plan) => Some(why),
                 _ = os_tailscale_changes(false) => None,
                 _ = options.changed() => None,
+                _ = tun_retry_due(&tunnel) => None,
             },
             Err(why) => Some(why),
         };
@@ -766,7 +789,7 @@ async fn run(
                 // It ends at once with the tun device: no privilege (or no device). Decide again without it.
                 quick_ends = 0;
                 if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
-                    *failed = Some(why);
+                    *failed = Some(TunFailure::new(why));
                 }
                 continue;
             }
@@ -835,6 +858,30 @@ async fn os_tailscale_changes(before: bool) {
 const TUN_GRACE: Duration = Duration::from_secs(20);
 /// How many times in a row the elevated core may end at once before it is given up.
 const ELEVATED_TRIES: u32 = 3;
+/// A tun device that was given up is tried again this much later: what was in the way may have passed (a device
+/// that was not ready after a sleep, a port another program held).
+const TUN_RETRY: Duration = if cfg!(all(test, target_os = "linux")) {
+    Duration::from_secs(5)
+} else {
+    Duration::from_secs(600)
+};
+
+/// Returns when the tun device that was given up is to be tried again (never when there is none).
+async fn tun_retry_due(tunnel: &Tunnel) {
+    let due = tunnel
+        .inner
+        .tun_failed
+        .lock()
+        .ok()
+        .and_then(|f| f.as_ref().and_then(|f| f.retry_at));
+    let Some(at) = due else {
+        return std::future::pending().await;
+    };
+    tokio::time::sleep_until(at.into()).await;
+    if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
+        *failed = None;
+    }
+}
 
 /// Whether the state of the tun device is one the administrator rights would change.
 pub(crate) fn needs_approval(tun: &str) -> bool {
@@ -851,14 +898,22 @@ fn first_notice(what: &str) -> bool {
     true
 }
 
-/// Linux: one sentence on why the other applications cannot use the tailnet.
-#[cfg(any(target_os = "linux", test))]
-fn unavailable_note(why: &str) -> String {
+const NOTE_UNAVAILABLE: &str = "他のアプリケーションは tailnet に接続できません";
+
+/// Whether the core said it was not allowed (Linux: no capability on it, or the user may not run it).
+fn no_privilege(why: &str) -> bool {
     let lower = why.to_lowercase();
-    if lower.contains("permission denied") || lower.contains("not permitted") {
-        "管理者権限がないため、他のアプリケーションは tailnet に接続できません".into()
+    cfg!(target_os = "linux")
+        && (lower.contains("permission denied") || lower.contains("not permitted"))
+}
+
+/// Linux: one sentence on why the other applications cannot use the tailnet (the core's own words are in the log).
+#[cfg(any(target_os = "linux", test))]
+fn unavailable_note(why: &str) -> &'static str {
+    if no_privilege(why) {
+        "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
     } else {
-        format!("他のアプリケーションは tailnet に接続できません（{why}）")
+        NOTE_UNAVAILABLE
     }
 }
 
@@ -877,8 +932,8 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     #[cfg(target_os = "linux")]
     {
         let _ = (core, node, o);
-        if let Some(why) = failed {
-            return unavailable(unavailable_note(&why));
+        if let Some(failure) = failed {
+            return unavailable(unavailable_note(&failure.why).into());
         }
         (
             Plan::ChildTun,
@@ -894,16 +949,15 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             return unavailable("ProgramData がありません".into());
         };
         let installed = elevated::installed(&layout);
+        let failed = failed.is_some();
         // Windows reserves ranges of ports (Hyper-V, WSL, Docker) and moves them at a restart: the core cannot listen
-        // on a port in one, and ends at once. While the task runs, its own ports are in use, which is not that.
-        let ports_reserved = installed
-            .as_ref()
-            .is_some_and(|i| port_is_reserved(i.proxy_port) || port_is_reserved(i.api_port))
-            && elevated::state() != "Running";
-        if ports_reserved {
-            eprintln!(
-                "pinohub: a port of the elevated core is reserved by Windows: set it up again"
-            );
+        // on a port in one, and ends at once. After it did end at once, a port that another program holds counts too.
+        // While the task runs, its own ports are in use, which is neither.
+        let ports_taken = installed.as_ref().is_some_and(|i| {
+            port_is_taken(i.proxy_port, failed) || port_is_taken(i.api_port, failed)
+        }) && elevated::state() != "Running";
+        if ports_taken {
+            eprintln!("pinohub: a port of the elevated core cannot be used: set it up again");
         }
         let app_core = elevated::file_hash(core).unwrap_or_default();
         let elevated_core = elevated::file_hash(&layout.exe).ok();
@@ -914,9 +968,10 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             elevated_core: elevated_core.as_deref(),
             options: o,
             node,
-            ports_reserved,
-            // A task that is not there is made again by the approval
-            failed: failed.is_some() && elevated::state() != "Missing",
+            other_user: elevated::of_another_user(&layout),
+            ports_taken,
+            failed,
+            task_missing: failed && elevated::state() == "Missing",
         });
         let tun = |state| Tun {
             state,
@@ -930,10 +985,11 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
                 "このユーザーは管理者でないため、他のアプリケーションは tailnet に接続できません"
                     .into(),
             ),
-            elevated::Choice::Failed => unavailable(format!(
-                "他のアプリケーションは tailnet に接続できません（{}）",
-                failed.unwrap_or_default()
-            )),
+            elevated::Choice::Failed => unavailable(NOTE_UNAVAILABLE.into()),
+            elevated::Choice::OtherUser => unavailable(
+                "別のユーザーがこの PC で設定しているため、他のアプリケーションは tailnet に接続できません"
+                    .into(),
+            ),
         }
     }
     #[cfg(not(any(target_os = "linux", windows)))]
@@ -1730,6 +1786,14 @@ mod tests {
         assert_eq!(status.state, "running");
         // Asking again (the options saved) tries the device again
         assert!(tunnel.inner.tun_failed.lock().unwrap().is_some());
+        // Waiting would not give the privilege: it is not tried again by itself
+        assert!(tunnel
+            .inner
+            .tun_failed
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|f| f.retry_at.is_none()));
         // (Switched off, so that this tunnel's loop goes idle and does not touch the next test's folders)
         tunnel
             .set_options(Options {
@@ -1918,7 +1982,55 @@ mod tests {
                 "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
             );
         }
-        assert!(unavailable_note("no such device").contains("no such device"));
+        // Anything else: the same sentence without the core's own words, and it is tried again later
+        assert_eq!(
+            unavailable_note("no such device"),
+            "他のアプリケーションは tailnet に接続できません"
+        );
+        assert!(TunFailure::new("no such device".into()).retry_at.is_some());
+        #[cfg(target_os = "linux")]
+        assert!(TunFailure::new("operation not permitted".into())
+            .retry_at
+            .is_none());
+    }
+
+    /// A tun device that cannot be made for a passing reason is given up for a while, then tried again: the whole
+    /// loop (`run`, `decide`) with a stand-in whose first run with the device fails.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_tun_device_that_failed_once_is_tried_again() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = ENV.lock().await;
+        let dir = std::env::temp_dir().join(format!("pinohub-retry-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("fake-core");
+        std::fs::write(
+            &core,
+            "#!/bin/sh\ncase \"$1\" in\n run) if grep -q '\"tun\"' \"$3\" && [ ! -e \"$0.once\" ]; then : > \"$0.once\"; echo 'device or resource busy' >&2; exit 1; fi; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PINOHUB_CORE", &core);
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+
+        let tunnel = Tunnel::start(|| {});
+        for want in ["unavailable", "on"] {
+            tokio::time::timeout(Duration::from_secs(20), async {
+                while !(tunnel.status().tun == want && tunnel.status().state == "running") {
+                    tokio::time::sleep(Duration::from_millis(50)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("{want}: {:?}", tunnel.status()));
+        }
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[tokio::test]
@@ -1994,6 +2106,158 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
+    #[cfg(windows)]
+    fn end_test(tunnel: &Tunnel) {
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
+        std::thread::sleep(Duration::from_secs(3));
+    }
+
+    /// The app's loop on a real Windows with what goes wrong: the task deleted, a port held by another program, the
+    /// setup of another user. Each goes through `run` and `decide`.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "changes the machine: run by CI"]
+    async fn privileged_windows_falls_back_to_the_proxy_when_the_task_cannot_run() {
+        core_path().expect("PINOHUB_CORE");
+        let dir =
+            std::env::temp_dir().join(format!("pinohub-fallback-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let layout = elevated::Layout::current().unwrap();
+        setup(&Options::default()).unwrap();
+        let tunnel = Tunnel::start(|| {});
+        wait_for_tun(&tunnel, "on").await;
+
+        // The task is deleted: the proxy, and the button that makes it again
+        elevated::stop();
+        elevated_powershell("Unregister-ScheduledTask -TaskName 'Pinohub Core' -Confirm:$false");
+        tunnel.kick();
+        wait_for_tun(&tunnel, "setup").await;
+        setup(&Options::default()).unwrap();
+        tunnel.kick();
+        wait_for_tun(&tunnel, "on").await;
+
+        // Another program holds the core's port: new ports by the approval
+        let port = elevated::installed(&layout).unwrap().proxy_port;
+        elevated::stop();
+        let held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
+        tunnel.kick();
+        wait_for_tun(&tunnel, "setup").await;
+        drop(held);
+        setup(&Options::default()).unwrap();
+        tunnel.kick();
+        wait_for_tun(&tunnel, "on").await;
+
+        // A setup this user may not read is another's: the reason, and nothing to approve
+        let user = elevated::identity().unwrap().0;
+        let file = layout.setup.display().to_string();
+        elevated_powershell(&format!("icacls.exe '{file}' /deny '{user}:(RD)'"));
+        tunnel.kick();
+        wait_for_tun(&tunnel, "unavailable").await;
+        assert!(tunnel.status().tun_note.starts_with("別のユーザー"));
+        elevated_powershell(&format!("icacls.exe '{file}' /remove:d '{user}'"));
+
+        end_test(&tunnel);
+        uninstall();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// A newer core whose setup fails, early or half way, leaves the old elevated core as it was.
+    #[cfg(windows)]
+    #[tokio::test]
+    #[ignore = "changes the machine: run by CI"]
+    async fn privileged_windows_a_failed_setup_keeps_the_old_core() {
+        let real = core_path().expect("PINOHUB_CORE");
+        let dir = std::env::temp_dir().join(format!("pinohub-failed-test-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        let layout = elevated::Layout::current().unwrap();
+        setup(&Options::default()).unwrap();
+        let first = elevated::installed(&layout).unwrap();
+        let old = elevated::file_hash(&layout.exe).unwrap();
+        let newer = dir.join("pinohub-core.exe");
+        let mut bytes = std::fs::read(&real).unwrap();
+        bytes.push(0);
+        std::fs::write(&newer, &bytes).unwrap();
+        std::env::set_var("PINOHUB_CORE", &newer);
+        let (user, sid) = elevated::identity().unwrap();
+
+        // The file is swapped while the administrator rights are asked
+        let script = setup_script(&Options::default(), &user, &sid).unwrap();
+        bytes.push(0);
+        std::fs::write(&newer, &bytes).unwrap();
+        let error = elevated::run_elevated(&script).unwrap_err();
+        assert!(error.contains("changed"), "{error}");
+        // A failure after the core was replaced: the tasks cannot be registered for a user there is not
+        let script = setup_script(&Options::default(), r"NOSUCH\nobody", &sid).unwrap();
+        elevated::run_elevated(&script).unwrap_err();
+
+        assert_eq!(elevated::file_hash(&layout.exe).unwrap(), old);
+        assert_eq!(elevated::installed(&layout).unwrap(), first);
+        assert!(!layout.dir.join("pinohub-core.new.exe").exists());
+        elevated::start().unwrap();
+        let mut answered = false;
+        for _ in 0..60 {
+            if ask(&real, first.api_port, &first.secret).await.is_ok() {
+                answered = true;
+                break;
+            }
+            tokio::time::sleep(Duration::from_millis(500)).await;
+        }
+        elevated::stop();
+        uninstall();
+        std::env::set_var("PINOHUB_CORE", &real);
+        assert!(answered, "the old core does not run");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// The extra monitor's folder is there first, with the permissions `%ProgramData%` gives (every user may write),
+    /// as older versions left it: the tailnet's approval still works, and the monitor's works too.
+    #[cfg(windows)]
+    #[test]
+    #[ignore = "changes the machine: run by CI"]
+    fn privileged_windows_with_the_display_folder_there_first() {
+        core_path().expect("PINOHUB_CORE");
+        let dir = std::env::temp_dir().join(format!("pinohub-display-test-{}", std::process::id()));
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        let layout = elevated::Layout::current().unwrap();
+        let parent = layout.dir.parent().unwrap().to_owned();
+        let display = parent.join("display");
+        elevated_powershell(&format!(
+            "Remove-Item -LiteralPath '{}' -Recurse -Force -ErrorAction SilentlyContinue; New-Item -ItemType Directory -Path '{}' -Force | Out-Null",
+            parent.display(),
+            display.display()
+        ));
+        setup(&Options::default()).unwrap();
+        assert!(elevated::installed(&layout).is_some());
+        // Only reading is left to the users
+        let access = elevated_powershell(&format!(
+            "(Get-Acl -LiteralPath '{}').Access | Where-Object {{ $_.IdentityReference.Value -eq 'BUILTIN\\Users' }} | ForEach-Object {{ $_.FileSystemRights.ToString() }}",
+            parent.display()
+        ));
+        assert_eq!(access.trim(), "ReadAndExecute, Synchronize");
+
+        // The monitor's approval with its own folder there, and again
+        for _ in 0..2 {
+            crate::display::vdd::install().unwrap();
+        }
+        assert!(display.join("device.ps1").is_file());
+        let left: Vec<_> = std::fs::read_dir(&parent)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.file_name().to_string_lossy().starts_with("vdd-"))
+            .collect();
+        assert!(left.is_empty(), "{left:?}");
+        uninstall();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     /// The uninstaller's own command (NSIS writes `$` as `$$`).
     #[cfg(windows)]
     fn uninstall() {
@@ -2030,7 +2294,10 @@ mod tests {
         let core = core_path().unwrap();
         let mut answered = false;
         for _ in 0..60 {
-            if ask(&core, installed.api_port, &installed.secret).await.is_ok() {
+            if ask(&core, installed.api_port, &installed.secret)
+                .await
+                .is_ok()
+            {
                 answered = true;
                 break;
             }
@@ -2040,7 +2307,10 @@ mod tests {
         elevated_powershell(&format!("Remove-ItemProperty -Path {key} -Name AutoRun"));
         let said = std::fs::read_to_string(&marker).unwrap_or_default();
         uninstall();
-        assert!(started.is_ok() && answered, "the core did not run: {started:?}");
+        assert!(
+            started.is_ok() && answered,
+            "the core did not run: {started:?}"
+        );
         assert!(
             !marker.exists(),
             "AutoRun ran with the task (high integrity: {}):\n{said}",

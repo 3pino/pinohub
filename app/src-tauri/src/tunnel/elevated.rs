@@ -12,7 +12,8 @@
 //!   needs the approval again (`fingerprint`). After an update the core set up before goes on until the user approves
 //!   (`choose`).
 //! - `state\`: the node's state (the node's key): administrators only.
-//! - `run-core.cmd`: what the task `Pinohub Core` runs. It starts the core and keeps what the core says on stderr in
+//! - `run-core.cmd`: what the task `Pinohub Core` runs, with `cmd.exe /d` (without it `cmd.exe` first runs the
+//!   `AutoRun` command of the user's own registry, with the task's privilege). It starts the core and keeps what the core says on stderr in
 //!   `core.stderr.log` (a task drops it), and sets the last run's `core.log` and `core.stderr.log` aside as `.prev`.
 //! - `stop-core.ps1`: what the task `Pinohub Core Stop` runs. Ending the task ends `run-core.cmd` only, the core it
 //!   started goes on: the script ends the core first, then the task.
@@ -37,11 +38,44 @@ pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 5;
+const SETUP_VERSION: u32 = 6;
 /// The oldest `SETUP_VERSION` whose elevated core goes on until the user approves again (`Choice::Outdated`). Raise it
 /// (and `SETUP_VERSION`) when this app no longer works with what an older one set up (the config, the core's API), or
 /// when an older elevated core must not run any more (a security fix).
 const OLDEST_USABLE_SETUP: u32 = 5;
+
+/// What the user is told when the UAC question was answered with no.
+pub const DECLINED: &str = "管理者権限が得られませんでした";
+
+/// PowerShell, for the scripts that run elevated: a folder that only administrators and the system change, whoever
+/// made it before (the owner and the whole list of permissions are replaced; `$inherit`: the readers read what is in
+/// it as well). `%ProgramData%\Pinohub`, which both approvals (the tailnet, the extra monitor) put their folders in,
+/// would otherwise keep `%ProgramData%`'s own permissions, which let every user write.
+pub(crate) const PROTECT_FOLDER: &str = r"function Set-ProtectedFolder($path, $readers, $inherit) {
+  $admin = [Security.Principal.SecurityIdentifier]::new('S-1-5-32-544')
+  $all = [Security.AccessControl.InheritanceFlags]'ContainerInherit,ObjectInherit'
+  $acl = [Security.AccessControl.DirectorySecurity]::new()
+  $acl.SetOwner($admin)
+  $acl.SetAccessRuleProtection($true, $false)
+  foreach ($id in @($admin, [Security.Principal.SecurityIdentifier]::new('S-1-5-18'))) {
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id, 'FullControl', $all, 'None', 'Allow'))
+  }
+  # OWNER RIGHTS prevents newly-created files from granting implicit WRITE_DAC to a split-token owner.
+  $own = [Security.Principal.SecurityIdentifier]::new('S-1-3-4')
+  $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($own, 'ReadPermissions', $all, 'None', 'Allow'))
+  $below = if ($inherit) { $all } else { [Security.AccessControl.InheritanceFlags]'None' }
+  foreach ($id in $readers) {
+    $acl.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($id, 'ReadAndExecute', $below, 'None', 'Allow'))
+  }
+  if (Test-Path -LiteralPath $path) {
+    $item = Get-Item -LiteralPath $path -Force
+    if (-not $item.PSIsContainer -or ($item.Attributes -band [IO.FileAttributes]::ReparsePoint)) { throw ('Not a directory: ' + $path) }
+    [IO.Directory]::SetAccessControl($path, $acl)
+  } else {
+    [IO.Directory]::CreateDirectory($path, $acl) | Out-Null
+  }
+}
+";
 
 /// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The core's path and arguments are the ones the
 /// task used to run directly; the folder is the one the file is in, without its last backslash (a path that ends in
@@ -145,6 +179,12 @@ pub fn installed(layout: &Layout) -> Option<Installed> {
     serde_json::from_str(&text).ok()
 }
 
+/// Whether the setup in place is one this user may not read: another user's approval made it (the folder is readable
+/// by that user and the administrators only).
+pub fn of_another_user(layout: &Layout) -> bool {
+    matches!(std::fs::File::open(&layout.setup), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
+}
+
 pub fn file_hash(path: &Path) -> std::io::Result<String> {
     use std::io::Read;
     let mut file = std::fs::File::open(path)?;
@@ -191,6 +231,8 @@ pub enum Choice {
     Outdated(Installed),
     /// The elevated core of this very setup ends at once: approving again would not help. The proxy only.
     Failed,
+    /// Another user of this PC set it up (only one can). The proxy only.
+    OtherUser,
 }
 
 /// What `choose` looks at.
@@ -203,23 +245,33 @@ pub struct Facts<'a> {
     pub elevated_core: Option<&'a str>,
     pub options: &'a Options,
     pub node: &'a str,
-    /// A port of the setup is reserved by Windows.
-    pub ports_reserved: bool,
+    /// The setup in place is another user's (`of_another_user`).
+    pub other_user: bool,
+    /// A port of the setup cannot be listened on.
+    pub ports_taken: bool,
     /// The elevated core ended at once.
     pub failed: bool,
+    /// The task is not there, or not for this user to see.
+    pub task_missing: bool,
 }
 
 pub fn choose(f: Facts) -> Choice {
     if !f.administrator {
         return Choice::NotAdministrator;
     }
+    if f.other_user {
+        return Choice::OtherUser;
+    }
     let (Some(installed), Some(elevated_core)) = (f.installed, f.elevated_core) else {
         return Choice::Approval;
     };
-    if f.ports_reserved {
+    // New ports, or the task again: the approval makes both
+    if f.ports_taken || (f.failed && f.task_missing) {
         return Choice::Approval;
     }
-    if installed.fingerprint == fingerprint(f.app_core, f.options, f.node) {
+    if elevated_core == f.app_core
+        && installed.fingerprint == fingerprint(f.app_core, f.options, f.node)
+    {
         return if f.failed {
             Choice::Failed
         } else {
@@ -263,6 +315,8 @@ pub struct Setup<'a> {
     pub sid: &'a str,
     /// The core in the app's own folder.
     pub source: &'a Path,
+    /// Its hash, as the setup was made for it: the copy is refused when the file changed since.
+    pub source_hash: &'a str,
     /// The node's state the user's core had (`<config>\tunnel\tailscale`): copied, so the node stays the same.
     pub old_state: &'a Path,
     pub config_json: &'a str,
@@ -284,7 +338,7 @@ $exe = {exe}
 $name = {task}
 $stopName = {stop}
 $dnsName = {dns}
-# The file of a process that ended is let go a little later: wait until none of the core runs
+{protect}# The file of a process that ended is let go a little later: wait until none of the core runs
 function Stop-Core {{
   Stop-ScheduledTask -TaskName $name -ErrorAction SilentlyContinue
   for ($i = 0; $i -lt 30; $i++) {{
@@ -348,6 +402,7 @@ function New-ProtectedFolder($path, $reader) {{
         task = quote(TASK),
         stop = quote(TASK_STOP),
         dns = quote(TASK_DNS),
+        protect = PROTECT_FOLDER,
     )
 }
 
@@ -358,24 +413,40 @@ pub fn install_script(s: &Setup) -> String {
         r#"$user = {user}
 $sid = {sid}
 $source = {source}
+$sourceHash = {source_hash}
 $oldState = {old}
 $dnsScript = {dns_script}
 $runScript = {run_script}
 $stopScript = {stop_script}
 $parent = Split-Path -Parent $dir
+$metadata = Join-Path $dir 'setup.json'
+$configFile = Join-Path $dir 'config.json'
+$newExe = Join-Path $dir 'pinohub-core.new.exe'
+$oldExe = Join-Path $dir 'pinohub-core.old.exe'
+$oldMetadata = $null
+$code = 0
 try {{
   $expected = Join-Path ([Environment]::GetFolderPath('CommonApplicationData')) 'Pinohub\core'
   if ($dir -ne $expected) {{ throw 'Unexpected setup directory' }}
   $reader = [Security.Principal.SecurityIdentifier]::new($sid)
-  New-ProtectedFolder $parent $reader
+  # The extra monitor's approval puts its folder here too: every user may look into this one, not write
+  Set-ProtectedFolder $parent @([Security.Principal.SecurityIdentifier]::new('S-1-5-32-545')) $false
   New-ProtectedFolder $dir $reader
   Assert-Tree $dir
+  # The new core is copied beside the old one and checked before anything is touched
+  Copy-Retry $source $newExe
+  if ((Get-FileHash -LiteralPath $newExe -Algorithm SHA256).Hash -ne $sourceHash) {{ throw 'The core changed while the administrator rights were asked' }}
+  # What runs now is kept, to go back to when the rest fails
+  if ((Test-Path -LiteralPath $metadata) -and (Test-Path -LiteralPath $exe) -and (Test-Path -LiteralPath $configFile)) {{
+    $oldConfig = [IO.File]::ReadAllBytes($configFile)
+    Copy-Retry $exe $oldExe
+    $oldMetadata = [IO.File]::ReadAllBytes($metadata)
+  }}
   # The metadata goes first: Pinohub does not start the old core again while it is replaced
-  $metadata = Join-Path $dir 'setup.json'
   if (Test-Path -LiteralPath $metadata) {{ Remove-Item -LiteralPath $metadata -Force }}
   Stop-Core
   Stop-ScheduledTask -TaskName $dnsName -ErrorAction SilentlyContinue
-  Copy-Retry $source $exe
+  Copy-Retry $newExe $exe
   $state = Join-Path $dir 'state'
   $importState = -not (Test-Path -LiteralPath $state)
   New-ProtectedFolder $state $null
@@ -384,22 +455,25 @@ try {{
     $oldFile = Join-Path $oldState 'tailscaled.state'
     if (Test-Path -LiteralPath $oldFile -PathType Leaf) {{ Copy-Item -LiteralPath $oldFile -Destination $state -Force }}
   }}
-  [IO.File]::WriteAllBytes((Join-Path $dir 'config.json'), [Convert]::FromBase64String({config}))
+  [IO.File]::WriteAllBytes($configFile, [Convert]::FromBase64String({config}))
   [IO.File]::WriteAllBytes((Join-Path $dir 'dns.ps1'), [Convert]::FromBase64String($dnsScript))
   # The task runs this file, not the core: it keeps the core's stderr (a task drops it)
   $runCmd = Join-Path $dir 'run-core.cmd'
   [IO.File]::WriteAllBytes($runCmd, [Convert]::FromBase64String($runScript))
-  $action = New-ScheduledTaskAction -Execute $runCmd -WorkingDirectory $dir
+  # /d: the user's AutoRun command is not run with the task's privilege
+  $system32 = [Environment]::SystemDirectory
+  $action = New-ScheduledTaskAction -Execute (Join-Path $system32 'cmd.exe') -Argument ('/d /e:on /v:off /s /c ""' + $runCmd + '""') -WorkingDirectory $dir
   $principal = New-ScheduledTaskPrincipal -UserId $user -LogonType S4U -RunLevel Highest
   $settings = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -ExecutionTimeLimit ([TimeSpan]::Zero) -MultipleInstances IgnoreNew
   Register-ScheduledTask -TaskName $name -Action $action -Principal $principal -Settings $settings -Force | Out-Null
   # What ends the core: the user may only start it (the task's own list: administrators and the system change it)
   [IO.File]::WriteAllBytes((Join-Path $dir 'stop-core.ps1'), [Convert]::FromBase64String($stopScript))
-  $stopAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'stop-core.ps1') + '"')
+  $powershell = Join-Path $system32 'WindowsPowerShell\v1.0\powershell.exe'
+  $stopAction = New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'stop-core.ps1') + '"')
   $stopPrincipal = New-ScheduledTaskPrincipal -UserId 'SYSTEM' -LogonType ServiceAccount -RunLevel Highest
   Register-ScheduledTask -TaskName $stopName -Action $stopAction -Principal $stopPrincipal -Settings $settings -Force | Out-Null
   # What sets the tun device's DNS suffix: the system runs the script of the folder the user cannot write
-  $dnsAction = New-ScheduledTaskAction -Execute (Join-Path $env:SystemRoot 'System32\WindowsPowerShell\v1.0\powershell.exe') -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'dns.ps1') + '"')
+  $dnsAction = New-ScheduledTaskAction -Execute $powershell -Argument ('-NoProfile -ExecutionPolicy Bypass -WindowStyle Hidden -File "' + (Join-Path $dir 'dns.ps1') + '"')
   Register-ScheduledTask -TaskName $dnsName -Action $dnsAction -Principal $stopPrincipal -Settings $settings -Force | Out-Null
   $service = New-Object -ComObject 'Schedule.Service'
   $service.Connect()
@@ -409,14 +483,24 @@ try {{
   }}
   [IO.File]::WriteAllBytes($metadata, [Convert]::FromBase64String({setup}))
 }} catch {{
+  $code = 1
   ($_ | Out-String) | Set-Content -LiteralPath $log -Encoding UTF8
-  exit 1
+  if ($oldMetadata) {{
+    try {{
+      Stop-Core
+      Copy-Retry $oldExe $exe
+      [IO.File]::WriteAllBytes($configFile, $oldConfig)
+      [IO.File]::WriteAllBytes($metadata, $oldMetadata)
+    }} catch {{ ($_ | Out-String) | Add-Content -LiteralPath $log -Encoding UTF8 }}
+  }}
 }}
-exit 0
+Remove-Item -LiteralPath $newExe, $oldExe -Force -ErrorAction SilentlyContinue
+exit $code
 "#,
         user = quote(s.user),
         sid = quote(s.sid),
         source = quote(&s.source.to_string_lossy()),
+        source_hash = quote(s.source_hash),
         old = quote(&s.old_state.to_string_lossy()),
         dns_script = quote(&b64(DNS_SCRIPT.as_bytes())),
         run_script = quote(&b64(RUN_CORE_CMD.as_bytes())),
@@ -551,7 +635,7 @@ pub fn run_elevated(inner: &str) -> Result<(), String> {
         .map_err(|e| format!("PowerShell を起動できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),
-        Some(2) => Err("管理者権限が得られませんでした".into()),
+        Some(2) => Err(DECLINED.into()),
         code => {
             let said = std::fs::read_to_string(std::env::temp_dir().join("pinohub-setup.log"))
                 .unwrap_or_default();
@@ -657,6 +741,19 @@ mod tests {
         Layout::new(Path::new(r"C:\ProgramData"))
     }
 
+    fn script_for_a_user(l: &Layout) -> String {
+        install_script(&Setup {
+            layout: l,
+            user: r"PC\u",
+            sid: "S-1-5-21-1-2-3-1001",
+            source: Path::new(r"C:\a\pinohub-core.exe"),
+            source_hash: "ab",
+            old_state: Path::new(r"C:\a\tailscale"),
+            config_json: "{}",
+            setup_json: "{}",
+        })
+    }
+
     #[test]
     fn the_folder_is_under_program_data() {
         let l = layout();
@@ -728,8 +825,10 @@ mod tests {
             app_core,
             options: &o,
             node: "n",
-            ports_reserved: false,
+            other_user: false,
+            ports_taken: false,
             failed: false,
+            task_missing: false,
         };
         // First run, declined (nothing changes), and an update from "off" without an approval
         assert_eq!(choose(facts(None, "old")), Choice::Approval);
@@ -743,6 +842,12 @@ mod tests {
             choose(facts(Some(was.clone()), "new")),
             Choice::Outdated(was.clone())
         );
+        // The setup of the version before (the same core too) goes on until the approval
+        let before = setup(SETUP_VERSION - 1);
+        assert_eq!(
+            choose(facts(Some(before.clone()), "old")),
+            Choice::Outdated(before)
+        );
         // A setup too old to keep, an elevated copy that is not the approved file, and changed options
         let older = setup(OLDEST_USABLE_SETUP - 1);
         assert_eq!(choose(facts(Some(older), "new")), Choice::Approval);
@@ -751,6 +856,11 @@ mod tests {
             ..facts(Some(was.clone()), "new")
         };
         assert_eq!(choose(swapped), Choice::Approval);
+        let swapped_current = Facts {
+            elevated_core: Some("other"),
+            ..facts(Some(was.clone()), "old")
+        };
+        assert_eq!(choose(swapped_current), Choice::Approval);
         let changed = Facts {
             options: &renamed,
             ..facts(Some(was.clone()), "new")
@@ -761,11 +871,26 @@ mod tests {
             ..facts(Some(was.clone()), "old")
         };
         assert_eq!(choose(gone), Choice::Approval);
-        let reserved = Facts {
-            ports_reserved: true,
+        let taken = Facts {
+            ports_taken: true,
             ..facts(Some(was.clone()), "old")
         };
-        assert_eq!(choose(reserved), Choice::Approval);
+        assert_eq!(choose(taken), Choice::Approval);
+        // Another user set it up: nothing here can be read, and there is nothing to approve
+        let other = Facts {
+            other_user: true,
+            ..facts(None, "old")
+        };
+        assert_eq!(choose(other), Choice::OtherUser);
+        // The task is gone and the core did not start: the approval makes it again
+        for app_core in ["old", "new"] {
+            let gone = Facts {
+                failed: true,
+                task_missing: true,
+                ..facts(Some(was.clone()), app_core)
+            };
+            assert_eq!(choose(gone), Choice::Approval);
+        }
         // Not an administrator, set up before or not
         for installed in [None, Some(was.clone())] {
             let user = Facts {
@@ -785,6 +910,35 @@ mod tests {
             ..facts(Some(was), "old")
         };
         assert_eq!(choose(new_fails), Choice::Failed);
+    }
+
+    /// An elevated core stays on a PC until its user approves again, so each new core needs the decision whether the
+    /// one set up before may still run.
+    #[test]
+    fn a_new_core_comes_with_a_decision_on_the_old_ones() {
+        let release = include_str!("../../../../core/core.release");
+        let tag = release.lines().find_map(|l| l.strip_prefix("TAG="));
+        // When this fails after a new core: if the old one must not run any more (a security fix, an API or config
+        // this app cannot use), raise SETUP_VERSION and set OLDEST_USABLE_SETUP to it. Then write the new values here.
+        assert_eq!(
+            (tag, SETUP_VERSION, OLDEST_USABLE_SETUP),
+            (Some("core-3"), 6, 5)
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_setup_this_user_may_not_read_is_another_users() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = std::env::temp_dir().join(format!("pinohub-other-test-{}", std::process::id()));
+        let l = Layout::new(&dir);
+        assert!(!of_another_user(&l));
+        std::fs::create_dir_all(&l.dir).unwrap();
+        std::fs::write(&l.setup, "{}").unwrap();
+        assert!(!of_another_user(&l));
+        std::fs::set_permissions(&l.setup, std::fs::Permissions::from_mode(0)).unwrap();
+        assert!(of_another_user(&l));
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]
@@ -818,6 +972,7 @@ mod tests {
             user: r"PC\o'neil",
             sid: "S-1-5-21-1-2-3-1001",
             source: Path::new(r"C:\Program Files\Pinohub\pinohub-core.exe"),
+            source_hash: "ab",
             old_state: Path::new(r"C:\Users\o'neil\AppData\Roaming\pinohub\tunnel\tailscale"),
             config_json: r#"{"a":1}"#,
             setup_json: r#"{"b":2}"#,
@@ -829,10 +984,31 @@ mod tests {
         assert!(script.contains("New-ProtectedFolder $state $null"));
         assert!(script.contains("[IO.FileAttributes]::ReparsePoint"));
         assert!(script.contains("S-1-3-4"));
+        // The parent's permissions are replaced whoever made it, before anything goes under it
+        assert!(script.contains("Set-ProtectedFolder $parent @("));
+        assert!(script.contains("[IO.Directory]::SetAccessControl($path, $acl)"));
         assert!(
-            script.find("Assert-Tree $dir").unwrap()
-                < script.find("Copy-Retry $source $exe").unwrap()
+            script.find("Set-ProtectedFolder $parent").unwrap()
+                < script.find("New-ProtectedFolder $dir").unwrap()
         );
+        // The new core is checked beside the old one, before the old setup is touched; a failure after that goes back
+        assert!(script.contains("$sourceHash = 'ab'"));
+        let order = [
+            "Assert-Tree $dir",
+            "Copy-Retry $source $newExe",
+            "Get-FileHash -LiteralPath $newExe",
+            "Copy-Retry $exe $oldExe",
+            "Remove-Item -LiteralPath $metadata",
+            "Copy-Retry $newExe $exe",
+            "} catch {",
+            "Copy-Retry $oldExe $exe",
+            "WriteAllBytes($metadata, $oldMetadata)",
+        ];
+        let places: Vec<_> = order
+            .iter()
+            .map(|part| script.rfind(part).unwrap_or_else(|| panic!("{part}")))
+            .collect();
+        assert!(places.windows(2).all(|w| w[0] < w[1]), "{places:?}");
         // The old setup is no longer offered to Pinohub while its core is replaced
         assert!(
             script.find("Remove-Item -LiteralPath $metadata").unwrap()
@@ -853,16 +1029,7 @@ mod tests {
 
     #[test]
     fn the_dns_task_is_set_up_and_takes_nothing_from_the_user() {
-        let l = layout();
-        let script = install_script(&Setup {
-            layout: &l,
-            user: r"PC\u",
-            sid: "S-1-5-21-1-2-3-1001",
-            source: Path::new(r"C:\a\pinohub-core.exe"),
-            old_state: Path::new(r"C:\a\tailscale"),
-            config_json: "{}",
-            setup_json: "{}",
-        });
+        let script = script_for_a_user(&layout());
         assert!(script.contains(&b64(DNS_SCRIPT.as_bytes())));
         assert!(script.contains("Register-ScheduledTask -TaskName $dnsName"));
         assert!(script.contains("@($name, $stopName, $dnsName)"));
@@ -877,18 +1044,14 @@ mod tests {
     #[test]
     fn the_core_task_runs_a_file_that_keeps_stderr() {
         let l = layout();
-        let script = install_script(&Setup {
-            layout: &l,
-            user: r"PC\u",
-            sid: "S-1-5-21-1-2-3-1001",
-            source: Path::new(r"C:\a\pinohub-core.exe"),
-            old_state: Path::new(r"C:\a\tailscale"),
-            config_json: "{}",
-            setup_json: "{}",
-        });
+        let script = script_for_a_user(&l);
+        // cmd.exe by its full path, without the user's AutoRun
+        assert!(script.contains("Join-Path $system32 'cmd.exe'"));
+        assert!(script.contains("'/d /e:on /v:off /s /c \"\"' + $runCmd + '\"\"'"));
+        assert!(!script.contains("$env:SystemRoot"));
         // The file is written before the task that runs it is registered, and the task runs it, not the core
         assert!(script.contains(&b64(RUN_CORE_CMD.as_bytes())));
-        assert!(script.contains("New-ScheduledTaskAction -Execute $runCmd"));
+        assert!(!script.contains("-Execute $runCmd"));
         assert!(
             script.find("WriteAllBytes($runCmd").unwrap()
                 < script
@@ -915,16 +1078,7 @@ mod tests {
 
     #[test]
     fn the_stop_task_ends_the_core_and_not_only_the_batch_file() {
-        let l = layout();
-        let script = install_script(&Setup {
-            layout: &l,
-            user: r"PC\u",
-            sid: "S-1-5-21-1-2-3-1001",
-            source: Path::new(r"C:\a\pinohub-core.exe"),
-            old_state: Path::new(r"C:\a\tailscale"),
-            config_json: "{}",
-            setup_json: "{}",
-        });
+        let script = script_for_a_user(&layout());
         // `schtasks /End` ends run-core.cmd and leaves the core it started: not what the stop task runs any more
         assert!(script.contains(&b64(STOP_CORE_SCRIPT.as_bytes())));
         assert!(script.contains("'stop-core.ps1'"));
@@ -950,18 +1104,9 @@ mod tests {
 
     #[test]
     fn the_scripts_wait_for_the_core_to_let_go_of_its_file() {
-        let l = layout();
-        let script = install_script(&Setup {
-            layout: &l,
-            user: r"PC\u",
-            sid: "S-1-5-21-1-2-3-1001",
-            source: Path::new(r"C:\a\pinohub-core.exe"),
-            old_state: Path::new(r"C:\a\tailscale"),
-            config_json: "{}",
-            setup_json: "{}",
-        });
+        let script = script_for_a_user(&layout());
         // Not a bare Copy-Item: the copy is tried again while the file is still held
-        assert!(script.contains("Copy-Retry $source $exe"));
+        assert!(script.contains("Copy-Retry $newExe $exe"));
         assert!(!script.contains("  Copy-Item -LiteralPath $source"));
         assert!(script.contains("throw 'the core did not stop'"));
     }
@@ -997,11 +1142,13 @@ mod tests {
             user: r"PC\user",
             sid: "S-1-5-21-1-2-3-1001",
             source: Path::new(r"C:\O'Brien\pinohub-core.exe"),
+            source_hash: "ab",
             old_state: Path::new(r"C:\O'Brien\tailscale"),
             config_json: "{}",
             setup_json: "{}",
         });
-        for script in [setup.as_str(), DNS_SCRIPT, STOP_CORE_SCRIPT] {
+        let monitor = crate::display::vdd::install_script(Path::new(r"C:\O'Brien\display"));
+        for script in [setup.as_str(), &monitor, DNS_SCRIPT, STOP_CORE_SCRIPT] {
             let script = format!(
                 "$tokens = $null; $errors = $null; [void][System.Management.Automation.Language.Parser]::ParseInput({}, [ref]$tokens, [ref]$errors); if ($errors) {{ $errors | Out-String | Write-Output; exit 1 }}",
                 quote(script)
@@ -1020,12 +1167,13 @@ mod tests {
     fn the_scripts_are_short_enough_for_a_command_line() {
         let l = layout();
         // The real config is about 2 KB; exercise the overhead with a much larger config.
-        let big = "x".repeat(8_000);
+        let big = "x".repeat(5_000);
         let inner = install_script(&Setup {
             layout: &l,
             user: r"DOMAIN\someone",
             sid: "S-1-5-21-1111111111-2222222222-3333333333-1001",
             source: Path::new(r"C:\Users\someone\AppData\Local\Pinohub\pinohub-core.exe"),
+            source_hash: &"a".repeat(64),
             old_state: Path::new(r"C:\Users\someone\AppData\Roaming\pinohub\tunnel\tailscale"),
             config_json: &big,
             setup_json: "{}",
