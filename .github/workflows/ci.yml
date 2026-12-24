@@ -124,8 +124,6 @@ jobs:
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Stop'
-          & $env:NSIS_MAKENSIS -INPUTCHARSET UTF8 /WX cli-preinstall-sleeper.nsi
-          if ($LASTEXITCODE -ne 0) { throw 'makensis sleeper failed' }
           & $env:NSIS_MAKENSIS -INPUTCHARSET UTF8 /WX cli-preinstall-harness.nsi
           if ($LASTEXITCODE -ne 0) { throw 'makensis preinstall harness failed' }
           pwsh -NoProfile -File .\test-preinstall.ps1

@@ -8,12 +8,13 @@ $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $harness = Join-Path $scriptDir 'cli-preinstall-harness.exe'
-$sleeper = Join-Path $scriptDir 'cli-preinstall-sleeper.exe'
 if (-not (Test-Path -LiteralPath $harness -PathType Leaf)) {
   throw "missing $harness"
 }
-if (-not (Test-Path -LiteralPath $sleeper -PathType Leaf)) {
-  throw "missing $sleeper"
+
+$csc = Join-Path $env:SystemRoot 'Microsoft.NET\Framework64\v4.0.30319\csc.exe'
+if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) {
+  throw "missing $csc"
 }
 
 $base = Join-Path ([System.IO.Path]::GetTempPath()) ("pinohub-preinstall-" + [Guid]::NewGuid().ToString('N'))
@@ -54,6 +55,16 @@ function Assert-Hash($path, $expected, $label) {
 }
 
 try {
+  # Build a minimal standalone PE executable that sleeps without keeping an extra file handle
+  # open on itself (unlike an NSIS stub).
+  $sleeperSrc = Join-Path $dir 'sleeper.cs'
+  $sleeper = Join-Path $dir 'sleeper.exe'
+  [System.IO.File]::WriteAllText($sleeperSrc, 'class Sleeper { static void Main() { System.Threading.Thread.Sleep(60000); } }')
+  & $csc /nologo /target:exe /out:$sleeper $sleeperSrc
+  if ($LASTEXITCODE -ne 0) {
+    throw "csc failed (exit $LASTEXITCODE)"
+  }
+
   $cliPath = Join-Path $dir 'pinohub.exe'
   $oldPath = Join-Path $dir 'pinohub.exe.old'
   $sleeperHash = (Get-FileHash -LiteralPath $sleeper -Algorithm SHA256).Hash
@@ -73,35 +84,17 @@ try {
 
   # 2. Running pinohub.exe (cancel scenario)
   Copy-Item -LiteralPath $sleeper -Destination $cliPath -Force
-  $p1 = Start-Process -FilePath $cliPath -PassThru
+  $p1 = Start-Process -FilePath $cliPath -WindowStyle Hidden -PassThru
   $procs += $p1
   Start-Sleep -Milliseconds 300
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 exited early' }
-  $beforeMove = (Get-Item -LiteralPath $cliPath).CreationTimeUtc.Ticks
   Invoke-Harness
   if ($p1.HasExited) { throw 'case2-running: sleeper 1 stopped unexpectedly' }
-  $dirListing = (Get-ChildItem -LiteralPath $dir | ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
-  Write-Host "case 2 dir after harness: $dirListing"
   Assert-Hash $cliPath $sleeperHash 'case2-running-cancel-keeps-cli'
-  $oldFiles = @(Get-ChildItem -LiteralPath $dir -Filter 'pinohub.exe.old*')
-  if ($oldFiles.Count -eq 0) {
-    $afterMove = (Get-Item -LiteralPath $cliPath).CreationTimeUtc.Ticks
-    $overwriteResult = try {
-      [System.IO.File]::WriteAllBytes($cliPath, [System.Text.Encoding]::ASCII.GetBytes('overwrite-probe'))
-      'ok'
-    } catch { "ERR: $($_.Exception.Message)" }
-    $probePath = Join-Path $dir 'probe.exe'
-    Copy-Item -LiteralPath $sleeper -Destination $probePath -Force
-    $pp = Start-Process -FilePath $probePath -PassThru
-    $procs += $pp
-    Start-Sleep -Milliseconds 300
-    $probeMove = try { [System.IO.File]::Move($probePath, "$probePath.old"); 'ok' } catch { "ERR: $($_.Exception.Message)" }
-    $probeCopy = try { [System.IO.File]::Copy("$probePath.old", $probePath, $true); 'ok' } catch { "ERR: $($_.Exception.Message)" }
-    $probeDel = try { [System.IO.File]::Delete("$probePath.old"); 'ok' } catch { "ERR: $($_.Exception.Message)" }
-    $probeListing = (Get-ChildItem -LiteralPath $dir -Filter 'probe*' | ForEach-Object { "$($_.Name) ($($_.Length))" }) -join ', '
-    throw "case2-running: no .old* (dir: $dirListing; created before=$beforeMove after=$afterMove; overwrite=$overwriteResult; probe move=$probeMove copy=$probeCopy del=$probeDel listing=$probeListing)"
+  if (-not (Test-Path -LiteralPath $oldPath -PathType Leaf)) {
+    throw 'case2-running: expected pinohub.exe.old to hold the running image'
   }
-  Write-Host "case 2 (running cancel keeps pinohub.exe, no reboot flag, old=$($oldFiles.Name -join ',')): passed"
+  Write-Host 'case 2 (running cancel keeps pinohub.exe, no reboot flag): passed'
 
   # 3. Overwrite while old process is still running (update scenario)
   $v2Bytes = [System.Text.Encoding]::ASCII.GetBytes('cli-v2-replacement')
@@ -113,7 +106,7 @@ try {
 
   # 4. Second running update while pinohub.exe.old is still locked (fallback rename)
   Copy-Item -LiteralPath $sleeper -Destination $cliPath -Force
-  $p2 = Start-Process -FilePath $cliPath -PassThru
+  $p2 = Start-Process -FilePath $cliPath -WindowStyle Hidden -PassThru
   $procs += $p2
   Start-Sleep -Milliseconds 300
   if ($p2.HasExited) { throw 'case4-fallback: sleeper 2 exited early' }
