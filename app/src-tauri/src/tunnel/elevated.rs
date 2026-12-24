@@ -1000,7 +1000,7 @@ mod tests {
             "Copy-Retry $exe $oldExe",
             "Remove-Item -LiteralPath $metadata",
             "Copy-Retry $newExe $exe",
-            "} catch {",
+            "$code = 1",
             "Copy-Retry $oldExe $exe",
             "WriteAllBytes($metadata, $oldMetadata)",
         ];
