@@ -36,7 +36,7 @@ class MainActivity : TauriActivity() {
   private fun returnToExtraScreen(intent: Intent) {
     if (intent.action != Intent.ACTION_MAIN || intent.flags and Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED == 0) return
     val screen = getSystemService(ActivityManager::class.java).appTasks.firstOrNull {
-      runCatching { it.taskInfo.baseIntent.component?.className }.getOrNull() == EXTRA_SCREEN
+      runCatching { it.taskInfo?.baseIntent?.component?.className }.getOrNull() == EXTRA_SCREEN
     }
     runCatching { screen?.moveToFront() }
   }
