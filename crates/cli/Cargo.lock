@@ -125,7 +125,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.10.1#2a5e570dbf781ff31eeebe3b4d75538a38f6292a"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.11.0#1729e364b53fc427facabc3d164fad76e9e9a2d5"
 dependencies = [
  "libc",
  "serde",
