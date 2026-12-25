@@ -17,6 +17,7 @@ import java.io.InputStream
  * The clipboard listener makes Android emit a denial while Pinohub is in the background; the line
  * triggers [CopyReader], which briefly focuses an invisible overlay to read and send the clipboard.
  * While Pinohub is in front there is no denial: the listener itself is called, and triggers the same read.
+ * [refresh] starts or stops the watch as the conditions say; [CopyFeature] calls it when they may have changed.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"
@@ -46,7 +47,13 @@ object CopyWatch {
     fun refresh(ctx: Context, binderDied: Boolean = false) {
         val app = ctx.applicationContext
         val wanted = CopySettings(app).wanted
-        val action = gate.update(wanted, CopyFeature.hasOverlay(app), !binderDied && CopyFeature.shizukuReady(app))
+        // While it is off, there is nothing to ask the system or Shizuku (this runs on every screen on)
+        val action = gate.update(
+            wanted,
+            wanted && CopyFeature.hasOverlay(app),
+            wanted && !binderDied && CopyFeature.shizukuReady(app),
+            SystemClock.elapsedRealtime(),
+        )
         when (action) {
             Action.START -> Thread({ read(app) }, "pinohub-copy-watch").apply {
                 isDaemon = true
@@ -108,14 +115,17 @@ object CopyWatch {
         } finally {
             runCatching { child?.destroy() }
             synchronized(this) {
-                if (child != null && gate.accepting) {
-                    val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-                    AppLog.w(TAG, "watch ended by itself, not restarted (Shizuku running: ${if (running) "yes" else "no"})", change = true)
-                }
+                val byItself = gate.accepting
                 process = null
                 input = null
                 cleanUpCapture(app)
-                if (gate.closed()) refresh(app)
+                val startAgain = gate.closed(SystemClock.elapsedRealtime())
+                if (byItself) {
+                    val running = if (runCatching { Shizuku.pingBinder() }.getOrDefault(false)) "yes" else "no"
+                    val wait = gate.waitMs / 1000
+                    AppLog.w(TAG, "watch ended by itself (Shizuku running: $running), a screen on after $wait s starts it again", change = true)
+                }
+                if (startAgain) refresh(app)
             }
         }
     }
