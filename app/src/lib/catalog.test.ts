@@ -6,7 +6,7 @@ type Reply = { apps: CatalogApp[]; beta: boolean };
 const pending: { checkLatest: boolean; resolve: (r: Reply) => void }[] = [];
 const pendingInstalls: { id: string; resolve: (r: InstallResult) => void }[] = [];
 const pendingBatches: { ids: string[]; resolve: (r: { results: BatchInstallResult[] }) => void }[] = [];
-const pendingStatuses: ((r: { states: Record<string, InstallPhase> }) => void)[] = [];
+const pendingStatuses: ((r: { states: Record<string, InstallPhase>; done?: BatchInstallResult[] }) => void)[] = [];
 const toasts: string[] = [];
 let savedBeta = true;
 /** What the native side kept from before the restart, given once. */
@@ -21,7 +21,8 @@ vi.mock('./native', () => ({
     },
     installApp: (id: string) => new Promise<InstallResult>((resolve) => pendingInstalls.push({ id, resolve })),
     installApps: (ids: string[]) => new Promise<{ results: BatchInstallResult[] }>((resolve) => pendingBatches.push({ ids, resolve })),
-    installStatus: () => new Promise<{ states: Record<string, InstallPhase> }>((resolve) => pendingStatuses.push(resolve)),
+    installStatus: () =>
+      new Promise<{ states: Record<string, InstallPhase>; done?: BatchInstallResult[] }>((resolve) => pendingStatuses.push(resolve)),
     takeInstallNotices: async () => {
       const left = keptNotices;
       keptNotices = {};
@@ -238,6 +239,57 @@ describe('catalog', () => {
     expect(toasts).toEqual(['fcitx5 の再起動が必要']);
     await catalog.showLeftNotices();
     expect(toasts).toEqual(['fcitx5 の再起動が必要']);
+  });
+
+  it('does not turn an updated app back with a read that began before its install ended', async () => {
+    const disnans = { ...app('1.0.0', '1.1.0'), id: 'disnans' };
+    const updated = { ...disnans, installed: '1.1.0' };
+    const listed = catalog.loadApps(true);
+    await settle();
+    while (pending.length) await answer([disnans]);
+    await listed;
+
+    // Began while disnans was old, answered only after its update
+    const stale = catalog.loadApps(false);
+    const single = catalog.install(disnans);
+    pendingInstalls.shift()?.resolve({ ok: true, version: '1.1.0' });
+    await settle();
+    expect(catalog.apps[0].installed).toBe('1.1.0');
+    await answer([disnans]);
+    await stale;
+    expect(catalog.apps[0].installed).toBe('1.1.0');
+
+    await answer([updated]);
+    await answer([updated]);
+    await single;
+    expect(catalog.apps[0].installed).toBe('1.1.0');
+  });
+
+  it('leaves alone an app that was started again before its batch answered', async () => {
+    const disnans = { ...app('1.0.0', '1.1.0'), id: 'disnans' };
+    const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
+    const failed = { id: 'disnans', ok: false as const, code: 'download_failed', message: 'x' };
+    const batch = catalog.updateAll([disnans, fixplor]);
+    // disnans fails while fixplor is still going in, and the user starts it again
+    const poll = catalog.pollStatus();
+    pendingStatuses.shift()?.({ states: { fixplor: 'installing' }, done: [failed] });
+    await poll;
+    expect(catalog.jobs).toEqual({ fixplor: 'installing' });
+    const again = catalog.install(disnans);
+
+    pendingBatches.shift()?.resolve({ results: [failed, { id: 'fixplor', ok: true, version: '1.2.0' }] });
+    await settle();
+    expect(catalog.jobs).toEqual({ disnans: 'downloading' });
+    expect(catalog.results.disnans).toBeUndefined();
+    await answer([disnans, fixplor]);
+    await batch;
+
+    pendingInstalls.shift()?.resolve({ ok: true, version: '1.1.0' });
+    await settle();
+    await answer([disnans, fixplor]);
+    await answer([disnans, fixplor]);
+    await again;
+    expect(catalog.jobs).toEqual({});
   });
 
   it('keeps the restart notice when an update requires restarting Pinohub', async () => {
