@@ -70,7 +70,7 @@
       {@const t = hub.pcTunnel}
       {@const list = t.state === 'running' ? devices(t.hostname, t.selfIp, t.selfDns, t.peers) : []}
       <Section title="tailnet">
-        <PcOtherApps problemsOnly />
+        <PcOtherApps />
         {#if list.length > 0}
           <TailnetDevices devices={list} console={controlUrl === ''} />
         {:else}
