@@ -1,6 +1,6 @@
 # 通知の配達と Pinohub Clip（push）
 
-最終更新: v0.3.16-beta.8
+最終更新: v0.3.16-beta.9
 
 Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pino-works-server) の `/pinohub`）に WebSocket を 1 本つなぎ、サーバーからのメッセージを受け取る。Google の FCM の代わり。サーバー側の仕様は [pino-works-server の Pinohub クレート](https://github.com/3pino/pino-works-server/blob/master/crates/pinohub/README.md) を参照。
 

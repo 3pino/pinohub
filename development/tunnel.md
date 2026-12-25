@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.16-beta.7
+最終更新: v0.3.16-beta.8
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -97,7 +97,7 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 
 - 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（診断ログのコアの部分・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
 - 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報のみで済むもの（アプリの版とアイコン）
-- 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
+- 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く。設定の正本はファイルで、コアのプロセスが写しとそろえる（[data.md](data.md#android)）
 - Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
 - Kotlin のログ（`AppLog`）は両方のプロセスが `native.log` に書く。行に `[core]`・`[ui]` が付く（[diagnostics.md](diagnostics.md)）。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
@@ -116,12 +116,12 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 - `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
 - 理由が無い停止: 他のアプリが VPN を始めた（`onRevoke`。ログに `VPN revoked`）か、アプリから停止した
 
-Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」（クラッシュの記録の部分）は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
+Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が作業フォルダ（`files/3pino-works/pinohub/secrets/libbox/`）の `CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」（クラッシュの記録の部分）は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
 
 終了コード 0 の `EXIT_SELF`（コードが `exit(0)` を呼んだ）は、Go のクラッシュではない（Go の `fatal error` は終了コード 2 で、`crash_reports/` に残る）。誰が呼んだかは、2 つで調べる:
 
 - `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `native.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
-- `CoreLogs`: コアが動いている間は、`files/tunnel/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
+- `CoreLogs`: コアが動いている間は、`files/3pino-works/pinohub/local/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
 
 システムがプロセスを止めたあとの復帰は、まず `START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
 
@@ -157,6 +157,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `~/.3pino-works/pinohub/` の `secrets/core.json`・`secrets/tailscale-state/`（ノードの状態）・`logs/core*.log`・`local/core.pid`（[data.md](data.md)）
 - **tun**: 常に使います（設定はありません。以前の設定ファイルの `tunnel.tun` は無視します）。tailnet のアドレスと DNS のみを tun に入れます。tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。権限が無くて tun を作れないときは、プロキシのみで動き、着信を受け付けません。
+- **画面の「他のアプリケーション」の行**: ホームと「設定」→「tailnet」では、許可が必要なとき（`tun` が `setup`・`outdated`）と、使えないとき（`unavailable`）のみ表示します。判定には `tun` のみを使い、接続の状態（`state`。「tailnet」の行が示す）は使わないので、起動や再接続で行が表示されたり消えたりしません。作成できなかった tun を再試行する間は、コアが起動するまで `tun` を変えません。初期設定の画面では、常に表示します。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
 - **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
 - **権限**:

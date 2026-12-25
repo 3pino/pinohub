@@ -11,6 +11,7 @@ import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.copy.CopyFeature
+import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
@@ -57,7 +58,23 @@ object CoreApi {
     /** The latest-release lookups of the catalog run side by side. */
     private val lookups = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-lookup").apply { isDaemon = true } }
 
-    fun call(ctx: Context, method: String, a: JSONObject): JSONObject = when (method) {
+    /** The methods that save a setting: the unified folder's files follow (DataFolder). */
+    private val SAVES = setOf(
+        "set_settings", "set_beta", "set_onboarded", "set_copy_button", "display_start", "adguard_read",
+        "grant_with_shizuku",
+    )
+
+    fun call(ctx: Context, method: String, a: JSONObject): JSONObject {
+        // What was edited in the files is taken up when the screen reads the settings
+        if (method == "get_settings") DataFolder.sync(ctx)
+        return try {
+            answer(ctx, method, a)
+        } finally {
+            if (method in SAVES) DataFolder.sync(ctx)
+        }
+    }
+
+    private fun answer(ctx: Context, method: String, a: JSONObject): JSONObject = when (method) {
         "status" -> status(ctx)
         "get_settings" -> getSettings(ctx)
         "set_settings" -> setSettings(ctx, a)
