@@ -116,7 +116,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         setState(CoreState.Starting, "")
         AppLog.i(TAG, "starting core ${coreVersion()}", change = true)
         try {
-            val paths = TunnelPaths(filesDir)
+            val paths = TunnelPaths.of(filesDir)
             ensureLibbox(paths)
             val options = TunnelSettings(this).effectiveOptions
             val useTun = options.ownVpn && allowVpn
@@ -197,7 +197,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         runningVpn = false
         DefaultNetworkMonitor.stop()
         // Last: when something above hangs, the marker stays and the next start keeps this run's log
-        runCatching { TunnelPaths(filesDir).running.delete() }
+        runCatching { TunnelPaths.of(filesDir).running.delete() }
     }
 
     // --- the VPN interface (only without AdGuard) -------------------------------------------
@@ -258,7 +258,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         worker.execute {
             runCatching {
                 val cs = commandServer ?: return@execute
-                val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL, allowTun = runningAllowVpn)
+                val config = ConfigBuilder.build(TunnelPaths.of(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL, allowTun = runningAllowVpn)
                 cs.startOrReloadService(config, OverrideOptions())
             }.onFailure { AppLog.e(TAG, "reload failed", it, withMessage = true, change = true) }
         }
@@ -388,8 +388,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         @Synchronized
         private fun ensureLibbox(paths: TunnelPaths) {
             if (libboxReady) return
-            paths.base.mkdirs()
-            paths.temp.mkdirs()
+            paths.makeDirs()
             Libbox.setup(
                 SetupOptions().apply {
                     basePath = paths.base.path

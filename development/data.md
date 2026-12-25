@@ -1,10 +1,12 @@
-# PC のファイル
+# 保存するファイル
 
-最終更新: v0.3.16-beta.7
+最終更新: v0.3.16-beta.8
 
-Windows と Linux の Pinohub が、設定とファイルを置く場所。実装は `app/src-tauri/src/data/`。
+Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri/src/data/`、Android は `app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/data/`（`DataFolder`）。
 
-## 置き場所
+## PC
+
+### 置き場所
 
 `~/.3pino-works/pinohub/`（Windows は `%USERPROFILE%\.3pino-works\pinohub\`。`THREEPINO_WORKS_HOME` で親のフォルダを変える）。
 
@@ -21,14 +23,14 @@ Windows と Linux の Pinohub が、設定とファイルを置く場所。実�
 
 `PINOHUB_CONFIG_DIR`（絶対パス）を指定すると、新旧の設定のフォルダが両方ともそのフォルダになる。
 
-## settings.jsonc
+### settings.jsonc
 
 - 手で編集して保存すると、すぐに反映する。コメントは残る。
 - 読めないファイルは上書きしない。最後に読めた値で動き、画面に「設定ファイルを読み込めません」を出す。
 - 使えない値（真偽値でない `beta`、`http://` でも `https://` でも始まらない `server_url`・`controlUrl` など）のキーは、最後に読めた値にする。
 - 認証キーは書かない。
 
-## 旧版からの移行
+### 旧版からの移行
 
 起動して、二重起動でないと分かったあとに、1 回だけ行う。
 
@@ -38,8 +40,46 @@ Windows と Linux の Pinohub が、設定とファイルを置く場所。実�
 
 旧 `config.json` と `tunnel/` は消さない。壊れた `config.json` は移行せず、上書きもしない。ダウンロード、ツール、ログは写さず、新しい場所に作り直す。
 
-## 旧版との併用
+### 旧版との併用
 
 - `server_url` を変えると、旧 `config.json` にも書く（更新していないアプリが読む）。
 - 旧版は、旧 `config.json` と `tunnel/` のみを読み書きする。旧版に戻して使ったあと、新版を起動すると、旧版で変わった項目とノードの状態を取り込む。変わっていない項目は、新しい側の値を使う。`tunnel` の `hostname`・認証キー・`controlUrl` は、1 つずつ比べる。
 - コアの PID は `local/core.pid` に書く。旧 `tunnel/` があるときはそこにも書き、残ったコアを旧版も止められるようにする。
+
+## Android
+
+### 置き場所
+
+`files/3pino-works/pinohub/`。
+
+| 場所 | 中身 |
+| --- | --- |
+| `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（秘密でない項目）・`display`・`copy_auto_send` |
+| `secrets/` | `tunnel-auth.json`（認証キー、AdGuard VPN のユーザー名とパスワード、自動化のパスワード）、`tailscale-state/`（ノードの状態）、`libbox/`（コアの作業フォルダ。コアに渡した設定とクラッシュの記録） |
+| `local/` | `device.json`（`device_id`・`autostart`）、`state.json`（前回そろえた値と、旧フォルダのログインのダイジェスト）、`core.running`、`migration-state.json` |
+| `logs/` | `app.log`・`native.log`・`crash.log`・`core.log`・`core.prev.log`・`core.lost.N.log` |
+
+どちらの場所で動いているかは、診断ログのレポートの `data:` の行で分かる。
+
+### SharedPreferences と正本
+
+- 正本はファイル。`pinohub-tunnel` と `pinohub-copy` には設定の写しを持ち、アプリは写しを読む。サービス、レシーバー、`LinkProvider`、ログの秘密を消す処理が、プロセスの開始直後に読むため。
+- コアのプロセスの開始時、画面が設定を読むときと保存したときに、1 項目ずつそろえる。前回そろえた後に写しが変わった項目は写しの値（画面で保存した値、旧版で変えた値）、他はファイルの値にする。前回の値が分からない項目も写しの値にする。
+- ファイルの使えない値は、そのまま残して写しの値を使う。JSON として読めないファイルは、写しから作り直す（`settings.jsonc` と `device.json` は `.broken-<時刻>` に残す）。
+- 写しのみに持つ値: `wantRunning`、受信した番号（`push_last_seq`）、回復の状態、終了の理由、通信テストの結果、受け渡し中の共有とサーバーのアドレス。
+
+### 旧版からの移行
+
+コアのプロセス（`dev.pinohub.app`）の開始時に、`Hub.init` で 1 回だけ行う。`CoreProvider` の作成時に走るので、サービス、レシーバー、画面の呼び出しより先に終わる。画面のプロセス（`:ui`）は `CoreProvider` を通して読むのみで、ファイルを触らない。
+
+1. ノードの状態（`files/tunnel/tailscale/`。`tailscaled.log*.txt` を除く）を一時フォルダに写し、`secrets/tailscale-state/` に改名する。
+2. 写しから、`secrets/tunnel-auth.json`・`local/device.json`・`settings.jsonc` の順に書く。
+3. `local/state.json` と `local/migration-state.json` を書く。
+
+途中で失敗した回は、`files/tunnel/` のまま動き、次にコアのプロセスが始まるときにもう一度行う。旧 `files/tunnel/` と `SharedPreferences` は消さない。ログとクラッシュの記録は写さない。
+
+旧版に戻してログインし直したときは、次の開始時にノードの状態を取り込む。旧フォルダのログイン（`tailscaled.state` の `profile-` の項目）が前回と違い、使用中の状態より新しい場合のみです。
+
+### バックアップとデバイス間の移行
+
+`files/tunnel/`・`secrets/`・`local/`・`logs/` は、Auto Backup とデバイス間の移行の対象にしない（`res/xml/pinohub_data_extraction_rules.xml`・`pinohub_backup_rules.xml`）。ノードの鍵が別のデバイスに写ると 2 台が同じノードになり、コアのログには接続先が残るため。

@@ -324,7 +324,7 @@ object Checks {
 
     /** Counts inbound connections of this run, ignoring our own checks (the external IP and the connection test). */
     private fun trafficFromOthers(ctx: Context): Pair<Int, Int> {
-        val f: File = TunnelPaths(ctx.filesDir).log
+        val f: File = TunnelPaths.of(ctx.filesDir).log
         if (!f.exists()) return 0 to 0
         val text = runCatching {
             RandomAccessFile(f, "r").use { raf ->
