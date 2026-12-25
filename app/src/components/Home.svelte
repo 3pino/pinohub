@@ -1,8 +1,6 @@
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
-  import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
-  import Globe from '@lucide/svelte/icons/globe';
   import LogIn from '@lucide/svelte/icons/log-in';
   import LoginDialog from './LoginDialog.svelte';
   import PcLoginDialog from './PcLoginDialog.svelte';
@@ -15,15 +13,11 @@
   import TailnetDevices from './TailnetDevices.svelte';
   import { devices } from '../lib/devices';
   import { pcTunnelLabel, serverLabel, tailnetLabel } from '../lib/checks';
-  import { errorText } from '../lib/errors';
-  import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native, type ReportProgress, type ServerStatus } from '../lib/native';
+  import { isAndroid, native, type ServerStatus } from '../lib/native';
   import { onPcSettingsChanged } from '../lib/pcSettings';
-  import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
-  import ProgressBar from './ProgressBar.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
 
   const status = $derived(hub.status);
@@ -31,9 +25,6 @@
   const running = $derived(status?.state === 'running');
   const ts = $derived(status?.tailscale ?? null);
 
-  let busy = $state(false);
-  let internet = $state<{ viaProxy: string; direct: string } | null>(null);
-  let testing = $state(false);
   // A control server of the user's own (not Tailscale): there is no Tailscale console for it
   let controlUrl = $state<string | null>(null);
   onMount(() => {
@@ -46,49 +37,6 @@
   });
   let loginUrl = $state<string | null>(null);
   let pcLoginUrl = $state<string | null>(null);
-
-  async function testInternet() {
-    testing = true;
-    try {
-      internet = await native.testInternet();
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      testing = false;
-    }
-  }
-
-  // The report takes a while when the connection is bad: show how far it is.
-  let reportProgress = $state<ReportProgress | null>(null);
-
-  async function copyReport() {
-    busy = true;
-    reportProgress = { running: true, done: 0, total: 1, percent: 0, label: '' };
-    // An answer can arrive after the report is done: it must not bring the bar back
-    let active = true;
-    const timer = setInterval(() => {
-      native
-        .reportProgress()
-        .then((p) => {
-          if (showProgress(active, p)) reportProgress = p;
-        })
-        .catch(() => {});
-    }, 250);
-    try {
-      const r = await native.copyReport();
-      if (r.path) ui.toast(`コピーしました（${r.path} にも保存）`, 'info', { label: '開く', run: () => void native.openSaved() });
-      else ui.toast('コピーしました');
-    } catch (e) {
-      showError(e);
-    } finally {
-      active = false;
-      clearInterval(timer);
-      reportProgress = null;
-      busy = false;
-    }
-  }
-
-  const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
 {#snippet serverRow(s: ServerStatus, serviceRunning: boolean)}
@@ -106,24 +54,6 @@
       class={s.state === 'connected' ? 'check-ok' : ''}
       onclick={() => ui.openSettings('server')}
     />
-  {/if}
-{/snippet}
-
-{#snippet reportRow()}
-  <SettingRow name="レポート" icon={ClipboardCopy}>
-    {#snippet control()}
-      <Button disabled={busy} onclick={copyReport}>コピー</Button>
-    {/snippet}
-  </SettingRow>
-  {#if reportProgress}
-    <div class="report-progress">
-      <div class="row">
-        <span class="grow">レポートの作成中</span>
-        <span class="small muted">{reportProgress.percent}%</span>
-      </div>
-      <ProgressBar percent={reportProgress.percent} label="レポートの作成中" />
-      {#if reportProgress.label}<span class="small muted">{reportProgress.label}</span>{/if}
-    </div>
   {/if}
 {/snippet}
 
@@ -161,9 +91,6 @@
         {/if}
       </Section>
     {/if}
-    <Section title="診断">
-      {@render reportRow()}
-    </Section>
   {:else if !status}
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>
@@ -200,25 +127,6 @@
         {/if}
       </Section>
     {/if}
-
-    <Section title="診断">
-      {#if running}
-        <SettingRow name="外部 IP アドレス" icon={Globe}>
-          {#snippet control()}
-            <Button disabled={testing} onclick={testInternet}>{testing ? '確認中' : '確認'}</Button>
-          {/snippet}
-        </SettingRow>
-        {#if internet}
-          <dl class="internet selectable">
-            <dt>Pinohub 経由</dt>
-            <dd class:error-text={isFailure(internet.viaProxy)}>{internet.viaProxy}</dd>
-            <dt>直接接続</dt>
-            <dd class:error-text={isFailure(internet.direct)}>{internet.direct}</dd>
-          </dl>
-        {/if}
-      {/if}
-      {@render reportRow()}
-    </Section>
   {/if}
 </Page>
 
@@ -229,22 +137,3 @@
 {#if loginUrl && status}
   <LoginDialog authUrl={loginUrl} hostname={status.hostname} onclose={() => (loginUrl = null)} />
 {/if}
-
-<style>
-  .report-progress {
-    display: flex;
-    flex-direction: column;
-    gap: var(--space-2);
-  }
-  .internet {
-    margin: 0;
-    display: grid;
-    grid-template-columns: auto 1fr;
-    gap: var(--space-2) var(--space-5);
-    font-size: var(--fs-sm);
-  }
-  .internet dd {
-    margin: 0;
-    overflow-wrap: anywhere;
-  }
-</style>

@@ -80,18 +80,18 @@ object Recovery {
             Action.GIVE_UP -> {
                 if (store.lastRun.startsWith("gave up")) return action
                 store.lastRun = "gave up: started ${store.attempts} times, the core never ran in between"
-                AppLog.w(TAG, store.lastRun)
+                AppLog.w(TAG, store.lastRun, change = true)
             }
             Action.START -> {
                 store.attempts += 1
                 store.lastStartAt = now
-                AppLog.w(TAG, "the core is stopped but wanted running: starting the service (try ${store.attempts} of $MAX_ATTEMPTS)")
+                AppLog.w(TAG, "the core is stopped but wanted running: starting the service (try ${store.attempts} of $MAX_ATTEMPTS)", change = true)
                 store.lastRun = "core stopped but wanted: asked the system to start the service (try ${store.attempts})"
                 try {
                     start()
                 } catch (t: Throwable) {
                     store.lastRun = "core stopped but wanted: the system refused to start the service (${t.javaClass.simpleName})"
-                    AppLog.e(TAG, "the system refused to start the service", t)
+                    AppLog.e(TAG, "the system refused to start the service", t, withMessage = true, change = true)
                 }
             }
         }

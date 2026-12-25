@@ -50,7 +50,7 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     /** Another app took the VPN (or the user turned pinohub's off in Android's settings). */
     override fun onRevoke() {
-        AppLog.w(TAG, "VPN revoked")
+        AppLog.w(TAG, "VPN revoked", change = true)
         TunnelSettings(this).wantRunning = false
         worker.execute {
             stopCore()
@@ -62,7 +62,7 @@ class TunnelService : VpnService(), CommandServerHandler {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         if (intent == null) {
             // The system brought the service back after it killed the process (START_STICKY)
-            AppLog.i(TAG, "restarted by the system (want running: ${TunnelSettings(this).wantRunning})")
+            AppLog.i(TAG, "restarted by the system (want running: ${TunnelSettings(this).wantRunning})", change = true)
             if (!TunnelSettings(this).wantRunning) {
                 stopSelf()
                 return START_NOT_STICKY
@@ -114,7 +114,7 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     private fun startCore(allowVpn: Boolean) {
         setState(CoreState.Starting, "")
-        AppLog.i(TAG, "starting core ${coreVersion()}")
+        AppLog.i(TAG, "starting core ${coreVersion()}", change = true)
         try {
             val paths = TunnelPaths(filesDir)
             ensureLibbox(paths)
@@ -127,7 +127,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             paths.running.writeText(System.currentTimeMillis().toString())
 
             DefaultNetworkMonitor.start {
-                AppLog.i(TAG, "default interface switched: resetNetwork()")
+                AppLog.i(TAG, "default interface switched: resetNetwork()", change = true)
                 runCatching { commandServer?.resetNetwork() }
             }
 
@@ -139,12 +139,13 @@ class TunnelService : VpnService(), CommandServerHandler {
             runningAllowVpn = allowVpn
             runningVpn = useTun
             setState(CoreState.Running, "")
-            AppLog.i(TAG, "core running")
+            AppLog.i(TAG, "core running", change = true)
             updateNotification()
             // Messages and clips from 3pino Works Server, through the proxy that just opened
             PushClient.start(applicationContext, options.proxyPort)
         } catch (t: Throwable) {
-            AppLog.e(TAG, "start failed", t)
+            // The core's words say what is wrong with its config (the secrets are masked in them)
+            AppLog.e(TAG, "start failed", t, withMessage = true, change = true)
             stopGuarded()
             setState(CoreState.Stopped, t.message ?: t.javaClass.simpleName)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -155,7 +156,7 @@ class TunnelService : VpnService(), CommandServerHandler {
     private fun stopCore() {
         if (state == CoreState.Stopped) return
         setState(CoreState.Stopping, "")
-        AppLog.i(TAG, "stopping core")
+        AppLog.i(TAG, "stopping core", change = true)
         stopGuarded()
         setState(CoreState.Stopped, "")
         stopForeground(STOP_FOREGROUND_REMOVE)
@@ -235,7 +236,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         val pfd = builder.establish() ?: error("VPN permission missing or revoked")
         runCatching { tunFd?.close() }
         tunFd = pfd
-        AppLog.i(TAG, "VPN interface up")
+        AppLog.i(TAG, "VPN interface up", change = true)
         return pfd.fd
     }
 
@@ -259,7 +260,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 val cs = commandServer ?: return@execute
                 val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL, allowTun = runningAllowVpn)
                 cs.startOrReloadService(config, OverrideOptions())
-            }.onFailure { AppLog.e(TAG, "reload failed", it) }
+            }.onFailure { AppLog.e(TAG, "reload failed", it, withMessage = true, change = true) }
         }
     }
 
@@ -291,7 +292,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (t: Throwable) {
-            AppLog.e(TAG, "startForeground was refused", t)
+            AppLog.e(TAG, "startForeground was refused", t, withMessage = true)
         }
     }
 

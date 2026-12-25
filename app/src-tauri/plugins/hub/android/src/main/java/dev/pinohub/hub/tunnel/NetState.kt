@@ -129,14 +129,17 @@ object NetState {
         return sb.toString()
     }
 
-    /** The paths to test: what apps use by default, then every other non-VPN network that has internet by itself. */
+    /**
+     * The paths to test: this app's own default network (Pinohub is outside its own VPN and AdGuard's, so it is not the
+     * way other apps take), then every other non-VPN network that has internet by itself.
+     */
     fun paths(): List<NetProbe.PathSpec> {
         val cm = Hub.connectivity
         val active = cm.activeNetwork
         val activeCaps = active?.let { cm.getNetworkCapabilities(it) }
         val out = mutableListOf(
             NetProbe.PathSpec(
-                "default (what apps use): ${active?.let { "net $it ${transports(activeCaps)}" } ?: "no active network"}",
+                "default (Pinohub's own traffic): ${active?.let { "net $it ${transports(activeCaps)}" } ?: "no active network"}",
                 null,
                 activeCaps?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true,
             ),

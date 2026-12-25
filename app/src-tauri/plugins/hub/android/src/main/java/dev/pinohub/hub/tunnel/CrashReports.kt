@@ -20,23 +20,26 @@ object CrashReports {
 
     class Entry(val name: String, val crashedAt: String, val text: String)
 
-    /** The archived reports, newest first (at most [max]; the start of each, where the reason is). */
-    fun list(dir: File, max: Int = MAX_SHOWN, maxChars: Int = MAX_CHARS): List<Entry> =
+    /**
+     * The archived reports, newest first (at most [max]; the start of each, where the reason is). [mask] is applied
+     * before the text is cut: a secret cut in half would not be known.
+     */
+    fun list(dir: File, max: Int = MAX_SHOWN, maxChars: Int = MAX_CHARS, mask: (String) -> String = { it }): List<Entry> =
         sorted(dir).take(max).map { d ->
             Entry(
                 name = d.name,
                 crashedAt = crashedAt(File(d, "metadata.json")),
-                text = head(File(d, "go.log"), maxChars),
+                text = head(File(d, "go.log"), maxChars, mask),
             )
         }
 
     fun count(dir: File): Int = sorted(dir).size
 
-    /** The report's section; null when there is none. */
-    fun render(dir: File): String? {
+    /** The report's section, masked; null when there is none. */
+    fun render(dir: File, mask: (String) -> String): String? {
         val total = count(dir)
         if (total == 0) return null
-        val shown = list(dir)
+        val shown = list(dir, mask = mask)
         val sb = StringBuilder("$total saved (newest ${shown.size} shown)\n")
         for (e in shown) {
             sb.append("--- ${e.name}")
@@ -62,13 +65,13 @@ object CrashReports {
     }
 
     /** The first [maxChars] of the file (the reason comes first; the long goroutine list after it). */
-    private fun head(file: File, maxChars: Int): String {
+    private fun head(file: File, maxChars: Int, mask: (String) -> String): String {
         if (!file.exists()) return "(no go.log)"
         return runCatching {
             RandomAccessFile(file, "r").use { raf ->
                 val bytes = ByteArray(minOf(raf.length(), maxChars.toLong() * 4).toInt())
                 raf.readFully(bytes)
-                val text = String(bytes, Charsets.UTF_8)
+                val text = mask(String(bytes, Charsets.UTF_8))
                 if (text.length > maxChars || raf.length() > bytes.size) text.take(maxChars).trimEnd() + "\n(…cut)" else text.trimEnd()
             }
         }.getOrElse { "(read failed: ${it.message})" }.ifEmpty { "(empty)" }

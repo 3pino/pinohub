@@ -30,7 +30,10 @@ pub(super) fn run(roots: Roots) -> Layout {
         Ok(ActiveSide::Legacy) => move_in(&roots, &app),
         // A record that cannot be read: once the new settings are there, the old data is not taken up again
         Err(e) if app.settings_jsonc().is_file() => {
-            eprintln!("pinohub: the record of the move cannot be read ({e})");
+            crate::diag::warn(
+                "data",
+                &format!("the record of the move cannot be read ({e})"),
+            );
             Ok(())
         }
         Err(e) => Err(format!("the record of the move cannot be read: {e}")),
@@ -43,7 +46,10 @@ pub(super) fn run(roots: Roots) -> Layout {
             layout
         }
         Err(why) => {
-            eprintln!("pinohub: the old folders stay in use for this run: {why}");
+            crate::diag::warn(
+                "data",
+                &format!("the old folders stay in use for this run: {why}"),
+            );
             Layout::in_old(roots, why)
         }
     }
@@ -114,7 +120,10 @@ fn take_over_tailnet(roots: &Roots, app: &AppPaths) {
         Some(before) if before == now => return,
         Some(_) => {
             if let Err(e) = copy_state(&tunnel, app) {
-                eprintln!("pinohub: the old tailnet state is not taken over ({e})");
+                crate::diag::warn(
+                    "data",
+                    &format!("the old tailnet state is not taken over ({e})"),
+                );
                 return;
             }
         }

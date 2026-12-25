@@ -1,11 +1,12 @@
-//! The report's part about the extra screen (a PC's report, `report.rs`): what is needed to see why a use failed or
-//! the PC froze, without a script on the PC.
+//! The diagnostic report's part about the extra screen (a PC's; `diag/pc.rs`): what is needed to see why a use failed
+//! or the PC froze, without a script on the PC.
 //!
 //! - the state: the use, the options, the driver, the display devices and the monitors, adb's devices
 //! - Windows' word: the display adapters, the tasks On and Off, the System and Application logs (graphics, devices,
 //!   crashes of dwm and the like). A freeze of the graphics that was reset (`Win` + `Ctrl` + `Shift` + `B`, or by
 //!   Windows) leaves a dump in `LiveKernelReports\WATCHDOG*`: the list of the recent ones says when it froze
-//! - the logs: the virtual driver's (its errors and warnings) and `display.log` (with the desktop's watch)
+//! - the virtual driver's log (its errors and warnings); `display.log` (with the desktop's watch) is a log of the
+//!   report's own
 //!
 //! Every part is limited in time: a part that does not answer says so, and the report goes on.
 
@@ -82,7 +83,7 @@ pub fn within<T: Send + 'static>(
     rx.recv_timeout(limit).ok()
 }
 
-/// The part of the report. Blocks (some seconds; at most about a minute).
+/// The section of the report. Blocks (some seconds; at most about a minute).
 pub fn report(display: &super::Display, out: &mut String) {
     use std::fmt::Write;
     let status = display.status();
@@ -101,20 +102,6 @@ pub fn report(display: &super::Display, out: &mut String) {
     let options = super::options::Options::read();
     let _ = writeln!(out, "options: {}% at {} fps", options.scale, options.fps);
     platform(out);
-    let _ = writeln!(out, "\n--- display.log (newest last)");
-    match super::log::path() {
-        Some(path) => {
-            let mut text = String::new();
-            let prev = path.with_file_name("display.prev.log");
-            let current = tail(&path, 64 * 1024).unwrap_or_default();
-            if current.len() < 32 * 1024 {
-                text.push_str(&tail(&prev, 32 * 1024).unwrap_or_default());
-            }
-            text.push_str(&current);
-            out.push_str(if text.is_empty() { "(none)\n" } else { &text });
-        }
-        None => out.push_str("(none)\n"),
-    }
 }
 
 #[cfg(not(windows))]
@@ -178,7 +165,6 @@ fn platform(out: &mut String) {
 
     out.push_str(&windows_word());
     out.push_str(&dumps());
-    out.push_str(&driver_log());
 }
 
 /// What Windows says: the adapters, the tasks, the logs. ASCII only (it goes through `-EncodedCommand`).
@@ -357,11 +343,9 @@ fn dumps() -> String {
 }
 
 /// The virtual driver's own log (`C:\VirtualDisplayDriver\Logs`): its errors, warnings and steps, without the debug
-/// lines.
+/// lines. `None` when there is none.
 #[cfg(windows)]
-fn driver_log() -> String {
-    let mut out =
-        String::from("\n--- the virtual driver's log (not its debug lines; newest last)\n");
+pub fn driver_log() -> Option<String> {
     let dir = Path::new(r"C:\VirtualDisplayDriver\Logs");
     let mut logs: Vec<_> = std::fs::read_dir(dir)
         .map(|entries| {
@@ -373,17 +357,14 @@ fn driver_log() -> String {
         })
         .unwrap_or_default();
     logs.sort();
-    let Some((_, newest)) = logs.last() else {
-        out.push_str("none\n");
-        return out;
-    };
-    out.push_str(&format!("{}\n", newest.display()));
+    let (_, newest) = logs.last()?;
+    let mut out = format!("{}\n", newest.display());
     let text = tail(newest, 3 * 1024 * 1024).unwrap_or_default();
     for line in driver_lines(&text, 60) {
         out.push_str(line);
         out.push('\n');
     }
-    out
+    Some(out)
 }
 
 #[cfg(test)]

@@ -119,7 +119,7 @@ object DefaultNetworkMonitor {
                 val ni = runCatching { NetworkInterface.getByName(ifName) }.getOrNull()
                 if (ni != null) {
                     maybeResetOnSwitch(ifName)
-                    if (ifName != lastIfName) AppLog.i(TAG, "default interface: $ifName")
+                    if (ifName != lastIfName) AppLog.i(TAG, "default interface: $ifName", change = true)
                     lastIfName = ifName
                     l.updateDefaultInterface(ifName, ni.index, isMetered(network), false)
                     return

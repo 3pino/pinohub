@@ -251,7 +251,7 @@ pub fn open_window(app: &AppHandle) {
                 refresh_approval_badge(&app);
             }
             // Two openings at once: the other one made it
-            Err(e) => eprintln!("pinohub: the window could not be made ({e})"),
+            Err(e) => crate::diag::warn("tray", &format!("the window could not be made ({e})")),
         }
     });
 }

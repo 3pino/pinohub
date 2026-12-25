@@ -21,7 +21,8 @@ class ClipActions : BroadcastReceiver() {
                     ACTION_SAVE -> save(ctx, clip)
                 }
             } catch (t: Throwable) {
-                AppLog.w(TAG, "clip ${clip.id}: ${t.message}")
+                // Not its message: it can name the saved file
+                AppLog.w(TAG, "clip ${clip.id}: ${t.javaClass.simpleName}")
                 Messages.notify(ctx, Messages.notificationId(clip.id), ctx.getString(R.string.pinohub_clip_failed), t.message ?: "")
             } finally {
                 done.finish()

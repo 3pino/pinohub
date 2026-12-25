@@ -31,15 +31,15 @@ class CrashReportsTest {
 
     @Test
     fun noneWhenTheFolderIsMissingOrEmpty() {
-        assertNull(CrashReports.render(File(dir, "nothing")))
-        assertNull(CrashReports.render(dir))
+        assertNull(CrashReports.render(File(dir, "nothing")) { it })
+        assertNull(CrashReports.render(dir) { it })
         assertEquals(0, CrashReports.count(dir))
     }
 
     @Test
     fun newestFirstAndOnlyTheLatestAreShown() {
         for (i in 1..5) report("r$i", i * 1_000L, "fatal error: $i")
-        val out = CrashReports.render(dir)!!
+        val out = CrashReports.render(dir) { it }!!
         assertTrue(out, out.startsWith("5 saved (newest 3 shown)"))
         assertTrue(out, out.indexOf("fatal error: 5") < out.indexOf("fatal error: 4"))
         assertTrue(out, out.indexOf("fatal error: 4") < out.indexOf("fatal error: 3"))
@@ -53,6 +53,16 @@ class CrashReportsTest {
         assertTrue(e.text, e.text.startsWith("panic: boom"))
         assertTrue(e.text, e.text.endsWith("(…cut)"))
         assertTrue(e.text.length < 130)
+    }
+
+    @Test
+    fun isMaskedBeforeItIsCut() {
+        // The cut at 100 characters falls in the middle of the secret
+        report("r", 1_000, "x".repeat(90) + " SECRET-0123456789\n" + "goroutine 1 [running]:\n".repeat(100))
+        val hide = { text: String -> text.replace("SECRET-0123456789", "[REDACTED]") }
+        val text = CrashReports.list(dir, maxChars = 100, mask = hide).single().text
+        assertTrue(text, !text.contains("SECRET"))
+        assertTrue(text, text.contains("[REDACT"))
     }
 
     @Test

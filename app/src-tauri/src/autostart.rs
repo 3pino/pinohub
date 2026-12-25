@@ -17,7 +17,10 @@ pub fn keep(app: &AppHandle) {
     }
     if store::autostart_wanted() && store::started_other_version(env!("CARGO_PKG_VERSION")) {
         if let Err(e) = launcher.enable() {
-            eprintln!("pinohub: start at login could not be made again ({e})");
+            crate::diag::warn(
+                "autostart",
+                &format!("start at login could not be made again ({e})"),
+            );
         }
     }
 }

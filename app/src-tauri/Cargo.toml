@@ -9,6 +9,10 @@ publish = false
 # Tauri は webkit2gtk などが必要なので、ルートのワークスペースとは別にビルドする
 [workspace]
 
+# 配布物から記号を除いて小さくする
+[profile.release]
+strip = true
+
 [lib]
 name = "pinohub_app_lib"
 crate-type = ["staticlib", "cdylib", "rlib"]
@@ -23,6 +27,10 @@ tauri = { version = "2", features = ["devtools", "image-png", "tray-icon"] }
 tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
+
+# 診断ログ（記録・秘密の除去・レポート・保存と共有と送信）
+# The diagnostic log (development/diagnostics.md): records, redacts, builds the report, saves, shares and sends it
+tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.12.2" }
 
 # 共通の定型（単一インスタンス・更新の登録・デバイスの事実・開発者ツール）。https://github.com/3pino/tauri-kit
 tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.12.2" }

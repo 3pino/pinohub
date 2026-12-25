@@ -799,6 +799,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "diag-log"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.12.2#5872961d6d71b676c822c596a5d7e86e67395e5b"
+dependencies = [
+ "app-paths",
+ "libc",
+ "serde",
+]
+
+[[package]]
 name = "digest"
 version = "0.11.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3048,6 +3058,7 @@ dependencies = [
  "tauri-plugin-autostart",
  "tauri-plugin-clipboard-manager",
  "tauri-plugin-dev",
+ "tauri-plugin-diag",
  "tauri-plugin-dialog",
  "tauri-plugin-hub",
  "tauri-plugin-notification",
@@ -4466,6 +4477,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-diag"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.12.2#5872961d6d71b676c822c596a5d7e86e67395e5b"
+dependencies = [
+ "diag-log",
+ "reqwest 0.12.28",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-plugin-dialog"
 version = "2.9.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -4511,6 +4535,7 @@ dependencies = [
 name = "tauri-plugin-hub"
 version = "0.1.0"
 dependencies = [
+ "serde",
  "tauri",
  "tauri-plugin",
 ]

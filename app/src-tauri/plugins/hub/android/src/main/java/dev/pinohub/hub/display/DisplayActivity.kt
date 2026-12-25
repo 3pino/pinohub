@@ -182,7 +182,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     /** Ends the use and the task with it: the PC takes the extra screen away, and nothing of this screen stays behind. */
     private fun leave(why: String) {
-        if (!isFinishing) AppLog.i(TAG, "leaving: $why")
+        if (!isFinishing) AppLog.i(TAG, "leaving: $why", change = true)
         end(why)
         if (!isFinishing) finishAndRemoveTask()
     }
@@ -346,7 +346,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private fun greet() {
             synchronized(tellLock) {
                 told = activity.landscape()
-                AppLog.i(TAG, "hello: landscape=$told")
+                AppLog.i(TAG, "hello: landscape=$told", change = true)
                 send(DisplayProtocol.hello(told))
                 greeted = true
             }
@@ -357,7 +357,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             synchronized(tellLock) {
                 if (landscape == told) return
                 told = landscape
-                AppLog.i(TAG, "turned: landscape=$landscape greeted=$greeted")
+                AppLog.i(TAG, "turned: landscape=$landscape greeted=$greeted", change = true)
                 if (greeted) send(DisplayProtocol.orientation(landscape))
             }
         }
@@ -369,7 +369,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 hidden = true
                 releaseDecoder()
                 // The resident service is what keeps this process going behind other apps
-                AppLog.i(TAG, "hidden: the use stays (service: ${TunnelService.state}); the picture: $decoded")
+                AppLog.i(TAG, "hidden: the use stays (service: ${TunnelService.state}); the picture: $decoded", change = true)
             }
             send(DisplayProtocol.visibility(false))
         }
@@ -379,7 +379,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             synchronized(decoderLock) {
                 if (!hidden || closed) return
                 hidden = false
-                AppLog.i(TAG, "shown again")
+                AppLog.i(TAG, "shown again", change = true)
             }
             send(DisplayProtocol.visibility(true))
         }
@@ -393,7 +393,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
 
         private fun configure(config: DisplayProtocol.Config) {
-            AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}")
+            AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}", change = true)
             keeps = config.keepsHidden
             synchronized(decoderLock) {
                 releaseDecoder()
@@ -485,7 +485,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 synchronized(decoderLock) { releaseDecoder() }
                 val seconds = (System.nanoTime() - started) / 1_000_000_000
                 val reason = closedWhy.ifEmpty { why }.ifEmpty { "closed here" }
-                AppLog.i(TAG, "the session ended ($reason) after $seconds s: $pictures pictures; the last size: $decoded")
+                AppLog.i(TAG, "the session ended ($reason) after $seconds s: $pictures pictures; the last size: $decoded", change = true)
                 closed = true
                 outgoing.offer(ByteArray(0))
                 try {

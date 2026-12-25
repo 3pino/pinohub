@@ -11,6 +11,7 @@ import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.copy.CopyFeature
+import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
@@ -28,8 +29,6 @@ import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.Diagnostics
-import dev.pinohub.hub.tunnel.Report
-import dev.pinohub.hub.tunnel.ReportProgress
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
@@ -38,9 +37,6 @@ import dev.threepino.shizuku.ShizukuShell
 import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONArray
 import org.json.JSONObject
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
 import java.util.concurrent.Executors
 
 /**
@@ -104,14 +100,23 @@ object CoreApi {
         "probe_exit" -> checkJson(Checks.probeExit(TunnelSettings(ctx).options))
         "test_internet" -> {
             val (via, direct) = Diagnostics.testInternet(TunnelSettings(ctx).options)
+            DiagReport.keepExternalIp(ctx, via, direct)
             JSONObject().put("viaProxy", via).put("direct", direct)
         }
-        "report" -> report(ctx)
-        "report_progress" -> {
-            val s = ReportProgress.state()
-            JSONObject().put("running", s.running).put("done", s.done).put("total", s.total)
-                .put("percent", ReportProgress.percent(s)).put("label", s.label)
+        "connection_test" -> DiagReport.runConnectionTest(ctx)
+        // The diagnostic report's parts (diag/DiagReport.kt)
+        "diag_route" -> {
+            val (server, proxy, device) = DiagReport.route(ctx)
+            JSONObject().put("serverUrl", server).put("proxyUrl", proxy ?: JSONObject.NULL).put("device", device)
         }
+        "diag_context" -> JSONObject().put("text", DiagReport.context(ctx))
+        "diag_section" -> JSONObject().put("text", DiagReport.section(ctx, a.getString("name")) ?: "")
+        "diag_logs" -> JSONObject().put(
+            "logs",
+            JSONArray(DiagReport.logs(ctx).map { JSONObject().put("title", it.title).put("text", it.text) }),
+        )
+        "diag_crash" -> JSONObject().put("entries", JSONArray(DiagReport.crash(ctx)))
+        "diag_clear" -> JSONObject().also { DiagReport.clear(ctx) }
         "adguard_read" -> adguardRead(ctx, Uri.parse(a.getString("uri")))
         "adguard_save_fixed" -> adguardSaveFixed(ctx, Uri.parse(a.getString("uri")))
         "automation" -> automation(ctx, a.getString("action"))
@@ -308,22 +313,6 @@ object CoreApi {
         return JSONObject().put("checked", devices.size).put("found", list)
     }
 
-    /**
-     * Builds the report and writes it to Download/pinohub as `report_<date>_<time>.txt`. Answers
-     * `{ text, path, uri }` (path and uri null when it could not be written); the screen copies the text.
-     */
-    private fun report(ctx: Context): JSONObject {
-        val text = Report.build(ctx, withInternetTest = true)
-        val saved = runCatching {
-            val name = "report_${SimpleDateFormat("yyyyMMdd_HHmmss", Locale.US).format(Date())}.txt"
-            Downloads.save(ctx, name, "text/plain") { it.write(text.toByteArray()) }
-        }.onFailure { AppLog.w(TAG, "report not saved", it) }.getOrNull()
-        return JSONObject()
-            .put("text", text)
-            .put("path", saved?.path ?: JSONObject.NULL)
-            .put("uri", saved?.uri?.toString() ?: JSONObject.NULL)
-    }
-
     /** Checks AdGuard's settings export the user picked; its Automation password is kept (the buttons need it). */
     private fun adguardRead(ctx: Context, uri: Uri): JSONObject {
         val json = AdGuardBackup.read(ctx, uri)
@@ -337,14 +326,14 @@ object CoreApi {
             .put("pinSet", pinSet)
     }
 
-    /** Writes the fixed copy of the export to Download/pinohub. Answers `{ path, uri }`. */
+    /** Writes the fixed copy of the export to Download/pinohub. Answers `{ path }`. */
     private fun adguardSaveFixed(ctx: Context, src: Uri): JSONObject {
         val port = TunnelSettings(ctx).options.proxyPort
         val fixed = AdGuardBackup.fix(AdGuardBackup.read(ctx, src), ctx.packageName, port)
         val saved = Downloads.save(ctx, "adguard_settings_pinohub.zip", "application/zip") { out ->
             AdGuardBackup.write(ctx, src, out, fixed)
         }
-        return JSONObject().put("path", saved.path).put("uri", saved.uri.toString())
+        return JSONObject().put("path", saved.path)
     }
 
     /** The setup check's buttons that drive AdGuard / AdGuard VPN. `ok` is false without the app's Automation password. */

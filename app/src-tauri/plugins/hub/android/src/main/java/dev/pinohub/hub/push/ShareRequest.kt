@@ -119,7 +119,7 @@ class ShareActivity : Activity() {
                 val dir = ShareRequest.dir(ctx).apply { mkdirs() }
                 val files = uris.mapIndexedNotNull { i, uri ->
                     runCatching { ShareRequest.copy(this, uri, dir, i) }
-                        .onFailure { AppLog.w("Share", "cannot copy a shared file: ${it.message}") }
+                        .onFailure { AppLog.w("Share", "cannot copy a shared file: ${it.javaClass.simpleName}") }
                         .getOrNull()
                 }
                 if (text != null || files.isNotEmpty()) ShareRequest.store(ctx, ShareRequest.Pending(text, files))

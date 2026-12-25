@@ -25,13 +25,13 @@ pub(crate) fn start(app: &AppHandle, layout: &Layout) {
         DEFAULT_DEBOUNCE,
         None,
         move |_| apply(&handle, &layout),
-        |e| eprintln!("pinohub: cannot read settings.jsonc ({e})"),
+        |e| crate::diag::warn("data", &format!("cannot read settings.jsonc ({e})")),
     );
     match watcher {
         Ok(watcher) => {
             app.manage(Watch(Mutex::new(watcher)));
         }
-        Err(e) => eprintln!("pinohub: cannot watch settings.jsonc ({e})"),
+        Err(e) => crate::diag::warn("data", &format!("cannot watch settings.jsonc ({e})")),
     }
 }
 

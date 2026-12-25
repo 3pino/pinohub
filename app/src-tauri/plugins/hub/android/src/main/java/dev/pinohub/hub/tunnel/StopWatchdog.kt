@@ -18,7 +18,7 @@ object StopWatchdog {
     /**
      * Where the threads of this process are, one block each (for the log and the report). Idle
      * workers (waiting in a pool for work, waiting for a message) are only counted: they fill the
-     * log (a dump of all of them took all of the report's room for the hub log) and say nothing.
+     * log (a dump of all of them took all of the report's room for the log) and say nothing.
      */
     fun threadDump(): String {
         val sb = StringBuilder()

@@ -13,6 +13,7 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
+  import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { pcTunProblem } from '../lib/checks';
@@ -23,6 +24,7 @@
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import AndroidDisplay from './AndroidDisplay.svelte';
+  import Diagnostics from './Diagnostics.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import ServerSettings from './ServerSettings.svelte';
@@ -121,6 +123,8 @@
   <AdGuardSettings onback={closeSub} />
 {:else if ui.settingsSub === 'server'}
   <ServerSettings onback={closeSub} />
+{:else if ui.settingsSub === 'diag'}
+  <Diagnostics onback={closeSub} />
 {:else}
   <Page title="設定" header={false}>
     {#if isAndroid}
@@ -216,8 +220,9 @@
       </Section>
     {/if}
 
-    <Section title="このアプリ">
+    <Section title="アプリについて">
       <UpdateSettings {updater} appName="Pinohub" notify={(text) => ui.toast(text)} />
+      <DiagnosticsRow onclick={() => (ui.settingsSub = 'diag')} />
     </Section>
   </Page>
 {/if}

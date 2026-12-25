@@ -19,6 +19,8 @@ export default defineConfig({
   // 開発サーバーの依存の事前バンドル（JS だけを想定）には載せず、アプリのソースと同じ変換に通す
   optimizeDeps: { exclude: ['@3pino/ui-kit-web', '@3pino/app-kit-web'] },
   build: { target: 'es2022' },
+  // Component tests mount in jsdom: Svelte's client build, not the server one that Node's conditions give
+  resolve: process.env.VITEST ? { conditions: ['browser'] } : undefined,
   test: {
     include: ['src/**/*.test.ts'],
     environment: 'node',

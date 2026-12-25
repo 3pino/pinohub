@@ -111,7 +111,7 @@ fn write_old(roots: &Roots, change: impl FnOnce(&mut Map<String, Value>)) -> Res
     let path = old_config(roots);
     let mut map = read_object(&path)
         .map_err(|e| {
-            eprintln!("pinohub: {e}");
+            crate::diag::warn("data", &e);
             UNREADABLE.to_owned()
         })?
         .unwrap_or_default();
@@ -130,7 +130,7 @@ fn state(app: &AppPaths) -> Map<String, Value> {
 
 fn write_state(app: &AppPaths, map: &Map<String, Value>) {
     if let Err(e) = write_object(&app.state_json(), map) {
-        eprintln!("pinohub: {e}");
+        crate::diag::warn("data", &e);
     }
 }
 
@@ -172,7 +172,7 @@ fn device(app: &AppPaths) -> Result<Map<String, Value>, String> {
     match read_object(&path) {
         Ok(map) => Ok(map.unwrap_or_default()),
         Err(e) if std::fs::read(&path).is_ok() => {
-            eprintln!("pinohub: {e}; it is set aside");
+            crate::diag::warn("data", &format!("{e}; it is set aside"));
             std::fs::rename(&path, path.with_extension("json.broken"))
                 .map_err(|e| e.to_string())?;
             Ok(Map::new())
@@ -395,7 +395,10 @@ fn mirror_server(roots: &Roots, app: &AppPaths) {
     });
     match done {
         Ok(()) => set_seen(app, SERVER, written),
-        Err(e) => eprintln!("pinohub: the server's address is not in the old config.json ({e})"),
+        Err(e) => crate::diag::warn(
+            "data",
+            &format!("the server's address is not in the old config.json ({e})"),
+        ),
     }
 }
 
@@ -419,7 +422,10 @@ fn take_over(roots: &Roots, app: &AppPaths) {
                         _ => theirs.clone(),
                     };
                     if let Err(e) = take(app, key, theirs) {
-                        eprintln!("pinohub: {key} of the old config.json is not taken over ({e})");
+                        crate::diag::warn(
+                            "data",
+                            &format!("{key} of the old config.json is not taken over ({e})"),
+                        );
                         continue;
                     }
                 }
@@ -469,8 +475,9 @@ fn take_over_tunnel(app: &AppPaths, old: &Map<String, Value>) {
             .entry(AUTH_KEY)
             .or_insert_with(|| json!(auth_key(app)));
         if let Err(e) = take(app, TUNNEL, Value::Object(changed)) {
-            eprintln!(
-                "pinohub: the tunnel's choices of the old config.json are not taken over ({e})"
+            crate::diag::warn(
+                "data",
+                &format!("the tunnel's choices of the old config.json are not taken over ({e})"),
             );
             return;
         }
@@ -509,7 +516,7 @@ pub(super) fn at_start(layout: &Layout) {
     let _guard = lock();
     if matches!(read_file(&app.settings_jsonc()), File::Missing) {
         if let Err(e) = make_settings(app, &settings(app).values) {
-            eprintln!("pinohub: cannot make settings.jsonc ({e})");
+            crate::diag::warn("data", &format!("cannot make settings.jsonc ({e})"));
         }
     }
     take_over(&layout.roots, app);
@@ -530,9 +537,9 @@ pub(super) fn settings_changed_in(layout: &Layout) -> Option<String> {
 }
 
 /// What the screen is told about settings.jsonc.
-pub(super) fn settings_problem_in(layout: &Layout) -> Option<String> {
+pub(crate) fn settings_problem_in(layout: &Layout) -> Option<String> {
     let problem = settings(layout.unified()?).problem?;
-    eprintln!("pinohub: settings.jsonc: {problem}");
+    crate::diag::warn("data", &format!("settings.jsonc: {problem}"));
     Some(UNREADABLE.into())
 }
 
@@ -552,7 +559,7 @@ fn auth_key(app: &AppPaths) -> String {
             .and_then(|m| m.get(AUTH_KEY)?.as_str().map(str::to_owned))
             .unwrap_or_default(),
         Err(e) => {
-            eprintln!("pinohub: {e}");
+            crate::diag::warn("data", &e);
             String::new()
         }
     }
@@ -705,7 +712,10 @@ pub(crate) fn set_server_url_in(layout: &Layout, url: &str) -> Result<(), String
             let path = root.join("settings.jsonc");
             if path.is_file() {
                 if let Err(e) = jsonc::update_file(&path, SERVER, &json!(url)) {
-                    eprintln!("pinohub: {} is not updated ({e})", path.display());
+                    crate::diag::warn(
+                        "data",
+                        &format!("{} is not updated ({e})", path.display()),
+                    );
                 }
             }
         }
@@ -853,7 +863,7 @@ pub(crate) fn first_start_of_version_in(layout: &Layout, current: &str) -> bool 
         return false;
     }
     if let Err(e) = set_device_value(layout, "started_version", json!(current)) {
-        eprintln!("pinohub: {e}");
+        crate::diag::warn("data", &e);
     }
     true
 }

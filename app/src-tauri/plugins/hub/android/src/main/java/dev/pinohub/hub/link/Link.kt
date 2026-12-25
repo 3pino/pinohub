@@ -76,7 +76,7 @@ object Link {
                 .putExtra("v", VERSION)
                 .putExtra("url", s.url)
                 .putExtra("login", s.login)
-            runCatching { send(ctx, intent) }.onFailure { AppLog.w("Link", "announce to ${entry.pkg}: ${it.message}") }
+            runCatching { send(ctx, intent) }.onFailure { AppLog.w("Link", "announce to ${entry.pkg}: ${it.javaClass.simpleName}") }
         }
     }
 }

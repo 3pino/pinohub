@@ -106,6 +106,18 @@ impl Layout {
         }
     }
 
+    /// Where the diagnostic log is written (`app.log`, `crash.log`): the unified folder's `logs/`, also while the old
+    /// folders are in use and that folder can be made; else beside the old settings.
+    pub fn diag_logs_dir(&self) -> PathBuf {
+        if let Some(app) = &self.unified {
+            return app.logs_dir();
+        }
+        match &self.roots.unified {
+            Some(root) if app_paths::fs::ensure_dir(&root.join("logs")).is_ok() => root.join("logs"),
+            _ => self.roots.config.join("logs"),
+        }
+    }
+
     /// Where the apps' installers are downloaded to.
     pub fn downloads_dir(&self) -> PathBuf {
         match &self.unified {
@@ -166,6 +178,11 @@ pub(crate) fn layout_under(dir: &Path) -> Layout {
         cache: dir.join("cache"),
         local_data: dir.join("local-data"),
     })
+}
+
+/// See [`Layout::diag_logs_dir`]; `None` when there is no folder at all.
+pub(crate) fn diag_logs_dir() -> Option<PathBuf> {
+    layout().map(|layout| layout.diag_logs_dir())
 }
 
 /// Where the window's place is kept: `<app>/local/window-state.json`. The window-state plugin reads it as it starts,

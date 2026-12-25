@@ -1,12 +1,15 @@
 package dev.pinohub.hub.tunnel
 
 import android.net.Network
+import okhttp3.OkHttpClient
+import okhttp3.Request
 import java.io.IOException
 import java.net.DatagramPacket
 import java.net.DatagramSocket
 import java.net.HttpURLConnection
 import java.net.InetAddress
 import java.net.InetSocketAddress
+import java.net.Proxy
 import java.net.Socket
 import java.net.URL
 import java.text.SimpleDateFormat
@@ -19,12 +22,14 @@ import java.util.concurrent.TimeoutException
 
 /**
  * Small connection tests for the report: DNS, TCP to an IP address (no DNS), UDP DNS and HTTPS, on
- * each path the device has (what apps use by default, and every network by itself). Comparing the
- * paths shows where a "no connection at all" breaks: the underlying network, the VPN, DNS, or
- * only HTTPS. Every test is bounded in time and never throws.
+ * each path the device has (Pinohub's own default network, and every network by itself), and a
+ * request through the Pinohub proxy. Pinohub is outside its own VPN and AdGuard's, so its own
+ * default network is not the way other apps take; theirs goes through the proxy when AdGuard sends
+ * them there. Comparing the paths shows where a "no connection at all" breaks: the underlying
+ * network, the VPN, DNS, or only HTTPS. Every test is bounded in time and never throws.
  */
 object NetProbe {
-    // The report shows a progress bar, so a test may take its time; but every test must end.
+    // The test is a button of its own, so a test may take its time; but every test must end.
     // HTTPS can use the connect time and then the read time, so the whole run waits a little longer than that.
     private const val TIMEOUT_MS = 5_000
     private const val ABORT_SECONDS = 12L
@@ -33,9 +38,8 @@ object NetProbe {
     private const val TCP6_TARGET = "2606:4700:4700::1111"
     private const val DNS_SERVER = "1.1.1.1"
     private const val SLOW_MS = 2_000L
-
-    /** How many tests run on each path (for the progress bar): DNS, the TCP targets, TCP over IPv6, UDP DNS, HTTPS. */
-    val TESTS_PER_PATH = 1 + TCP_TARGETS.size + 1 + 1 + 1
+    /** What is asked for through the proxy: the external IP check's address ([Diagnostics.testInternet]). */
+    const val PROXY_HOST = "api.ipify.org"
 
     enum class Kind { DNS, TCP, TCP6, UDP, HTTPS }
 
@@ -46,7 +50,7 @@ object NetProbe {
 
     data class Probe(val name: String, val kind: Kind, val outcome: Outcome)
 
-    /** A path to test: [network] null is what apps use by default. [vpn]: the path is a VPN network. */
+    /** A path to test: [network] null is Pinohub's own default network. [vpn]: the path is a VPN network. */
     data class PathSpec(val label: String, val network: Network?, val vpn: Boolean)
 
     data class PathResult(val label: String, val vpn: Boolean, val probes: List<Probe>)
@@ -154,6 +158,41 @@ object NetProbe {
         return out
     }
 
+    /** What the screen's row names (`connectionSummary` in checks.ts): what was checked, and what of it failed. */
+    data class Summary(val checked: List<String>, val failed: List<String>) {
+        val ok get() = checked.isNotEmpty() && failed.isEmpty()
+    }
+
+    /**
+     * What the screen says about a run (the report has every detail).
+     *
+     * The first of [paths] is Pinohub's own default network, named 直接接続 (VPN 経由 when it is a VPN), with each of
+     * its tests that failed on all of its targets. IPv6 and the other networks are not named: a network without IPv6
+     * is not a fault. [adguardVpn]: whether AdGuard VPN's SOCKS5 takes this device; null when it is not used.
+     * [proxy]: the request through the Pinohub proxy ([throughProxy]); null while the core is stopped.
+     */
+    fun summary(paths: List<PathResult>, adguardVpn: Boolean?, proxy: Outcome?): Summary {
+        val checked = mutableListOf<String>()
+        val failed = mutableListOf<String>()
+        paths.firstOrNull()?.let { own ->
+            val name = if (own.vpn) "VPN 経由" else "直接接続"
+            checked += name
+            val tests = listOf(Kind.DNS, Kind.TCP, Kind.UDP, Kind.HTTPS).filter { kind ->
+                own.probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.none { it.outcome.ok } }
+            }
+            if (tests.isNotEmpty()) failed += "${name}の ${tests.joinToString("・")}"
+        }
+        adguardVpn?.let {
+            checked += "AdGuard VPN"
+            if (!it) failed += "AdGuard VPN"
+        }
+        proxy?.let {
+            checked += "Pinohub 経由"
+            if (!it.ok) failed += "Pinohub 経由"
+        }
+        return Summary(checked, failed)
+    }
+
     fun render(paths: List<PathResult>): String {
         val sb = StringBuilder()
         for (line in summarize(paths)) sb.append("=> ").append(line).append('\n')
@@ -210,16 +249,28 @@ object NetProbe {
         }
     }
 
-    /** TCP to the pinohub proxy on this device: whether anything listens there. */
-    fun proxyListening(port: Int): Outcome = timed {
-        Socket().use {
-            it.connect(InetSocketAddress("127.0.0.1", port), TIMEOUT_MS)
-            "127.0.0.1:$port accepts connections"
+    /**
+     * A request through the Pinohub proxy on this device, on to AdGuard VPN when that is used. The host goes to the
+     * proxy as a name, so the core's log shows it, and the home screen's check does not count it as another app's
+     * traffic ([Checks.countInbound]).
+     */
+    fun throughProxy(port: Int, url: String = "https://$PROXY_HOST"): Outcome = timed {
+        val client = OkHttpClient.Builder()
+            .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", port)))
+            .callTimeout(ABORT_SECONDS, TimeUnit.SECONDS)
+            .build()
+        try {
+            client.newCall(Request.Builder().url(url).build()).execute().use { response ->
+                if (!response.isSuccessful) throw IOException("HTTP ${response.code}")
+                "HTTP ${response.code}"
+            }
+        } finally {
+            client.connectionPool.evictAll()
         }
     }
 
-    /** Runs the tests on every path at once; twelve seconds at most. [onTestDone] is called as each test ends. */
-    fun run(specs: List<PathSpec>, onTestDone: () -> Unit = {}): List<PathResult> {
+    /** Runs the tests on every path at once; twelve seconds at most. */
+    fun run(specs: List<PathSpec>): List<PathResult> {
         if (specs.isEmpty()) return emptyList()
         val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }
         try {
@@ -234,7 +285,7 @@ object NetProbe {
                     add(Job(spec, "HTTPS $HOST", Kind.HTTPS) { https(n, "https://$HOST/generate_204") })
                 }
             }
-            val futures = jobs.map { job -> pool.submit(Callable { job.task().also { onTestDone() } }) }
+            val futures = jobs.map { job -> pool.submit(Callable { job.task() }) }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ABORT_SECONDS)
             val results = jobs.indices.map { i ->
                 val left = (deadline - System.nanoTime()).coerceAtLeast(0)

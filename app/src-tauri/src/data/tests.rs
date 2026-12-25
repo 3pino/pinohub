@@ -713,6 +713,24 @@ fn the_files_that_are_made_again_go_to_their_new_folders() {
 }
 
 #[test]
+fn the_diagnostic_log_has_a_folder_with_the_old_folders_in_use_too() {
+    let pc = Pc::new("diag-logs");
+    let layout = pc.start();
+    let unified = pc.app().logs_dir();
+    assert_eq!(layout.diag_logs_dir(), unified);
+    // The move did not work, the unified folder can still be written
+    assert_eq!(Layout::in_old(pc.roots(), "test").diag_logs_dir(), unified);
+    // It cannot: a file is where the folder should be
+    let mut roots = pc.roots();
+    write(&pc.dir.join("blocked"), "a file");
+    roots.unified = Some(pc.dir.join("blocked"));
+    assert_eq!(
+        Layout::in_old(roots, "test").diag_logs_dir(),
+        pc.dir.join("config/logs")
+    );
+}
+
+#[test]
 fn the_window_s_place_is_taken_over_once() {
     let pc = Pc::new("window");
     let new = pc.app().window_state_json();

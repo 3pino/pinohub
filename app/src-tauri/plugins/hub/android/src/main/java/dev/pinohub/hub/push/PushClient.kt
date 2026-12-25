@@ -28,6 +28,7 @@ object PushClient {
     private const val MAX_BACKOFF_MS = 60_000L
     /** How long an HTTP API call may stay silent (not the whole transfer: files have no size limit). */
     private const val API_IDLE_SECONDS = 120L
+    private const val CLOSED = "サーバーが接続を閉じました"
 
     enum class State { OFF, CONNECTING, CONNECTED }
 
@@ -51,11 +52,13 @@ object PushClient {
     private var retry: ScheduledFuture<*>? = null
     private var generation = 0
     private var backoffMs = MIN_BACKOFF_MS
+    private val history = ConnectionLog()
 
     /** Starts (or restarts) with the saved server, through the proxy at 127.0.0.1:[proxyPort]. */
     @Synchronized
     fun start(ctx: Context, proxyPort: Int) {
         stop()
+        history.reset()
         val url = TunnelSettings(ctx).serverUrl
         if (url.isEmpty()) return
         context = ctx.applicationContext
@@ -121,13 +124,15 @@ object PushClient {
         socket = c.newWebSocket(request, Listener(gen))
     }
 
+    /** [why] goes to the log, [shown] to the screen (empty: what it shows stays). */
     @Synchronized
-    private fun lost(gen: Int, why: String) {
+    private fun lost(gen: Int, why: String, shown: String = why) {
         if (gen != generation) return
+        history.lost(why, wasConnected = state == State.CONNECTED)?.let { AppLog.w(TAG, it, change = true) }
         socket = null
         state = State.CONNECTING
         serverTakesUp = false
-        if (why.isNotEmpty()) error = why
+        if (shown.isNotEmpty()) error = shown
         val wait = backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
         retry = scheduler.schedule({ connect(gen) }, wait, TimeUnit.MILLISECONDS)
@@ -144,14 +149,15 @@ object PushClient {
             val ctx = context ?: return
             when (val m = PushProtocol.parse(text)) {
                 is PushProtocol.Incoming.Ready -> {
-                    synchronized(PushClient) {
+                    val line = synchronized(PushClient) {
                         state = State.CONNECTED
                         error = ""
                         login = m.login
                         serverTakesUp = m.up
                         backoffMs = MIN_BACKOFF_MS
+                        history.connected(m.login)
                     }
-                    AppLog.i(TAG, "connected as ${m.login}")
+                    AppLog.i(TAG, line, change = true)
                     // The apps learn who we are on the server
                     Link.announce(ctx)
                 }
@@ -159,7 +165,7 @@ object PushClient {
                     val settings = TunnelSettings(ctx)
                     if (m.seq > settings.lastSeq) {
                         val result = runCatching { Delivery.deliver(ctx, m) }
-                            .getOrElse { "failed: ${it.message}" }
+                            .getOrElse { "failed: ${it.javaClass.simpleName}" }
                         AppLog.i(TAG, "message ${m.seq} for ${m.app}: $result")
                         settings.lastSeq = m.seq
                     }
@@ -174,7 +180,8 @@ object PushClient {
         }
 
         override fun onClosed(webSocket: WebSocket, code: Int, reason: String) {
-            lost(gen, if (state == State.CONNECTED) "" else error.ifEmpty { "サーバーが接続を閉じました" })
+            // A connection that worked and then closed is not an error to show; a server that said why keeps its own words
+            lost(gen, CLOSED, shown = if (state == State.CONNECTED) "" else error.ifEmpty { CLOSED })
         }
 
         override fun onFailure(webSocket: WebSocket, t: Throwable, response: Response?) {
@@ -184,7 +191,6 @@ object PushClient {
                 response != null -> "サーバーに接続できません（HTTP ${response.code}）"
                 else -> "サーバーに接続できません（${t.message ?: t.javaClass.simpleName}）"
             }
-            AppLog.w(TAG, "connection lost: $why")
             lost(gen, why)
         }
     }

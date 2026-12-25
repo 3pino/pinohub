@@ -40,7 +40,7 @@ object ExitReasons {
     /** What the user can do about it, for the reasons that are in our reach; null when nothing. */
     fun hint(reason: Int): String? = when (reason) {
         1 -> "the process called exit() itself (no Java exception, no signal): a Go core fatal error ends this way (exit code 2); see 'core crash reports' in this report"
-        2 -> "killed by a signal: our stop watchdog (the hub log has 'did not finish') or the system"
+        2 -> "killed by a signal: our stop watchdog (the log has 'did not finish') or the system"
         3 -> "memory pressure: the system kills the biggest background processes first"
         5 -> "a native crash: see 'core crash reports' in this report"
         9, 13, 14 -> "the system's background limits (battery, standby bucket, freezer)"
@@ -58,7 +58,7 @@ object ExitReasons {
         val status: Int = 0,
     )
 
-    /** One line of the report. */
+    /** One exit in words (the log's). */
     fun render(e: Entry, fmt: SimpleDateFormat = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)): String {
         val sb = StringBuilder("${fmt.format(Date(e.time))}  ${reasonName(e.reason)}")
         when (e.reason) {
@@ -94,7 +94,7 @@ object ExitReasons {
     private fun ApplicationExitInfo.toEntry() =
         Entry(timestamp, reason, description ?: "", importance, pss, rss, status)
 
-    /** Writes the exits that happened since the last call into the hub log (so they sit beside the service's own lines). */
+    /** Writes the exits that happened since the last call into the log (so they sit beside the service's own lines). */
     fun logNew(context: Context) {
         val prefs = context.getSharedPreferences("pinohub_exit", Context.MODE_PRIVATE)
         val seen = prefs.getLong("seen", 0)
@@ -102,11 +102,5 @@ object ExitReasons {
         if (fresh.isEmpty()) return
         fresh.forEach { AppLog.w("ExitReasons", "the previous process ended: ${render(it)}") }
         prefs.edit().putLong("seen", fresh.last().time).apply()
-    }
-
-    fun report(context: Context): String {
-        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.R) return "(Android 10 and older do not keep this)"
-        val all = list(context)
-        return if (all.isEmpty()) "(none kept)" else all.joinToString("\n") { render(it) }
     }
 }
