@@ -80,7 +80,11 @@ object CopyWatch {
     private fun read(app: Context) {
         var child: java.lang.Process? = null
         try {
-            val args = CopyRules.logcatArgs(CopyRules.logcatSince(System.currentTimeMillis()), Build.VERSION.SDK_INT)
+            val mark = CopyRules.logcatMark(android.os.Process.myUid())
+            // A restart of Shizuku's server leaves its logcat running: the server's blocked SIGPIPE is inherited, so
+            // the failing writes do not end it, and it goes on reading the whole log
+            ShizukuShell.exec(listOf("pkill", "-f", "logcat .* $mark"), timeoutSeconds = 10)
+            val args = CopyRules.logcatArgs(CopyRules.logcatSince(System.currentTimeMillis()), Build.VERSION.SDK_INT, mark)
             // Like ShizukuShell.exec, but keep stdout open instead of collecting a command's output.
             val start = Shizuku::class.java.getDeclaredMethod(
                 "newProcess", Array<String>::class.java, Array<String>::class.java, String::class.java,

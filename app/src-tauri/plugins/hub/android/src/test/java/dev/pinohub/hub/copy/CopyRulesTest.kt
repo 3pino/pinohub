@@ -32,13 +32,15 @@ class CopyRulesTest {
         assertEquals("ClipboardService:E", CopyRules.logcatFilter(35))
         assertEquals("E ClipboardService", CopyRules.logcatFilter(36))
         assertEquals("E ClipboardService", CopyRules.logcatFilter(37))
+        val mark = CopyRules.logcatMark(10_187)
+        assertEquals("PinohubCopyWatch10187:S", mark)
         assertEquals(
-            listOf("logcat", "-v", "brief", "-T", "1766300000.007", "ClipboardService:E", "*:S"),
-            CopyRules.logcatArgs("1766300000.007", 35).toList(),
+            listOf("logcat", "-v", "brief", "-T", "1766300000.007", "ClipboardService:E", mark, "*:S"),
+            CopyRules.logcatArgs("1766300000.007", 35, mark).toList(),
         )
         assertEquals(
-            listOf("logcat", "-v", "brief", "-T", "1766300000.007", "E ClipboardService", "*:S"),
-            CopyRules.logcatArgs("1766300000.007", 36).toList(),
+            listOf("logcat", "-v", "brief", "-T", "1766300000.007", "E ClipboardService", mark, "*:S"),
+            CopyRules.logcatArgs("1766300000.007", 36, mark).toList(),
         )
     }
 
