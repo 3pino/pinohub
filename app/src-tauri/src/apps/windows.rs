@@ -132,6 +132,12 @@ fn exe_path(entry: &Entry) -> Option<PathBuf> {
     Some(PathBuf::from(dir).join(exe))
 }
 
+/// Nothing runs after an install on Windows: the applications being typed into keep the old version until they
+/// start again, which is not the user's to do.
+pub fn after_install_command(_entry: &Entry) -> Option<Command> {
+    None
+}
+
 /// Starts the app (not waiting for it).
 pub fn launch(entry: &Entry) -> Result<(), String> {
     let exe = exe_path(entry).ok_or("not installed")?;
@@ -150,6 +156,12 @@ pub fn launch(entry: &Entry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn nothing_runs_after_an_install() {
+        let kakiume = super::super::catalog::by_id("kakiume").unwrap();
+        assert!(after_install_command(kakiume).is_none());
+    }
 
     #[test]
     fn an_update_does_not_make_the_shortcuts_again() {

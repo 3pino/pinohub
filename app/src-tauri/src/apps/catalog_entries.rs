@@ -11,6 +11,7 @@ pub const ENTRIES: [Entry; 5] = [
         description: "統合ハブ",
         product: "pinohub",
         machine_wide: false,
+        after_install: None,
     },
     Entry {
         id: "disnans",
@@ -21,6 +22,7 @@ pub const ENTRIES: [Entry; 5] = [
         description: "Discord の代わりの SNS",
         product: "disnans",
         machine_wide: false,
+        after_install: None,
     },
     Entry {
         id: "fixplor",
@@ -31,6 +33,7 @@ pub const ENTRIES: [Entry; 5] = [
         description: "ファイルエクスプローラー",
         product: "fixplor",
         machine_wide: false,
+        after_install: None,
     },
     Entry {
         id: "kakiume",
@@ -41,6 +44,7 @@ pub const ENTRIES: [Entry; 5] = [
         description: "日本語 IME（fcitx5, Windows）",
         product: "kakiume-tool",
         machine_wide: true,
+        after_install: Some(AfterInstall::ReloadIme),
     },
     Entry {
         id: "offsave",
@@ -51,5 +55,6 @@ pub const ENTRIES: [Entry; 5] = [
         description: "相互監視型スクリーンタイム",
         product: "offsave",
         machine_wide: false,
+        after_install: None,
     },
 ];
