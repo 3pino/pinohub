@@ -151,17 +151,22 @@ pub enum Phase {
 #[derive(Serialize)]
 pub struct InstallStatusReply {
     states: BTreeMap<String, Phase>,
+    /// The apps of a batch that have ended: the screen shows them before the batch answers.
+    done: Vec<BatchItemResult>,
 }
 
 /// Active installs from the apps screen, keyed by app id.
 struct InstallJobs {
     states: Mutex<BTreeMap<String, Phase>>,
+    /// How the apps of a batch ended, each until its next install.
+    done: Mutex<BTreeMap<String, BatchItemResult>>,
 }
 
 impl InstallJobs {
     const fn new() -> Self {
         Self {
             states: Mutex::new(BTreeMap::new()),
+            done: Mutex::new(BTreeMap::new()),
         }
     }
 
@@ -172,7 +177,28 @@ impl InstallJobs {
             return false;
         }
         states.insert(id.to_string(), Phase::Downloading);
+        self.done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(id);
         true
+    }
+
+    /// Keeps how an app of a batch ended, for `install_status`.
+    fn keep(&self, result: &BatchItemResult) {
+        self.done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .insert(result.id.clone(), result.clone());
+    }
+
+    fn ended(&self) -> Vec<BatchItemResult> {
+        self.done
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .values()
+            .cloned()
+            .collect()
     }
 
     fn set_phase(&self, id: &str, phase: Phase) {
@@ -641,7 +667,14 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             ));
             continue;
         };
-        tasks.push(prepare_app(entry, beta, job_guard));
+        tasks.push(async move {
+            let outcome = prepare_app(entry, beta, job_guard).await;
+            // Told now: the others are still downloading
+            if let Err(fail) = &outcome {
+                JOBS.keep(fail);
+            }
+            outcome
+        });
     }
 
     let mut prepared = Vec::new();
@@ -692,7 +725,11 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             for (item, check) in debs.into_iter().zip(rechecked) {
                 match check {
                     Ok(()) => ready.push(item),
-                    Err(f) => results.push(BatchItemResult::err(item.entry.id, f)),
+                    Err(f) => {
+                        let failed = BatchItemResult::err(item.entry.id, f);
+                        JOBS.keep(&failed);
+                        results.push(failed);
+                    }
                 }
             }
             // Pinohub restarts the app once installed: it goes in only when nothing else has failed
@@ -700,7 +737,10 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             let self_at = ready.iter().position(|p| p.entry.id == SELF_ID);
             if let Some(i) = self_at.filter(|_| self_held_back(&results)) {
                 drop(ready.remove(i));
-                results.push(skipped_self());
+                let skipped = skipped_self();
+                // Before dpkg: its password prompt may stay open for a while
+                JOBS.keep(&skipped);
+                results.push(skipped);
             }
             let ids: Vec<&'static str> = ready.iter().map(|p| p.entry.id).collect();
             let before = results.clone();
@@ -754,11 +794,13 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             .and_then(|r| r);
             drop(dir_guard);
             drop(job_guard);
-            match res {
-                Ok(notice) => results
-                    .push(BatchItemResult::ok(entry.id, version, false).with_notice(notice)),
-                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
-            }
+            let result = match res {
+                Ok(notice) => BatchItemResult::ok(entry.id, version, false).with_notice(notice),
+                Err(f) => BatchItemResult::err(entry.id, f),
+            };
+            // Told now: the next app's install takes a while
+            JOBS.keep(&result);
+            results.push(result);
         }
 
         let other_failed = self_held_back(&results);
@@ -818,11 +860,12 @@ pub fn take_install_notices() -> Value {
     store::take_install_notices().unwrap_or_else(|| json!({}))
 }
 
-/// Active installs and their phase (`downloading`, `waiting`, `installing`).
+/// Active installs and their phase (`downloading`, `waiting`, `installing`), and the apps of a batch that have ended.
 #[tauri::command]
 pub fn install_status() -> InstallStatusReply {
     InstallStatusReply {
         states: JOBS.snapshot(),
+        done: JOBS.ended(),
     }
 }
 
@@ -896,6 +939,19 @@ mod tests {
 
         drop(fixplor);
         assert!(jobs.snapshot().is_empty());
+    }
+
+    #[test]
+    fn how_an_app_of_a_batch_ended_is_told_until_its_next_install() {
+        let jobs = InstallJobs::new();
+        let fixplor = JobGuard::start(&jobs, "fixplor").unwrap();
+        let result = BatchItemResult::ok("fixplor", "1.0.0".into(), false);
+        drop(fixplor);
+        jobs.keep(&result);
+        assert!(jobs.snapshot().is_empty());
+        assert_eq!(jobs.ended(), [result]);
+        let _again = JobGuard::start(&jobs, "fixplor").unwrap();
+        assert!(jobs.ended().is_empty());
     }
 
     #[test]

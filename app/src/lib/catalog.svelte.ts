@@ -3,7 +3,7 @@
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
 import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE_WATCH_TICK_MS } from '@3pino/app-kit-web/updater';
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
-import { appAction, INSTALL_NOTICE_TEXT, installErrorText, keepLatest, type AppUpdateResult } from './apps';
+import { appAction, INSTALL_NOTICE_TEXT, installErrorText, keepLatest, withInstalled, type AppUpdateResult } from './apps';
 import { errorText } from './errors';
 import { isAndroid, native, type BatchInstallResult, type CatalogApp, type InstallNotice, type InstallPhase, type ShizukuStatus } from './native';
 import { ui } from './ui.svelte';
@@ -19,6 +19,9 @@ function toastNotices(notices: InstallNotice[]): void {
 }
 
 const noticesOf = (results: BatchInstallResult[]) => results.flatMap((r) => (r.ok && r.notice ? [r.notice] : []));
+
+/** Pinohub's own update went in and the app is ending for it (a PC's installer): its row stays in progress. */
+const closesApp = (r: BatchInstallResult) => r.id === 'pinohub' && r.ok && !r.needsRestart;
 
 /** The row of an app that left something to the user. */
 const noticeResult = (notice: InstallNotice): AppUpdateResult => ({ ok: true, warn: true, text: INSTALL_NOTICE_TEXT[notice] });
@@ -48,7 +51,10 @@ class CatalogState {
   private pollTimer: ReturnType<typeof setInterval> | null = null;
   private polling = false;
   private statusSeq = 0;
+  /** The number of each app's last job: what answers for an earlier one is ignored. */
   private jobSeq: Record<string, number> = {};
+  /** The installs that ended well, in order: a read that began before one may answer with the version from before it. */
+  private ended: { id: string; version: string }[] = [];
 
   async loadShizuku(): Promise<void> {
     if (!isAndroid) return;
@@ -84,12 +90,16 @@ class CatalogState {
 
   private async read(checkLatest: boolean, quiet = false): Promise<void> {
     const generation = this.generation;
+    const since = this.ended.length;
     try {
       const r = await native.catalog(checkLatest);
       // The switch changed meanwhile: this answer would turn it back, and a newer read follows
       if (generation !== this.generation) return;
       this.beta = r.beta;
-      this.apps = checkLatest ? r.apps : keepLatest(r.apps, this.apps);
+      let apps = checkLatest ? r.apps : keepLatest(r.apps, this.apps);
+      // An install that ended while this read ran may be missing from its answer
+      for (const e of this.ended.slice(since)) apps = withInstalled(apps, e.id, e.version);
+      this.apps = apps;
       if (checkLatest) this.checked = true;
     } catch (e) {
       if (!quiet) ui.toast(errorText(e), 'error');
@@ -136,7 +146,7 @@ class CatalogState {
     }
   }
 
-  /** Asks the backend for each active install's current phase. */
+  /** Asks the backend for each active install's current phase, and for the apps of a batch that have ended. */
   async pollStatus(): Promise<void> {
     if (this.polling || !this.installing) return;
     this.polling = true;
@@ -148,6 +158,13 @@ class CatalogState {
         if (!(id in this.jobs) || (this.jobSeq[id] ?? 0) > seq) continue;
         if (this.jobs[id] !== phase) this.jobs[id] = phase;
       }
+      // A PC answers a batch only once all of it is over: the apps that have ended before that are shown now
+      for (const result of r.done ?? []) {
+        if (!(result.id in this.jobs) || (this.jobSeq[result.id] ?? 0) > seq) continue;
+        this.recordResult(result);
+        delete this.jobs[result.id];
+      }
+      this.syncPolling();
     } catch {
       // Status polling is best-effort; the install call itself reports failures.
     } finally {
@@ -155,18 +172,24 @@ class CatalogState {
     }
   }
 
-  private recordResult(app: CatalogApp, r: BatchInstallResult): void {
+  private recordResult(r: BatchInstallResult): void {
     if (r.ok) {
+      // The row shows the new version from now on. Else it would show 更新 until the list is read again, which on
+      // Android does not happen when Pinohub's own update follows. Pinohub's entry stays the version that runs
+      if (r.id !== 'pinohub') {
+        this.ended.push({ id: r.id, version: r.version });
+        this.apps = withInstalled(this.apps, r.id, r.version);
+      }
       if (r.notice) {
-        this.results[app.id] = noticeResult(r.notice);
+        this.results[r.id] = noticeResult(r.notice);
       } else if (r.needsRestart) {
-        this.results[app.id] = { ok: true, text: '更新しました（再起動すると反映されます）' };
+        this.results[r.id] = { ok: true, text: '更新しました（再起動すると反映されます）' };
       } else {
-        delete this.results[app.id];
+        delete this.results[r.id];
       }
       return;
     }
-    this.results[app.id] = { ok: false, text: installErrorText(r.code, r.message) };
+    this.results[r.id] = { ok: false, text: installErrorText(r.code, r.message) };
   }
 
   private async runSingle(app: CatalogApp, opts: { quiet?: boolean; refresh?: boolean } = {}): Promise<BatchInstallResult> {
@@ -175,6 +198,7 @@ class CatalogState {
     this.jobs[app.id] = 'downloading';
     this.syncPolling();
     let result: BatchInstallResult;
+    let closing = false;
     try {
       const r = await native.installApp(app.id);
       if (r.ok) {
@@ -187,15 +211,16 @@ class CatalogState {
         result = { id: app.id, ok: false, code: r.code, message: r.message };
         if (!opts.quiet) ui.toast(installErrorText(r.code, r.message), 'error');
       }
-      this.recordResult(app, result);
+      this.recordResult(result);
+      closing = closesApp(result);
     } catch (e) {
       const msg = errorText(e);
       result = { id: app.id, ok: false, code: 'install_failed', message: msg };
       this.results[app.id] = { ok: false, text: msg };
       if (!opts.quiet) ui.toast(msg, 'error');
     } finally {
-      delete this.jobs[app.id];
-      delete this.jobSeq[app.id];
+      if (closing) this.jobs[app.id] = 'installing';
+      else delete this.jobs[app.id];
       this.syncPolling();
       if (opts.refresh !== false) {
         await this.loadApps(false);
@@ -263,6 +288,12 @@ class CatalogState {
     if (isAndroid) {
       const others = filtered.filter((a) => a.id !== 'pinohub');
       const self = filtered.find((a) => a.id === 'pinohub');
+      if (self) {
+        // It goes last: until then its row says that it waits, as in a PC's batch
+        delete this.results[self.id];
+        this.jobs[self.id] = 'waiting';
+        this.syncPolling();
+      }
       const results: BatchInstallResult[] = await Promise.all(
         others.map((a) => this.runSingle(a, { quiet: true, refresh: false })),
       );
@@ -279,7 +310,9 @@ class CatalogState {
             code: 'skipped',
             message: '他のアプリの更新に失敗したため、Pinohub の更新を中止しました',
           };
-          this.recordResult(self, selfResult);
+          delete this.jobs[self.id];
+          this.syncPolling();
+          this.recordResult(selfResult);
         }
         finalResults = [...results, selfResult];
       }
@@ -289,30 +322,35 @@ class CatalogState {
       return;
     }
 
+    const started: Record<string, number> = {};
     for (const app of filtered) {
       delete this.results[app.id];
-      this.jobSeq[app.id] = ++this.statusSeq;
+      started[app.id] = this.jobSeq[app.id] = ++this.statusSeq;
       this.jobs[app.id] = 'downloading';
     }
     this.syncPolling();
+    // An app that ended before the batch's answer (pollStatus) may have been started again: that job is not the batch's
+    const ofThisBatch = (id: string) => id in started && this.jobSeq[id] === started[id];
+    let closing = false;
     try {
       const { results } = await native.installApps(filtered.map((a) => a.id));
       for (const r of results) {
-        const app = filtered.find((a) => a.id === r.id);
-        if (app) this.recordResult(app, r);
+        if (ofThisBatch(r.id)) this.recordResult(r);
       }
+      closing = results.some(closesApp);
       this.toastBatchSummary(filtered, results);
       toastNotices(noticesOf(results));
     } catch (e) {
       const msg = errorText(e);
       for (const app of filtered) {
-        this.results[app.id] = { ok: false, text: msg };
+        if (ofThisBatch(app.id) && app.id in this.jobs) this.results[app.id] = { ok: false, text: msg };
       }
       ui.toast(msg, 'error');
     } finally {
       for (const app of filtered) {
-        delete this.jobs[app.id];
-        delete this.jobSeq[app.id];
+        if (!ofThisBatch(app.id)) continue;
+        if (closing && app.id === 'pinohub') this.jobs[app.id] = 'installing';
+        else delete this.jobs[app.id];
       }
       this.syncPolling();
       await this.loadApps(false);

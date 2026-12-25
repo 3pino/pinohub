@@ -92,6 +92,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 ## 並行更新と一括更新
 
 - ダウンロードと検証はアプリごとに並行する。インストール直前にファイルを再検証する。各行の状態は `install_status` で取得する。
-- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行う。
+- 入ったアプリの行は、一覧の読み直しを待たずに、入った版にする。Android は Pinohub 自身の更新で画面が終わるので、読み直しまで待てない。PC の `install_apps` は最後にまとめて結果を返すので、先に終わったアプリは `install_status` の `done` で反映する。
+- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行い、それまで Pinohub の行は「待機中」になる。
 - PC の一括更新は `install_apps` が処理する。Linux の `.deb` は `pkexec dpkg -i` 1 回でまとめて処理し、Windows の全ユーザー向けインストーラーでは個別に UAC の承認が必要になる。
 - 対応アプリは [Pinohub に自分の更新を依頼](link.md#更新を頼むandroid)できる。アプリ自身が Shizuku の許可を持つ必要はない。
