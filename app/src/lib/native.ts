@@ -302,8 +302,11 @@ export const native = {
   installApps: (ids: string[]) => call<{ results: BatchInstallResult[] }>('install_apps', { ids }),
   /** What installs left before Pinohub started again for its own update, by app id; shown once (a PC). */
   takeInstallNotices: () => call<Record<string, InstallNotice>>('take_install_notices'),
-  /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). */
-  installStatus: () => call<{ states: Record<string, InstallPhase> }>('install_status'),
+  /**
+   * Active catalog installs and their phase (`downloading`, `waiting`, `installing`). `done` (a PC): how the apps of a
+   * batch that have ended already went, as the batch will answer at its end.
+   */
+  installStatus: () => call<{ states: Record<string, InstallPhase>; done?: BatchInstallResult[] }>('install_status'),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */
   installCompanion: (id: CompanionApp['id']) => call<InstallResult>('install_companion', { id }),
   setOnboarded: (value: boolean) => call<void>('set_onboarded', { value }),

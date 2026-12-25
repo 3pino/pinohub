@@ -64,6 +64,11 @@ export function keepLatest(next: CatalogApp[], prev: CatalogApp[]): CatalogApp[]
   });
 }
 
+/** The list with one app's installed version replaced: what an install has just put on the device. */
+export function withInstalled(apps: CatalogApp[], id: string, version: string): CatalogApp[] {
+  return apps.map((a) => (a.id === id ? { ...a, installed: version } : a));
+}
+
 /** AdGuard's copy button for the 自動化 password copies `password: <it>`: keep only the password. */
 export function cleanPassword(s: string): string {
   return s.trim().replace(/^password\s*[:：]\s*/i, '');

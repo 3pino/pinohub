@@ -187,6 +187,9 @@ struct Inner {
     /// Why the tun device could not be made (the core ended at once with it): not tried again until `TUN_RETRY`
     /// has passed, the options change or the administrator rights are given.
     tun_failed: Mutex<Option<TunFailure>>,
+    /// A tun device that was given up is being tried again: until the core is up with it, or it is given up again,
+    /// the status goes on saying of it what it said, so that the screen's row does not go and come back.
+    tun_retrying: AtomicBool,
 }
 
 #[derive(Debug, Clone)]
@@ -232,6 +235,7 @@ impl Tunnel {
                 pid: Mutex::new(None),
                 elevated: AtomicBool::new(false),
                 tun_failed: Mutex::new(None),
+                tun_retrying: AtomicBool::new(false),
             }),
         };
         tauri::async_runtime::spawn(run(tunnel.clone(), options_rx, setup_notice));
@@ -269,9 +273,7 @@ impl Tunnel {
     }
 
     fn use_options(&self, options: Options) {
-        if let Ok(mut failed) = self.inner.tun_failed.lock() {
-            *failed = None;
-        }
+        self.forget_tun_failure();
         crate::diag::remember_secret(&options.auth_key);
         crate::diag::remember_control_url(&options.control_url);
         self.inner.options.send_if_modified(|current| {
@@ -298,10 +300,22 @@ impl Tunnel {
 
     /// Makes the loop look again (the privilege was approved or taken away).
     fn kick(&self) {
+        self.forget_tun_failure();
+        self.inner.options.send_modify(|_| {});
+    }
+
+    /// The user did something about it (the options, the approval): the tun device is tried, and what is decided
+    /// of it is said at once.
+    fn forget_tun_failure(&self) {
         if let Ok(mut failed) = self.inner.tun_failed.lock() {
             *failed = None;
         }
-        self.inner.options.send_modify(|_| {});
+        self.inner.tun_retrying.store(false, Ordering::Relaxed);
+    }
+
+    /// The screen still offers the approval while a given-up tun device is tried again (`tun_retrying`).
+    fn approval_offered_while_retrying(&self) -> bool {
+        self.inner.tun_retrying.load(Ordering::Relaxed) && needs_approval(self.status().tun)
     }
 
     /// Ends the core now (pinohub is exiting; the child would not outlive it for long, but not on its own).
@@ -402,7 +416,9 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let result = tauri::async_runtime::spawn_blocking(move || {
         if let Some(core) = core_path() {
             let node = options.node_name();
-            if !needs_approval(decide(&inner, &options, &core, &node).1.state) {
+            if !inner.approval_offered_while_retrying()
+                && !needs_approval(decide(&inner, &options, &core, &node).1.state)
+            {
                 return Ok(());
             }
         }
@@ -907,13 +923,20 @@ async fn run(
         if !matches!(plan, Plan::Elevated(_)) {
             end_leftover_task().await;
         }
+        let retrying = tunnel.inner.tun_retrying.load(Ordering::Relaxed);
         tunnel.set_status(|s| {
+            // Tried again: what was said of the given-up device stays until `apply` finds the core up
+            let (shown, note) = if retrying && matches!(s.tun, "setup" | "unavailable") {
+                (s.tun, std::mem::take(&mut s.tun_note))
+            } else {
+                (tun.state, tun.note.clone())
+            };
             *s = TunnelStatus {
                 enabled: true,
                 state: "starting",
                 hostname: node,
-                tun: tun.state,
-                tun_note: tun.note,
+                tun: shown,
+                tun_note: note,
                 ..Default::default()
             }
         });
@@ -935,7 +958,7 @@ async fn run(
         // selecting so that a settings change or a Tailscale conflict can always stop that task again.
         let why = match start_session(&tunnel, &plan).await {
             Ok(()) => tokio::select! {
-                why = session(&tunnel, &core, &o, &plan) => Some(why),
+                why = session(&tunnel, &core, &o, &plan, &tun) => Some(why),
                 _ = os_tailscale_changes(false) => None,
                 _ = options.changed() => None,
                 _ = tun_retry_due(&tunnel) => None,
@@ -966,6 +989,8 @@ async fn run(
                 if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
                     *failed = Some(TunFailure::new(why));
                 }
+                // Given up (again): what is decided now is said
+                tunnel.inner.tun_retrying.store(false, Ordering::Relaxed);
                 continue;
             }
         }
@@ -1056,6 +1081,7 @@ async fn tun_retry_due(tunnel: &Tunnel) {
     if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
         *failed = None;
     }
+    tunnel.inner.tun_retrying.store(true, Ordering::Relaxed);
 }
 
 /// Whether the state of the tun device is one the administrator rights would change.
@@ -1200,10 +1226,10 @@ async fn start_session(tunnel: &Tunnel, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// One run of the core, until it ends; returns why.
-async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> String {
+/// One run of the core, until it ends; returns why. `tun` is what this run was decided to be.
+async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &Tun) -> String {
     if let Plan::Elevated(installed) = plan {
-        return session_elevated(tunnel, core, installed).await;
+        return session_elevated(tunnel, core, installed, tun).await;
     }
     let paths = match Paths::new() {
         Ok(p) => p,
@@ -1214,8 +1240,8 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
         Err(e) => return format!("ポートを確保できません（{e}）"),
     };
     let secret = secret();
-    let tun = *plan == Plan::ChildTun;
-    if let Err(e) = prepare(&paths, o, proxy_port, api_port, &secret, tun) {
+    let with_tun = *plan == Plan::ChildTun;
+    if let Err(e) = prepare(&paths, o, proxy_port, api_port, &secret, with_tun) {
         return format!("設定を書けません（{e}）");
     }
     let stderr = match std::fs::File::create(&paths.stderr) {
@@ -1245,7 +1271,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
     }
     crate::diag::info_change(
         "tunnel",
-        &format!("the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {tun})"),
+        &format!("the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {with_tun})"),
     );
 
     let mut wait = POLL_STARTING;
@@ -1268,7 +1294,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
             }
             _ = tokio::time::sleep(wait) => {
                 let backend = ask(core, api_port, &secret).await;
-                wait = apply(tunnel, backend, proxy_port);
+                wait = apply(tunnel, backend, proxy_port, tun);
             }
         }
     }
@@ -1276,7 +1302,12 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
 
 /// Watches the elevated core (Windows) through its API and the task's state.
 #[cfg(windows)]
-async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::Installed) -> String {
+async fn session_elevated(
+    tunnel: &Tunnel,
+    core: &Path,
+    installed: &elevated::Installed,
+    tun: &Tun,
+) -> String {
     let Some(layout) = elevated::Layout::current() else {
         return "ProgramData がありません".into();
     };
@@ -1293,7 +1324,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
     loop {
         tokio::time::sleep(wait).await;
         match ask(core, installed.api_port, &installed.secret).await {
-            Ok(backend) => wait = apply(tunnel, Ok(backend), installed.proxy_port),
+            Ok(backend) => wait = apply(tunnel, Ok(backend), installed.proxy_port, tun),
             Err(e) => {
                 wait = POLL_STARTING;
                 let state = tauri::async_runtime::spawn_blocking(elevated::state)
@@ -1312,7 +1343,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
 }
 
 #[cfg(not(windows))]
-async fn session_elevated(_: &Tunnel, _: &Path, _: &elevated::Installed) -> String {
+async fn session_elevated(_: &Tunnel, _: &Path, _: &elevated::Installed, _: &Tun) -> String {
     "この OS は未対応".into()
 }
 
@@ -1348,7 +1379,12 @@ fn prepare(
 }
 
 /// Takes what the core said of the tailnet; returns how long to wait before asking again.
-fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> Duration {
+fn apply(
+    tunnel: &Tunnel,
+    backend: Result<Backend, String>,
+    proxy_port: u16,
+    tun: &Tun,
+) -> Duration {
     // Not answering (the core is still starting) is not a state: what is known stays
     let Ok(backend) = backend else {
         forget_dns_suffix();
@@ -1356,8 +1392,17 @@ fn apply(tunnel: &Tunnel, backend: Result<Backend, String>, proxy_port: u16) -> 
     };
     let before = tunnel.inner.route.borrow().clone();
     let (state, route) = classify(&backend, &before, proxy_port);
+    // The core is up: a tun device tried again did not stop it, so what this run was decided to be is said
+    let up = matches!(state, "running" | "login" | "approval");
+    if up {
+        tunnel.inner.tun_retrying.store(false, Ordering::Relaxed);
+    }
     tunnel.set_status(|s| {
         s.state = state;
+        if up {
+            s.tun = tun.state;
+            s.tun_note.clone_from(&tun.note);
+        }
         s.network = backend.network.clone();
         s.self_ip = backend.self_ip.clone();
         s.self_dns = backend.self_dns.clone();
@@ -2295,6 +2340,57 @@ mod tests {
             .await
             .unwrap_or_else(|_| panic!("{want}: {:?}", tunnel.status()));
         }
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Tried again and failing again: the status says `unavailable` all along, so the screen's row stays.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn a_tun_device_tried_again_stays_unavailable_until_the_core_is_up_with_it() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = ENV.lock().await;
+        let dir = std::env::temp_dir().join(format!("pinohub-again-test-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("fake-core");
+        // With the device it fails a moment after its start (the retry lasts long enough to be seen)
+        std::fs::write(
+            &core,
+            "#!/bin/sh\ncase \"$1\" in\n run) if grep -q '\"tun\"' \"$3\"; then echo x >> \"$0.tries\"; sleep 0.3; echo 'device or resource busy' >&2; exit 1; fi; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PINOHUB_CORE", &core);
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let tries = || {
+            std::fs::read_to_string(dir.join("fake-core.tries")).map_or(0, |t| t.lines().count())
+        };
+
+        let tunnel = Tunnel::start(|| {});
+        tokio::time::timeout(Duration::from_secs(20), async {
+            while tunnel.status().tun != "unavailable" {
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("given up");
+        // Until the second retry has begun, so the first one is over
+        tokio::time::timeout(Duration::from_secs(30), async {
+            while tries() < 3 {
+                let status = tunnel.status();
+                assert_eq!(status.tun, "unavailable", "{status:?}");
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("tried again");
         tunnel
             .set_options(Options {
                 enabled: false,

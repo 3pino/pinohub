@@ -99,6 +99,32 @@ class CoreLogsTest {
     }
 
     @Test
+    fun rightAfterTheMoveThePreviousRunIsInTheFolderLeftBehind() {
+        val old = TunnelPaths(File(dir, "left"))
+        assertEquals(paths.prevLog, CoreLogs.previous(paths, null))
+        assertEquals(old.log, CoreLogs.previous(paths, old))
+        // A run of the new place was filed: that one is the previous run
+        run("lost", 1_000_000, running = true)
+        CoreLogs.archive(paths, null)
+        assertEquals(paths.prevLog, CoreLogs.previous(paths, old))
+    }
+
+    @Test
+    fun deletingTheLogsLeftBehindKeepsTheNodesState() {
+        val logs = listOf(paths.log, paths.prevLog, paths.lostLog(1), paths.crashOutput, File(paths.crashReports, "1/go.log"))
+        val state = File(paths.tailscaleState, "tailscaled.state")
+        for (file in logs + state) {
+            file.parentFile!!.mkdirs()
+            file.writeText("x")
+        }
+
+        CoreLogs.delete(paths)
+
+        assertEquals(emptyList<File>(), logs.filter { it.exists() })
+        assertTrue(state.exists())
+    }
+
+    @Test
     fun nothingToFileWhenThereIsNoLog() {
         paths.running.writeText("1")
         CoreLogs.archive(paths, null)

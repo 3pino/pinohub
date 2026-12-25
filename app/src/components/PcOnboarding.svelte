@@ -178,7 +178,7 @@
         <ServerPicker />
       {:else if current.id === 'apps'}
         <Section title="tailnet">
-          <PcOtherApps />
+          <PcOtherApps always />
         </Section>
       {:else if current.id === 'startup'}
         <Section title="PC の設定">
