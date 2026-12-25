@@ -1,0 +1,56 @@
+# Temporary (not for merge): does the hub's CopyReader read a copy on an emulator, before and after the fix?
+name: clip-probe
+
+on:
+  push:
+    branches: [tmp/clip-focus-probe]
+
+jobs:
+  probe:
+    runs-on: ubuntu-26.04
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        image: ['34', '36', '37.2']
+        reader: [before, after]
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - name: The CopyReader under test
+        run: |
+          set -eu
+          src=app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/copy
+          dst=probe/app/src/main/java/dev/pinohub/hub/copy
+          mkdir -p "$dst"
+          cp "$src/CopyRules.kt" "$dst/"
+          if [ '${{ matrix.reader }}' = before ]; then
+            git show "origin/main:$src/CopyReader.kt" > "$dst/CopyReader.kt"
+          else
+            cp "$src/CopyReader.kt" "$dst/"
+          fi
+          grep -n 'alpha = ' "$dst/CopyReader.kt"
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - uses: gradle/actions/setup-gradle@v6
+        with:
+          gradle-version: 9.9.2
+      - name: SDK platform 37
+        run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' > /dev/null
+      - name: Enable KVM
+        run: |
+          echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
+          sudo udevadm control --reload-rules
+          sudo udevadm trigger --name-match=kvm
+      - uses: ReactiveCircus/android-emulator-runner@v2
+        env:
+          EXPECT: ${{ matrix.reader == 'before' && 'none' || 'all' }}
+        with:
+          api-level: ${{ matrix.image == '37.2' && '37.0' || matrix.image }}
+          system-image-api-level: ${{ matrix.image }}
+          target: google_apis
+          arch: x86_64
+          script: sh probe/run.sh
