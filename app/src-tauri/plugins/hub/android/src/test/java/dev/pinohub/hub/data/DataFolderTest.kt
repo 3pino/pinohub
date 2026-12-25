@@ -7,6 +7,7 @@ import org.junit.After
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.io.File
@@ -32,6 +33,7 @@ class DataFolderTest {
     private val newState = File(root, "secrets/tailscale-state/tailscaled.state")
 
     private val secretValues = listOf("tskey-auth-SECRET1", "exit-user-SECRET2", "exit-pass-SECRET3", "adg-SECRET4", "vpn-SECRET5", "node-key-SECRET6")
+    private val oldLogin = state(secretValues[5])
 
     @After
     fun cleanUp() {
@@ -45,6 +47,20 @@ class DataFolderTest {
     private fun json(file: File) = JSONObject(file.readText())
 
     private fun asides(dir: File) = dir.list().orEmpty().filter { ".before-migration-" in it || ".broken-" in it }
+
+    /** A Tailscale state file as the core writes it: the machine's key, and the login once signed in. */
+    private fun state(login: String?): String {
+        val json = JSONObject().put("_machinekey", "machine")
+        if (login != null) json.put("profile-1a2b", login)
+        return json.toString()
+    }
+
+    /** Writes [file] as if [minutes] from now: the takeover compares the times of the two state files. */
+    private fun writeAt(file: File, text: String, minutes: Int) {
+        file.parentFile!!.mkdirs()
+        file.writeText(text)
+        assertTrue(file.setLastModified(System.currentTimeMillis() + minutes * 60_000L))
+    }
 
     /** The settings and the node's state as a version before this one keeps them. */
     private fun oldInstall() {
@@ -77,7 +93,7 @@ class DataFolderTest {
         )
         copy.values["wanted"] = true
         oldState.parentFile!!.mkdirs()
-        oldState.writeText(secretValues[5])
+        oldState.writeText(oldLogin)
         File(oldState.parentFile, "tailscaled.log1.txt").writeText("a log")
         File(oldState.parentFile, "certs").mkdirs()
         File(oldState.parentFile, "certs/a.crt").writeText("cert")
@@ -88,11 +104,13 @@ class DataFolderTest {
     fun aFreshInstallUsesTheNewFolder() {
         assertFalse(DataFolder.moved(files))
         assertEquals(File(files, "tunnel/tailscale"), TunnelPaths.of(files).tailscaleState)
+        assertNull(TunnelPaths.leftBehind(files))
 
         start()
 
         assertTrue(DataFolder.moved(files))
         assertEquals(File(root, "secrets/tailscale-state"), TunnelPaths.of(files).tailscaleState)
+        assertEquals(File(files, "tunnel/core.log"), TunnelPaths.leftBehind(files)?.log)
         assertEquals("""["settings"]""", json(record).getJSONArray("migratedIds").toString())
         val s = json(settings)
         for (key in listOf("schemaVersion", "server_url", "beta", "tunnel", "display", "copy_auto_send")) {
@@ -143,11 +161,11 @@ class DataFolderTest {
         )
         assertEquals("device-123", json(device).getString("device_id"))
         assertTrue(json(device).getBoolean("autostart"))
-        assertEquals(secretValues[5], newState.readText())
+        assertEquals(oldLogin, newState.readText())
         assertEquals("cert", File(newState.parentFile, "certs/a.crt").readText())
         assertFalse(File(newState.parentFile, "tailscaled.log1.txt").exists())
         // The old folder and the copy stay as they were (the flag now said outright)
-        assertEquals(secretValues[5], oldState.readText())
+        assertEquals(oldLogin, oldState.readText())
         assertTrue(File(oldState.parentFile, "tailscaled.log1.txt").exists())
         assertEquals(before + ("onboarded" to true), HashMap(tunnel.values))
         // Only the app reads the secrets
@@ -210,11 +228,93 @@ class DataFolderTest {
         assertEquals(false, tunnel.values["beta"])
         // It did not sign in again: the state in use stays
         assertEquals("newer state of this version", newState.readText())
+    }
 
-        // It signs in again: that state is taken over
-        oldState.writeText("node of the old version")
+    @Test
+    fun onlyASignInWithAnOlderVersionIsTaken() {
+        // Moved before anyone signed in: no node state
         start()
-        assertEquals("node of the old version", newState.readText())
+        writeAt(newState, state("this version"), 1)
+        // An older version runs once: its core only makes a state file, with no login
+        for ((minutes, made) in listOf(2 to "{}", 3 to state(null))) {
+            writeAt(oldState, made, minutes)
+            start()
+            assertEquals(state("this version"), newState.readText())
+        }
+        // It signs in there, after this version wrote its state
+        writeAt(oldState, state("the older version"), 4)
+        start()
+        assertEquals(state("the older version"), newState.readText())
+    }
+
+    @Test
+    fun aTakeoverTriedAgainNeverBringsBackAnOlderLogin() {
+        oldInstall()
+        start()
+        // The older version signs in again; taking that over fails
+        writeAt(oldState, state("the older version"), 1)
+        val unreadable = File(oldState.parentFile, "unreadable")
+        Files.createSymbolicLink(unreadable.toPath(), File(files, "nothing").toPath())
+        start()
+        assertEquals(oldLogin, newState.readText())
+        // Signed in with this version meanwhile: the next try keeps that
+        writeAt(newState, state("this version"), 2)
+        unreadable.delete()
+        start()
+        assertEquals(state("this version"), newState.readText())
+    }
+
+    @Test
+    fun whenTheLastSyncIsNotKnownTheCopyWins() {
+        oldInstall()
+        start()
+        // Saved by the screen, and what the last sync saw is lost before the next one
+        tunnel.values["server_url"] = "http://100.9.9.9:8100"
+        File(root, "local/state.json").writeText("{")
+
+        folder().sync()
+
+        assertEquals("http://100.9.9.9:8100", tunnel.values["server_url"])
+        assertEquals("http://100.9.9.9:8100", json(settings).getString("server_url"))
+    }
+
+    @Test
+    fun aRestoredBackupIsBuiltAgainFromTheCopy() {
+        oldInstall()
+        start()
+        // A backup or a transfer brings the copy and settings.jsonc, and none of what is excluded
+        for (excluded in listOf("secrets", "local", "logs")) File(root, excluded).deleteRecursively()
+        File(files, "tunnel").deleteRecursively()
+        val values = HashMap(tunnel.values)
+
+        start()
+
+        assertTrue(DataFolder.moved(files))
+        assertEquals(values, HashMap(tunnel.values))
+        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        assertEquals("device-123", json(device).getString("device_id"))
+        assertEquals("http://100.1.2.3:8100", json(settings).getString("server_url"))
+        assertTrue(json(settings).getBoolean("onboarded"))
+        // No state of the node is made up: it signs in again
+        assertFalse(newState.parentFile!!.exists())
+    }
+
+    @Test
+    fun whatAKilledMoveLeftDoesNotWin() {
+        oldInstall()
+        // The process ended after placing the state and the secrets, before the record
+        writeAt(newState, state("half"), 1)
+        writeAt(File(root, "secrets/tailscale-state.moving/tailscaled.state"), "{", 1)
+        secrets.writeText(JSONObject().put("authKey", "tskey-auth-OLDER").toString())
+        settings.writeText(JSONObject().put("server_url", "http://100.2.2.2:8100").toString())
+
+        start()
+
+        assertTrue(DataFolder.moved(files))
+        assertEquals(oldLogin, newState.readText())
+        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        assertEquals("http://100.1.2.3:8100", json(settings).getString("server_url"))
+        assertFalse(File(root, "secrets/tailscale-state.moving").exists())
     }
 
     @Test
@@ -230,7 +330,7 @@ class DataFolderTest {
         assertFalse(record.exists())
         assertEquals(File(files, "tunnel/tailscale"), TunnelPaths.of(files).tailscaleState)
         assertEquals(before, HashMap(tunnel.values))
-        assertEquals(secretValues[5], oldState.readText())
+        assertEquals(oldLogin, oldState.readText())
         // Nothing stays that would be taken for the node's state later
         assertFalse(File(root, "secrets/tailscale-state").exists())
         assertFalse(File(root, "secrets/tailscale-state.moving").exists())
@@ -310,7 +410,7 @@ class DataFolderTest {
 
         assertTrue(DataFolder.moved(files))
         assertEquals(1, log.count { it.startsWith("moved ") })
-        assertEquals(secretValues[5], newState.readText())
+        assertEquals(oldLogin, newState.readText())
         assertEquals(emptyList<String>(), asides(root) + asides(File(root, "secrets")) + asides(File(root, "local")))
     }
 
@@ -344,10 +444,10 @@ class DataFolderTest {
             extraction.substringAfter("<device-transfer>").substringBefore("</device-transfer>"),
             File(res, "pinohub_backup_rules.xml").readText().substringAfter("<full-backup-content>"),
         )
-        // Where the node's key and the auth key are, old and new, relative to the files dir
+        // Where the node's key, the auth key and the core's logs are, old and new, relative to the files dir
         val base = File("/files")
         val kept = listOf(TunnelPaths(base), TunnelPaths.unified(DataFolder.root(base)))
-            .flatMap { listOf(it.tailscaleState, it.base) } + File(DataFolder.root(base), "secrets/tunnel-auth.json")
+            .flatMap { listOf(it.tailscaleState, it.base, it.log) } + File(DataFolder.root(base), "secrets/tunnel-auth.json")
         for (section in sections) {
             val excluded = Regex("""<exclude domain="file" path="([^"]+)" />""").findAll(section).map { it.groupValues[1] }.toList()
             for (file in kept) {

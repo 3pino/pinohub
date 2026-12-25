@@ -49,7 +49,7 @@
 | Windows `%ProgramData%\Pinohub\core\` | 管理者権限のコアのログ（読むのみ） |
 | Windows `C:\VirtualDisplayDriver\Logs\` | 仮想ドライバーのログ（読むのみ） |
 
-PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。Android では、コアのログとクラッシュの記録が `files/tunnel/` になる。移行前のログはレポートに入らない。
+PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。Android では、コアのログとクラッシュの記録が `files/tunnel/` になる。移行直後は、旧 `core.log` を前回のコアのログとしてレポートに入れる。移行前の他のログとクラッシュの記録は入らない。
 
 ## レポートの中身と大きさ
 
@@ -76,4 +76,4 @@ Android の部分は、画面のプロセスが `CoreProvider` でコアに頼�
 ## 削除
 
 - PC: `app.log` などと、前回のコアと拡張画面のログ（`*.prev.log`）を消し、今回のログは空にする。管理者権限のコアと仮想ドライバーのログは、管理者のみが書けるので残る
-- Android: `app.log`・`native.log`・`crash.log`、前回と予期せず終わった回のコアのログ、`crash_reports/`、通信テストと外部 IP の結果を消し、`core.log` は空にする。Android が覚えている終了の理由は残る
+- Android: `app.log`・`native.log`・`crash.log`、前回と予期せず終わった回のコアのログ、`crash_reports/`、通信テストと外部 IP の結果を消し、`core.log` は空にする。移行した後は、旧 `files/tunnel/` のコアのログとクラッシュの記録も消す。Android が覚えている終了の理由は残る

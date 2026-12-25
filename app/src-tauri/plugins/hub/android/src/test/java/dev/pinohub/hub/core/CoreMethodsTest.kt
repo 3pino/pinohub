@@ -56,6 +56,20 @@ class CoreMethodsTest {
     }
 
     @Test
+    fun theMoveIsWiredIn() {
+        // Without these the files stay in the old folder while DataFolder's own tests still pass
+        val init = source("Hub.kt").substringAfter("fun init(").substringBefore("val processName")
+        assertTrue("Hub.init does not start the move", init.contains("DataFolder.start(app)"))
+        // Everything takes the core's paths from TunnelPaths.of: the old folder or the unified one
+        val direct = File("src/main/java").walk()
+            .filter { it.extension == "kt" && it.name != "ConfigBuilder.kt" }
+            .filter { Regex("""\bTunnelPaths\(""").containsMatchIn(it.readText()) }
+            .map { it.name }
+            .toList()
+        assertEquals(emptyList<String>(), direct)
+    }
+
+    @Test
     fun theServiceIntentsMatchTheService() {
         val service = source("tunnel/TunnelService.kt")
         assertTrue(service.contains("package dev.pinohub.hub.tunnel"))

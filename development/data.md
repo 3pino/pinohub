@@ -56,7 +56,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | --- | --- |
 | `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（秘密でない項目）・`display`・`copy_auto_send` |
 | `secrets/` | `tunnel-auth.json`（認証キー、AdGuard VPN のユーザー名とパスワード、自動化のパスワード）、`tailscale-state/`（ノードの状態）、`libbox/`（コアの作業フォルダ。コアに渡した設定とクラッシュの記録） |
-| `local/` | `device.json`（`device_id`・`autostart`）、`state.json`（前回そろえた値と旧ノードの状態のダイジェスト）、`core.running`、`migration-state.json` |
+| `local/` | `device.json`（`device_id`・`autostart`）、`state.json`（前回そろえた値と、旧フォルダのログインのダイジェスト）、`core.running`、`migration-state.json` |
 | `logs/` | `app.log`・`native.log`・`crash.log`・`core.log`・`core.prev.log`・`core.lost.N.log` |
 
 どちらの場所で動いているかは、診断ログのレポートの `data:` の行で分かる。
@@ -64,7 +64,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 ### SharedPreferences と正本
 
 - 正本はファイル。`pinohub-tunnel` と `pinohub-copy` には設定の写しを持ち、アプリは写しを読む。サービス、レシーバー、`LinkProvider`、ログの秘密を消す処理が、プロセスの開始直後に読むため。
-- コアのプロセスの開始時、画面が設定を読むときと保存したときに、1 項目ずつそろえる。前回そろえた後に写しが変わった項目は写しの値（画面で保存した値、旧版で変えた値）、他はファイルの値にする。
+- コアのプロセスの開始時、画面が設定を読むときと保存したときに、1 項目ずつそろえる。前回そろえた後に写しが変わった項目は写しの値（画面で保存した値、旧版で変えた値）、他はファイルの値にする。前回の値が分からない項目も写しの値にする。
 - ファイルの使えない値は、そのまま残して写しの値を使う。JSON として読めないファイルは、写しから作り直す（`settings.jsonc` と `device.json` は `.broken-<時刻>` に残す）。
 - 写しのみに持つ値: `wantRunning`、受信した番号（`push_last_seq`）、回復の状態、終了の理由、通信テストの結果、受け渡し中の共有とサーバーのアドレス。
 
@@ -78,8 +78,8 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 
 途中で失敗した回は、`files/tunnel/` のまま動き、次にコアのプロセスが始まるときにもう一度行う。旧 `files/tunnel/` と `SharedPreferences` は消さない。ログとクラッシュの記録は写さない。
 
-旧版に戻して使ったあと、旧版がノードの状態を変えていれば（ログインし直したなど）、次の開始時に取り込む。
+旧版に戻してログインし直したときは、次の開始時にノードの状態を取り込む。旧フォルダのログイン（`tailscaled.state` の `profile-` の項目）が前回と違い、使用中の状態より新しい場合のみです。
 
 ### バックアップとデバイス間の移行
 
-`files/tunnel/`・`secrets/`・`local/` は、Auto Backup とデバイス間の移行の対象にしない（`res/xml/pinohub_data_extraction_rules.xml`・`pinohub_backup_rules.xml`）。ノードの鍵が別のデバイスに写ると、2 台が同じノードになるため。
+`files/tunnel/`・`secrets/`・`local/`・`logs/` は、Auto Backup とデバイス間の移行の対象にしない（`res/xml/pinohub_data_extraction_rules.xml`・`pinohub_backup_rules.xml`）。ノードの鍵が別のデバイスに写ると 2 台が同じノードになり、コアのログには接続先が残るため。

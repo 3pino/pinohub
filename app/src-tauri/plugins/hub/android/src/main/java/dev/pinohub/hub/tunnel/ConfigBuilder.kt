@@ -35,6 +35,9 @@ class TunnelPaths private constructor(
     /** The Go core's crash output of earlier runs, one folder each (libbox archives it at the next setup; see [CrashReports]). */
     val crashReports = File(base, "crash_reports")
 
+    /** The crash output not yet archived (libbox names it after `crashReportSource`). */
+    val crashOutput = File(base, "CrashReport-pinohub.log")
+
     /** Makes the folders the core and pinohub write into. */
     fun makeDirs() {
         listOfNotNull(base, temp, log.parentFile, running.parentFile).forEach { it.mkdirs() }
@@ -50,6 +53,9 @@ class TunnelPaths private constructor(
 
         fun of(filesDir: File) =
             if (DataFolder.moved(filesDir)) unified(DataFolder.root(filesDir)) else TunnelPaths(filesDir)
+
+        /** The old folder once the files moved: its logs stay there. Null while it is the one in use. */
+        fun leftBehind(filesDir: File) = if (DataFolder.moved(filesDir)) TunnelPaths(filesDir) else null
     }
 }
 

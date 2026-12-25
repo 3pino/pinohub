@@ -26,7 +26,8 @@ import java.security.MessageDigest
  * The files are the master copy of the settings. The SharedPreferences of the versions before keep a copy of each
  * value, and the app reads that copy: the service, the receivers, LinkProvider and the masking of the log read
  * settings as soon as the process starts. [sync] keeps the two the same: the files win, except for a value of the
- * copy that changed since the last sync (the screen saved it, or an older version ran in between).
+ * copy that changed since the last sync (the screen saved it, or an older version ran in between) or whose value at
+ * that sync is not known.
  *
  * [start] moves the settings and the node's state here once. The old `files/tunnel/` and the SharedPreferences are
  * not removed, and until everything is placed (`local/migration-state.json`) the old folder stays in use.
@@ -109,7 +110,7 @@ class DataFolder(
             }
             val seen = JSONObject()
             for (item in ITEMS) seen.put(item.path, digest(values[item]))
-            write(stateFile(), bytes(JSONObject().put(SEEN, seen).put(TAILNET, stateDigest(oldState) ?: "")))
+            write(stateFile(), bytes(JSONObject().put(SEEN, seen).put(TAILNET, loginDigest(oldState) ?: "")))
             record()
         } catch (t: Throwable) {
             // Nothing may stay that a later run would take for the node's state (the old one stays in use)
@@ -151,25 +152,30 @@ class DataFolder(
     private fun staging(dir: File) = File(dir.parentFile, "${dir.name}.moving")
 
     /**
-     * An older version run after the move keeps the node's state in the old folder. When it changed it (it signed in
-     * again, say), that state is the newer one and is taken over. Before the core starts.
+     * An older version run after the move keeps the node's state in the old folder. It is taken over when it signed in
+     * there: its login differs from the one seen last and was written after the state in use. So neither the state its
+     * core only makes (`{}`) nor an older login (a takeover tried again later) replaces the one in use. Before the
+     * core starts.
      */
     private fun takeOverState() {
-        val now = stateDigest(oldState) ?: return
+        val now = loginDigest(oldState) ?: return
         val state = readState()
         val before = if (state.has(TAILNET)) state.optString(TAILNET) else null
         if (before == now) return
         // What was there before is not known: the state in use stays
-        if (before != null) {
+        if (before != null && File(oldState, STATE_FILE).lastModified() > File(newState, STATE_FILE).lastModified()) {
             placeState()
             info("took over the node state of the old folder")
         }
         write(stateFile(), bytes(state.put(TAILNET, now)))
     }
 
-    private fun stateDigest(dir: File): String? {
-        val file = File(dir, "tailscaled.state")
-        return if (file.isFile) sha256(file.readBytes()) else null
+    /** Of the logins in the node's state (Tailscale saves a `profile-` entry only once signed in); null: none. */
+    private fun loginDigest(dir: File): String? {
+        val json = runCatching { JSONObject(File(dir, STATE_FILE).readText()) }.getOrNull() ?: return null
+        val logins = json.keys().asSequence().filter { it.startsWith("profile-") }.sorted().toList()
+        if (logins.isEmpty()) return null
+        return sha256(logins.joinToString("\n") { "$it=${json.optString(it)}" }.toByteArray())
     }
 
     // ---- the sync ----
@@ -194,7 +200,8 @@ class DataFolder(
             val inCopy = raw(item, stored, storedCopy)
             val inFile = fileValue(json, item)
             val base = seen.optString(item.path)
-            val changedInCopy = inCopy != null && base.isNotEmpty() && digest(inCopy) != base
+            // Not known (state.json lost): the copy, which is what the app uses
+            val changedInCopy = inCopy != null && (base.isEmpty() || digest(inCopy) != base)
             if (inFile === Invalid && !changedInCopy) continue
             val value = when {
                 changedInCopy || inFile == null -> inCopy
@@ -382,6 +389,9 @@ class DataFolder(
     companion object {
         const val DIR = "3pino-works/pinohub"
         private const val TAILSCALE_STATE = "tailscale-state"
+
+        /** Tailscale's file in the state folder. */
+        private const val STATE_FILE = "tailscaled.state"
         private const val RECORD = "migration-state.json"
         private const val SCHEMA = "schemaVersion"
         private const val SCHEMA_VERSION = 1

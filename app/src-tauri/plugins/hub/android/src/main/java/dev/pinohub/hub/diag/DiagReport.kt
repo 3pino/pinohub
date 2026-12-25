@@ -156,7 +156,8 @@ object DiagReport {
         val hide = { text: String -> DiagMask.mask(text, secrets, controlUrls) }
         val parts = mutableListOf<LogPart>()
         tail(paths.log, THIS_RUN_BYTES, hide)?.let { parts += LogPart("core log: this run", it) }
-        tail(paths.prevLog, PREVIOUS_RUN_BYTES, hide)?.let { parts += LogPart("core log: previous run", it) }
+        tail(CoreLogs.previous(paths, TunnelPaths.leftBehind(context.filesDir)), PREVIOUS_RUN_BYTES, hide)
+            ?.let { parts += LogPart("core log: previous run", it) }
         // The last words of a run that was killed or ended itself (its time is the last line written)
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US)
         for (file in CoreLogs.lost(paths)) {
@@ -245,6 +246,8 @@ object DiagReport {
         // A running core keeps writing it: emptied, not removed
         if (paths.log.isFile) runCatching { RandomAccessFile(paths.log, "rw").use { it.setLength(0) } }
         paths.crashReports.listFiles()?.forEach { it.deleteRecursively() }
+        // The old folder's files stay after the move: its logs and crash reports go too
+        TunnelPaths.leftBehind(context.filesDir)?.let { CoreLogs.delete(it) }
         prefs(context).edit().clear().apply()
     }
 
