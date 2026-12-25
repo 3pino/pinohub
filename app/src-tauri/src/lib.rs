@@ -22,9 +22,8 @@ mod tray;
 // The tailnet on a PC: the core (sing-box) as a child process, a local proxy (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod tunnel;
-// A PC's report (Home → 診断; Android: the Kotlin plugin's Report.kt).
-#[cfg(any(windows, target_os = "linux"))]
-mod report;
+// The diagnostic log (設定 → アプリについて → 診断ログ): what Pinohub gives tauri-kit's tauri-plugin-diag.
+mod diag;
 
 use tauri_kit::{
     platform::{PlatformInfo, DEFAULT_GLOBAL_NAME},
@@ -44,7 +43,9 @@ pub fn run() {
         .with_platform(DEFAULT_GLOBAL_NAME, &PlatformInfo::detect())
         .plugin(tauri_plugin_opener::init())
         // Desktop self-update (updater and process). No-op on Android.
-        .with_updater();
+        .with_updater()
+        // The diagnostic log: `app.log`, the report, saving, sharing and sending it
+        .plugin(tauri_plugin_diag::init(diag::config()));
 
     // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
     #[cfg(any(windows, target_os = "linux"))]
@@ -70,6 +71,9 @@ pub fn run() {
         )
         .setup(|app| {
             use tauri::Manager;
+            use tauri_plugin_diag::DiagExt;
+            diag::start_log(app.diag());
+            diag::info("app", concat!("Pinohub ", env!("CARGO_PKG_VERSION"), " starts"));
             // Before anything reads them: the old settings and the tailnet's state are moved, once. This is after
             // the single-instance check, so no other pinohub writes them now.
             let layout = data::init();
@@ -120,9 +124,6 @@ pub fn run() {
             display::display_stop,
             display::display_options,
             display::display_dialog_requested,
-            report::copy_report,
-            report::report_progress,
-            report::open_saved,
             server::server_status,
             server::set_server,
             server::server_test,

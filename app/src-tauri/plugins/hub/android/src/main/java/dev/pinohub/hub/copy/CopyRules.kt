@@ -70,12 +70,14 @@ object CopyRules {
     }
 
     /**
-     * For the log: why a send failed. A file's error message can name the other app and its file, so only
-     * the error's class is kept for files.
+     * For the log: why a send failed. A file's error message can name the other app and its file, and
+     * `org.json`'s quotes the text it could not read (the sent clip in the server's answer), so only
+     * the error's class is kept for those.
      */
     fun failureReason(t: Throwable, isFile: Boolean, offline: Boolean): String = when {
         offline -> "not connected to the server"
-        isFile || t.message == null -> "file or network error (${t.javaClass.simpleName})"
+        isFile || t.message == null || t is org.json.JSONException ->
+            "file or network error (${t.javaClass.simpleName})"
         else -> "${t.javaClass.simpleName}: ${t.message}"
     }
 

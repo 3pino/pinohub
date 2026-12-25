@@ -59,7 +59,10 @@ impl ServerLink {
     pub fn start(app: &AppHandle, route: watch::Receiver<Route>) -> Self {
         let url = store::server_url();
         let device = store::device_id(new_device_id).unwrap_or_else(|e| {
-            eprintln!("pinohub: cannot keep the device ID ({e}); using one for this run");
+            crate::diag::warn(
+                "server",
+                &format!("cannot keep the device ID ({e}); using one for this run"),
+            );
             new_device_id()
         });
         let (tx, rx) = watch::channel(url.clone());
@@ -240,6 +243,8 @@ async fn run(
     mut route: watch::Receiver<Route>,
 ) {
     let mut backoff = MIN_BACKOFF;
+    // The reason last written to the log: the same failure on every retry is written once
+    let mut logged: Option<String> = None;
     loop {
         let server = url.borrow_and_update().clone();
         if server.is_empty() {
@@ -302,7 +307,14 @@ async fn run(
             continue;
         };
         let was_connected = link.status().state == "connected";
-        eprintln!("pinohub: server connection lost: {why}");
+        if was_connected || logged.as_ref() != Some(&why) {
+            let via = match &via {
+                Route::Proxy(_) => "the tailnet core's proxy",
+                _ => "the OS's network",
+            };
+            crate::diag::warn("server", &format!("connection lost (via {via}): {why}"));
+            logged = Some(why.clone());
+        }
         link.update(|s| {
             s.state = "connecting";
             s.login.clear();
@@ -368,7 +380,7 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str, via: &Route) 
                 };
                 match protocol::parse(&text) {
                     Incoming::Ready { login, up } => {
-                        eprintln!("pinohub: connected to the server as {login}");
+                        crate::diag::info("server", &format!("connected as {login}"));
                         link.inner.takes_up.store(up, Ordering::Relaxed);
                         link.update(|s| {
                             s.state = "connected";
@@ -383,7 +395,7 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str, via: &Route) 
                         }
                     }
                     Incoming::Error { message } => {
-                        eprintln!("pinohub: server: {message}");
+                        crate::diag::warn("server", &format!("the server says: {message}"));
                         link.update(|s| s.error = message);
                     }
                     Incoming::Unknown => {}
@@ -449,7 +461,10 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
     if to != "pinohub" {
         let n = link.handoff().deliver(to, seq, at, data);
         if n == 0 {
-            eprintln!("pinohub: a message for {to} (not running: not handed on)");
+            crate::diag::info(
+                "server",
+                &format!("a message for {to} (not running: not handed on)"),
+            );
         }
         return;
     }
@@ -471,7 +486,7 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
                     Err(e) => Err(e),
                 };
                 if let Err(e) = put {
-                    eprintln!("pinohub: cannot put the clip on the clipboard: {e}");
+                    crate::diag::warn("clip", &format!("cannot put a clip on the clipboard: {e}"));
                 }
             });
         }
@@ -488,7 +503,7 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
                 .body(n.body)
                 .show()
             {
-                eprintln!("pinohub: cannot show the notification: {e}");
+                crate::diag::warn("server", &format!("cannot show the notification: {e}"));
             }
         });
     }

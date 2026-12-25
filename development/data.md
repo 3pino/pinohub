@@ -1,6 +1,6 @@
 # PC のファイル
 
-最終更新: v0.3.16-beta.6
+最終更新: v0.3.16-beta.7
 
 Windows と Linux の Pinohub が、設定とファイルを置く場所。実装は `app/src-tauri/src/data/`。
 
@@ -15,7 +15,7 @@ Windows と Linux の Pinohub が、設定とファイルを置く場所。実�
 | `local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json` |
 | `cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
 | `tools/display/` | adb・ffmpeg |
-| `logs/` | `core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-last-error.txt` |
+| `logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |
 
 `%ProgramData%\Pinohub\`、`C:\VirtualDisplayDriver\`、ソケットとパイプは、このフォルダの外のまま。
 

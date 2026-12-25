@@ -159,7 +159,7 @@ object PushClient {
                     val settings = TunnelSettings(ctx)
                     if (m.seq > settings.lastSeq) {
                         val result = runCatching { Delivery.deliver(ctx, m) }
-                            .getOrElse { "failed: ${it.message}" }
+                            .getOrElse { "failed: ${it.javaClass.simpleName}" }
                         AppLog.i(TAG, "message ${m.seq} for ${m.app}: $result")
                         settings.lastSeq = m.seq
                     }

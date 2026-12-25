@@ -42,7 +42,8 @@ object Messages {
         // A text the user copied on another of their devices: on the clipboard, with no notification
         if (isSyncedText(clip, PushClient.login)) {
             thread(name = "pinohub-clip-sync") {
-                runCatching { Clips.copy(ctx, clip) }.onFailure { AppLog.w(TAG, "clip ${clip.id}: ${it.message}") }
+                runCatching { Clips.copy(ctx, clip) }
+                    .onFailure { AppLog.w(TAG, "clip ${clip.id}: not copied (${it.javaClass.simpleName})") }
             }
             return "clip copied"
         }

@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.16-beta.4
+最終更新: v0.3.16-beta.7
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -95,32 +95,32 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 | `dev.pinohub.app`（コア） | `TunnelService`（libbox・Go のコア）、サーバーとの接続（`PushClient`）、通知、`LinkProvider`・`CoreProvider`・Shizuku の連携、起動時の受信 | 常駐サービスが動いている間。画面から呼ばれたときも |
 | `dev.pinohub.app:ui`（画面） | `MainActivity`（Tauri の WebView と Rust）と `HubPlugin` | 画面を開いている間。閉じたあとは、Android がメモリを空けるときに終わらせる（タスクから消すと、すぐ終わる） |
 
-- 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（レポート・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
+- 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（診断ログのコアの部分・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
 - 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報のみで済むもの（アプリの版とアイコン）
 - 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
 - Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
-- `hub.log` には両方のプロセスが書く。画面の行には `[ui]` が付く。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
+- Kotlin のログ（`AppLog`）は両方のプロセスが `native.log` に書く。行に `[core]`・`[ui]` が付く（[diagnostics.md](diagnostics.md)）。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
 - 画面のプロセスでは、androidx.startup のプロバイダ（`InitializationProvider`）が動かない（既定のプロセスにのみ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
-- 「why the process ended before」は、コアのプロセスの終了のみを出す（画面のプロセスが終わるのは、ふつうのこと）
+- レポートの「exit_reasons」には両方のプロセスの終了が出る（`process=` で見分ける。画面のプロセスが終わるのは、ふつうのこと）。`native.log` に書く終了の理由は、コアのプロセスの分のみ
 
 ## 常駐が落ちるとき
 
-落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `hub.log` に書き、レポートの「why the process ended before」に新しい順に出す（理由・終了コードかシグナル・説明・重要度・メモリ）。理由の見方:
+落ちた原因は、Android が覚えている終了の記録（`ApplicationExitInfo`、Android 11 以上）で見分ける。`ExitReasons` が、起動のたびに前のプロセスの終了を `native.log` に書く。診断ログのレポートの「exit_reasons」には、新しい順に出る（理由・終了コードかシグナル・説明・重要度・メモリ）。理由の見方:
 
 - `LOW_MEMORY`: メモリ不足。大きいプロセスから止められる。画面（Tauri の WebView）は別のプロセスなので、コアのプロセスは小さい（「プロセス」）
 - `EXIT_SELF`: プロセスが自分で `exit()` した（Java の例外でもシグナルでもない）。Go のコアが回復できないエラー（`fatal error`、受け止められなかった `panic`）で終わると、終了コード 2 でこうなる。理由はレポートの「core crash reports」
-- `SIGNALED`: シグナルで止められた。停止が 10 秒で終わらなかったときの自分の打ち切り（`hub.log` に `did not finish` とスレッドの一覧が残る）か、システム
+- `SIGNALED`: シグナルで止められた。停止が 10 秒で終わらなかったときの自分の打ち切り（`native.log` に `did not finish` とスレッドの一覧が残る）か、システム
 - `CRASH_NATIVE`: コアなどのネイティブのクラッシュ（レポートの「core crash reports」）
 - `USER_STOPPED`: 強制停止、またはタスクからのスワイプ
 - `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
 - 理由が無い停止: 他のアプリが VPN を始めた（`onRevoke`。ログに `VPN revoked`）か、アプリから停止した
 
-Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
+Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」（クラッシュの記録の部分）は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
 
 終了コード 0 の `EXIT_SELF`（コードが `exit(0)` を呼んだ）は、Go のクラッシュではない（Go の `fatal error` は終了コード 2 で、`crash_reports/` に残る）。誰が呼んだかは、2 つで調べる:
 
-- `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `hub.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
+- `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `native.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
 - `CoreLogs`: コアが動いている間は、`files/tunnel/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
 
 システムがプロセスを止めたあとの復帰は、まず `START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
@@ -130,8 +130,8 @@ Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutin
 - 15 分おき（`JobScheduler` の最短）。登録するのは、サービスを動かすとき（`wantRunning` を true にするとき）と、コアのプロセスの起動時（`wantRunning` が true のとき。更新や強制停止でジョブが消えていても戻る）。デバイスを再起動しても残る（`setPersisted`）
 - ジョブは、`wantRunning` が true でコアが停止中なら、サービスを起動する。動作中・起動中・停止処理中は何もしない。`wantRunning` が false（ユーザーの停止、他のアプリの VPN、停止の打ち切り）なら、ジョブ自身を消す
 - 起動しても動作中にならないとき、同じことを繰り返さない。起動の失敗をこのプロセスが見ていれば再試行しない（ユーザーが直すもの）。ジョブが起動した回数が、間に動作中を一度も見ずに 3 回になったら、それ以上は起動しない
-- バックグラウンドからフォアグラウンドサービスを起動できるのは、電池の最適化から外したアプリのみ（Android 12 以上）。外していないと、システムが拒むことがある。拒まれたときは `hub.log` に残る
-- レポートの「settings」の「recovery job」行に、登録の有無・最後に動いた時刻と結果・最後に起動した時刻・電池の最適化が出る
+- バックグラウンドからフォアグラウンドサービスを起動できるのは、電池の最適化から外したアプリのみ（Android 12 以上）。外していないと、システムが拒むことがある。拒まれたときは `native.log` に残る
+- レポートの「アプリと状態」の「recovery job」行に、登録の有無・最後に動いた時刻と結果・最後に起動した時刻・電池の最適化が出る
 - サービスの起動を続けて 2 回受けても、コアが 2 つ動かないように、ワーカーの中でも「停止中」を確認してから起動する
 
 ## PC
@@ -215,15 +215,15 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 5. AdGuard には AdGuard VPN との連携（AdGuard VPN を VPN モードにすると、AdGuard の外向きのプロキシが AdGuard VPN になる）がある。Pinohub を挟むときは、AdGuard VPN を SOCKS5 モードにし、外向きのプロキシを Pinohub にする
 6. **AdGuard の HTTPS フィルタリングがオンだと、多くの通信が失敗する**: オフにする（自動化には切り替えが無い。設定ファイルで直す）
 
-画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、Pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とのみ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。レポート（ホームの「レポート」）は `Download/pinohub/report_<日付>_<時刻>.txt` にも書く。
+画面の「接続確認」が、このうち確認できるものを順に見て、直す場所を示す。AdGuard の設定（プロキシ・HTTPS フィルタリング）は、他のアプリからは読めない。プロキシは、Pinohub に通信が届いているかで判断する。VPN の常時接続の設定は、新しい Android ではアプリから読めないので、Shizuku があれば shell で読む。起動の直後（15 秒）は、問題があっても「起動中」とのみ出す。ホームでは、問題がなければ「動作中」に緑のチェックを付け、問題があればその下に並べる。その下に、通信の経路（全体と tailnet）を、通るアプリの順のリストで出す。
 
-レポートには、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートのみで読むためのもの:
+診断ログのレポート（[diagnostics.md](diagnostics.md)）には、通信の診断も入る（`tunnel/NetState.kt`・`tunnel/NetProbe.kt`）。「見た目は正常なのに、一切通信できない」ときに、どの層で切れているかを、レポートのみで読むためのもの:
 
 - 「device and networks」: 機内モード・グローバルプロキシ・プライベート DNS・データセーバー・電池セーバー・Doze・スタンバイバケット・時計（自動の時刻がオフか）。続けて、すべてのネットワークの種類（WIFI・CELLULAR・VPN）・`VALIDATED` などの属性・DNS サーバー・経路・MTU
-- 「server (push)」: サーバーのアドレスと、接続の状態・直前のエラー
-- 「connection tests」: 経路ごと（アプリが使う既定の経路と、他の各ネットワークを単独で）に、DNS・IP アドレスへの TCP（DNS を使わない）・UDP の DNS・HTTPS（`generate_204`）を、時間つきで試す。上から読めば、「下のネットワークも通らない」「VPN の経路のみ通らない」「DNS のみ失敗」「HTTPS のみ失敗」「UDP のみ失敗」が `=>` で始まる行に出る。HTTPS では、サーバーの `Date` と比べた時計のずれも出す
-- 各テストは 5 秒で切り、全体でも 12 秒で打ち切るので、通信できなくても、レポートは出る。作っている間は、ホームに「レポートの作成中」と進み具合（プログレスバーと、いま何をしているか）を出す。進み具合は、`report_progress` で 250 ミリ秒ごとに読む（`tunnel/ReportProgress.kt`）。診断の長さは、テスト数（経路の数 × 5）で変わる
-- ホームの「診断」の「レポート」を押したときのみ試す（他の画面は試さない）
+- 「アプリと状態」の「server (push)」: サーバーのアドレスと、接続の状態・直前のエラー
+- 「connection test」: 経路ごと（アプリが使う既定の経路と、他の各ネットワークを単独で）に、DNS・IP アドレスへの TCP（DNS を使わない）・UDP の DNS・HTTPS（`generate_204`）を、時間つきで試す。上から読めば、「下のネットワークも通らない」「VPN の経路のみ通らない」「DNS のみ失敗」「HTTPS のみ失敗」「UDP のみ失敗」が `=>` で始まる行に出る。HTTPS では、サーバーの `Date` と比べた時計のずれも出す
+- 各テストは 5 秒で切り、全体でも 12 秒で打ち切る
+- テストは、診断ログの画面の「通信テスト」を押したときのみ行う。レポートには直近の結果と時刻が入る（通信できなくても、レポートはすぐ作れる）
 
 AdGuard VPN を VPN モードにすると、SOCKS5 が閉じ、Pinohub に通信が来なくなる（連携で、AdGuard の外向きのプロキシが AdGuard VPN になるため）。VPN をどのアプリが持っているかは、ふつうのアプリには見えない。そこで「VPN がある・SOCKS5 が閉じている・Pinohub に通信が来ない」がそろったら、VPN モードとみなし、「AdGuard VPN の動作モードが SOCKS5 ではありません」のみを出す（他の項目は、その結果でしかないので隠す）。
 

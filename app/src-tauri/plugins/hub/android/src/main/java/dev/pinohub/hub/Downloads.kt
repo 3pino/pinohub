@@ -2,17 +2,15 @@ package dev.pinohub.hub
 
 import android.content.ContentValues
 import android.content.Context
-import android.content.Intent
 import android.net.Uri
 import android.os.Build
 import android.os.Environment
-import android.provider.DocumentsContract
 import android.provider.MediaStore
 import java.io.File
 import java.io.OutputStream
 
 /**
- * Files pinohub hands to the user (the report, AdGuard's fixed settings) go to Download/pinohub,
+ * Files pinohub hands to the user (saved clips, AdGuard's fixed settings) go to Download/pinohub,
  * where file managers and other apps' pickers find them. Writing again replaces the file.
  */
 object Downloads {
@@ -49,22 +47,5 @@ object Downloads {
         ) ?: error("cannot create $path")
         (resolver.openOutputStream(uri, "wt") ?: error("cannot write $path")).use(write)
         return Saved(uri, path)
-    }
-
-    /** Opens Download/pinohub in the system file manager; falls back to the file itself. */
-    fun openFolder(ctx: Context, file: Uri, mime: String): Boolean {
-        val folder = DocumentsContract.buildDocumentUri(
-            "com.android.externalstorage.documents",
-            "primary:${Environment.DIRECTORY_DOWNLOADS}/$DIR",
-        )
-        val tries = listOf(
-            Intent(Intent.ACTION_VIEW).setDataAndType(folder, DocumentsContract.Document.MIME_TYPE_DIR),
-            Intent(Intent.ACTION_VIEW).setDataAndType(file, mime).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
-        )
-        for (intent in tries) {
-            val ok = runCatching { ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.isSuccess
-            if (ok) return true
-        }
-        return false
     }
 }

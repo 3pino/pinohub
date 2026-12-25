@@ -19,7 +19,7 @@ import java.util.UUID
  * process of its own, so it lives with the service; a call starts the core's process when it is not
  * running (without starting the service).
  *
- * An answer over [INLINE_CHARS] (a long report, a list of large text clips) goes through a file in
+ * An answer over [INLINE_CHARS] (the diagnostic log's parts, a list of large text clips) goes through a file in
  * the cache instead of the binder, whose transactions are limited to 1 MB.
  */
 class CoreProvider : ContentProvider() {
@@ -44,7 +44,8 @@ class CoreProvider : ContentProvider() {
                 out.putString(Core.KEY_FILE, file.path)
             }
         } catch (t: Throwable) {
-            if (t !is CoreApi.Refusal) AppLog.e(TAG, "$method failed", t)
+            // The message only where it cannot hold what the user sent or a setting's value
+            if (t !is CoreApi.Refusal) AppLog.e(TAG, "$method failed", t, withMessage = method in MESSAGE_LOGGED)
             out.putString(Core.KEY_ERROR, t.message ?: t.javaClass.simpleName)
         }
         return out
@@ -61,5 +62,12 @@ class CoreProvider : ContentProvider() {
 
         /** Characters (UTF-16) kept in the binder answer: well under its 1 MB. */
         const val INLINE_CHARS = 100_000
+
+        /** Methods whose failures say nothing of the user's clips, files or settings. */
+        val MESSAGE_LOGGED = setOf(
+            "status", "server_test", "find_server", "catalog", "install_app", "install_companion", "test_internet",
+            "connection_test", "shizuku_status", "shizuku_request", "grant_with_shizuku", "settings_check",
+            "settings_fix",
+        )
     }
 }

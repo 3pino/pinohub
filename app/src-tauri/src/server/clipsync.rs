@@ -79,7 +79,7 @@ pub fn start(app: &AppHandle, link: ServerLink) {
                 .send_clip(query, "text/plain; charset=utf-8", text.into(), size)
                 .await
             {
-                eprintln!("pinohub: cannot send the copied text: {e}");
+                crate::diag::warn("clip", &format!("cannot send the copied text: {e}"));
             }
         }
     });

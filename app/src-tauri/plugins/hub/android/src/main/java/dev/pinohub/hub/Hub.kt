@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
+import dev.pinohub.hub.diag.DiagReport
 import java.io.File
 
 /**
@@ -27,7 +28,14 @@ object Hub {
         if (ctx != null) return
         val app = context.applicationContext
         ctx = app
-        AppLog.init(app.filesDir, if (isCore(app)) "" else "[ui] ")
+        AppLog.init(app, if (isCore(app)) "core" else "ui", versionName())
+        if (isCore(app)) {
+            // Before anything is written: the secrets are masked in the core's lines
+            AppLog.mask = { DiagReport.mask(app, it) }
+            // The log of the versions before this one (now in the shared diagnostic log's folder)
+            runCatching { File(app.filesDir, "hub.log").delete() }
+            runCatching { File(app.filesDir, "hub.log.1").delete() }
+        }
         // tauri-kit's Shizuku library writes its warnings to pinohub's log
         dev.threepino.shizuku.ShizukuShell.warn = { msg, t -> AppLog.w("ShizukuShell", msg, t) }
         // Why the core's process before this one ended (once per exit), beside the service's own lines

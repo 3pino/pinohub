@@ -9,6 +9,7 @@ links = "tauri-plugin-hub"
 
 [dependencies]
 tauri = { version = "2", features = [] }
+serde = { version = "1", features = ["derive"] }
 
 [build-dependencies]
 tauri-plugin = { version = "2", features = ["build"] }

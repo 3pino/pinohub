@@ -178,7 +178,10 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(link: ServerLink, str
 pub fn listen(link: ServerLink) {
     tauri::async_runtime::spawn(async move {
         if let Err(e) = imp::listen(link).await {
-            eprintln!("pinohub: the apps cannot connect to pinohub on this PC: {e}");
+            crate::diag::warn(
+                "server",
+                &format!("the apps cannot connect to pinohub on this PC: {e}"),
+            );
         }
     });
 }

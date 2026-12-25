@@ -78,6 +78,9 @@ class CopyRulesTest {
             "SocketTimeoutException: timeout",
             CopyRules.failureReason(java.net.SocketTimeoutException("timeout"), isFile = false, offline = false),
         )
+        // org.json quotes what it read: the server's answer holds the text that was sent
+        val quoted = org.json.JSONException("Unterminated object at {\"text\":\"the copied text")
+        assertEquals("file or network error (JSONException)", CopyRules.failureReason(quoted, isFile = false, offline = false))
     }
 
     @Test fun autoSendSkipsSensitiveEmptyDuplicateAndInFlight() {

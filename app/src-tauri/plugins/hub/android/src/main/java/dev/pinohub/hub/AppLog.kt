@@ -1,60 +1,65 @@
 package dev.pinohub.hub
 
-import android.util.Log
-import java.io.File
-import java.text.SimpleDateFormat
-import java.util.Date
-import java.util.Locale
+import android.content.Context
+import dev.threepino.diag.CrashHandler
+import dev.threepino.diag.NativeLog
 
 /**
- * The hub's own event log (service start/stop, errors, network switches, crashes), kept in a
- * file so it survives a process death. The core writes its own log (TunnelPaths.log); the
- * report puts both side by side.
+ * Pinohub's Kotlin log (service start/stop, errors, network switches), written by both processes to the diagnostic
+ * log that tauri-kit's `NativeLog` keeps (`<filesDir>/3pino-works/pinohub/logs/native.log`; it locks the file, so
+ * the two processes can write it). The core's lines are marked `[core]`, the screen's `[ui]`; uncaught exceptions go
+ * to `crash.log` there. The core's own log is another file (TunnelPaths.log); the diagnostic report has both
+ * (development/diagnostics.md).
+ *
+ * Never write clip contents or names of files that are sent or saved. An exception is written as its class and
+ * frames: its message can quote the input (`org.json` quotes the whole text) or name a file. Ask for the message
+ * ([w] and [e] with `withMessage`) only where it cannot.
  */
 object AppLog {
-    private const val MAX_BYTES = 256 * 1024L
-    private var logPath: File? = null
-    /** Marks the lines of the screen's process (`[ui] `); the core's lines have none. */
-    private var prefix = ""
-    private val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm:ss.SSS", Locale.US)
+    private const val APP_ID = "pinohub"
 
-    fun init(filesDir: File, linePrefix: String = "") {
-        logPath = File(filesDir, "hub.log")
-        prefix = linePrefix
-        val previous = Thread.getDefaultUncaughtExceptionHandler()
-        Thread.setDefaultUncaughtExceptionHandler { t, e ->
-            runCatching { write("E", "CRASH in thread ${t.name}: ${Log.getStackTraceString(e)}") }
-            previous?.uncaughtException(t, e)
-        }
+    /** A line of the log holds 2000 characters: a longer message goes out in parts. */
+    private const val CHUNK_CHARS = 1800
+
+    /** Applied to a message before it is written; set in the core's process, where the secrets are. */
+    @Volatile
+    var mask: (String) -> String = { it }
+
+    fun init(context: Context, processTag: String, version: String) {
+        NativeLog.init(context, APP_ID, processTag, logcatTag = APP_ID)
+        CrashHandler.install(context.filesDir, APP_ID, version, processTag)
     }
-
-    fun file(): File? = logPath
 
     fun i(tag: String, msg: String) {
-        Log.i(tag, msg)
-        write("I", "$tag: $msg")
+        chunks(mask(msg)).forEach { NativeLog.i(tag, it) }
     }
 
-    fun w(tag: String, msg: String, t: Throwable? = null) {
-        Log.w(tag, msg, t)
-        write("W", "$tag: $msg" + (t?.let { "\n" + Log.getStackTraceString(it) } ?: ""))
+    fun w(tag: String, msg: String, t: Throwable? = null, withMessage: Boolean = false) {
+        chunks(mask(text(msg, t, withMessage))).forEachIndexed { i, part -> NativeLog.w(tag, part, t.takeIf { i == 0 }) }
     }
 
-    fun e(tag: String, msg: String, t: Throwable? = null) {
-        Log.e(tag, msg, t)
-        write("E", "$tag: $msg" + (t?.let { "\n" + Log.getStackTraceString(it) } ?: ""))
+    fun e(tag: String, msg: String, t: Throwable? = null, withMessage: Boolean = false) {
+        chunks(mask(text(msg, t, withMessage))).forEachIndexed { i, part -> NativeLog.e(tag, part, t.takeIf { i == 0 }) }
     }
 
-    @Synchronized
-    private fun write(level: String, line: String) {
-        val path = logPath ?: return
-        runCatching {
-            if (path.length() > MAX_BYTES) {
-                val old = File(path.path + ".1")
-                old.delete()
-                path.renameTo(old)
+    internal fun text(msg: String, t: Throwable?, withMessage: Boolean): String {
+        val said = t?.message
+        return if (withMessage && !said.isNullOrEmpty()) "$msg ($said)" else msg
+    }
+
+    /** [msg] as lines of at most [max] characters: its own lines joined by ` | ` while they fit. */
+    internal fun chunks(msg: String, max: Int = CHUNK_CHARS): List<String> {
+        val parts = mutableListOf<String>()
+        val part = StringBuilder()
+        for (line in msg.lineSequence().filter { it.isNotBlank() }.flatMap { it.chunked(max).asSequence() }) {
+            if (part.isNotEmpty() && part.length + 3 + line.length > max) {
+                parts += part.toString()
+                part.clear()
             }
-            path.appendText("${fmt.format(Date())} $level $prefix$line\n")
+            if (part.isNotEmpty()) part.append(" | ")
+            part.append(line)
         }
+        if (part.isNotEmpty() || parts.isEmpty()) parts += part.toString()
+        return parts
     }
 }

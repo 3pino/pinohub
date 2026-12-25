@@ -103,7 +103,7 @@ object CopyWatch {
             }
         } catch (t: Throwable) {
             synchronized(this) {
-                if (gate.accepting) AppLog.w(TAG, "Shizuku logcat ended: ${t.message ?: t.javaClass.simpleName}")
+                if (gate.accepting) AppLog.w(TAG, "Shizuku logcat ended: ${t.javaClass.simpleName}")
             }
         } finally {
             runCatching { child?.destroy() }

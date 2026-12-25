@@ -102,16 +102,6 @@ export interface TunnelOptions {
   controlUrl: string;
 }
 
-export interface ReportProgress {
-  running: boolean;
-  done: number;
-  total: number;
-  /** Whole percent, 0 to 100. */
-  percent: number;
-  /** What it is doing now. */
-  label: string;
-}
-
 /** A 3pino Works Server found on the tailnet. */
 export interface FoundServer {
   /** The device's name. */
@@ -266,9 +256,8 @@ export const native = {
   stop: () => call<void>('stop'),
   restart: () => call<void>('restart'),
   testInternet: () => call<{ viaProxy: string; direct: string }>('test_internet'),
-  copyReport: () => call<{ path: string | null; length: number }>('copy_report'),
-  /** How far the report is. Answers at once, even while copyReport is still running. */
-  reportProgress: () => call<ReportProgress>('report_progress'),
+  /** Android: tries the connection on every network; the result goes into the diagnostic log. */
+  connectionTest: () => call<void>('connection_test'),
   /** `ok` is false when the app's Automation password is missing. */
   runAction: (action: string) => call<{ ok: boolean }>('run_action', { action }),
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,
@@ -307,8 +296,6 @@ export const native = {
   /** AdGuard VPN's SOCKS5 with the saved settings, checked now. */
   probeExit: () => call<CheckItem>('probe_exit'),
   openCatalogApp: async (id: string) => (await call<{ opened: boolean }>('open_catalog_app', { id })).opened,
-  /** Opens Download/pinohub (where the report and AdGuard's fixed settings are saved). */
-  openSaved: async () => (await call<{ opened: boolean }>('open_saved')).opened,
   /** Lets the user pick AdGuard's settings export and checks it. */
   adguardReadBackup: () => call<BackupResult>('adguard_read_backup'),
   /** Writes the fixed copy of the picked export; resolves where. */

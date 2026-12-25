@@ -181,7 +181,8 @@ class TunnelPlatform(
      * Not shown: the screen reads the login link from the status and leads the user there.
      */
     override fun sendNotification(notification: Notification) {
-        AppLog.i(TAG, "core notification (not shown): ${notification.title} / ${notification.body} / url=${notification.openURL}")
+        // Its title only: the body and the address are a sign-in link, with which anyone could take this device
+        AppLog.i(TAG, "core notification (not shown): ${notification.title}${if (notification.openURL.isNullOrEmpty()) "" else " (with a link)"}")
     }
 
     override fun cancelNotification(identifier: String, typeID: Int) {}

@@ -24,7 +24,7 @@ import java.util.concurrent.TimeoutException
  * only HTTPS. Every test is bounded in time and never throws.
  */
 object NetProbe {
-    // The report shows a progress bar, so a test may take its time; but every test must end.
+    // The test is a button of its own, so a test may take its time; but every test must end.
     // HTTPS can use the connect time and then the read time, so the whole run waits a little longer than that.
     private const val TIMEOUT_MS = 5_000
     private const val ABORT_SECONDS = 12L
@@ -33,9 +33,6 @@ object NetProbe {
     private const val TCP6_TARGET = "2606:4700:4700::1111"
     private const val DNS_SERVER = "1.1.1.1"
     private const val SLOW_MS = 2_000L
-
-    /** How many tests run on each path (for the progress bar): DNS, the TCP targets, TCP over IPv6, UDP DNS, HTTPS. */
-    val TESTS_PER_PATH = 1 + TCP_TARGETS.size + 1 + 1 + 1
 
     enum class Kind { DNS, TCP, TCP6, UDP, HTTPS }
 
@@ -218,8 +215,8 @@ object NetProbe {
         }
     }
 
-    /** Runs the tests on every path at once; twelve seconds at most. [onTestDone] is called as each test ends. */
-    fun run(specs: List<PathSpec>, onTestDone: () -> Unit = {}): List<PathResult> {
+    /** Runs the tests on every path at once; twelve seconds at most. */
+    fun run(specs: List<PathSpec>): List<PathResult> {
         if (specs.isEmpty()) return emptyList()
         val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }
         try {
@@ -234,7 +231,7 @@ object NetProbe {
                     add(Job(spec, "HTTPS $HOST", Kind.HTTPS) { https(n, "https://$HOST/generate_204") })
                 }
             }
-            val futures = jobs.map { job -> pool.submit(Callable { job.task().also { onTestDone() } }) }
+            val futures = jobs.map { job -> pool.submit(Callable { job.task() }) }
             val deadline = System.nanoTime() + TimeUnit.SECONDS.toNanos(ABORT_SECONDS)
             val results = jobs.indices.map { i ->
                 val left = (deadline - System.nanoTime()).coerceAtLeast(0)

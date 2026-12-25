@@ -3,8 +3,8 @@ import type { Shared } from './clips';
 
 export type Tab = 'home' | 'clips' | 'apps' | 'settings';
 /** Sub-pages inside the settings tab. */
-/** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. */
-export type SettingsSub = 'tunnel' | 'adguard' | 'server';
+/** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */
+export type SettingsSub = 'tunnel' | 'adguard' | 'server' | 'diag';
 /** The steps of the first-run setup (Onboarding.svelte). */
 export type OnboardingStep = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 'adguard' | 'login' | 'server' | 'start';
 

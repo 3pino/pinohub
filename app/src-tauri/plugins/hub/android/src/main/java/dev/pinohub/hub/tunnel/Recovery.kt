@@ -91,7 +91,7 @@ object Recovery {
                     start()
                 } catch (t: Throwable) {
                     store.lastRun = "core stopped but wanted: the system refused to start the service (${t.javaClass.simpleName})"
-                    AppLog.e(TAG, "the system refused to start the service", t)
+                    AppLog.e(TAG, "the system refused to start the service", t, withMessage = true)
                 }
             }
         }

@@ -723,7 +723,7 @@ pub fn stop() {
         quote(TASK)
     );
     if !run::powershell(&script).is_ok_and(|out| out.status.success()) {
-        eprintln!("pinohub: the elevated tailnet task did not stop");
+        crate::diag::warn("tunnel", "the elevated tailnet task did not stop");
     }
 }
 

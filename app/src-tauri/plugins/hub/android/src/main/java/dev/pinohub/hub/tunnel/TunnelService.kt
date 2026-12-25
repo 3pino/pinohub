@@ -144,7 +144,8 @@ class TunnelService : VpnService(), CommandServerHandler {
             // Messages and clips from 3pino Works Server, through the proxy that just opened
             PushClient.start(applicationContext, options.proxyPort)
         } catch (t: Throwable) {
-            AppLog.e(TAG, "start failed", t)
+            // The core's words say what is wrong with its config (the secrets are masked in them)
+            AppLog.e(TAG, "start failed", t, withMessage = true)
             stopGuarded()
             setState(CoreState.Stopped, t.message ?: t.javaClass.simpleName)
             stopForeground(STOP_FOREGROUND_REMOVE)
@@ -259,7 +260,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 val cs = commandServer ?: return@execute
                 val config = ConfigBuilder.build(TunnelPaths(filesDir), TunnelSettings(this).effectiveOptions, Build.MODEL, allowTun = runningAllowVpn)
                 cs.startOrReloadService(config, OverrideOptions())
-            }.onFailure { AppLog.e(TAG, "reload failed", it) }
+            }.onFailure { AppLog.e(TAG, "reload failed", it, withMessage = true) }
         }
     }
 
@@ -291,7 +292,7 @@ class TunnelService : VpnService(), CommandServerHandler {
                 startForeground(NOTIFICATION_ID, notification)
             }
         } catch (t: Throwable) {
-            AppLog.e(TAG, "startForeground was refused", t)
+            AppLog.e(TAG, "startForeground was refused", t, withMessage = true)
         }
     }
 

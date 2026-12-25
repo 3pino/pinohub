@@ -91,7 +91,9 @@ impl Options {
         let saved: Self = store::section(SECTION)
             .and_then(|v| serde_json::from_value(v).ok())
             .unwrap_or_default();
-        saved.clone().cleaned().unwrap_or(saved)
+        let options = saved.clone().cleaned().unwrap_or(saved);
+        crate::diag::remember_secret(&options.auth_key);
+        options
     }
 
     fn cleaned(mut self) -> Result<Self, String> {
@@ -269,6 +271,7 @@ impl Tunnel {
         if let Ok(mut failed) = self.inner.tun_failed.lock() {
             *failed = None;
         }
+        crate::diag::remember_secret(&options.auth_key);
         self.inner.options.send_if_modified(|current| {
             let changed = *current != options;
             *current = options;
@@ -364,7 +367,10 @@ pub fn notify_setup_needed(app: tauri::AppHandle) {
             .body("管理者権限が必要")
             .show()
         {
-            eprintln!("pinohub: cannot show the administrator approval notification: {e}");
+            crate::diag::warn(
+                "tunnel",
+                &format!("cannot show the administrator approval notification: {e}"),
+            );
         }
     });
 }
@@ -641,21 +647,40 @@ impl Paths {
     }
 }
 
-/// The core's logs, for the report: the user's core (the proxy) and, on Windows, the elevated one (the tun device).
-/// Only the ones that are there.
-pub fn log_files() -> Vec<(&'static str, PathBuf)> {
+/// The core's logs for the diagnostic report: the user's core (the proxy) and, on Windows, the elevated one (the tun
+/// device). Each with how much of its end the report takes. Only the ones that are there.
+pub fn log_files() -> Vec<(&'static str, PathBuf, usize)> {
+    const KB: usize = 1024;
     let mut files = Vec::new();
     if let Ok(paths) = Paths::new() {
-        files.push(("core log (proxy): this run", paths.log));
-        files.push(("core log (proxy): the run before", paths.prev_log));
-        files.push(("core stderr (proxy)", paths.stderr));
+        files.push(("core log (proxy): this run", paths.log, 48 * KB));
+        files.push(("core log (proxy): the run before", paths.prev_log, 16 * KB));
+        files.push(("core stderr (proxy)", paths.stderr, 16 * KB));
     }
     #[cfg(windows)]
     if let Some(layout) = elevated::Layout::current() {
-        files.push(("core log (elevated, tun): this run", layout.log.clone()));
-        files.push(("core stderr (elevated, tun)", layout.stderr.clone()));
+        files.push((
+            "core log (elevated, tun): this run",
+            layout.log.clone(),
+            32 * KB,
+        ));
+        files.push((
+            "core log (elevated, tun): the run before",
+            layout.dir.join("core.prev.log"),
+            12 * KB,
+        ));
+        files.push((
+            "core stderr (elevated, tun): this run",
+            layout.stderr.clone(),
+            12 * KB,
+        ));
+        files.push((
+            "core stderr (elevated, tun): the run before",
+            layout.dir.join("core.stderr.prev.log"),
+            8 * KB,
+        ));
     }
-    files.retain(|(_, path)| path.is_file());
+    files.retain(|(_, path, _)| path.is_file());
     files
 }
 
@@ -687,7 +712,9 @@ fn secret() -> String {
             .as_nanos();
         bytes = now.to_le_bytes();
     }
-    bytes.iter().map(|b| format!("{b:02x}")).collect()
+    let secret: String = bytes.iter().map(|b| format!("{b:02x}")).collect();
+    crate::diag::remember_secret(&secret);
+    secret
 }
 
 fn no_window(cmd: &mut Command) {
@@ -920,7 +947,7 @@ async fn run(
             quick_ends = 0;
             continue;
         };
-        eprintln!("pinohub: the tailnet core stopped: {why}");
+        crate::diag::warn("tunnel", &format!("the tailnet core stopped: {why}"));
         let tries = match plan {
             Plan::Proxy => None,
             Plan::ChildTun => Some(1),
@@ -1103,7 +1130,10 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             port_is_taken(i.proxy_port, failed) || port_is_taken(i.api_port, failed)
         }) && elevated::state() != "Running";
         if ports_taken {
-            eprintln!("pinohub: a port of the elevated core cannot be used: set it up again");
+            crate::diag::warn(
+                "tunnel",
+                "a port of the elevated core cannot be used: set it up again",
+            );
         }
         let app_core = elevated::file_hash(core).unwrap_or_default();
         let elevated_core = elevated::file_hash(&layout.exe).ok();
@@ -1211,7 +1241,10 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
         }
         paths.keep_pid(pid);
     }
-    eprintln!("pinohub: the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {tun})");
+    crate::diag::info(
+        "tunnel",
+        &format!("the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {tun})"),
+    );
 
     let mut wait = POLL_STARTING;
     loop {
@@ -1245,9 +1278,13 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
     let Some(layout) = elevated::Layout::current() else {
         return "ProgramData がありません".into();
     };
-    eprintln!(
-        "pinohub: the elevated tailnet core runs (proxy 127.0.0.1:{}, tun)",
-        installed.proxy_port
+    crate::diag::remember_secret(&installed.secret);
+    crate::diag::info(
+        "tunnel",
+        &format!(
+            "the elevated tailnet core runs (proxy 127.0.0.1:{}, tun)",
+            installed.proxy_port
+        ),
     );
     let started = Instant::now();
     let mut wait = POLL_STARTING;

@@ -2,8 +2,6 @@ package dev.pinohub.hub
 
 import android.Manifest
 import android.app.Activity
-import android.content.ClipData
-import android.content.ClipboardManager
 import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
@@ -20,6 +18,7 @@ import app.tauri.plugin.JSArray
 import app.tauri.plugin.JSObject
 import app.tauri.plugin.Plugin
 import dev.pinohub.hub.core.Core
+import dev.pinohub.hub.diag.DiagBridge
 import dev.pinohub.hub.installer.Catalog
 import dev.threepino.shizuku.ShizukuShell
 import java.util.concurrent.Executors
@@ -131,6 +130,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     init {
         Hub.init(activity)
+        DiagBridge.register(activity)
     }
 
     /** Calls into the core never run on the UI thread. */
@@ -141,7 +141,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             try {
                 invoke.resolve(js(block()))
             } catch (t: Throwable) {
-                AppLog.w(TAG, "command failed: ${t.message ?: t.javaClass.simpleName}")
+                // The class only: a message can hold what the user sent. The core logs its own failures
+                AppLog.w(TAG, "command failed: ${t.javaClass.simpleName}")
                 invoke.reject(t.message ?: t.javaClass.simpleName)
             }
         }
@@ -402,43 +403,26 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun testInternet(invoke: Invoke) = core(invoke, "test_internet")
 
-    /**
-     * Builds the report, copies it to the clipboard and also writes it to Download/pinohub as
-     * `report_<date>_<time>.txt`.
-     */
+    /** The connection test (tunnel/NetProbe.kt): its result is kept for the diagnostic report. */
     @Command
-    fun copyReport(invoke: Invoke) {
-        background(invoke) {
-            val r = Core.call(activity, "report")
-            val text = r.getString("text")
-            remember(r, "text/plain")
-            activity.runOnUiThread {
-                val cm = activity.getSystemService(ClipboardManager::class.java)
-                cm.setPrimaryClip(ClipData.newPlainText("pinohub report", text))
-            }
-            JSONObject().put("path", r.opt("path") ?: JSONObject.NULL).put("length", text.length)
-        }
-    }
+    fun connectionTest(invoke: Invoke) = core(invoke, "connection_test")
 
-    /** How far the report is (the screen asks now and then while it is made). Answers at once, even while the report runs. */
+    // ---- the diagnostic log: the core's part, asked by the screen's Rust (diag/android.rs) ----
+
     @Command
-    fun reportProgress(invoke: Invoke) = core(invoke, "report_progress")
+    fun diagRoute(invoke: Invoke) = core(invoke, "diag_route")
 
-    /** The last file saved to Download/pinohub, and its type (for [openSaved]). */
-    @Volatile
-    private var lastSaved: Pair<Uri, String>? = null
-
-    private fun remember(saved: JSONObject, mime: String) {
-        val uri = saved.optString("uri").takeIf { !saved.isNull("uri") && it.isNotEmpty() } ?: return
-        lastSaved = Uri.parse(uri) to mime
-    }
-
-    /** Opens Download/pinohub in the file manager (or the last saved file). Resolves `{ opened }`. */
     @Command
-    fun openSaved(invoke: Invoke) {
-        val (uri, mime) = lastSaved ?: return invoke.resolve(JSObject().put("opened", false))
-        invoke.resolve(JSObject().put("opened", Downloads.openFolder(activity, uri, mime)))
-    }
+    fun diagContext(invoke: Invoke) = core(invoke, "diag_context")
+
+    @Command
+    fun diagLogs(invoke: Invoke) = core(invoke, "diag_logs")
+
+    @Command
+    fun diagCrash(invoke: Invoke) = core(invoke, "diag_crash")
+
+    @Command
+    fun diagClear(invoke: Invoke) = core(invoke, "diag_clear")
 
     // ---- AdGuard's settings export ----
 
@@ -476,7 +460,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         background(invoke) {
             val src = backupUri ?: error("AdGuard の設定ファイルを選択してください")
             val r = Core.call(activity, "adguard_save_fixed", JSONObject().put("uri", src.toString()))
-            remember(r, "application/zip")
             JSONObject().put("path", r.getString("path"))
         }
     }

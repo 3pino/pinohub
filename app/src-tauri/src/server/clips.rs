@@ -98,7 +98,8 @@ fn request_error(e: reqwest::Error) -> String {
     if e.is_timeout() {
         "サーバーが応答しません".into()
     } else {
-        format!("サーバーに接続できません（{e}）")
+        // Without the address: its query holds the name of a file being sent, which must not reach a log
+        format!("サーバーに接続できません（{}）", e.without_url())
     }
 }
 

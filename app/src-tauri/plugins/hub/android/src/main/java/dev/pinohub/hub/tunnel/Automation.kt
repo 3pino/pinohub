@@ -44,7 +44,8 @@ object Automation {
         val i = Intent(action).setComponent(ComponentName(pkg, cls)).putExtra("password", password)
         for ((k, v) in extra) i.putExtra(k, v)
         return runCatching { ctx.sendBroadcast(i); true }.getOrElse {
-            AppLog.w("Automation", "$pkg $action failed: ${it.message}")
+            // Not its message: the intent carries the app's password
+            AppLog.w("Automation", "$pkg $action failed: ${it.javaClass.simpleName}")
             false
         }
     }
