@@ -42,6 +42,11 @@
   });
 
   const server = $derived(hub.server);
+  // A PC: the saved address can change under this screen (settings.jsonc was edited)
+  const savedUrl = $derived(isAndroid ? undefined : hub.server?.url);
+  $effect(() => {
+    if (savedUrl !== undefined) url = savedUrl;
+  });
   // A PC has no service: pinohub itself keeps the connection
   const serviceRunning = $derived(!isAndroid || hub.status?.state === 'running');
   let savingPc = $state(false);

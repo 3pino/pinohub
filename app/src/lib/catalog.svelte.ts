@@ -84,6 +84,21 @@ class CatalogState {
     }
   }
 
+  /** A PC: the switch may have been changed in settings.jsonc. */
+  async followBeta(): Promise<void> {
+    if (this.beta === null) return;
+    try {
+      const { beta } = await native.catalog(false);
+      if (beta === this.beta) return;
+      // A read that began before the change answers for the old choice
+      this.generation++;
+      this.beta = beta;
+    } catch {
+      return;
+    }
+    await this.loadApps(true, { quiet: true });
+  }
+
   async setBeta(on: boolean): Promise<void> {
     const before = this.beta;
     this.generation++;

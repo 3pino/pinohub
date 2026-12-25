@@ -714,8 +714,12 @@ impl Capture {
 
 /// The error for ffmpeg that ended: the screen shows the last line, and the whole of it is kept in a file.
 fn capture_error(text: &str) -> String {
-    if let Some(dir) = tools::dir() {
-        let _ = std::fs::write(dir.join("last-error.txt"), text);
+    if let Some(layout) = crate::data::layout() {
+        let path = layout.display_last_error();
+        if let Some(dir) = path.parent() {
+            let _ = std::fs::create_dir_all(dir);
+        }
+        let _ = std::fs::write(path, text);
     }
     let last = last_line(text);
     if last.is_empty() {

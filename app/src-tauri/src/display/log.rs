@@ -1,6 +1,6 @@
 //! A short record of what the display does, for when it does not do what it should:
-//! `<local app data>/pinohub/display/display.log`. When the file passes 200 KB it becomes `display.prev.log` (the
-//! one before is dropped).
+//! `~/.3pino-works/pinohub/logs/display.log` (development/data.md). When the file passes 200 KB it becomes
+//! `display.prev.log` (the one before is dropped).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -11,7 +11,7 @@ const MAX_BYTES: u64 = 200 * 1024;
 static WRITING: Mutex<()> = Mutex::new(());
 
 pub fn path() -> Option<PathBuf> {
-    super::tools::dir().map(|dir| dir.join("display.log"))
+    crate::data::layout().map(|l| l.display_log())
 }
 
 /// Adds a line (and prints it to the standard error). Nothing here may fail the display.

@@ -5,7 +5,7 @@ use super::handoff::Handoff;
 use super::messages::{is_synced_text, notice};
 use super::protocol::{self, Incoming};
 use super::ServerStatus;
-use crate::apps::store;
+use crate::data::store;
 use crate::tunnel::{proxy_url, Route};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -119,6 +119,14 @@ impl ServerLink {
             }
         });
         self.inner.url.send_replace(url);
+    }
+
+    /// The saved address changed (settings.jsonc was edited).
+    pub fn follow_url(&self, url: String) {
+        let changed = *self.inner.url.borrow() != url;
+        if changed {
+            self.set_url(url);
+        }
     }
 
     pub fn device(&self) -> &str {

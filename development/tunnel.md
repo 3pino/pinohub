@@ -155,7 +155,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 15 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
-- **ファイル**: `<設定のフォルダ>/tunnel/`（`config.json`・`core.log`・`core.prev.log`・`core.stderr.log`・`core.pid`・`tailscale/`（ノードの状態））
+- **ファイル**: `~/.3pino-works/pinohub/` の `secrets/core.json`・`secrets/tailscale-state/`（ノードの状態）・`logs/core*.log`・`local/core.pid`（[data.md](data.md)）
 - **tun**: 常に使います（設定はありません。以前の設定ファイルの `tunnel.tun` は無視します）。tailnet のアドレスと DNS のみを tun に入れます。tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。権限が無くて tun を作れないときは、プロキシのみで動き、着信を受け付けません。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
 - **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。

@@ -24,7 +24,7 @@ mod elevated;
 pub(crate) use elevated::run_elevated;
 pub(crate) use elevated::PROTECT_FOLDER;
 
-use crate::apps::store;
+use crate::data::{self, store};
 use serde::{Deserialize, Serialize};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
@@ -45,9 +45,6 @@ const POLL_LOGIN: Duration = Duration::from_secs(2);
 const POLL_RUNNING: Duration = Duration::from_secs(15);
 const POLL_TIMEOUT: Duration = Duration::from_secs(8);
 const SECTION: &str = "tunnel";
-/// What the last notification about the administrator rights was for.
-#[cfg(any(windows, test))]
-const NOTICE_SECTION: &str = "tunnelNotice";
 
 /// How the PC's own network traffic of pinohub (the server) goes out.
 #[derive(Debug, Clone, PartialEq)]
@@ -88,10 +85,13 @@ impl Default for Options {
 }
 
 impl Options {
+    /// What is saved, tidied as the screen saves it: a value written by hand is the same at a start (and to the
+    /// approval of the elevated core) as after an edit. One that cannot be tidied is read as it is.
     fn read() -> Self {
-        store::section(SECTION)
+        let saved: Self = store::section(SECTION)
             .and_then(|v| serde_json::from_value(v).ok())
-            .unwrap_or_default()
+            .unwrap_or_default();
+        saved.clone().cleaned().unwrap_or(saved)
     }
 
     fn cleaned(mut self) -> Result<Self, String> {
@@ -261,6 +261,11 @@ impl Tunnel {
         let options = options.cleaned()?;
         let value = serde_json::to_value(&options).map_err(|e| e.to_string())?;
         store::set_section(SECTION, value)?;
+        self.use_options(options);
+        Ok(())
+    }
+
+    fn use_options(&self, options: Options) {
         if let Ok(mut failed) = self.inner.tun_failed.lock() {
             *failed = None;
         }
@@ -269,7 +274,21 @@ impl Tunnel {
             *current = options;
             changed
         });
-        Ok(())
+    }
+
+    /// settings.jsonc changed: the core starts again when its options differ.
+    pub fn follow_settings(&self) {
+        let Ok(mut options) = Options::read().cleaned() else {
+            return;
+        };
+        let changed = {
+            let current = self.inner.options.borrow();
+            options.enabled = current.enabled;
+            *current != options
+        };
+        if changed {
+            self.use_options(options);
+        }
     }
 
     /// Makes the loop look again (the privilege was approved or taken away).
@@ -290,6 +309,9 @@ impl Tunnel {
         let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
         if let Some(pid) = pid {
             kill_process(pid);
+            if let Ok(paths) = Paths::new() {
+                paths.forget_pid();
+            }
         }
     }
 
@@ -451,6 +473,19 @@ fn setup(o: &Options) -> Result<(), String> {
 fn setup_script(o: &Options, user: &str, sid: &str) -> Result<String, String> {
     let core = core_path().ok_or("この版は未対応")?;
     let layout = elevated::Layout::current().ok_or("ProgramData がありません")?;
+    setup_script_in(o, user, sid, &core, &layout, &Paths::new()?)
+}
+
+/// [`setup_script`] for these folders: the node's state the user's core has is copied from `paths`.
+#[cfg(any(windows, test))]
+fn setup_script_in(
+    o: &Options,
+    user: &str,
+    sid: &str,
+    core: &Path,
+    layout: &elevated::Layout,
+    paths: &Paths,
+) -> Result<String, String> {
     let node = o.node_name();
     let (proxy_port, api_port) = free_ports().map_err(|e| e.to_string())?;
     let secret = secret();
@@ -465,21 +500,20 @@ fn setup_script(o: &Options, user: &str, sid: &str) -> Result<String, String> {
         api_secret: &secret,
         tun: true,
     });
-    let core_hash = elevated::file_hash(&core).map_err(|e| e.to_string())?;
+    let core_hash = elevated::file_hash(core).map_err(|e| e.to_string())?;
     let installed = elevated::Installed {
         fingerprint: elevated::fingerprint(&core_hash, o, &node),
         proxy_port,
         api_port,
         secret,
     };
-    let old_state = Paths::new()?.state;
     Ok(elevated::install_script(&elevated::Setup {
-        layout: &layout,
+        layout,
         user,
         sid,
-        source: &core,
+        source: core,
         source_hash: &core_hash,
-        old_state: &old_state,
+        old_state: &paths.state,
         config_json: &serde_json::to_string(&config).map_err(|e| e.to_string())?,
         setup_json: &serde_json::to_string(&installed).map_err(|e| e.to_string())?,
     }))
@@ -517,31 +551,93 @@ fn session_core(core: &Path, plan: &Plan) -> PathBuf {
     core.to_owned()
 }
 
-/// The core's files: `<config dir>/tunnel/` (the config with the auth key in it, the logs, the node's state).
+/// The core's files (development/data.md). Unified folder: the config with the auth key in it and the node's state
+/// among the secrets, the logs in `logs/`. Old folder: all of them in `<config dir>/pinohub/tunnel/`.
 struct Paths {
+    /// The core's working folder.
     dir: PathBuf,
     config: PathBuf,
     log: PathBuf,
     prev_log: PathBuf,
     stderr: PathBuf,
     pid: PathBuf,
+    /// The old folder's PID file, with the unified folder: an older version run since may have left its core.
+    old_pid: Option<PathBuf>,
     state: PathBuf,
 }
 
 impl Paths {
     fn new() -> Result<Self, String> {
-        let dir = store::config_dir()
-            .ok_or("設定のフォルダがありません")?
-            .join("tunnel");
-        Ok(Self {
-            config: dir.join("config.json"),
-            log: dir.join("core.log"),
-            prev_log: dir.join("core.prev.log"),
-            stderr: dir.join("core.stderr.log"),
-            pid: dir.join("core.pid"),
-            state: dir.join("tailscale"),
-            dir,
-        })
+        let layout = data::layout().ok_or("設定のフォルダがありません")?;
+        Ok(Self::of(&layout))
+    }
+
+    fn of(layout: &data::Layout) -> Self {
+        let old = layout.roots.config.join("tunnel");
+        let Some(app) = layout.unified() else {
+            return Self {
+                config: old.join("config.json"),
+                log: old.join("core.log"),
+                prev_log: old.join("core.prev.log"),
+                stderr: old.join("core.stderr.log"),
+                pid: old.join("core.pid"),
+                old_pid: None,
+                state: old.join("tailscale"),
+                dir: old,
+            };
+        };
+        let logs = app.logs_dir();
+        Self {
+            dir: app.cache_dir().join("core"),
+            config: app.secrets_dir().join("core.json"),
+            log: logs.join("core.log"),
+            prev_log: logs.join("core.prev.log"),
+            stderr: logs.join("core.stderr.log"),
+            pid: app.local_dir().join("core.pid"),
+            old_pid: Some(old.join("core.pid")),
+            state: app.secrets_dir().join(store::TAILSCALE_STATE),
+        }
+    }
+
+    /// Records the running core's process: where this version looks and, when their folder is there, where the older
+    /// versions do (one run after this pinohub was killed ends that core).
+    fn keep_pid(&self, pid: u32) {
+        let older = self.old_pid.as_deref();
+        let older = older.filter(|file| file.parent().is_some_and(Path::is_dir));
+        for file in [Some(self.pid.as_path()), older].into_iter().flatten() {
+            let _ = std::fs::write(file, pid.to_string());
+        }
+    }
+
+    /// The core ended: nothing is left to look for.
+    fn forget_pid(&self) {
+        let older = self.old_pid.as_deref();
+        for file in [Some(self.pid.as_path()), older].into_iter().flatten() {
+            let _ = std::fs::remove_file(file);
+        }
+    }
+
+    /// Makes the folders; the ones with secrets are the user's only.
+    fn make_folders(&self) -> std::io::Result<()> {
+        use tauri_kit::app_paths::fs::{ensure_dir, ensure_secret_dir};
+        if self.old_pid.is_some() {
+            // The config's folder is `secrets/`
+            if let Some(secrets) = self.config.parent() {
+                ensure_secret_dir(secrets)?;
+            }
+            ensure_secret_dir(&self.state)?;
+        } else {
+            std::fs::create_dir_all(&self.state)?;
+        }
+        let folders = [
+            Some(self.dir.as_path()),
+            self.log.parent(),
+            self.pid.parent(),
+        ];
+        for folder in folders.into_iter().flatten() {
+            ensure_dir(folder)?;
+        }
+        Ok(())
     }
 }
 
@@ -604,14 +700,64 @@ fn no_window(cmd: &mut Command) {
 /// Ends a process of the core that an earlier pinohub left behind (it was killed): it would share the node's
 /// state with the new one.
 fn kill_stale(pid_file: &Path) {
-    let Some(pid) = std::fs::read_to_string(pid_file)
-        .ok()
-        .and_then(|s| s.trim().parse::<u32>().ok())
-    else {
+    let Some(pid) = read_pid(pid_file) else {
         return;
     };
     let _ = std::fs::remove_file(pid_file);
     kill_process(pid);
+}
+
+fn read_pid(pid_file: &Path) -> Option<u32> {
+    std::fs::read_to_string(pid_file).ok()?.trim().parse().ok()
+}
+
+/// Ends the core an earlier pinohub left behind, and waits until it is gone: the node's state is copied after it, and
+/// the core writes it while it runs.
+pub(crate) fn stop_left_core(pid_file: &Path) -> Result<(), String> {
+    let Some(pid) = read_pid(pid_file) else {
+        return Ok(());
+    };
+    if runs_as_core(pid) {
+        kill_process(pid);
+        let until = Instant::now() + Duration::from_secs(5);
+        while runs_as_core(pid) {
+            if Instant::now() > until {
+                return Err("the tailnet core left running does not end".into());
+            }
+            std::thread::sleep(Duration::from_millis(100));
+        }
+    }
+    let _ = std::fs::remove_file(pid_file);
+    Ok(())
+}
+
+/// Whether the process `pid` is a core that still runs.
+fn runs_as_core(pid: u32) -> bool {
+    #[cfg(target_os = "linux")]
+    {
+        let read = |file: &str| std::fs::read_to_string(format!("/proc/{pid}/{file}"));
+        // `stat`: `pid (comm) state ...`; Z is a process that ended and waits to be collected
+        let ended = read("stat").is_ok_and(|s| {
+            s.rsplit_once(')')
+                .is_some_and(|(_, rest)| rest.trim_start().starts_with('Z'))
+        });
+        !ended && read("comm").is_ok_and(|n| n.trim().starts_with("pinohub-core"))
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        std::process::Command::new("tasklist")
+            .args([
+                "/FI",
+                &format!("PID eq {pid}"),
+                "/FI",
+                "IMAGENAME eq pinohub-core.exe",
+                "/NH",
+            ])
+            .creation_flags(0x0800_0000)
+            .output()
+            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("pinohub-core.exe"))
+    }
 }
 
 /// Ends the core's process `pid`, only if it is the core (the ID may have gone to another program since).
@@ -891,10 +1037,10 @@ pub(crate) fn needs_approval(tun: &str) -> bool {
 /// Whether to notify that administrator rights are needed: once for each thing to approve, not at every start.
 #[cfg(any(windows, test))]
 fn first_notice(what: &str) -> bool {
-    if store::section(NOTICE_SECTION).is_some_and(|v| v.as_str() == Some(what)) {
+    if store::notice().as_deref() == Some(what) {
         return false;
     }
-    let _ = store::set_section(NOTICE_SECTION, what.into());
+    let _ = store::set_notice(what);
     true
 }
 
@@ -1063,7 +1209,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
         if let Ok(mut p) = tunnel.inner.pid.lock() {
             *p = Some(pid);
         }
-        let _ = std::fs::write(&paths.pid, pid.to_string());
+        paths.keep_pid(pid);
     }
     eprintln!("pinohub: the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {tun})");
 
@@ -1074,7 +1220,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
                 if let Ok(mut pid) = tunnel.inner.pid.lock() {
                     *pid = None;
                 }
-                let _ = std::fs::remove_file(&paths.pid);
+                paths.forget_pid();
                 let said = last_line(&paths.stderr).or_else(|| last_line(&paths.log));
                 let code = match exit {
                     Ok(s) => s.code().map(|c| format!("終了コード {c}")).unwrap_or_else(|| "シグナルで終了".into()),
@@ -1140,8 +1286,11 @@ fn prepare(
     secret: &str,
     tun: bool,
 ) -> Result<(), String> {
-    std::fs::create_dir_all(&paths.state).map_err(|e| e.to_string())?;
+    paths.make_folders().map_err(|e| e.to_string())?;
     kill_stale(&paths.pid);
+    if let Some(old) = &paths.old_pid {
+        kill_stale(old);
+    }
     let _ = std::fs::rename(&paths.log, &paths.prev_log);
     let node = o.node_name();
     let config = config::build(&config::Input {
@@ -1568,6 +1717,84 @@ mod tests {
     #[cfg(target_os = "linux")]
     static ENV: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
+    fn temp(name: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!("pinohub-{name}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        dir
+    }
+
+    /// The node stays the same only when the user's core and the administrator's setup are given the copied state.
+    #[test]
+    fn the_core_and_the_administrators_setup_are_given_the_state_among_the_secrets() {
+        let dir = temp("state-test");
+        let layout = data::layout_under(&dir);
+        let app = layout.unified().expect("the unified folder is in use");
+        let state = app.secrets_dir().join("tailscale-state");
+        assert!(state.ends_with("pinohub/secrets/tailscale-state"));
+        let paths = Paths::of(&layout);
+        let o = Options::default();
+
+        prepare(&paths, &o, 1, 2, "secret", false).unwrap();
+        let config: Value = serde_json::from_slice(&std::fs::read(&paths.config).unwrap()).unwrap();
+        assert_eq!(
+            config["endpoints"][0]["state_directory"],
+            state.to_string_lossy().as_ref()
+        );
+
+        let core = dir.join("core");
+        std::fs::write(&core, "a core").unwrap();
+        let elevated = elevated::Layout::new(&dir.join("ProgramData"));
+        let script =
+            setup_script_in(&o, r"PC\user", "S-1-5-21-1", &core, &elevated, &paths).unwrap();
+        let line = format!(
+            "$oldState = '{}'",
+            state.to_string_lossy().replace('\'', "''")
+        );
+        assert!(script.contains(&line), "{script}");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An older version ends a core left behind by the PID in its own folder.
+    #[test]
+    fn the_cores_process_is_recorded_where_the_older_versions_look_too() {
+        let dir = temp("pid-test");
+        let paths = Paths::of(&data::layout_under(&dir));
+        paths.make_folders().unwrap();
+        let old = dir.join("config").join("tunnel").join("core.pid");
+        let read = |file: &Path| std::fs::read_to_string(file).unwrap();
+        // Without the old folder, none is made
+        paths.keep_pid(41);
+        assert_eq!(read(&paths.pid), "41");
+        assert!(!old.parent().unwrap().exists());
+        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
+        paths.keep_pid(42);
+        assert_eq!((read(&paths.pid), read(&old)), ("42".into(), "42".into()));
+        paths.forget_pid();
+        assert!(!paths.pid.exists() && !old.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn what_was_written_by_hand_is_tidied_at_the_start_too() {
+        let _env = ENV.lock().await;
+        let dir = temp("tidy-test");
+        std::env::set_var("PINOHUB_CONFIG_DIR", &dir);
+        let by_hand = serde_json::json!({
+            "hostname": " my-pc ",
+            "authKey": "tskey-x\n",
+            "controlUrl": "https://hs.example/",
+        });
+        store::set_section(SECTION, by_hand).unwrap();
+        let o = Options::read();
+        assert_eq!(
+            (o.hostname.as_str(), o.auth_key.as_str()),
+            ("my-pc", "tskey-x")
+        );
+        assert_eq!(o.control_url, "https://hs.example");
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
     #[test]
     fn the_status_lines_are_read() {
         let text = "ts\n  State:    NeedsLogin\n  Network:  -\n  Log in:   https://login.tailscale.com/a/abc123\n";
@@ -1710,9 +1937,12 @@ mod tests {
             (status.state, status.network.as_str()),
             ("running", "fake.ts.net")
         );
+        let pid_file = dir.join("config/local/core.pid");
+        let pid = tunnel.inner.pid.lock().unwrap().unwrap();
+        assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), pid.to_string());
 
         // The config the core got: the proxy's port, and no one else can read it (it holds the auth key)
-        let config_path = dir.join("config/tunnel/config.json");
+        let config_path = dir.join("config/secrets/core.json");
         let config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
         assert_eq!(config["inbounds"][0]["listen_port"], port);
         assert_eq!(config["inbounds"][1]["type"], "tun");
@@ -1741,6 +1971,7 @@ mod tests {
             .expect("the route went back to the OS's network");
         assert_eq!(tunnel.status().state, "off");
         assert!(!tunnel.options().enabled);
+        assert!(!pid_file.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

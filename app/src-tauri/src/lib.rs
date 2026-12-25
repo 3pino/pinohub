@@ -1,6 +1,9 @@
 // Installing and updating the 3pino Works apps on a PC (Android does it in the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod apps;
+// Where a PC keeps its settings and files (~/.3pino-works/pinohub/), and the move there from the old folders.
+#[cfg(any(windows, target_os = "linux"))]
+mod data;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
@@ -43,14 +46,22 @@ pub fn run() {
         // Desktop self-update (updater and process). No-op on Android.
         .with_updater();
 
+    // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
+    #[cfg(any(windows, target_os = "linux"))]
+    let window_state = {
+        let state = tauri_plugin_window_state::Builder::default();
+        match data::window_state_path() {
+            Some(path) => state.with_filename(path),
+            None => state,
+        }
+    };
     #[cfg(any(windows, target_os = "linux"))]
     let builder = builder
         .plugin(tauri_plugin_dev::init("pinohub"))
         .plugin(tauri_plugin_notification::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
-        // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
-        .plugin(tauri_plugin_window_state::Builder::default().build())
+        .plugin(window_state.build())
         // Started at login: in the tray, without the window
         .plugin(
             tauri_plugin_autostart::Builder::new()
@@ -59,6 +70,9 @@ pub fn run() {
         )
         .setup(|app| {
             use tauri::Manager;
+            // Before anything reads them: the old settings and the tailnet's state are moved, once. This is after
+            // the single-instance check, so no other pinohub writes them now.
+            let layout = data::init();
             // The tailnet core first: the connection to the server goes through it
             #[cfg(windows)]
             let handle = app.handle().clone();
@@ -71,6 +85,10 @@ pub fn run() {
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
             app.manage(link);
+            // A change of settings.jsonc made by hand takes effect at once
+            if let Some(layout) = &layout {
+                data::watch::start(app.handle(), layout);
+            }
             let display = display::Display::new();
             app.manage(display.clone());
             // The question, when a device with USB debugging is joined, whether it is to be the extra screen
@@ -96,6 +114,7 @@ pub fn run() {
             tunnel::set_tunnel_options,
             tunnel::tunnel_setup,
             tunnel::tunnel_stop_os_tailscale,
+            data::watch::settings_error,
             display::display_status,
             display::display_start,
             display::display_stop,

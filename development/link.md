@@ -88,7 +88,7 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 
 ## PC
 
-Pinohub のデスクトップ版が、設定のフォルダの `pinohub/config.json` に、`{"schema_version":1,"server_url":"http://…"}` を置く（「設定」→「サーバー」で保存したとき）。アプリはこのファイルを読む（Pinohub が動いていなくてもよい）。同じファイルに、Pinohub の `beta` と `device_id` もある。書くときは、知らないキーを残す。
+Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` の `server_url` にサーバーのアドレスを置き（[data.md](data.md)）、旧版の `<設定のフォルダ>/pinohub/config.json` の `server_url` にも書く。アプリは `settings.jsonc`、無ければ `config.json` を読む（Pinohub が動いていなくてもよい）。書くときは、知らないキーを残す。
 
 ### 起動しているアプリとの受け渡し（PC）
 

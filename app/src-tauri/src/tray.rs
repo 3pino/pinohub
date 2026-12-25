@@ -216,7 +216,7 @@ pub fn present() -> bool {
 /// of a new version is the exception: an update restarts pinohub with the arguments it had (`--hidden`, when it
 /// was started at login), and without a window there is no sign that the update finished.
 pub fn open_first_window(app: &App) {
-    let first_of_version = crate::apps::store::first_start_of_version(env!("CARGO_PKG_VERSION"));
+    let first_of_version = crate::data::store::first_start_of_version(env!("CARGO_PKG_VERSION"));
     if present() && std::env::args().any(|a| a == HIDDEN_ARG) && !first_of_version {
         return;
     }

@@ -14,7 +14,6 @@ mod linux;
 mod parse;
 mod release;
 mod signature;
-pub(crate) mod store;
 #[cfg(windows)]
 mod windows;
 
@@ -23,6 +22,7 @@ use linux as platform;
 #[cfg(windows)]
 use windows as platform;
 
+use crate::data::store;
 use catalog::Entry;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -250,10 +250,9 @@ fn download_dir_in(base: &Path, id: &str) -> Result<PathBuf, String> {
 }
 
 fn downloads_dir(id: &str) -> Result<PathBuf, String> {
-    let base = dirs::cache_dir()
+    let base = crate::data::layout()
         .ok_or("no cache folder")?
-        .join("pinohub")
-        .join("downloads");
+        .downloads_dir();
     download_dir_in(&base, id)
 }
 
