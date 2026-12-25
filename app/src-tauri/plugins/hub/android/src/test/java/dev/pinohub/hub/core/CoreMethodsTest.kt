@@ -39,6 +39,20 @@ class CoreMethodsTest {
         for (name in listOf("TunnelService", "TunnelSettings", "PushClient", "Diagnostics", "Clips.", "Report.", "Libbox", "ShizukuShell.state", "ShizukuShell.exec")) {
             assertTrue("HubPlugin uses $name", !text.contains(name))
         }
+        // The settings and the data folder are the core's: it moves them once, so the processes can start in any order
+        for (file in listOf("HubPlugin.kt", "diag/DiagBridge.kt")) {
+            for (name in listOf("TunnelSettings", "CopySettings", "DataFolder", "TunnelPaths", "SharedPreferences(")) {
+                assertTrue("$file uses $name", !source(file).contains(name))
+            }
+        }
+    }
+
+    @Test
+    fun theHubsComponentsRunInTheCoresProcess() {
+        // CoreProvider runs Hub.init (and the data folder's move) before the service and the receivers there
+        val manifest = File("src/main/AndroidManifest.xml").readText()
+        assertTrue(manifest.contains("dev.pinohub.hub.core.CoreProvider"))
+        assertTrue(!manifest.contains("android:process="))
     }
 
     @Test

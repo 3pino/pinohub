@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.16-beta.7
+最終更新: v0.3.16-beta.8
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -97,7 +97,7 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 
 - 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（診断ログのコアの部分・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
 - 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報のみで済むもの（アプリの版とアイコン）
-- 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く
+- 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く。設定の正本はファイルで、コアのプロセスが写しとそろえる（[data.md](data.md#android)）
 - Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
 - Kotlin のログ（`AppLog`）は両方のプロセスが `native.log` に書く。行に `[core]`・`[ui]` が付く（[diagnostics.md](diagnostics.md)）。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
@@ -116,12 +116,12 @@ Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じ�
 - `OTHER` / `FREEZER` / `EXCESSIVE_RESOURCE_USAGE`: 電池・スタンバイバケット・フリーザーなどのシステムの制限
 - 理由が無い停止: 他のアプリが VPN を始めた（`onRevoke`。ログに `VPN revoked`）か、アプリから停止した
 
-Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が `files/tunnel/CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」（クラッシュの記録の部分）は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
+Go のコアの最期の出力（`fatal error` や `panic` の理由と goroutine の一覧）は、libbox が作業フォルダ（`files/3pino-works/pinohub/secrets/libbox/`）の `CrashReport-pinohub.log` に書く。次の `Libbox.setup` で `crash_reports/<時刻>/go.log`（と `metadata.json`）へ移して、空のファイルを作り直すので、動いているプロセスでは、このファイルはいつも空。レポートの「core crash reports」（クラッシュの記録の部分）は、`crash_reports/` の新しい 3 件の先頭（理由が先頭にある）を出す。
 
 終了コード 0 の `EXIT_SELF`（コードが `exit(0)` を呼んだ）は、Go のクラッシュではない（Go の `fatal error` は終了コード 2 で、`crash_reports/` に残る）。誰が呼んだかは、2 つで調べる:
 
 - `ExitTrace`: Java の `System.exit` が呼ばれると、JVM のシャットダウンフックが `native.log` に「System.exit was called; callers」と、`System.exit` の中にいるスレッドのスタックを書く。何も書かれていなければ、ネイティブ（Go のコアの `os.Exit`）から終わっている
-- `CoreLogs`: コアが動いている間は、`files/tunnel/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
+- `CoreLogs`: コアが動いている間は、`files/3pino-works/pinohub/local/core.running` がある。止め方が正常なら消える。次の起動で残っていれば、前の回は予期せず終わっている。その回のコアのログは `core.lost.1.log`（新しい 3 件を `core.lost.3.log` まで）に残し、レポートの「core log: a run that ended unexpectedly」に出す。更新による停止やユーザーの停止は、理由で分かるので残さない（`core.prev.log` に回す）。Tailscale の制御サーバーが終了を指示すると、コアは `exiting process with status N per controlplane` と書いて `os.Exit` する（sagernet/tailscale の `control/controlclient/direct.go`）ので、その行がこのログの末尾に出るはず
 
 システムがプロセスを止めたあとの復帰は、まず `START_STICKY` に任せる。復帰の呼び出し（intent が null）は、`wantRunning` が false なら何もしない。`startForeground` が拒否されても、プロセスは終わらせず、ログに残す。
 

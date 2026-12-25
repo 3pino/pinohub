@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android 11 and earlier: the same as pinohub_data_extraction_rules.xml. -->
+<full-backup-content>
+    <exclude domain="file" path="tunnel" />
+    <exclude domain="file" path="3pino-works/pinohub/secrets" />
+    <exclude domain="file" path="3pino-works/pinohub/local" />
+</full-backup-content>

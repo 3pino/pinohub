@@ -1,0 +1,484 @@
+package dev.pinohub.hub.data
+
+import android.content.Context
+import android.content.SharedPreferences
+import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.copy.CopySettings
+import dev.pinohub.hub.display.DisplayChoices
+import dev.pinohub.hub.display.DisplayOrientation
+import dev.pinohub.hub.push.PushProtocol
+import dev.pinohub.hub.tunnel.TunnelOptions
+import dev.pinohub.hub.tunnel.TunnelSettings
+import org.json.JSONArray
+import org.json.JSONException
+import org.json.JSONObject
+import java.io.File
+import java.io.FileOutputStream
+import java.io.IOException
+import java.nio.file.Files
+import java.nio.file.StandardCopyOption
+import java.nio.file.attribute.PosixFilePermissions
+import java.security.MessageDigest
+
+/**
+ * Pinohub's files on Android: `files/3pino-works/pinohub/` (development/data.md, "Android").
+ *
+ * The files are the master copy of the settings. The SharedPreferences of the versions before keep a copy of each
+ * value, and the app reads that copy: the service, the receivers, LinkProvider and the masking of the log read
+ * settings as soon as the process starts. [sync] keeps the two the same: the files win, except for a value of the
+ * copy that changed since the last sync (the screen saved it, or an older version ran in between).
+ *
+ * [start] moves the settings and the node's state here once. The old `files/tunnel/` and the SharedPreferences are
+ * not removed, and until everything is placed (`local/migration-state.json`) the old folder stays in use.
+ *
+ * Only the core's process uses this: [dev.pinohub.hub.Hub.init] starts it before anything else of that process
+ * runs, and the screen's process asks the core through CoreProvider.
+ */
+class DataFolder(
+    private val filesDir: File,
+    private val tunnel: SharedPreferences,
+    private val copy: SharedPreferences,
+    private val info: (String) -> Unit,
+    private val warn: (String) -> Unit,
+) {
+    private val root = root(filesDir)
+    private val secrets = File(root, "secrets")
+    private val local = File(root, "local")
+    private val oldState = File(filesDir, "tunnel/tailscale")
+    private val newState = File(secrets, TAILSCALE_STATE)
+
+    /** Moves what is not moved yet (never while the core runs: this is the process's start), then syncs. */
+    fun start() = synchronized(LOCK) {
+        if (!moved(filesDir)) {
+            try {
+                move()
+            } catch (t: Throwable) {
+                // The class only: a message can quote a value. Tried again when the core's process starts next
+                failure = t.javaClass.simpleName
+                warn("the files stay in the old folder: the move failed ($failure)")
+                return@synchronized
+            }
+            info("moved the settings and the node's state to $DIR")
+        }
+        failure = null
+        val record = File(local, RECORD)
+        if (record.exists() && runCatching { JSONObject(record.readText()) }.isFailure) {
+            warn("$RECORD cannot be read; the unified folder stays in use")
+        }
+        runCatching { takeOverState() }
+            .onFailure { warn("the old folder's node state is not taken over (${it.javaClass.simpleName})") }
+        sync()
+    }
+
+    /** Brings the files and the copy in SharedPreferences together. Does nothing before the move. */
+    fun sync() {
+        synchronized(LOCK) {
+            if (!moved(filesDir)) return
+            runCatching { merge() }.onFailure { warn("the settings are not synced (${it.javaClass.simpleName})") }
+        }
+    }
+
+    // ---- the move ----
+
+    private fun move() {
+        makeDirs()
+        var placedState = false
+        try {
+            // The node's state first: what follows only points at it
+            if (oldState.exists()) {
+                placeState()
+                placedState = true
+            }
+            val stored = tunnel.all
+            val storedCopy = copy.all
+            val values = ITEMS.associateWith { raw(it, stored, storedCopy) }
+            // As TunnelSettings reads it: without the flag, a device that joined the tailnet is set up. Unknown
+            // otherwise: the key is left out, so that this stays so
+            val joined = if (oldState.list().isNullOrEmpty()) null else true
+            fun content(place: Place) = JSONObject().also { json ->
+                if (place == Place.SETTINGS) json.put(SCHEMA, SCHEMA_VERSION)
+                for (item in ITEMS) {
+                    if (item.place != place) continue
+                    val value = values[item] ?: if (item.key == ONBOARDED) joined else item.default
+                    if (value != null) put(json, item, value)
+                }
+            }
+            // The settings last, all keys at once
+            for (place in listOf(Place.SECRETS, Place.DEVICE, Place.SETTINGS)) {
+                writeMoved(file(place), bytes(content(place)), keepOld = place != Place.SECRETS)
+            }
+            val seen = JSONObject()
+            for (item in ITEMS) seen.put(item.path, digest(values[item]))
+            write(stateFile(), bytes(JSONObject().put(SEEN, seen).put(TAILNET, stateDigest(oldState) ?: "")))
+            record()
+        } catch (t: Throwable) {
+            // Nothing may stay that a later run would take for the node's state (the old one stays in use)
+            staging(newState).deleteRecursively()
+            if (placedState) newState.deleteRecursively()
+            throw t
+        }
+    }
+
+    /** Writes [body] to [file]; a different file that is there is set aside first when [keepOld]. */
+    private fun writeMoved(file: File, body: ByteArray, keepOld: Boolean) {
+        if (keepOld && file.exists() && !file.readBytes().contentEquals(body)) setAside(file, "before-migration")
+        write(file, body)
+    }
+
+    private fun record() {
+        val record = JSONObject().put(SCHEMA, SCHEMA_VERSION).put("migratedIds", JSONArray().put(SETTINGS_ID))
+        write(File(local, RECORD), bytes(record))
+    }
+
+    // ---- the node's state ----
+
+    /**
+     * Copies the old folder's node state into a folder of its own, then renames it into place: there is never half a
+     * state. Tailscale's logs are left out (they are made again).
+     */
+    private fun placeState() {
+        val staging = staging(newState)
+        staging.deleteRecursively()
+        makeSecretDir(staging)
+        for (from in oldState.walkTopDown().onFail { _, e -> throw e }) {
+            if (from.isDirectory || (from.name.startsWith("tailscaled.log") && from.name.endsWith(".txt"))) continue
+            write(File(staging, from.toRelativeString(oldState)), from.readBytes())
+        }
+        if (newState.exists()) setAside(newState, "before-migration")
+        Files.move(staging.toPath(), newState.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    private fun staging(dir: File) = File(dir.parentFile, "${dir.name}.moving")
+
+    /**
+     * An older version run after the move keeps the node's state in the old folder. When it changed it (it signed in
+     * again, say), that state is the newer one and is taken over. Before the core starts.
+     */
+    private fun takeOverState() {
+        val now = stateDigest(oldState) ?: return
+        val state = readState()
+        val before = if (state.has(TAILNET)) state.optString(TAILNET) else null
+        if (before == now) return
+        // What was there before is not known: the state in use stays
+        if (before != null) {
+            placeState()
+            info("took over the node state of the old folder")
+        }
+        write(stateFile(), bytes(state.put(TAILNET, now)))
+    }
+
+    private fun stateDigest(dir: File): String? {
+        val file = File(dir, "tailscaled.state")
+        return if (file.isFile) sha256(file.readBytes()) else null
+    }
+
+    // ---- the sync ----
+
+    /** Item by item: see the class. A value the file cannot have stays in the file, and the copy stays in use. */
+    private fun merge() {
+        makeDirs()
+        // What apply() has not written yet goes to disk first: a later start must not read an older copy than the
+        // one recorded below, and take it for a change
+        tunnel.edit().commit()
+        copy.edit().commit()
+        val stored = tunnel.all
+        val storedCopy = copy.all
+        val state = readState()
+        val seen = state.optJSONObject(SEEN) ?: JSONObject()
+        val files = Place.entries.associateWith { read(it) }
+        val changed = mutableSetOf<Place>()
+        var tunnelEdit: SharedPreferences.Editor? = null
+        var copyEdit: SharedPreferences.Editor? = null
+        for (item in ITEMS) {
+            val json = files[item.place] ?: continue
+            val inCopy = raw(item, stored, storedCopy)
+            val inFile = fileValue(json, item)
+            val base = seen.optString(item.path)
+            val changedInCopy = inCopy != null && base.isNotEmpty() && digest(inCopy) != base
+            if (inFile === Invalid && !changedInCopy) continue
+            val value = when {
+                changedInCopy || inFile == null -> inCopy
+                else -> inFile
+            }
+            if (value != null) {
+                if (value != inFile) {
+                    put(json, item, value)
+                    changed += item.place
+                }
+                if (value != inCopy) {
+                    val editor = if (item.inCopyPrefs) {
+                        copyEdit ?: copy.edit().also { copyEdit = it }
+                    } else {
+                        tunnelEdit ?: tunnel.edit().also { tunnelEdit = it }
+                    }
+                    when (value) {
+                        is String -> editor.putString(item.key, value)
+                        is Boolean -> editor.putBoolean(item.key, value)
+                        is Int -> editor.putInt(item.key, value)
+                    }
+                }
+            }
+            seen.put(item.path, digest(value))
+        }
+        tunnelEdit?.commit()
+        copyEdit?.commit()
+        for (place in changed) {
+            val json = files.getValue(place)!!
+            if (place == Place.SETTINGS && !json.has(SCHEMA)) json.put(SCHEMA, SCHEMA_VERSION)
+            write(file(place), bytes(json))
+        }
+        // Last: after an interrupted run the same values are merged again
+        write(stateFile(), bytes(state.put(SEEN, seen)))
+    }
+
+    /**
+     * A file's content: empty when there is none; null when it cannot be read (it is left as it is). One that is not
+     * JSON is made again from the copy: the settings and the device's file are kept aside, the secrets are not.
+     */
+    private fun read(place: Place): JSONObject? {
+        val file = file(place)
+        if (!file.exists()) return JSONObject()
+        val text = try {
+            file.readText()
+        } catch (e: IOException) {
+            warn("cannot read ${file.name} (${e.javaClass.simpleName})")
+            return null
+        }
+        return try {
+            JSONObject(text)
+        } catch (_: JSONException) {
+            // Not its message: it quotes the content
+            warn("${file.name} is not JSON; it is made again")
+            if (place == Place.SECRETS) Files.delete(file.toPath()) else setAside(file, "broken")
+            JSONObject()
+        }
+    }
+
+    private fun readState(): JSONObject =
+        runCatching { JSONObject(stateFile().readText()) }.getOrDefault(JSONObject())
+
+    // ---- the files ----
+
+    private fun file(place: Place): File = when (place) {
+        Place.SETTINGS -> File(root, "settings.jsonc")
+        Place.SECRETS -> File(secrets, "tunnel-auth.json")
+        Place.DEVICE -> File(local, "device.json")
+    }
+
+    private fun stateFile() = File(local, "state.json")
+
+    private fun makeDirs() {
+        makeDir(root)
+        makeSecretDir(secrets)
+        makeDir(local)
+    }
+
+    private fun makeDir(dir: File) {
+        if (!dir.isDirectory && !dir.mkdirs() && !dir.isDirectory) throw IOException("cannot make ${dir.name}")
+    }
+
+    private fun makeSecretDir(dir: File) {
+        makeDir(dir)
+        onlyOwner(dir, "rwx------")
+    }
+
+    /** Atomically, readable by the app only. */
+    private fun write(file: File, body: ByteArray) {
+        val dir = file.parentFile ?: throw IOException("no folder for ${file.name}")
+        makeDir(dir)
+        val temp = File(dir, ".${file.name}.tmp")
+        FileOutputStream(temp).use {
+            onlyOwner(temp, "rw-------")
+            it.write(body)
+            it.fd.sync()
+        }
+        Files.move(temp.toPath(), file.toPath(), StandardCopyOption.ATOMIC_MOVE)
+    }
+
+    private fun onlyOwner(file: File, mode: String) {
+        runCatching { Files.setPosixFilePermissions(file.toPath(), PosixFilePermissions.fromString(mode)) }
+    }
+
+    private fun setAside(file: File, why: String) {
+        val aside = File(file.parentFile, "${file.name}.$why-${System.currentTimeMillis()}")
+        Files.move(file.toPath(), aside.toPath())
+        warn("${file.name} is kept as ${aside.name}")
+    }
+
+    // ---- the values ----
+
+    private fun raw(item: Item, stored: Map<String, *>, storedCopy: Map<String, *>): Any? {
+        val value = (if (item.inCopyPrefs) storedCopy else stored)[item.key]
+        return when (item.kind) {
+            Kind.TEXT -> value as? String
+            Kind.FLAG -> value as? Boolean
+            Kind.NUMBER -> value as? Int
+        }
+    }
+
+    /** The item's value in a file: null when it is not there, [Invalid] when it cannot be one. */
+    private fun fileValue(json: JSONObject, item: Item): Any? {
+        val holder = if (item.section == null) {
+            json
+        } else {
+            json.optJSONObject(item.section) ?: return if (json.has(item.section)) Invalid else null
+        }
+        val value = holder.opt(item.name) ?: return null
+        val typed: Any? = when (item.kind) {
+            Kind.TEXT -> value as? String
+            Kind.FLAG -> value as? Boolean
+            Kind.NUMBER -> (value as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
+        }
+        return if (typed != null && item.valid(typed)) typed else Invalid
+    }
+
+    /** Keys beside the known ones stay; a section that is not an object is made anew. */
+    private fun put(json: JSONObject, item: Item, value: Any) {
+        val holder = if (item.section == null) {
+            json
+        } else {
+            json.optJSONObject(item.section) ?: JSONObject().also { json.put(item.section, it) }
+        }
+        holder.put(item.name, value)
+    }
+
+    private fun bytes(json: JSONObject) = (json.toString(2) + "\n").toByteArray()
+
+    private fun digest(value: Any?): String = sha256(
+        when (value) {
+            null -> "-"
+            is String -> "s:$value"
+            is Boolean -> "b:$value"
+            else -> "i:$value"
+        }.toByteArray(),
+    )
+
+    /** So that no secret is repeated in `local/`. */
+    private fun sha256(bytes: ByteArray): String =
+        MessageDigest.getInstance("SHA-256").digest(bytes).joinToString("") { "%02x".format(it) }
+
+    private enum class Place { SETTINGS, SECRETS, DEVICE }
+
+    private enum class Kind { TEXT, FLAG, NUMBER }
+
+    private object Invalid
+
+    /** One value: [path] is its place in [place]'s file (`section.name`), [key] its key in SharedPreferences. */
+    private class Item(
+        val place: Place,
+        val path: String,
+        val key: String,
+        val kind: Kind,
+        /** Written at the move when SharedPreferences has none; null: the key is left out. */
+        val default: Any?,
+        /** In the clipboard feature's preferences, not the tunnel's. */
+        val inCopyPrefs: Boolean = false,
+        val valid: (Any) -> Boolean = { true },
+    ) {
+        val section: String? = if ('.' in path) path.substringBefore('.') else null
+        val name: String = path.substringAfter('.')
+    }
+
+    companion object {
+        const val DIR = "3pino-works/pinohub"
+        private const val TAILSCALE_STATE = "tailscale-state"
+        private const val RECORD = "migration-state.json"
+        private const val SCHEMA = "schemaVersion"
+        private const val SCHEMA_VERSION = 1
+
+        /** Recorded in `local/migration-state.json` once everything is placed. Never change it. */
+        private const val SETTINGS_ID = "settings"
+
+        // The keys of local/state.json
+        private const val SEEN = "prefs"
+        private const val TAILNET = "tailnet"
+
+        private const val ONBOARDED = "onboarded"
+        private const val TAG = "DataFolder"
+        private val LOCK = Any()
+
+        /** Why the move failed in this process, for the report. */
+        @Volatile
+        private var failure: String? = null
+
+        private val defaults = TunnelOptions()
+
+        private val ITEMS = listOf(
+            Item(Place.SETTINGS, "server_url", "server_url", Kind.TEXT, "") { isAddress(it as String) },
+            Item(Place.SETTINGS, "beta", "beta", Kind.FLAG, false),
+            Item(Place.SETTINGS, ONBOARDED, ONBOARDED, Kind.FLAG, null),
+            Item(Place.SETTINGS, "tunnel.hostname", "hostname", Kind.TEXT, defaults.hostname),
+            Item(Place.SETTINGS, "tunnel.controlUrl", "control_url", Kind.TEXT, defaults.controlUrl),
+            Item(Place.SETTINGS, "tunnel.useAdguard", "use_adguard", Kind.FLAG, defaults.useAdguard),
+            Item(Place.SETTINGS, "tunnel.proxyPort", "proxy_port", Kind.NUMBER, defaults.proxyPort) { isPort(it as Int) },
+            Item(Place.SETTINGS, "tunnel.exitEnabled", "exit_enabled", Kind.FLAG, defaults.exitEnabled),
+            Item(Place.SETTINGS, "tunnel.exitHost", "exit_host", Kind.TEXT, defaults.exitHost),
+            Item(Place.SETTINGS, "tunnel.exitPort", "exit_port", Kind.NUMBER, defaults.exitPort) { isPort(it as Int) },
+            Item(Place.SETTINGS, "tunnel.powerMode", "power_mode", Kind.TEXT, defaults.powerMode) {
+                (it as String) in TunnelOptions.POWER_MODES
+            },
+            Item(Place.SETTINGS, "tunnel.excludedDomains", "excluded_domains", Kind.TEXT, defaults.excludedDomains),
+            Item(Place.SETTINGS, "display.scale", "display_scale", Kind.NUMBER, DisplayChoices.SCALES.first()) {
+                (it as Int) in DisplayChoices.SCALES
+            },
+            Item(Place.SETTINGS, "display.fps", "display_fps", Kind.NUMBER, DisplayChoices.RATES.first()) {
+                (it as Int) in DisplayChoices.RATES
+            },
+            Item(Place.SETTINGS, "display.orientation", "display_orientation", Kind.TEXT, DisplayOrientation.DEVICE) {
+                (it as String) in DisplayOrientation.ALL
+            },
+            Item(Place.SETTINGS, "copy_auto_send", "wanted", Kind.FLAG, false, inCopyPrefs = true),
+            Item(Place.SECRETS, "authKey", "auth_key", Kind.TEXT, defaults.authKey),
+            Item(Place.SECRETS, "exitUser", "exit_user", Kind.TEXT, defaults.exitUser),
+            Item(Place.SECRETS, "exitPassword", "exit_password", Kind.TEXT, defaults.exitPassword),
+            Item(Place.SECRETS, "adguardPassword", "adguard_pw", Kind.TEXT, ""),
+            Item(Place.SECRETS, "adguardVpnPassword", "adguard_vpn_pw", Kind.TEXT, ""),
+            Item(Place.DEVICE, "device_id", "device_id", Kind.TEXT, null) { (it as String).isNotEmpty() },
+            Item(Place.DEVICE, "autostart", "start_on_boot", Kind.FLAG, false),
+        )
+
+        private fun isPort(port: Int) = port in 1..65535
+
+        /** Empty, or an `http` / `https` address: what the other apps read too. */
+        private fun isAddress(url: String) =
+            url.isEmpty() || ((url.startsWith("http://") || url.startsWith("https://")) && PushProtocol.normalizeServer(url) != null)
+
+        fun root(filesDir: File) = File(filesDir, DIR)
+
+        /**
+         * Whether the files are in the unified folder. A record that cannot be read says so too: it is written only
+         * once everything is placed, and the old folder is not what was last used.
+         */
+        fun moved(filesDir: File): Boolean {
+            val record = File(root(filesDir), "local/$RECORD")
+            if (!record.exists()) return false
+            val ids = runCatching {
+                val json = JSONObject(record.readText())
+                if (json.optInt(SCHEMA, SCHEMA_VERSION) > SCHEMA_VERSION) return true
+                json.getJSONArray("migratedIds")
+            }.getOrElse { return true }
+            return (0 until ids.length()).any { ids.optString(it) == SETTINGS_ID }
+        }
+
+        /** One line for the diagnostic report. */
+        fun describe(filesDir: File): String = when {
+            moved(filesDir) -> "files/$DIR"
+            else -> "old folder, files/tunnel" + (failure?.let { " (the move failed: $it)" } ?: "")
+        }
+
+        private fun of(context: Context): DataFolder {
+            val app = context.applicationContext
+            return DataFolder(
+                app.filesDir,
+                app.getSharedPreferences(TunnelSettings.PREFS, Context.MODE_PRIVATE),
+                app.getSharedPreferences(CopySettings.PREFS, Context.MODE_PRIVATE),
+                info = { AppLog.i(TAG, it, change = true) },
+                warn = { AppLog.w(TAG, it, change = true) },
+            )
+        }
+
+        fun start(context: Context) = of(context).start()
+
+        fun sync(context: Context) = of(context).sync()
+    }
+}

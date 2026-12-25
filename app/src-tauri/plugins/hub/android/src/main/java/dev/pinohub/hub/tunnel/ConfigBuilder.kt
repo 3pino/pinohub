@@ -1,25 +1,56 @@
 package dev.pinohub.hub.tunnel
 
+import dev.pinohub.hub.data.DataFolder
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/** Where the core keeps its files (under the app's files dir). */
-class TunnelPaths(filesDir: File) {
-    val base = File(filesDir, "tunnel")
-    val temp = File(base, "tmp")
-    val log = File(base, "core.log")
-    val prevLog = File(base, "core.prev.log")
-
+/**
+ * Where the core keeps its files: in the unified folder, or in `files/tunnel/` as the versions before did (until the
+ * files were moved; see [DataFolder]). [of] gives the one in use.
+ */
+class TunnelPaths private constructor(
+    /** libbox's own folder: its socket, the config it was given (with the auth key) and its crash reports. */
+    val base: File,
+    private val logs: File,
+    val tailscaleState: File,
     /** Exists while a core runs; found at the next start, that run did not stop cleanly (see [CoreLogs]). */
-    val running = File(base, "core.running")
+    val running: File,
+) {
+    /** The old folder. */
+    constructor(filesDir: File) : this(
+        File(filesDir, "tunnel"),
+        File(filesDir, "tunnel"),
+        File(filesDir, "tunnel/tailscale"),
+        File(filesDir, "tunnel/core.running"),
+    )
+
+    val temp = File(base, "tmp")
+    val log = File(logs, "core.log")
+    val prevLog = File(logs, "core.prev.log")
 
     /** The log of a run that ended unexpectedly; 1 is the newest. */
-    fun lostLog(n: Int) = File(base, "core.lost.$n.log")
-    val tailscaleState = File(base, "tailscale")
+    fun lostLog(n: Int) = File(logs, "core.lost.$n.log")
 
     /** The Go core's crash output of earlier runs, one folder each (libbox archives it at the next setup; see [CrashReports]). */
     val crashReports = File(base, "crash_reports")
+
+    /** Makes the folders the core and pinohub write into. */
+    fun makeDirs() {
+        listOfNotNull(base, temp, log.parentFile, running.parentFile).forEach { it.mkdirs() }
+    }
+
+    companion object {
+        fun unified(root: File) = TunnelPaths(
+            File(root, "secrets/libbox"),
+            File(root, "logs"),
+            File(root, "secrets/tailscale-state"),
+            File(root, "local/core.running"),
+        )
+
+        fun of(filesDir: File) =
+            if (DataFolder.moved(filesDir)) unified(DataFolder.root(filesDir)) else TunnelPaths(filesDir)
+    }
 }
 
 /**

@@ -7,6 +7,7 @@ import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.ProcessMemory
 import dev.pinohub.hub.copy.CopyWatch
+import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.tunnel.Checks
 import dev.pinohub.hub.tunnel.ConfigBuilder
@@ -79,6 +80,7 @@ object DiagReport {
         val o = TunnelService.runningOptions ?: settings.effectiveOptions
         val sb = StringBuilder()
         sb.append("core: ${TunnelService.coreVersion()}\n")
+        sb.append("data: ${DataFolder.describe(context.filesDir)}\n")
         sb.append("device: ${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE} (API ${Build.VERSION.SDK_INT})\n")
         sb.append("service state: ${TunnelService.state}")
         if (TunnelService.lastError.isNotEmpty()) sb.append("  lastError: ${TunnelService.lastError}")
@@ -137,7 +139,7 @@ object DiagReport {
                 }
             "config (secrets masked)" -> {
                 val o = TunnelService.runningOptions ?: TunnelSettings(context).effectiveOptions
-                ConfigBuilder.mask(ConfigBuilder.build(TunnelPaths(context.filesDir), o, Build.MODEL))
+                ConfigBuilder.mask(ConfigBuilder.build(TunnelPaths.of(context.filesDir), o, Build.MODEL))
             }
             "connection test" -> prefs(context).getString(CONNECTION_TEST, null) ?: "(not run yet)"
             "external IP" -> prefs(context).getString(EXTERNAL_IP, null) ?: "(not checked yet)"
@@ -148,7 +150,7 @@ object DiagReport {
 
     /** The core's logs: this run, the one before, and the runs that ended unexpectedly. */
     fun logs(context: Context): List<LogPart> {
-        val paths = TunnelPaths(context.filesDir)
+        val paths = TunnelPaths.of(context.filesDir)
         val secrets = secrets(context)
         val controlUrls = controlUrls(context)
         val hide = { text: String -> DiagMask.mask(text, secrets, controlUrls) }
@@ -193,7 +195,7 @@ object DiagReport {
 
     /** The Go core's last words of earlier runs, for the report's crash section. */
     fun crash(context: Context): List<String> =
-        CrashReports.render(TunnelPaths(context.filesDir).crashReports) { mask(context, it) }
+        CrashReports.render(TunnelPaths.of(context.filesDir).crashReports) { mask(context, it) }
             ?.let { listOf("core crash reports (the Go core's last words, newest first): $it") }
             ?: emptyList()
 
@@ -237,7 +239,7 @@ object DiagReport {
 
     /** The delete button: the core's logs, its crash reports and the kept test results. */
     fun clear(context: Context) {
-        val paths = TunnelPaths(context.filesDir)
+        val paths = TunnelPaths.of(context.filesDir)
         paths.prevLog.delete()
         for (n in 1..CoreLogs.KEEP) paths.lostLog(n).delete()
         // A running core keeps writing it: emptied, not removed

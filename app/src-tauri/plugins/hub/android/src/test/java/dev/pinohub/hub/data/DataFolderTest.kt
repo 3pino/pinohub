@@ -1,0 +1,410 @@
+package dev.pinohub.hub.data
+
+import android.content.SharedPreferences
+import dev.pinohub.hub.tunnel.TunnelPaths
+import org.json.JSONObject
+import org.junit.After
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertTrue
+import org.junit.Test
+import java.io.File
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermissions
+import java.util.concurrent.CopyOnWriteArrayList
+import java.util.concurrent.CountDownLatch
+import kotlin.concurrent.thread
+
+/** The move to `files/3pino-works/pinohub/` and the copy in SharedPreferences (development/data.md, "Android"). */
+class DataFolderTest {
+    private val files: File = Files.createTempDirectory("pinohub-data").toFile()
+    private val tunnel = FakePrefs()
+    private val copy = FakePrefs()
+    private val log = CopyOnWriteArrayList<String>()
+
+    private val root = File(files, "3pino-works/pinohub")
+    private val settings = File(root, "settings.jsonc")
+    private val secrets = File(root, "secrets/tunnel-auth.json")
+    private val device = File(root, "local/device.json")
+    private val record = File(root, "local/migration-state.json")
+    private val oldState = File(files, "tunnel/tailscale/tailscaled.state")
+    private val newState = File(root, "secrets/tailscale-state/tailscaled.state")
+
+    private val secretValues = listOf("tskey-auth-SECRET1", "exit-user-SECRET2", "exit-pass-SECRET3", "adg-SECRET4", "vpn-SECRET5", "node-key-SECRET6")
+
+    @After
+    fun cleanUp() {
+        files.deleteRecursively()
+    }
+
+    private fun folder() = DataFolder(files, tunnel, copy, info = { log.add(it) }, warn = { log.add(it) })
+
+    private fun start() = folder().start()
+
+    private fun json(file: File) = JSONObject(file.readText())
+
+    private fun asides(dir: File) = dir.list().orEmpty().filter { ".before-migration-" in it || ".broken-" in it }
+
+    /** The settings and the node's state as a version before this one keeps them. */
+    private fun oldInstall() {
+        tunnel.values.putAll(
+            mapOf(
+                "auth_key" to secretValues[0],
+                "exit_user" to secretValues[1],
+                "exit_password" to secretValues[2],
+                "adguard_pw" to secretValues[3],
+                "adguard_vpn_pw" to secretValues[4],
+                "hostname" to "pixel",
+                "control_url" to "https://hs.example",
+                "use_adguard" to false,
+                "proxy_port" to 1999,
+                "exit_enabled" to false,
+                "exit_host" to "10.0.0.1",
+                "exit_port" to 2080,
+                "power_mode" to "derp",
+                "excluded_domains" to "example.com\nexample.org",
+                "server_url" to "http://100.1.2.3:8100",
+                "beta" to true,
+                "display_scale" to 50,
+                "display_fps" to 30,
+                "display_orientation" to "portrait",
+                "start_on_boot" to true,
+                "want_running" to true,
+                "device_id" to "device-123",
+                "push_last_seq" to 42L,
+            ),
+        )
+        copy.values["wanted"] = true
+        oldState.parentFile!!.mkdirs()
+        oldState.writeText(secretValues[5])
+        File(oldState.parentFile, "tailscaled.log1.txt").writeText("a log")
+        File(oldState.parentFile, "certs").mkdirs()
+        File(oldState.parentFile, "certs/a.crt").writeText("cert")
+        File(files, "tunnel/core.log").writeText("old log")
+    }
+
+    @Test
+    fun aFreshInstallUsesTheNewFolder() {
+        assertFalse(DataFolder.moved(files))
+        assertEquals(File(files, "tunnel/tailscale"), TunnelPaths.of(files).tailscaleState)
+
+        start()
+
+        assertTrue(DataFolder.moved(files))
+        assertEquals(File(root, "secrets/tailscale-state"), TunnelPaths.of(files).tailscaleState)
+        assertEquals("""["settings"]""", json(record).getJSONArray("migratedIds").toString())
+        val s = json(settings)
+        for (key in listOf("schemaVersion", "server_url", "beta", "tunnel", "display", "copy_auto_send")) {
+            assertTrue("no $key", s.has(key))
+        }
+        // Not known: TunnelSettings decides it, as before (a device that joined the tailnet is set up)
+        assertFalse(s.has("onboarded"))
+        assertFalse(tunnel.contains("onboarded"))
+        assertEquals(1081, s.getJSONObject("tunnel").getInt("proxyPort"))
+        assertEquals("", json(secrets).getString("authKey"))
+        assertFalse(json(device).has("device_id"))
+        // Nothing of the node: the core makes it
+        assertFalse(File(root, "secrets/tailscale-state").exists())
+    }
+
+    @Test
+    fun theOldSettingsAndTheNodesStateMove() {
+        oldInstall()
+        val before = HashMap(tunnel.values)
+
+        start()
+
+        assertTrue(DataFolder.moved(files))
+        val s = json(settings)
+        assertEquals("http://100.1.2.3:8100", s.getString("server_url"))
+        assertTrue(s.getBoolean("beta"))
+        // No flag was saved: a device that joined the tailnet is set up
+        assertTrue(s.getBoolean("onboarded"))
+        assertTrue(s.getBoolean("copy_auto_send"))
+        val t = s.getJSONObject("tunnel")
+        assertEquals("pixel", t.getString("hostname"))
+        assertEquals("https://hs.example", t.getString("controlUrl"))
+        assertFalse(t.getBoolean("useAdguard"))
+        assertEquals(1999, t.getInt("proxyPort"))
+        assertFalse(t.getBoolean("exitEnabled"))
+        assertEquals("10.0.0.1", t.getString("exitHost"))
+        assertEquals(2080, t.getInt("exitPort"))
+        assertEquals("derp", t.getString("powerMode"))
+        assertEquals("example.com\nexample.org", t.getString("excludedDomains"))
+        val d = s.getJSONObject("display")
+        assertEquals(50, d.getInt("scale"))
+        assertEquals(30, d.getInt("fps"))
+        assertEquals("portrait", d.getString("orientation"))
+        val a = json(secrets)
+        assertEquals(
+            secretValues.take(5),
+            listOf("authKey", "exitUser", "exitPassword", "adguardPassword", "adguardVpnPassword").map { a.getString(it) },
+        )
+        assertEquals("device-123", json(device).getString("device_id"))
+        assertTrue(json(device).getBoolean("autostart"))
+        assertEquals(secretValues[5], newState.readText())
+        assertEquals("cert", File(newState.parentFile, "certs/a.crt").readText())
+        assertFalse(File(newState.parentFile, "tailscaled.log1.txt").exists())
+        // The old folder and the copy stay as they were (the flag now said outright)
+        assertEquals(secretValues[5], oldState.readText())
+        assertTrue(File(oldState.parentFile, "tailscaled.log1.txt").exists())
+        assertEquals(before + ("onboarded" to true), HashMap(tunnel.values))
+        // Only the app reads the secrets
+        assertEquals("rw-------", mode(secrets))
+        assertEquals("rw-------", mode(newState))
+        assertEquals("rwx------", mode(File(root, "secrets")))
+    }
+
+    @Test
+    fun aSecondStartCopiesNothingAgain() {
+        oldInstall()
+        start()
+        newState.writeText("written by the core since")
+        val written = settings.readText()
+
+        start()
+
+        assertEquals("written by the core since", newState.readText())
+        assertEquals(written, settings.readText())
+        assertEquals(emptyList<String>(), asides(root) + asides(File(root, "secrets")))
+    }
+
+    @Test
+    fun whatIsSavedOrEditedReachesTheOtherSide() {
+        oldInstall()
+        start()
+        // Saved by the screen: in SharedPreferences
+        tunnel.values["server_url"] = "http://100.9.9.9:8100"
+        tunnel.values["auth_key"] = ""
+        copy.values["wanted"] = false
+        // Edited in the file
+        settings.writeText(json(settings).also { it.getJSONObject("tunnel").put("hostname", "edited") }.toString())
+
+        folder().sync()
+
+        assertEquals("http://100.9.9.9:8100", json(settings).getString("server_url"))
+        assertFalse(json(settings).getBoolean("copy_auto_send"))
+        assertEquals("", json(secrets).getString("authKey"))
+        assertEquals("edited", tunnel.values["hostname"])
+        assertEquals("edited", json(settings).getJSONObject("tunnel").getString("hostname"))
+    }
+
+    @Test
+    fun afterAnOlderVersionOnlyWhatItChangedIsTaken() {
+        oldInstall()
+        start()
+        // This version's side moved on: a hand edit, and the node's state
+        settings.writeText(json(settings).put("beta", false).toString())
+        newState.writeText("newer state of this version")
+        folder().sync()
+        // Edited again after the last sync: the file has a value the copy does not
+        settings.writeText(json(settings).also { it.getJSONObject("tunnel").put("exitPort", 3080) }.toString())
+        // An older version runs: it saves another host name, the rest as it reads it
+        tunnel.values["hostname"] = "from-the-old-version"
+
+        start()
+
+        assertEquals("from-the-old-version", json(settings).getJSONObject("tunnel").getString("hostname"))
+        assertEquals(3080, tunnel.values["exit_port"])
+        assertEquals(false, tunnel.values["beta"])
+        // It did not sign in again: the state in use stays
+        assertEquals("newer state of this version", newState.readText())
+
+        // It signs in again: that state is taken over
+        oldState.writeText("node of the old version")
+        start()
+        assertEquals("node of the old version", newState.readText())
+    }
+
+    @Test
+    fun aMoveThatFailsKeepsTheOldFolderAndIsTriedAgain() {
+        oldInstall()
+        // The settings cannot be placed: the state and the secrets are already there by then
+        File(settings, "in the way").mkdirs()
+        val before = HashMap(tunnel.values)
+
+        start()
+
+        assertFalse(DataFolder.moved(files))
+        assertFalse(record.exists())
+        assertEquals(File(files, "tunnel/tailscale"), TunnelPaths.of(files).tailscaleState)
+        assertEquals(before, HashMap(tunnel.values))
+        assertEquals(secretValues[5], oldState.readText())
+        // Nothing stays that would be taken for the node's state later
+        assertFalse(File(root, "secrets/tailscale-state").exists())
+        assertFalse(File(root, "secrets/tailscale-state.moving").exists())
+        assertTrue(DataFolder.describe(files).contains("old folder"))
+        // What is saved meanwhile is what moves
+        folder().sync()
+        tunnel.values["hostname"] = "saved-while-old"
+        oldState.writeText("the old state, changed since")
+        settings.deleteRecursively()
+
+        start()
+
+        assertTrue(DataFolder.moved(files))
+        assertEquals("saved-while-old", json(settings).getJSONObject("tunnel").getString("hostname"))
+        assertEquals("the old state, changed since", newState.readText())
+    }
+
+    @Test
+    fun aNodeStateThatCannotBeReadStopsTheMove() {
+        oldInstall()
+        Files.createSymbolicLink(File(oldState.parentFile, "broken").toPath(), File(files, "nothing").toPath())
+
+        start()
+
+        assertFalse(DataFolder.moved(files))
+        assertFalse(File(root, "secrets/tailscale-state").exists())
+        assertFalse(settings.exists())
+    }
+
+    @Test
+    fun brokenFilesNeverLookLikeNoSettings() {
+        oldInstall()
+        start()
+        val values = HashMap(tunnel.values)
+        settings.writeText("{ \"server_url\": ")
+        secrets.writeText("garbage ${secretValues[0]}")
+
+        folder().sync()
+
+        assertEquals(values, HashMap(tunnel.values))
+        assertEquals("http://100.1.2.3:8100", json(settings).getString("server_url"))
+        assertEquals(1, json(settings).getInt("schemaVersion"))
+        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        // The settings that were there are kept; the secrets are not copied aside
+        assertEquals("{ \"server_url\": ", File(root, asides(root).single()).readText())
+        assertEquals(emptyList<String>(), asides(File(root, "secrets")))
+
+        // A value the file cannot have stays in the file, and the copy stays in use
+        settings.writeText(json(settings).also { it.getJSONObject("tunnel").put("proxyPort", "many") }.toString())
+        folder().sync()
+        assertEquals(1999, tunnel.values["proxy_port"])
+        assertEquals("many", json(settings).getJSONObject("tunnel").getString("proxyPort"))
+        // ... until the screen saves another one
+        tunnel.values["proxy_port"] = 2999
+        folder().sync()
+        assertEquals(2999, json(settings).getJSONObject("tunnel").getInt("proxyPort"))
+
+        // A record that cannot be read does not bring back the old folder, and says so
+        record.writeText("{")
+        start()
+        assertTrue(DataFolder.moved(files))
+        assertTrue(log.any { "migration-state.json cannot be read" in it })
+    }
+
+    @Test
+    fun startsAtTheSameTimeMoveOnce() {
+        oldInstall()
+        val go = CountDownLatch(1)
+        val threads = (1..8).map {
+            thread {
+                go.await()
+                start()
+            }
+        }
+        go.countDown()
+        threads.forEach { it.join() }
+
+        assertTrue(DataFolder.moved(files))
+        assertEquals(1, log.count { it.startsWith("moved ") })
+        assertEquals(secretValues[5], newState.readText())
+        assertEquals(emptyList<String>(), asides(root) + asides(File(root, "secrets")) + asides(File(root, "local")))
+    }
+
+    @Test
+    fun noSecretReachesTheSettingsTheRecordsOrTheLog() {
+        oldInstall()
+        File(settings, "in the way").mkdirs()
+        start()
+        settings.deleteRecursively()
+        start()
+        tunnel.values["auth_key"] = "tskey-auth-SECRET7"
+        folder().sync()
+        secrets.writeText("garbage ${secretValues[2]}")
+        settings.writeText("garbage")
+        folder().sync()
+
+        assertNotEquals(0, log.size)
+        val open = listOf(settings, device, record, File(root, "local/state.json"))
+        for (secret in secretValues + "tskey-auth-SECRET7") {
+            for (file in open) assertFalse("$secret in ${file.name}", file.readText().contains(secret))
+            assertFalse("$secret in the log", log.any { it.contains(secret) })
+        }
+    }
+
+    @Test
+    fun theBackupLeavesTheNodesKeyBehind() {
+        val res = File("src/main/res/xml")
+        val extraction = File(res, "pinohub_data_extraction_rules.xml").readText()
+        val sections = listOf(
+            extraction.substringAfter("<cloud-backup>").substringBefore("</cloud-backup>"),
+            extraction.substringAfter("<device-transfer>").substringBefore("</device-transfer>"),
+            File(res, "pinohub_backup_rules.xml").readText().substringAfter("<full-backup-content>"),
+        )
+        // Where the node's key and the auth key are, old and new, relative to the files dir
+        val base = File("/files")
+        val kept = listOf(TunnelPaths(base), TunnelPaths.unified(DataFolder.root(base)))
+            .flatMap { listOf(it.tailscaleState, it.base) } + File(DataFolder.root(base), "secrets/tunnel-auth.json")
+        for (section in sections) {
+            val excluded = Regex("""<exclude domain="file" path="([^"]+)" />""").findAll(section).map { it.groupValues[1] }.toList()
+            for (file in kept) {
+                val path = file.toRelativeString(base)
+                assertTrue("$path is backed up", excluded.any { path == it || path.startsWith("$it/") })
+            }
+        }
+        val app = File("../../../gen/android/app/src/main/AndroidManifest.xml").readText()
+        assertTrue(app.contains("android:dataExtractionRules=\"@xml/pinohub_data_extraction_rules\""))
+        assertTrue(app.contains("android:fullBackupContent=\"@xml/pinohub_backup_rules\""))
+    }
+
+    private fun mode(file: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath()))
+
+    /** SharedPreferences in memory. */
+    private class FakePrefs : SharedPreferences {
+        val values = mutableMapOf<String, Any?>()
+
+        override fun getAll(): MutableMap<String, *> = HashMap(values)
+        override fun getString(key: String?, defValue: String?): String? = values[key] as? String ?: defValue
+
+        @Suppress("UNCHECKED_CAST")
+        override fun getStringSet(key: String?, defValues: MutableSet<String>?): MutableSet<String>? =
+            values[key] as? MutableSet<String> ?: defValues
+        override fun getInt(key: String?, defValue: Int): Int = values[key] as? Int ?: defValue
+        override fun getLong(key: String?, defValue: Long): Long = values[key] as? Long ?: defValue
+        override fun getFloat(key: String?, defValue: Float): Float = values[key] as? Float ?: defValue
+        override fun getBoolean(key: String?, defValue: Boolean): Boolean = values[key] as? Boolean ?: defValue
+        override fun contains(key: String?): Boolean = key in values
+
+        override fun edit(): SharedPreferences.Editor = object : SharedPreferences.Editor {
+            private val pending = mutableMapOf<String, Any?>()
+
+            private fun put(key: String?, value: Any?): SharedPreferences.Editor {
+                pending[key!!] = value
+                return this
+            }
+
+            override fun putString(key: String?, value: String?): SharedPreferences.Editor = put(key, value)
+            override fun putStringSet(key: String?, values: MutableSet<String>?): SharedPreferences.Editor = put(key, values)
+            override fun putInt(key: String?, value: Int): SharedPreferences.Editor = put(key, value)
+            override fun putLong(key: String?, value: Long): SharedPreferences.Editor = put(key, value)
+            override fun putFloat(key: String?, value: Float): SharedPreferences.Editor = put(key, value)
+            override fun putBoolean(key: String?, value: Boolean): SharedPreferences.Editor = put(key, value)
+            override fun remove(key: String?): SharedPreferences.Editor = put(key, null)
+            override fun clear(): SharedPreferences.Editor = this
+            override fun commit(): Boolean {
+                apply()
+                return true
+            }
+
+            override fun apply() {
+                for ((key, value) in pending) if (value == null) values.remove(key) else values[key] = value
+            }
+        }
+
+        override fun registerOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+        override fun unregisterOnSharedPreferenceChangeListener(listener: SharedPreferences.OnSharedPreferenceChangeListener?) {}
+    }
+}

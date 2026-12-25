@@ -1,6 +1,6 @@
 # 診断ログ
 
-最終更新: v0.3.16-beta.7
+最終更新: v0.3.16-beta.8
 
 不具合を調べるためのログと、そのレポート。画面は「設定」→「アプリについて」→「診断ログ」（PC・Android）。全アプリ共通の部品（tauri-kit の `tauri-plugin-diag`、app-kit-web の `diag`）を使い、Pinohub の分のみを足す。
 
@@ -44,12 +44,12 @@
 | 場所 | 中身 |
 | --- | --- |
 | PC `~/.3pino-works/pinohub/logs/` | `app.log`（Pinohub と画面）、`crash.log`（Rust の panic）。コアと拡張画面のログも同じ所（[data.md](data.md)） |
-| Android `files/3pino-works/pinohub/logs/` | `app.log`（画面のプロセスの Rust と WebView）、`native.log`（Kotlin。両方のプロセス。行に `[core]`・`[ui]`）、`crash.log`（捕まえなかった例外） |
-| Android `files/tunnel/` | `core.log`・`core.prev.log`・`core.lost.1〜3.log`、`crash_reports/`（[tunnel.md](tunnel.md#常駐が落ちるとき)） |
+| Android `files/3pino-works/pinohub/logs/` | `app.log`（画面のプロセスの Rust と WebView）、`native.log`（Kotlin。両方のプロセス。行に `[core]`・`[ui]`）、`crash.log`（捕まえなかった例外）、`core.log`・`core.prev.log`・`core.lost.1〜3.log` |
+| Android `files/3pino-works/pinohub/secrets/libbox/` | `crash_reports/`（[tunnel.md](tunnel.md#常駐が落ちるとき)） |
 | Windows `%ProgramData%\Pinohub\core\` | 管理者権限のコアのログ（読むのみ） |
 | Windows `C:\VirtualDisplayDriver\Logs\` | 仮想ドライバーのログ（読むのみ） |
 
-PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。
+PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。Android では、コアのログとクラッシュの記録が `files/tunnel/` になる。移行前のログはレポートに入らない。
 
 ## レポートの中身と大きさ
 
@@ -57,7 +57,7 @@ PC で以前のフォルダのまま動いているとき（移行の失敗）�
 
 | 部分 | PC | Android |
 | --- | --- | --- |
-| アプリと状態（`context`） | OS、データの場所、`settings.jsonc` を読めるか、tailnet とサーバーの状態（ログインの URL は除く） | コアと関連アプリの版、設定（認証キーは長さのみ）、VPN、定期ジョブ、サーバーの状態 |
+| アプリと状態（`context`） | OS、データの場所、`settings.jsonc` を読めるか、tailnet とサーバーの状態（ログインの URL は除く） | コアと関連アプリの版、データの場所、設定（認証キーは長さのみ）、VPN、定期ジョブ、サーバーの状態 |
 | `app.log` | 64 KiB | 64 KiB |
 | コアのログ | 今回 48、前回 16、標準エラー 16。管理者権限: 今回 32、前回 12、標準エラー 12・8 | 今回 48、前回 16、予期せず終わった回 12×3 |
 | ほかのログ | `display.log` 48、`display.prev.log` 16、仮想ドライバー 16（デバッグの行を除く） | `native.log` と、その前の 1 本（各 128） |
