@@ -3,13 +3,25 @@
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
 import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE_WATCH_TICK_MS } from '@3pino/app-kit-web/updater';
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
-import { appAction, installErrorText, keepLatest, type AppUpdateResult } from './apps';
+import { appAction, INSTALL_NOTICE_TEXT, installErrorText, keepLatest, type AppUpdateResult } from './apps';
 import { errorText } from './errors';
-import { isAndroid, native, type BatchInstallResult, type CatalogApp, type InstallPhase, type ShizukuStatus } from './native';
+import { isAndroid, native, type BatchInstallResult, type CatalogApp, type InstallNotice, type InstallPhase, type ShizukuStatus } from './native';
 import { ui } from './ui.svelte';
 
 /** When the latest versions were last read by the watch (localStorage). */
 export const CATALOG_CHECKED_AT_KEY = 'pinohub.catalogCheckedAt';
+
+/** A toast for each thing left to the user, once however many apps need it; it stays longer, as it asks for an action. */
+function toastNotices(notices: InstallNotice[]): void {
+  for (const notice of new Set(notices)) {
+    ui.toast(INSTALL_NOTICE_TEXT[notice], 'info', undefined, 10_000);
+  }
+}
+
+const noticesOf = (results: BatchInstallResult[]) => results.flatMap((r) => (r.ok && r.notice ? [r.notice] : []));
+
+/** The row of an app that left something to the user. */
+const noticeResult = (notice: InstallNotice): AppUpdateResult => ({ ok: true, warn: true, text: INSTALL_NOTICE_TEXT[notice] });
 
 class CatalogState {
   shizuku = $state<ShizukuStatus | null>(null);
@@ -145,7 +157,9 @@ class CatalogState {
 
   private recordResult(app: CatalogApp, r: BatchInstallResult): void {
     if (r.ok) {
-      if (r.needsRestart) {
+      if (r.notice) {
+        this.results[app.id] = noticeResult(r.notice);
+      } else if (r.needsRestart) {
         this.results[app.id] = { ok: true, text: '更新しました（再起動すると反映されます）' };
       } else {
         delete this.results[app.id];
@@ -164,8 +178,11 @@ class CatalogState {
     try {
       const r = await native.installApp(app.id);
       if (r.ok) {
-        result = { id: app.id, ok: true, version: r.version };
-        if (!opts.quiet) ui.toast(`${app.name} v${r.version} をインストールしました`);
+        result = { id: app.id, ok: true, version: r.version, notice: r.notice };
+        if (!opts.quiet) {
+          ui.toast(`${app.name} v${r.version} をインストールしました`);
+          toastNotices(noticesOf([result]));
+        }
       } else {
         result = { id: app.id, ok: false, code: r.code, message: r.message };
         if (!opts.quiet) ui.toast(installErrorText(r.code, r.message), 'error');
@@ -186,6 +203,13 @@ class CatalogState {
       }
     }
     return result;
+  }
+
+  /** A PC: what installs left before Pinohub started again for its own update (the screen never got their answer). */
+  async showLeftNotices(): Promise<void> {
+    const left = await native.takeInstallNotices().catch(() => ({}));
+    for (const [id, notice] of Object.entries(left)) this.results[id] = noticeResult(notice as InstallNotice);
+    toastNotices(Object.values(left) as InstallNotice[]);
   }
 
   /** Clears the per-app result notices (called when the user presses 確認). */
@@ -278,6 +302,7 @@ class CatalogState {
         if (app) this.recordResult(app, r);
       }
       this.toastBatchSummary(filtered, results);
+      toastNotices(noticesOf(results));
     } catch (e) {
       const msg = errorText(e);
       for (const app of filtered) {

@@ -228,7 +228,7 @@
           </div>
           <div class="setting-row-description">{describe(app, action)}</div>
           {#if result && !phase}
-            <div class="setting-row-description" class:ok-text={result.ok} class:warn-text={!result.ok}>{result.text}</div>
+            <div class="setting-row-description" class:ok-text={result.ok && !result.warn} class:warn-text={!result.ok || result.warn}>{result.text}</div>
           {/if}
         </div>
         <div class="setting-row-control">
