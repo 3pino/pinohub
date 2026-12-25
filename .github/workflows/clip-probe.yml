@@ -1,4 +1,4 @@
-# Temporary (not for merge): does the hub's CopyReader read a copy on an emulator, before and after the fix?
+# Temporary (not for merge): does the hub's copy watch start again without the user, with a real Shizuku?
 name: clip-probe
 
 on:
@@ -6,31 +6,30 @@ on:
     branches: [tmp/clip-focus-probe]
 
 jobs:
-  probe:
+  watch:
     runs-on: ubuntu-26.04
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         image: ['34', '36', '37.2']
-        reader: [before, after]
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-      - name: The CopyReader under test
+      - name: Sources under test
         run: |
           set -eu
           src=app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/copy
           dst=probe/app/src/main/java/dev/pinohub/hub/copy
-          mkdir -p "$dst"
-          cp "$src/CopyRules.kt" "$dst/"
-          if [ '${{ matrix.reader }}' = before ]; then
-            git show "origin/main:$src/CopyReader.kt" > "$dst/CopyReader.kt"
-          else
-            cp "$src/CopyReader.kt" "$dst/"
-          fi
-          grep -n 'alpha = ' "$dst/CopyReader.kt"
+          mkdir -p "$dst" probe/app/src/main/java/dev/threepino/shizuku
+          for f in CopyWatch CopyWatchGate CopyFeature CopyReader CopyRules CopySettings; do
+            cp "$src/$f.kt" "$dst/"
+          done
+          for f in ShizukuShell.kt SettingChecks.kt; do
+            curl -fsSL "https://raw.githubusercontent.com/3pino/tauri-kit/v0.12.2/crates/shizuku/android/src/main/java/dev/threepino/shizuku/$f" \
+              -o "probe/app/src/main/java/dev/threepino/shizuku/$f"
+          done
+          curl -fsSL -o probe/shizuku.apk \
+            https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk
       - uses: actions/setup-java@v6
         with:
           distribution: temurin
@@ -40,17 +39,17 @@ jobs:
           gradle-version: 9.9.2
       - name: SDK platform 37
         run: yes | "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'platforms;android-37.0' > /dev/null
+      - name: Build the probe apps
+        run: gradle -p probe assembleDebug --no-daemon --console=plain
       - name: Enable KVM
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: ReactiveCircus/android-emulator-runner@v2
-        env:
-          EXPECT: ${{ matrix.reader == 'before' && 'none' || 'all' }}
         with:
           api-level: ${{ matrix.image == '37.2' && '37.0' || matrix.image }}
           system-image-api-level: ${{ matrix.image }}
           target: google_apis
           arch: x86_64
-          script: sh probe/run.sh
+          script: bash probe/watch.sh

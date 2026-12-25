@@ -2,19 +2,16 @@ package dev.pinohub.hub.push
 
 import android.content.Context
 import android.net.Uri
-import android.os.SystemClock
-import java.util.concurrent.ConcurrentHashMap
+import android.util.Log
 
-/** Stand-in for the server calls: remembers what CopyReader would send, and when. */
+/** Stand-in for the server calls: says what CopyReader would send. */
 object Clips {
-    val sent = ConcurrentHashMap<String, Long>()
-
     fun sendText(ctx: Context, text: String, to: List<String>) {
-        sent[text] = SystemClock.uptimeMillis()
+        Log.i("CopyProbe", "SENT $text")
     }
 
     fun sendFile(ctx: Context, uri: Uri, to: List<String>) {
-        sent[uri.toString()] = SystemClock.uptimeMillis()
+        Log.i("CopyProbe", "SENT-FILE $uri")
     }
 }
 

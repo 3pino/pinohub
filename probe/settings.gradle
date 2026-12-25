@@ -1,4 +1,4 @@
-// Temporary: runs the hub's CopyReader on emulators (not for merge)
+// Temporary: runs the hub's copy watch with a real Shizuku on emulators (not for merge)
 pluginManagement {
     repositories { google(); mavenCentral(); gradlePluginPortal() }
 }
@@ -6,4 +6,4 @@ dependencyResolutionManagement {
     repositories { google(); mavenCentral() }
 }
 rootProject.name = "clip-probe"
-include ":app"
+include ":app", ":other"

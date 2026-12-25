@@ -1,0 +1,17 @@
+plugins {
+    id "com.android.application"
+}
+
+android {
+    namespace = "dev.pinohub.other"
+    compileSdk = 37
+    defaultConfig {
+        applicationId = "dev.pinohub.other"
+        minSdk = 30
+        targetSdk = 37
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
