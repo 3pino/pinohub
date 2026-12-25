@@ -64,7 +64,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 デスクトップ版も、同じ決まりで 1 本の WebSocket をつなぐ。Android との違いのみを書く。
 
-- アドレスとデバイスの ID は、`<設定のフォルダ>/pinohub/config.json` の `server_url`・`device_id`（[link.md](link.md) の PC。アプリが読むのと同じファイル）。「設定」→「サーバー」で保存すると、すぐにつなぎ直す
+- アドレスは `settings.jsonc` の `server_url`、デバイスの ID は `local/device.json` の `device_id`（[data.md](data.md)）。「設定」→「サーバー」で保存するか、ファイルを編集すると、すぐにつなぎ直す
 - 内蔵コアが動作中なら、WebSocket と HTTP はコアの SOCKS5 プロキシを通る。Tailscale アプリが動作中、または内蔵コアが無い場合は OS のネットワークを使う（[PC の経路](tunnel.md#pc)）。
 - Pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。閉じたウィンドウは、隠さずに WebView ごと破棄する（隠した WebView は、接続を続けるのみのときも数百 MB を持つ）。開くときに作り直す（トレイの「開く」・2 回目の起動）。ログイン時の起動（`--hidden`）では、ウィンドウを作らない。ウィンドウの設定は `tauri.linux.conf.json` と `tauri.windows.conf.json`（`create: false`）に置き、Android は `tauri.conf.json` のまま。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
 - 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）

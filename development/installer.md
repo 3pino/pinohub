@@ -72,7 +72,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 - Linux は `.deb`、Windows は setup.exe を入れる
 - アプリごとの違い（インストーラーが付ける名前 `product`、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
 - ベータ版のスイッチは、Kakiume にも効く（`v0.11.11-beta.1` のようなタグが入る）
-- ベータ版の設定は、`<設定のフォルダ>/pinohub/config.json` の `beta`（Linux は `~/.config`、Windows は `%APPDATA%`）。同じファイルに、アプリが読むサーバーのアドレス（`server_url`）も入る
+- ベータ版の設定は、`settings.jsonc` の `beta`（[data.md](data.md)）
 - 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
 - 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
 

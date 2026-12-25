@@ -9,6 +9,7 @@
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native, type TunnelOptions } from '../lib/native';
+  import { onPcSettingsChanged } from '../lib/pcSettings';
   import { ui } from '../lib/ui.svelte';
   import PcOtherApps from './PcOtherApps.svelte';
 
@@ -18,12 +19,22 @@
   let draft = $state<TunnelOptions | null>(null);
   let saving = $state(false);
 
-  onMount(async () => {
+  // What the fields were filled with: they are filled again when the saved options differ (settings.jsonc was
+  // edited); a change of something else leaves what is typed
+  let filled = '';
+  async function load() {
     try {
-      draft = await native.tunnelOptions();
+      const options = await native.tunnelOptions();
+      if (JSON.stringify(options) === filled) return;
+      filled = JSON.stringify(options);
+      draft = options;
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }
+  }
+  onMount(() => {
+    void load();
+    return onPcSettingsChanged(() => void load());
   });
 
   const status = $derived(hub.pcTunnel);

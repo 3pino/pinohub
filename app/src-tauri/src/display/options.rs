@@ -1,6 +1,6 @@
 //! What the user chooses for the extra screen (the settings file's `display` section). It is read when a use starts.
 
-use crate::apps::store;
+use crate::data::store;
 use serde::{Deserialize, Serialize};
 
 const SECTION: &str = "display";

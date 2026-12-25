@@ -20,8 +20,9 @@ mod protocol;
 pub use clips::*;
 pub(crate) use link::device_name;
 pub use link::ServerLink;
+pub(crate) use protocol::normalize_server;
 
-use crate::apps::store;
+use crate::data::store;
 use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};

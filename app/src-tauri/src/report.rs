@@ -85,9 +85,10 @@ fn build(app: &AppHandle) -> String {
     advance(0, "アプリの状態を読んでいます");
     section(&mut out, "app");
     out.push_str(&format!(
-        "version: {}\nOS: {}\n",
+        "version: {}\nOS: {}\ndata: {}\n",
         env!("CARGO_PKG_VERSION"),
-        os()
+        os(),
+        crate::data::layout().map_or_else(|| "(none)".into(), |l| l.describe())
     ));
 
     section(&mut out, "tailnet");

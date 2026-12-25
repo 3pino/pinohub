@@ -358,6 +358,8 @@ export const native = {
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */
   pcOnboarded: () => call<boolean>('pc_onboarded'),
   setPcOnboarded: (value: boolean) => call<void>('set_pc_onboarded', { value }),
+  /** What is wrong with settings.jsonc; null when it can be read. */
+  settingsError: () => call<string | null>('settings_error'),
   /** Whether Pinohub starts in the tray when the user logs in. */
   autostartEnabled: () => call<boolean>('autostart_enabled'),
   setAutostart: (value: boolean) => call<void>('set_autostart', { value }),

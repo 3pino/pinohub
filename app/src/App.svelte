@@ -23,6 +23,7 @@
   import { hub } from './lib/hub.svelte';
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
+  import { onPcSettingsChanged } from './lib/pcSettings';
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
 
@@ -48,6 +49,18 @@
 
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
+
+  // A PC: settings.jsonc can be changed by hand. A file that cannot be read is told: its change does not apply.
+  onMount(() => {
+    if (isAndroid || !isTauri()) return;
+    const tell = (problem: string | null) => problem && ui.toast(problem, 'error');
+    void native.settingsError().then(tell).catch(() => {});
+    return onPcSettingsChanged((problem) => {
+      tell(problem);
+      void catalog.followBeta();
+      void hub.refresh();
+    });
+  });
 
   // A PC: the same count on the taskbar and the tray icon (kept by Rust while the window is closed). Only once the
   // latest versions are read: a new window's empty list would clear it.

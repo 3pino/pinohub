@@ -1,0 +1,195 @@
+//! Where a PC's pinohub keeps its files (development/data.md).
+//!
+//! The unified folder of the 3pino Works apps: `~/.3pino-works/pinohub/` (Windows `%USERPROFILE%\.3pino-works\pinohub\`;
+//! `$THREEPINO_WORKS_HOME/pinohub/`). The versions before used `<config>/pinohub/`, `<cache>/pinohub/` and
+//! `<local data>/pinohub/`: their settings and the tailnet's state are copied once (`migrate.rs`) and are not removed.
+//! When that does not work, the old folders stay in use for this run.
+//!
+//! `PINOHUB_CONFIG_DIR` (an absolute path) replaces both settings folders, as in the other apps' reader
+//! (`tauri-plugin-pinohub`).
+
+mod migrate;
+pub(crate) mod store;
+pub(crate) mod watch;
+
+use std::path::{Path, PathBuf};
+use std::sync::RwLock;
+use tauri_kit::app_paths::{self, AppPaths, WorksHome};
+
+const APP_ID: &str = "pinohub";
+/// `identifier` of tauri.conf.json: the old window state is in its folder.
+const IDENTIFIER: &str = "dev.pinohub.app";
+const OVERRIDE_ENV: &str = "PINOHUB_CONFIG_DIR";
+
+/// The folders of this PC: the old ones and the unified one.
+#[derive(Debug, Clone)]
+pub(crate) struct Roots {
+    /// The unified app folder; `None` when it cannot be resolved.
+    pub unified: Option<PathBuf>,
+    /// The old settings folder, `<config>/pinohub` (`config.json`, `tunnel/`).
+    pub config: PathBuf,
+    /// The old cache folder (`downloads/`).
+    pub cache: PathBuf,
+    /// The old local data folder (`display/`).
+    pub local_data: PathBuf,
+}
+
+impl Roots {
+    fn from_env() -> Option<Self> {
+        let replaced = std::env::var_os(OVERRIDE_ENV).map(PathBuf::from);
+        if replaced.as_ref().is_some_and(|dir| !dir.is_absolute()) {
+            return None;
+        }
+        let config = match &replaced {
+            Some(dir) => dir.clone(),
+            None => dirs::config_dir()?.join(APP_ID),
+        };
+        let unified =
+            replaced.or_else(
+                || match WorksHome::resolve().and_then(|home| home.app(APP_ID)) {
+                    Ok(app) => Some(app.root().to_path_buf()),
+                    Err(e) => {
+                        eprintln!("pinohub: no unified data folder ({e})");
+                        None
+                    }
+                },
+            );
+        Some(Self {
+            unified,
+            cache: dirs::cache_dir().map_or_else(|| config.join("cache"), |d| d.join(APP_ID)),
+            local_data: dirs::data_local_dir().map_or_else(|| config.clone(), |d| d.join(APP_ID)),
+            config,
+        })
+    }
+}
+
+/// Which folders are in use.
+#[derive(Debug, Clone)]
+pub(crate) struct Layout {
+    pub roots: Roots,
+    /// The unified folder, when it is in use; `None`: the old folders are.
+    unified: Option<AppPaths>,
+    /// Why the old folders are in use.
+    fallback: Option<String>,
+}
+
+impl Layout {
+    fn in_unified(roots: Roots, app: AppPaths) -> Self {
+        Self {
+            roots,
+            unified: Some(app),
+            fallback: None,
+        }
+    }
+
+    fn in_old(roots: Roots, why: impl Into<String>) -> Self {
+        Self {
+            roots,
+            unified: None,
+            fallback: Some(why.into()),
+        }
+    }
+
+    pub fn unified(&self) -> Option<&AppPaths> {
+        self.unified.as_ref()
+    }
+
+    /// One line for the report.
+    pub fn describe(&self) -> String {
+        match &self.unified {
+            Some(app) => app.root().display().to_string(),
+            None => format!(
+                "{} (the old folders: {})",
+                self.roots.config.display(),
+                self.fallback.as_deref().unwrap_or("not moved")
+            ),
+        }
+    }
+
+    /// Where the apps' installers are downloaded to.
+    pub fn downloads_dir(&self) -> PathBuf {
+        match &self.unified {
+            Some(app) => app.cache_dir().join("downloads"),
+            None => self.roots.cache.join("downloads"),
+        }
+    }
+
+    /// adb and ffmpeg of the extra screen.
+    pub fn display_tools_dir(&self) -> PathBuf {
+        match &self.unified {
+            Some(app) => app.tools_dir().join("display"),
+            None => self.roots.local_data.join("display"),
+        }
+    }
+
+    pub fn display_log(&self) -> PathBuf {
+        match &self.unified {
+            Some(app) => app.logs_dir().join("display.log"),
+            None => self.display_tools_dir().join("display.log"),
+        }
+    }
+
+    /// Why the last use of the extra screen ended in an error.
+    #[cfg(any(windows, test))]
+    pub fn display_last_error(&self) -> PathBuf {
+        match &self.unified {
+            Some(app) => app.logs_dir().join("display-last-error.txt"),
+            None => self.display_tools_dir().join("last-error.txt"),
+        }
+    }
+}
+
+static CURRENT: RwLock<Option<Layout>> = RwLock::new(None);
+
+/// Moves the old data (once) and settles which folders this run uses. For the app's start, after the single-instance
+/// check: no other pinohub writes the old files then.
+pub(crate) fn init() -> Option<Layout> {
+    let layout = Roots::from_env().map(migrate::run);
+    *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = layout.clone();
+    layout
+}
+
+/// The folders in use. Before [`init`] (tests): as they are now, without writing anything.
+pub(crate) fn layout() -> Option<Layout> {
+    if let Some(layout) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone() {
+        return Some(layout);
+    }
+    Roots::from_env().map(migrate::look)
+}
+
+/// Where the window's place is kept: `<app>/local/window-state.json`. The window-state plugin reads it as it starts,
+/// so this runs while the app is built (it only makes a file that is not there, which is harmless when another pinohub
+/// runs). `None`: the plugin keeps its own place, the old one.
+pub(crate) fn window_state_path() -> Option<String> {
+    let app = AppPaths::from_root(Roots::from_env()?.unified?).ok()?;
+    let old = dirs::config_dir()?
+        .join(IDENTIFIER)
+        .join(".window-state.json");
+    take_window_state(&app.window_state_json(), &old)
+}
+
+fn take_window_state(new: &Path, old: &Path) -> Option<String> {
+    // The plugin does not make the folder of its file
+    if let Some(folder) = new.parent() {
+        if let Err(e) = app_paths::fs::ensure_dir(folder) {
+            eprintln!("pinohub: cannot keep the window's place in the new folder ({e})");
+            return None;
+        }
+    }
+    if !new.exists() {
+        if let Ok(bytes) = std::fs::read(old) {
+            if let Err(e) = app_paths::fs::atomic_write_if_unchanged(new, None, &bytes) {
+                eprintln!("pinohub: cannot take over the window's place ({e})");
+            }
+        }
+    }
+    let path = if new.exists() || !old.exists() {
+        new
+    } else {
+        old
+    };
+    path.to_str().map(str::to_owned)
+}
+
+#[cfg(test)]
+mod tests;

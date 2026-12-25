@@ -1,7 +1,7 @@
 //! Start at login (the OS's entry is made by tauri-plugin-autostart). The user's choice is kept in the config file
 //! too: when the first start of a new version finds the OS's entry gone, it is made again.
 
-use crate::apps::store;
+use crate::data::store;
 use tauri::AppHandle;
 use tauri_plugin_autostart::ManagerExt;
 

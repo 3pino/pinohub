@@ -1,7 +1,7 @@
 //! The first-run setup on a PC (Android keeps its own flag in the Kotlin plugin). It is over once it was
-//! finished, or when the server was set before this version had a setup (`apps/store.rs`).
+//! finished, or when the server was set before this version had a setup (`data/store.rs`).
 
-use crate::apps::store;
+use crate::data::store;
 
 #[tauri::command]
 pub fn pc_onboarded() -> bool {

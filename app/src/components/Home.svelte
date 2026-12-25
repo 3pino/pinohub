@@ -19,6 +19,7 @@
   import { showError } from '../lib/showError';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type ReportProgress, type ServerStatus } from '../lib/native';
+  import { onPcSettingsChanged } from '../lib/pcSettings';
   import { showProgress } from '../lib/reportProgress';
   import { ui } from '../lib/ui.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
@@ -36,8 +37,12 @@
   // A control server of the user's own (not Tailscale): there is no Tailscale console for it
   let controlUrl = $state<string | null>(null);
   onMount(() => {
-    const read = isAndroid ? native.getSettings() : native.tunnelOptions();
-    read.then((o) => (controlUrl = o.controlUrl.trim())).catch(() => {});
+    const load = () => {
+      const read = isAndroid ? native.getSettings() : native.tunnelOptions();
+      read.then((o) => (controlUrl = o.controlUrl.trim())).catch(() => {});
+    };
+    load();
+    return onPcSettingsChanged(load);
   });
   let loginUrl = $state<string | null>(null);
   let pcLoginUrl = $state<string | null>(null);

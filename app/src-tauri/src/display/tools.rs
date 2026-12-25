@@ -1,6 +1,6 @@
 //! The two programs the display uses, taken at the first use: adb (Google's platform-tools) and ffmpeg (BtbN's
 //! builds). They are not in the installer: ffmpeg alone is about 90 MB. Each is checked and put in
-//! `<local app data>/pinohub/display/`.
+//! `~/.3pino-works/pinohub/tools/display/` (development/data.md).
 //!
 //! - adb: Google's download has no checksum to check against, so it is taken over HTTPS from Google as it is.
 //! - ffmpeg: the release's `checksums.sha256` names the archive's SHA-256, which is checked.
@@ -16,7 +16,7 @@ const FFMPEG_NAME: &str = "ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip";
 const FFMPEG_BASE: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
 
 pub fn dir() -> Option<PathBuf> {
-    dirs::data_local_dir().map(|d| d.join("pinohub").join("display"))
+    crate::data::layout().map(|l| l.display_tools_dir())
 }
 
 pub fn adb_exe(dir: &Path) -> PathBuf {
