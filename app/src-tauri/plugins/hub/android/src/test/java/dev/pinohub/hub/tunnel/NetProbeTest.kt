@@ -232,11 +232,11 @@ class NetProbeTest {
         assertEquals(listOf("AdGuard VPN", "Pinohub 経由"), blocked.failed)
         assertEquals(false, blocked.ok)
         assertEquals(
-            listOf("直接接続 の DNS・HTTPS"),
+            listOf("直接接続の DNS・HTTPS"),
             NetProbe.summary(listOf(path("default", false, bad, ok, ok, bad)), null, null).failed,
         )
         // Pinohub's own traffic in a VPN is not a direct connection
-        assertEquals(listOf("VPN 経由 の UDP"), NetProbe.summary(listOf(path("default", true, ok, ok, bad, ok)), null, null).failed)
+        assertEquals(listOf("VPN 経由の UDP"), NetProbe.summary(listOf(path("default", true, ok, ok, bad, ok)), null, null).failed)
         // One target of two answering is enough; IPv6 and another network's failures are the report's
         val one = PathResult("default", false, listOf(Probe("TCP a", Kind.TCP, bad), Probe("TCP b", Kind.TCP, ok)))
         assertTrue(NetProbe.summary(listOf(one), null, null).ok)

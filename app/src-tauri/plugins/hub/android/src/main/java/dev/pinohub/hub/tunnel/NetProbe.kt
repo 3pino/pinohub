@@ -180,7 +180,7 @@ object NetProbe {
             val tests = listOf(Kind.DNS, Kind.TCP, Kind.UDP, Kind.HTTPS).filter { kind ->
                 own.probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.none { it.outcome.ok } }
             }
-            if (tests.isNotEmpty()) failed += "$name の ${tests.joinToString("・")}"
+            if (tests.isNotEmpty()) failed += "${name}の ${tests.joinToString("・")}"
         }
         adguardVpn?.let {
             checked += "AdGuard VPN"
