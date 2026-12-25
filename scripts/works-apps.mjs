@@ -61,15 +61,35 @@ export const FILES = {
   'app/src-tauri/src/apps/catalog_entries.rs': pc,
 };
 
+/** The waits before another try: GitHub answered with a server error or 429, or did not answer. */
+export const WAITS = [5000, 15000, 45000];
+
+/** The text at `url`. Only transient failures are tried again; a wrong address (404 and the like) fails at once. */
+export async function fetchText(url, waits = WAITS) {
+  for (let attempt = 0; ; attempt++) {
+    let failure;
+    try {
+      const res = await fetch(url, { signal: AbortSignal.timeout(30000) });
+      if (res.ok) return await res.text();
+      failure = new Error(`${url}: ${res.status}`);
+      if (res.status !== 429 && res.status < 500) throw Object.assign(failure, { lasting: true });
+    } catch (e) {
+      if (e.lasting) throw e;
+      failure = e;
+    }
+    if (attempt >= waits.length) throw failure;
+    console.error(`${failure.message}; trying again in ${waits[attempt] / 1000}s`);
+    await new Promise((done) => setTimeout(done, waits[attempt]));
+  }
+}
+
 async function main() {
   const { values } = parseArgs({ options: { check: { type: 'boolean' }, from: { type: 'string' } } });
   let text;
   if (values.from) {
     text = readFileSync(values.from, 'utf8');
   } else {
-    const res = await fetch(APPS_URL);
-    if (!res.ok) throw new Error(`${APPS_URL}: ${res.status}`);
-    text = await res.text();
+    text = await fetchText(APPS_URL);
   }
   const { apps } = JSON.parse(text);
   let differs = false;
