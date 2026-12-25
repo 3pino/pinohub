@@ -25,14 +25,18 @@ import java.util.concurrent.Executors
  *
  * Android 10+ lets only a focused window (or the default IME) read the clipboard. Instead of launching a transparent
  * Activity (which calls `onPause()` on the foreground app, creates a task, and can flash transitions/system bars),
- * this attaches an invisible 1x1 `TYPE_APPLICATION_OVERLAY` window with `alpha = 0f` and
+ * this attaches a 1x1 `TYPE_APPLICATION_OVERLAY` window that draws nothing, with
  * `FLAG_NOT_TOUCHABLE | FLAG_NOT_TOUCH_MODAL | FLAG_ALT_FOCUSABLE_IM` (no `FLAG_NOT_FOCUSABLE`).
- * Verified against AOSP `android16-release`:
+ * Verified against AOSP (Android 17):
  * - `WindowState.canReceiveKeys()` allows a visible overlay with `mActivityRecord == null` to take `mCurrentFocus`,
  *   so `WindowManagerService.isUidFocused()` passes `ClipboardService`'s check.
  * - `FLAG_ALT_FOCUSABLE_IM` without `FLAG_NOT_FOCUSABLE` makes `WindowState.canBeImeTarget()` return false, keeping
  *   the soft keyboard attached to the app underneath.
- * - `alpha = 0f` makes `WindowState.canAffectSystemUiFlags()` return false, avoiding system-bar / fullscreen changes.
+ * - The window's alpha must stay above 0. `onWindowFocusChanged` follows the input dispatcher's focus (Android 12+),
+ *   and SurfaceFlinger reports a drawn window with alpha 0 as not visible to input (`LayerSnapshot::canReceiveInput`):
+ *   it is never focused, so nothing is ever read.
+ * - Not being an app window, it does not bring back the system bars that a fullscreen app hid
+ *   (`InsetsPolicy.canBeTopFullscreenOpaqueWindow`).
  *
  * The window is removed immediately when `onWindowFocusChanged(true)` runs (or after [FOCUS_TIMEOUT_MS] if blocked,
  * e.g. by `HIDE_NON_SYSTEM_OVERLAY_WINDOWS`). Sending runs sequentially on a single worker thread so rapid copies keep
@@ -81,26 +85,6 @@ object CopyReader {
             }
             try {
                 val wm = app.getSystemService(WindowManager::class.java)
-                val params = WindowManager.LayoutParams(
-                    1,
-                    1,
-                    WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
-                    WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
-                        WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
-                        WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
-                        WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-                    PixelFormat.TRANSLUCENT,
-                ).apply {
-                    gravity = Gravity.TOP or Gravity.START
-                    x = 0
-                    y = 0
-                    alpha = 0f
-                    softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
-                    if (Build.VERSION.SDK_INT >= 30) {
-                        layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
-                    }
-                }
-
                 var handled = false
                 val probeView = object : View(app) {
                     override fun onWindowFocusChanged(hasWindowFocus: Boolean) {
@@ -126,7 +110,7 @@ object CopyReader {
                         detach(probeView)
                     }
                 }
-                wm.addView(probeView, params)
+                wm.addView(probeView, windowParams())
                 activeView = probeView
                 activeManager = wm
                 timeoutRunnable = timeout
@@ -135,6 +119,27 @@ object CopyReader {
                 AppLog.w(TAG, "not sent: could not attach focus overlay", t, change = true)
                 cancel()
             }
+        }
+    }
+
+    /** The focus window's attributes. Alpha 1 although it must not be seen: see the class comment. */
+    internal fun windowParams(): WindowManager.LayoutParams = WindowManager.LayoutParams(
+        1,
+        1,
+        WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY,
+        WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or
+            WindowManager.LayoutParams.FLAG_NOT_TOUCH_MODAL or
+            WindowManager.LayoutParams.FLAG_ALT_FOCUSABLE_IM or
+            WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
+        PixelFormat.TRANSLUCENT,
+    ).apply {
+        gravity = Gravity.TOP or Gravity.START
+        x = 0
+        y = 0
+        alpha = 1f
+        softInputMode = WindowManager.LayoutParams.SOFT_INPUT_STATE_UNCHANGED
+        if (Build.VERSION.SDK_INT >= 30) {
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         }
     }
 
