@@ -4,11 +4,17 @@ import dev.pinohub.hub.tunnel.NetProbe.Kind
 import dev.pinohub.hub.tunnel.NetProbe.Outcome
 import dev.pinohub.hub.tunnel.NetProbe.PathResult
 import dev.pinohub.hub.tunnel.NetProbe.Probe
+import dev.pinohub.hub.tunnel.NetProbe.Summary
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Assert.fail
 import org.junit.Test
+import java.io.DataInputStream
+import java.net.InetAddress
+import java.net.ServerSocket
+import java.util.concurrent.atomic.AtomicReference
+import kotlin.concurrent.thread
 
 class NetProbeTest {
     private val ok = Outcome(true, 12, "")
@@ -29,6 +35,41 @@ class NetProbeTest {
     )
 
     private val good = { label: String, vpn: Boolean -> path(label, vpn, ok, ok, ok, ok) }
+
+    /**
+     * A SOCKS5 proxy on this machine: keeps the name it was asked for in [asked] and answers the request with [reply]
+     * (0: connected). When connected, it answers the HTTP request that follows with 200.
+     */
+    private fun fakeProxy(reply: Int, asked: AtomicReference<String>): ServerSocket {
+        val server = ServerSocket(0, 10, InetAddress.getByName("127.0.0.1"))
+        thread(isDaemon = true) {
+            while (!server.isClosed) {
+                runCatching {
+                    server.accept().use { socket ->
+                        val input = DataInputStream(socket.getInputStream())
+                        val output = socket.getOutputStream()
+                        // The greeting: the version and the methods offered. None is needed here
+                        input.readByte()
+                        input.readFully(ByteArray(input.readUnsignedByte()))
+                        output.write(byteArrayOf(5, 0))
+                        // The request: version, CONNECT, reserved, the address's type (3: a name), the address, the port
+                        val type = ByteArray(4).also { input.readFully(it) }[3].toInt()
+                        val address = ByteArray(if (type == 3) input.readUnsignedByte() else if (type == 4) 16 else 4)
+                        input.readFully(address)
+                        if (type == 3) asked.set(String(address))
+                        input.readUnsignedShort()
+                        output.write(byteArrayOf(5, reply.toByte(), 0, 1, 127, 0, 0, 1, 0, 80))
+                        if (reply == 0) {
+                            val request = input.bufferedReader()
+                            while (!request.readLine().isNullOrEmpty()) Unit
+                            output.write("HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n".toByteArray())
+                        }
+                    }
+                }
+            }
+        }
+        return server
+    }
 
     @Test
     fun dnsQueryHasTheQuestion() {
@@ -179,16 +220,45 @@ class NetProbeTest {
     }
 
     @Test
-    fun theScreenNamesWhatFailedOnWhatAppsUse() {
-        assertEquals(emptyList<String>(), NetProbe.failures(listOf(good("default", false)), ok))
-        assertEquals(emptyList<String>(), NetProbe.failures(listOf(good("default", false)), null))
-        assertEquals(listOf("DNS", "HTTPS"), NetProbe.failures(listOf(path("default", false, bad, ok, ok, bad)), null))
-        assertEquals(listOf("Pinohub 経由", "UDP"), NetProbe.failures(listOf(path("default", true, ok, ok, bad, ok)), bad))
+    fun theScreenSaysWhatWasCheckedAndWhatFailed() {
+        // The core stopped and no AdGuard VPN: only Pinohub's own network was looked at, and the row says so
+        assertEquals(Summary(listOf("直接接続"), emptyList()), NetProbe.summary(listOf(good("default", false)), null, null))
+        assertEquals(
+            Summary(listOf("直接接続", "AdGuard VPN", "Pinohub 経由"), emptyList()),
+            NetProbe.summary(listOf(good("default", false)), true, ok),
+        )
+        // Other apps cannot connect although Pinohub's own network is fine: AdGuard VPN, the proxy
+        val blocked = NetProbe.summary(listOf(good("default", false)), false, bad)
+        assertEquals(listOf("AdGuard VPN", "Pinohub 経由"), blocked.failed)
+        assertEquals(false, blocked.ok)
+        assertEquals(
+            listOf("直接接続 の DNS・HTTPS"),
+            NetProbe.summary(listOf(path("default", false, bad, ok, ok, bad)), null, null).failed,
+        )
+        // Pinohub's own traffic in a VPN is not a direct connection
+        assertEquals(listOf("VPN 経由 の UDP"), NetProbe.summary(listOf(path("default", true, ok, ok, bad, ok)), null, null).failed)
         // One target of two answering is enough; IPv6 and another network's failures are the report's
         val one = PathResult("default", false, listOf(Probe("TCP a", Kind.TCP, bad), Probe("TCP b", Kind.TCP, ok)))
-        assertEquals(emptyList<String>(), NetProbe.failures(listOf(one), null))
+        assertTrue(NetProbe.summary(listOf(one), null, null).ok)
         val noIpv6 = path("default", false, ok, ok, ok, ok, tcp6 = bad)
-        assertEquals(emptyList<String>(), NetProbe.failures(listOf(noIpv6, path("mobile", false, bad, bad, bad, bad)), ok))
+        assertTrue(NetProbe.summary(listOf(noIpv6, path("mobile", false, bad, bad, bad, bad)), null, ok).ok)
+    }
+
+    @Test
+    fun theProxyGetsTheNameAndTheRequestIsNotAnotherAppsTraffic() {
+        val asked = AtomicReference<String>()
+        val outcome = fakeProxy(0, asked).use { NetProbe.throughProxy(it.localPort, "http://${NetProbe.PROXY_HOST}/") }
+        assertTrue(outcome.toString(), outcome.ok)
+        assertEquals("api.ipify.org", asked.get())
+        // The home screen's check must not take it for another app's traffic
+        val line = "+0900 2026-12-09 22:00:00 INFO [1 0ms] inbound/mixed[in]: inbound connection to ${asked.get()}:443"
+        assertEquals(0 to 0, Checks.countInbound(line, 0))
+    }
+
+    @Test
+    fun aProxyThatListensButDoesNotGetThroughIsAFailure() {
+        val outcome = fakeProxy(1, AtomicReference()).use { NetProbe.throughProxy(it.localPort, "http://${NetProbe.PROXY_HOST}/") }
+        assertEquals(outcome.toString(), false, outcome.ok)
     }
 
     @Test

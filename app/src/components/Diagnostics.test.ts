@@ -43,7 +43,7 @@ function open(): void {
 }
 
 describe('Diagnostics checks', () => {
-  it('runs one check at a time, and says how the connection test ended in its row', async () => {
+  it('runs one check at a time, and says in its row what the connection test checked and how it ended', async () => {
     let finish!: (r: ConnectionResult) => void;
     vi.mocked(native.connectionTest).mockImplementationOnce(() => new Promise((resolve) => (finish = resolve)));
     open();
@@ -56,15 +56,16 @@ describe('Diagnostics checks', () => {
     expect(button('外部 IP アドレス').disabled).toBe(true);
     expect(button('外部 IP アドレス').textContent).not.toContain('確認中');
 
-    finish({ ok: false, failed: ['DNS', 'HTTPS'] });
+    // This device's own connection works, but other apps cannot use it: not 成功
+    finish({ ok: false, checked: ['直接接続', 'AdGuard VPN', 'Pinohub 経由'], failed: ['AdGuard VPN', 'Pinohub 経由'] });
     await vi.waitFor(() => expect(button('通信テスト').disabled).toBe(false));
     expect(button('外部 IP アドレス').disabled).toBe(false);
-    expect(result('通信テスト')).toBe('失敗: DNS・HTTPS');
+    expect(result('通信テスト')).toBe('失敗: AdGuard VPN、Pinohub 経由');
     expect(row('通信テスト').classList).toContain('connection-failed');
 
-    vi.mocked(native.connectionTest).mockResolvedValueOnce({ ok: true, failed: [] });
+    vi.mocked(native.connectionTest).mockResolvedValueOnce({ ok: true, checked: ['直接接続'], failed: [] });
     button('通信テスト').click();
-    await vi.waitFor(() => expect(result('通信テスト')).toBe('成功'));
+    await vi.waitFor(() => expect(result('通信テスト')).toBe('直接接続: 成功'));
     expect(row('通信テスト').classList).not.toContain('connection-failed');
   });
 

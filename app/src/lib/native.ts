@@ -189,9 +189,10 @@ export interface ShizukuStatus {
   icon: string | null;
 }
 
-/** What the connection test says on the screen: the names of the tests that failed (none when `ok`). */
+/** What the connection test says on the screen: what it checked, and what of that failed (none when `ok`). */
 export interface ConnectionResult {
   ok: boolean;
+  checked: string[];
   failed: string[];
 }
 

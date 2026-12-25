@@ -22,10 +22,13 @@ export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error
   return { kind: 'ok', text: 'すべて問題ありません' };
 }
 
-/** The connection test's result as its row says it: 成功, or what failed. */
+/**
+ * The connection test's result as its row says it: what was checked and 成功, or what failed. Never 成功 alone: the
+ * test does not cover every way an app can lose the connection (the core stopped, the tailnet).
+ */
 export function connectionSummary(result: ConnectionResult): string {
-  if (result.ok) return '成功';
-  return result.failed.length ? `失敗: ${result.failed.join('・')}` : '失敗';
+  if (result.ok) return `${result.checked.join('・')}: 成功`;
+  return result.failed.length ? `失敗: ${result.failed.join('、')}` : '失敗';
 }
 
 /** Problems first, then warnings, then what is fine (stable within a level). */

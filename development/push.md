@@ -12,6 +12,7 @@ Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pi
 - 利用者は、サーバーから見た接続元（Pinohub の tailnet のノード）の Tailscale のアカウント。パスワードやトークンは無い
 - デバイスの ID は、最初に作る乱数（32 文字）。サーバーは、デバイスごとに「どこまで受け取ったか」を持つ
 - 切れたら、2 秒から 1 分まで、待つ時間を倍にしながらつなぎ直す
+- 記録（`native.log`）: 切断の行（`connection lost`）は、接続できていた接続が切れたときと、理由が変わったときのみ書く（PC と同じ）。つながった行（`connected as`）には、それまでに失敗した回数を書く（`push/ConnectionLog.kt`）
 - サーバーが `ready` で `"up": true` と言えば、アプリのメッセージをサーバーへ送る（`{"type":"up","app":…,"data":…}`）。アプリからの送信インターフェースは [development/link.md](link.md) の「サーバーに送る」
 
 ## 受け取ったメッセージ（`push/Delivery.kt`）

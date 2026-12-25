@@ -30,6 +30,7 @@ import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import kotlin.concurrent.thread
 
 /**
  * The core's part of the diagnostic report (development/diagnostics.md), in the core's process: the screen asks for
@@ -197,20 +198,37 @@ object DiagReport {
             ?: emptyList()
 
     /**
-     * The connection test: what "no connection" breaks on each network (NetProbe). Takes some seconds. The whole
-     * result is kept for the report; returns what the screen shows, `{ ok, failed }` ([NetProbe.failures]).
+     * The connection test: what "no connection" breaks on each network (NetProbe), whether AdGuard VPN takes this
+     * device when it is used, and, while the core runs, a request through the Pinohub proxy. Takes some seconds. The
+     * whole result is kept for the report; returns what the screen shows, `{ ok, checked, failed }`
+     * ([NetProbe.summary]).
      */
     fun runConnectionTest(context: Context): JSONObject {
         val o = TunnelService.runningOptions ?: TunnelSettings(context).effectiveOptions
-        var failed: List<String>? = null
+        var summary: NetProbe.Summary? = null
         val result = runCatching {
-            val proxy = if (TunnelService.state == CoreState.Running) NetProbe.proxyListening(o.proxyPort) else null
+            var proxy: NetProbe.Outcome? = null
+            // Beside the other tests: it may take as long as they do
+            val viaProxy = if (TunnelService.state == CoreState.Running) {
+                thread(name = "pinohub-netprobe-proxy") { proxy = NetProbe.throughProxy(o.proxyPort) }
+            } else {
+                null
+            }
+            val adguardVpn = if (o.exitEnabled) Checks.probeExit(o) else null
             val paths = NetProbe.run(NetState.paths())
-            failed = NetProbe.failures(paths, proxy)
-            (if (proxy != null) "pinohub proxy: $proxy\n" else "") + NetProbe.render(paths)
+            viaProxy?.join()
+            summary = NetProbe.summary(paths, adguardVpn?.let { it.level == Checks.Level.OK }, proxy)
+            buildString {
+                adguardVpn?.let { append("AdGuard VPN: [${it.level.code}] ${it.what}\n") }
+                proxy?.let { append("through the Pinohub proxy (${NetProbe.PROXY_HOST}): $it\n") }
+                append(NetProbe.render(paths))
+            }
         }.getOrElse { "failed: ${it.javaClass.simpleName}" }
         keep(context, CONNECTION_TEST, "=> lines first. Run at ${now()}\n$result")
-        return JSONObject().put("ok", failed?.isEmpty() == true).put("failed", JSONArray(failed.orEmpty()))
+        return JSONObject()
+            .put("ok", summary?.ok == true)
+            .put("checked", JSONArray(summary?.checked.orEmpty()))
+            .put("failed", JSONArray(summary?.failed.orEmpty()))
     }
 
     fun keepExternalIp(context: Context, viaProxy: String, direct: String) {

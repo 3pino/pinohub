@@ -322,7 +322,7 @@ object Checks {
 
     // ---- connections other apps sent through the proxy (from the core log) ----
 
-    /** Counts inbound connections of this run, ignoring our own internet test (api.ipify.org). */
+    /** Counts inbound connections of this run, ignoring our own checks (the external IP and the connection test). */
     private fun trafficFromOthers(ctx: Context): Pair<Int, Int> {
         val f: File = TunnelPaths(ctx.filesDir).log
         if (!f.exists()) return 0 to 0
