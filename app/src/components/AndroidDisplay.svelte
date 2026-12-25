@@ -1,4 +1,5 @@
 <script lang="ts">
+  import Select from '@3pino/ui-kit-web/Select.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { settings } from '../lib/settings.svelte';
   import type { DisplayOrientation } from '../lib/native';
@@ -12,15 +13,9 @@
     { value: 'landscape', label: '横長' },
   ];
 
-  async function choose(select: HTMLSelectElement) {
+  async function choose(displayOrientation: DisplayOrientation) {
     if (!settings.value) return;
-    const before = settings.value.displayOrientation;
-    const saved = await settings.save(
-      { ...settings.value, displayOrientation: select.value as DisplayOrientation },
-      { quiet: true },
-    );
-    // The list shows what is saved
-    if (!saved) select.value = before;
+    await settings.save({ ...settings.value, displayOrientation }, { quiet: true });
   }
 </script>
 
@@ -28,23 +23,20 @@
   {@const value = settings.value}
   <SettingRow name="向き">
     {#snippet control()}
-      <select
-        class="select orientation"
-        aria-label="拡張画面の向き"
+      <Select
+        class="orientation"
+        label="拡張画面の向き"
+        options={ORIENTATIONS}
         value={value.displayOrientation}
         disabled={settings.saving}
-        onchange={(e) => void choose(e.currentTarget)}
-      >
-        {#each ORIENTATIONS as o (o.value)}
-          <option value={o.value}>{o.label}</option>
-        {/each}
-      </select>
+        onchange={(v) => void choose(v)}
+      />
     {/snippet}
   </SettingRow>
 {/if}
 
 <style>
-  .orientation {
+  :global(.setting-row .orientation) {
     width: auto;
     min-width: 12em;
   }
