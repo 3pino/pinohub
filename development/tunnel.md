@@ -157,6 +157,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
 - **ファイル**: `~/.3pino-works/pinohub/` の `secrets/core.json`・`secrets/tailscale-state/`（ノードの状態）・`logs/core*.log`・`local/core.pid`（[data.md](data.md)）
 - **tun**: 常に使います（設定はありません。以前の設定ファイルの `tunnel.tun` は無視します）。tailnet のアドレスと DNS のみを tun に入れます。tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。権限が無くて tun を作れないときは、プロキシのみで動き、着信を受け付けません。
+- **画面の「他のアプリケーション」の行**: ホームと「設定」→「tailnet」では、許可が必要なとき（`tun` が `setup`・`outdated`）と、使えないとき（`unavailable`）のみ表示します。判定には `tun` のみを使い、接続の状態（`state`。「tailnet」の行が示す）は使わないので、起動や再接続で行が表示されたり消えたりしません。作成できなかった tun を再試行する間は、コアが起動するまで `tun` を変えません。初期設定の画面では、常に表示します。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
 - **MagicDNS**: 完全な名前（`host.tailnet.ts.net`）は、コアの `auto_route` が OS の DNS を tun に向け、`hijack-dns` で受けて解決します。短い名前のために、検索ドメインには、自分のデバイスの完全な名前のサフィックスを使います（共有されたピアの名前からは取りません）。Linux は `resolvectl`、Windows はタスク `Pinohub Core Dns` で設定します。
 - **権限**:
