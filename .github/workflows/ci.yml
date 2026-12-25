@@ -26,7 +26,7 @@ jobs:
       - run: npx --yes -p github:3pino/works#v0.25.0 release-version check
       # The apps' tables (scripts/works-apps.mjs) and this app (icon, hue, keys) against 3pino/works apps.json
       - run: node scripts/works-apps.mjs --check
-      - run: node --test scripts/prepare-cli.test.mjs
+      - run: node --test scripts/prepare-cli.test.mjs scripts/works-apps.test.mjs
       - run: npx --yes -p github:3pino/works#v0.25.0 check-app pinohub
       - uses: actions/setup-node@v7
         with:
