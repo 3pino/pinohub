@@ -35,9 +35,15 @@ object CopyRules {
      */
     fun logcatFilter(sdk: Int): String = if (sdk >= 36) "E ClipboardService" else "ClipboardService:E"
 
+    /**
+     * A filter that prints nothing and marks this app's logcat in its command line, to find one left running. The
+     * [uid] keeps apps and users apart.
+     */
+    fun logcatMark(uid: Int): String = "PinohubCopyWatch$uid:S"
+
     /** Arguments for the long-running logcat stream watching clipboard denials since [since]. */
-    fun logcatArgs(since: String, sdk: Int): Array<String> =
-        arrayOf("logcat", "-v", "brief", "-T", since, logcatFilter(sdk), "*:S")
+    fun logcatArgs(since: String, sdk: Int, mark: String): Array<String> =
+        arrayOf("logcat", "-v", "brief", "-T", since, logcatFilter(sdk), mark, "*:S")
 
     /** Whether a denial line happened right after Pinohub itself wrote to the clipboard (e.g. from another device). */
     fun isWithinOwnCopy(elapsedMs: Long, ownAtMs: Long?): Boolean =
