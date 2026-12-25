@@ -157,6 +157,17 @@ pub(crate) fn layout() -> Option<Layout> {
     Roots::from_env().map(migrate::look)
 }
 
+/// A PC whose folders are all under `dir`, started once (for the tests of other modules).
+#[cfg(test)]
+pub(crate) fn layout_under(dir: &Path) -> Layout {
+    migrate::run(Roots {
+        unified: Some(dir.join("works").join(APP_ID)),
+        config: dir.join("config"),
+        cache: dir.join("cache"),
+        local_data: dir.join("local-data"),
+    })
+}
+
 /// Where the window's place is kept: `<app>/local/window-state.json`. The window-state plugin reads it as it starts,
 /// so this runs while the app is built (it only makes a file that is not there, which is harmless when another pinohub
 /// runs). `None`: the plugin keeps its own place, the old one.

@@ -41,16 +41,17 @@ const SETTING_KEYS: [&str; 5] = [SERVER, "beta", "onboarded", TUNNEL, "display"]
 const NOTICE: &str = "tunnelNotice";
 const LEGACY: &str = "legacy";
 const LAST: &str = "settings";
-/// The old config.json's values that an older version can change.
-const TAKEN_OVER: [&str; 7] = [
+/// The old config.json's values that an older version can change, besides the tunnel's choices.
+const TAKEN_OVER: [&str; 6] = [
     SERVER,
     "beta",
     "onboarded",
-    TUNNEL,
     "display",
     "autostart",
     "started_version",
 ];
+/// The tunnel's choices, each compared by itself: a change of one does not bring back old values of the others.
+const TUNNEL_CHOICES: [&str; 3] = ["hostname", AUTH_KEY, "controlUrl"];
 
 /// What the screen is told when settings.jsonc cannot be read.
 const UNREADABLE: &str = "設定ファイルを読み込めません";
@@ -426,6 +427,57 @@ fn take_over(roots: &Roots, app: &AppPaths) {
         }
         set_seen(app, key, now);
     }
+    take_over_tunnel(app, &old);
+}
+
+/// One of the tunnel's choices in the old config.json; empty when it is not set, `None` when it is not a text.
+fn choice<'a>(old: Option<&'a Map<String, Value>>, name: &str) -> Option<&'a str> {
+    match old.and_then(|m| m.get(TUNNEL)?.get(name)) {
+        None => Some(""),
+        Some(value) => value.as_str(),
+    }
+}
+
+/// The key of a tunnel's choice among the digests.
+fn choice_key(name: &str) -> String {
+    format!("{TUNNEL}.{name}")
+}
+
+/// The tunnel's choices that an older version changed. The others, the auth key among them, stay as they are now.
+fn take_over_tunnel(app: &AppPaths, old: &Map<String, Value>) {
+    let mut changed = Map::new();
+    let mut compared = Vec::new();
+    for name in TUNNEL_CHOICES {
+        let Some(theirs) = choice(Some(old), name) else {
+            continue;
+        };
+        let key = choice_key(name);
+        let now = value_digest(Some(&json!(theirs)));
+        match seen(app, &key) {
+            Some(before) if before == now => continue,
+            // (A file without the section was not written by a save of it: nothing is taken)
+            Some(_) if old.contains_key(TUNNEL) => {
+                changed.insert(name.into(), json!(theirs));
+            }
+            _ => {}
+        }
+        compared.push((key, now));
+    }
+    if !changed.is_empty() {
+        // A save of the section without the auth key removes it
+        changed
+            .entry(AUTH_KEY)
+            .or_insert_with(|| json!(auth_key(app)));
+        if let Err(e) = take(app, TUNNEL, Value::Object(changed)) {
+            eprintln!(
+                "pinohub: the tunnel's choices of the old config.json are not taken over ({e})"
+            );
+            return;
+        }
+    }
+    for (key, now) in compared {
+        set_seen(app, &key, now);
+    }
 }
 
 /// Saves a value of the old config.json in its new place. One of another shape is left out.
@@ -563,6 +615,10 @@ pub(super) fn state_from_old(old: Option<&Map<String, Value>>, tailnet: String) 
         .iter()
         .map(|key| ((*key).to_owned(), json!(value_digest(of(key)))))
         .collect();
+    for name in TUNNEL_CHOICES {
+        let value = choice(old, name).unwrap_or("");
+        legacy.insert(choice_key(name), json!(value_digest(Some(&json!(value)))));
+    }
     legacy.insert(TAILNET.into(), json!(tailnet));
     let mut state = Map::from_iter([(LEGACY.to_owned(), Value::Object(legacy))]);
     if let Some(notice) = of(NOTICE).filter(|v| v.is_string()) {

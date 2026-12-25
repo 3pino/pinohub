@@ -439,6 +439,186 @@ fn what_an_older_version_changed_is_taken_over_and_the_rest_stays() {
 }
 
 #[test]
+fn a_change_of_one_tunnel_choice_in_an_older_version_brings_back_no_other() {
+    let pc = Pc::new("one-choice");
+    pc.set_up_old();
+    let layout = pc.start();
+    let saved = |layout: &Layout| store::section_in(layout, "tunnel").unwrap();
+    // Changed in the new version: the key and the control server
+    let new =
+        json!({ "hostname": "my-pc", "authKey": "tskey-new", "controlUrl": "https://new.example" });
+    store::set_section_in(&layout, "tunnel", new).unwrap();
+    // The older version changes the name only (it saves the whole section, with the values it has)
+    let change = |name: &str, value: &str| {
+        let mut old = pc.old_config();
+        old["tunnel"][name] = json!(value);
+        write(&pc.old("config.json"), &old.to_string());
+        pc.start()
+    };
+    let layout = change("hostname", "older-name");
+    assert_eq!(
+        saved(&layout),
+        json!({ "hostname": "older-name", "authKey": "tskey-new", "controlUrl": "https://new.example" })
+    );
+    // Then the control server only
+    let layout = change("controlUrl", "https://older.example");
+    assert_eq!(
+        saved(&layout),
+        json!({ "hostname": "older-name", "authKey": "tskey-new", "controlUrl": "https://older.example" })
+    );
+    // A key that is removed there is removed
+    let layout = change("authKey", "");
+    assert_eq!(saved(&layout)["authKey"], "");
+    assert_eq!(saved(&layout)["hostname"], "older-name");
+    assert!(!pc.app().secrets_dir().join("tunnel-auth.json").exists());
+}
+
+/// config.json as v0.3.15 wrote it (the keys in order, no notice, `tun` among the tunnel's choices) and its folder.
+fn set_up_v0_3_15(pc: &Pc) {
+    let config = r#"{
+  "autostart": true,
+  "beta": false,
+  "device_id": "kZ3qP0s8mXcV1bN5aD7fG2hJ4lQ6wE9r",
+  "display": {
+    "fps": 30,
+    "scale": 75
+  },
+  "onboarded": true,
+  "schema_version": 1,
+  "server_url": "http://100.64.0.10:8100",
+  "started_version": "0.3.15",
+  "tunnel": {
+    "authKey": "",
+    "controlUrl": "",
+    "hostname": "",
+    "tun": true
+  }
+}"#;
+    write(&pc.old("config.json"), config);
+    for (file, body) in [
+        ("tunnel/config.json", "the old core's config"),
+        ("tunnel/core.log", "old log"),
+        ("tunnel/core.prev.log", "old log"),
+        ("tunnel/core.stderr.log", ""),
+        // (Of a process that is gone)
+        ("tunnel/core.pid", "999999999"),
+        ("tunnel/tailscale/tailscaled.state", "node-1"),
+        ("tunnel/tailscale/tailscaled.log.conf", "the log's id"),
+        ("tunnel/tailscale/tailscaled.log1.txt", "a log"),
+        ("tunnel/tailscale/tailscaled.log2.txt", "a log"),
+    ] {
+        write(&pc.old(file), body);
+    }
+}
+
+#[test]
+fn the_data_of_v0_3_15_moves_and_its_return_changes_only_what_it_changed() {
+    let pc = Pc::new("v0315");
+    set_up_v0_3_15(&pc);
+    let layout = pc.start();
+    let app = pc.app();
+    assert!(layout.unified().is_some(), "{}", layout.describe());
+    assert_eq!(store::server_url_in(&layout), "http://100.64.0.10:8100");
+    assert!(!store::beta_in(&layout));
+    assert!(store::onboarded_in(&layout));
+    assert!(store::autostart_wanted_in(&layout));
+    assert!(store::started_other_version_in(&layout, "0.3.17"));
+    assert_eq!(
+        store::device_id_in(&layout, || "new".into()).unwrap(),
+        "kZ3qP0s8mXcV1bN5aD7fG2hJ4lQ6wE9r"
+    );
+    assert_eq!(
+        settings_of(&pc)["tunnel"],
+        json!({ "hostname": "", "controlUrl": "" })
+    );
+    assert_eq!(
+        settings_of(&pc)["display"],
+        json!({ "scale": 75, "fps": 30 })
+    );
+    assert!(!app.secrets_dir().join("tunnel-auth.json").exists());
+    let state = app.secrets_dir().join("tailscale-state");
+    assert_eq!(text(&state.join("tailscaled.state")), "node-1");
+    assert_eq!(text(&state.join("tailscaled.log.conf")), "the log's id");
+    assert!(!state.join("tailscaled.log2.txt").exists());
+
+    // In the new version: an auth key and a control server
+    let new = json!({ "hostname": "", "authKey": KEY, "controlUrl": "https://hs.example" });
+    store::set_section_in(&layout, "tunnel", new).unwrap();
+    // v0.3.15 again: the name is changed on its screen, which saves the whole section as it has it
+    let mut old = pc.old_config();
+    old["tunnel"] = json!({ "authKey": "", "controlUrl": "", "hostname": "desk", "tun": true });
+    write(&pc.old("config.json"), &old.to_string());
+    let layout = pc.start();
+    assert_eq!(
+        store::section_in(&layout, "tunnel").unwrap(),
+        json!({ "hostname": "desk", "authKey": KEY, "controlUrl": "https://hs.example" })
+    );
+    // And the key is changed there
+    old["tunnel"]["authKey"] = json!("tskey-older");
+    write(&pc.old("config.json"), &old.to_string());
+    let layout = pc.start();
+    assert_eq!(
+        store::section_in(&layout, "tunnel").unwrap(),
+        json!({ "hostname": "desk", "authKey": "tskey-older", "controlUrl": "https://hs.example" })
+    );
+    for (path, body) in Pc::files(app.root()) {
+        let has_key = body.windows(5).any(|w| w == b"tskey");
+        assert!(
+            !has_key || path.starts_with(app.secrets_dir()),
+            "{}",
+            path.display()
+        );
+    }
+}
+
+/// Placing stops in the middle: the old folders stay in use, and the next start places what is there by then.
+#[cfg(target_os = "linux")]
+#[test]
+fn a_move_that_stops_while_the_files_are_placed_is_made_again() {
+    let pc = Pc::new("half");
+    pc.set_up_old();
+    // A file that is there already, with a name too long to be set aside under: placing fails at it
+    let name = "n".repeat(240);
+    write(
+        &pc.old(&format!("tunnel/tailscale/profile-data/{name}")),
+        "the old one",
+    );
+    let app = pc.app();
+    let state = app.secrets_dir().join("tailscale-state");
+    let in_the_way = state.join("profile-data").join(&name);
+    write(&in_the_way, "another");
+
+    let layout = pc.start();
+    assert!(layout.unified().is_none(), "{}", layout.describe());
+    // Some are placed already; the settings, placed last, are not
+    assert!(app.secrets_dir().join("tunnel-auth.json").exists());
+    assert!(state.join("profile-data/abc/netmap-cache").exists());
+    assert!(!state.join("tailscaled.state").exists());
+    assert!(!app.settings_jsonc().exists());
+    assert!(!app.local_dir().join("migration-state.json").exists());
+    assert_eq!(store::server_url_in(&layout), "http://s:8100");
+    // Meanwhile, in the old folders
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        "node-1, later",
+    );
+    let tunnel = json!({ "hostname": "my-pc", "authKey": "tskey-later", "controlUrl": "" });
+    store::set_section_in(&layout, "tunnel", tunnel).unwrap();
+
+    std::fs::remove_file(&in_the_way).unwrap();
+    let layout = pc.start();
+    assert!(layout.unified().is_some(), "{}", layout.describe());
+    // What was placed before the stop is replaced with what the old folders hold now
+    assert_eq!(
+        store::section_in(&layout, "tunnel").unwrap()["authKey"],
+        "tskey-later"
+    );
+    assert_eq!(text(&state.join("tailscaled.state")), "node-1, later");
+    assert_eq!(text(&in_the_way), "the old one");
+    assert_eq!(store::server_url_in(&layout), "http://s:8100");
+}
+
+#[test]
 fn a_new_version_the_older_one_recorded_is_told_again() {
     let pc = Pc::new("versions");
     pc.set_up_old();
