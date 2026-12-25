@@ -5,8 +5,7 @@
 //! (`Entry::machine_wide`) is started with the administrator's rights.
 
 use super::{
-    after_install::Notice,
-    catalog::{AfterInstall, Entry, Package},
+    catalog::{Entry, Package},
     parse, Failure, Installed,
 };
 use std::{
@@ -133,19 +132,10 @@ fn exe_path(entry: &Entry) -> Option<PathBuf> {
     Some(PathBuf::from(dir).join(exe))
 }
 
-/// The installed program, for the step after an install (`after_install`).
-pub fn after_install_command(entry: &Entry) -> Option<Command> {
-    let mut command = Command::new(exe_path(entry)?);
-    command.creation_flags(CREATE_NO_WINDOW);
-    Some(command)
-}
-
-/// What is left to the user when the step after an install did not do it.
-pub fn restart_notice(action: AfterInstall, was_installed: bool) -> Option<Notice> {
-    match action {
-        // The applications that loaded the old DLL; a first install has none
-        AfterInstall::ReloadIme => was_installed.then_some(Notice::RestartInputApps),
-    }
+/// Nothing runs after an install on Windows: the applications being typed into keep the old version until they
+/// start again, which is not the user's to do.
+pub fn after_install_command(_entry: &Entry) -> Option<Command> {
+    None
 }
 
 /// Starts the app (not waiting for it).
@@ -168,10 +158,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_first_install_of_the_input_method_needs_no_restart_of_applications() {
-        let reload = AfterInstall::ReloadIme;
-        assert_eq!(restart_notice(reload, true), Some(Notice::RestartInputApps));
-        assert_eq!(restart_notice(reload, false), None);
+    fn nothing_runs_after_an_install() {
+        let kakiume = super::super::catalog::by_id("kakiume").unwrap();
+        assert!(after_install_command(kakiume).is_none());
     }
 
     #[test]

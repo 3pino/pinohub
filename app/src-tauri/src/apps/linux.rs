@@ -2,8 +2,7 @@
 //! The deb's package and executable are named `Entry::product` (the id for most apps).
 
 use super::{
-    after_install::Notice,
-    catalog::{AfterInstall, Entry, Package},
+    catalog::{Entry, Package},
     parse, Failure, Installed,
 };
 use std::{
@@ -133,14 +132,6 @@ pub fn after_install_command(entry: &Entry) -> Option<Command> {
     Some(command)
 }
 
-/// What is left to the user when the step after an install did not do it.
-pub fn restart_notice(action: AfterInstall, _was_installed: bool) -> Option<Notice> {
-    match action {
-        // A first install too: fcitx5 finds a new addon only when it starts
-        AfterInstall::ReloadIme => Some(Notice::RestartFcitx5),
-    }
-}
-
 /// Starts the app (not waiting for it).
 pub fn launch(entry: &Entry) -> Result<(), String> {
     if installed(entry).is_none() {
@@ -168,8 +159,5 @@ mod tests {
         let kakiume = super::super::catalog::by_id("kakiume").unwrap();
         let command = after_install_command(kakiume).unwrap();
         assert_eq!(command.get_program(), "/usr/bin/kakiume-tool");
-        // On a first install too: fcitx5 finds a new addon only when it starts
-        let reload = AfterInstall::ReloadIme;
-        assert_eq!(restart_notice(reload, false), Some(Notice::RestartFcitx5));
     }
 }

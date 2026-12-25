@@ -36,7 +36,6 @@ export interface AppUpdateResult {
 /** What is left to the user after an install. */
 export const INSTALL_NOTICE_TEXT: Record<InstallNotice, string> = {
   restartFcitx5: 'fcitx5 の再起動が必要',
-  restartInputApps: '入力先のアプリの再起動が必要',
 };
 
 export const PHASE_TEXT: Record<InstallPhase, string> = {

@@ -27,7 +27,7 @@ pub struct Entry {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterInstall {
     /// An input method: fcitx5 must be restarted to load the new files (`kakiume-tool --reload-ime`: exit 0 done, 2 a
-    /// version without the option, anything else by hand). On Windows the applications being typed into must be.
+    /// version without the option, anything else by hand). Linux only.
     ReloadIme,
 }
 

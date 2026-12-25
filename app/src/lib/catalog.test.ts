@@ -1,5 +1,5 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from './native';
+import type { BatchInstallResult, CatalogApp, InstallNotice, InstallPhase, InstallResult } from './native';
 
 // The native side answers when the test says so (a check of the latest versions takes seconds)
 type Reply = { apps: CatalogApp[]; beta: boolean };
@@ -9,6 +9,8 @@ const pendingBatches: { ids: string[]; resolve: (r: { results: BatchInstallResul
 const pendingStatuses: ((r: { states: Record<string, InstallPhase> }) => void)[] = [];
 const toasts: string[] = [];
 let savedBeta = true;
+/** What the native side kept from before the restart, given once. */
+let keptNotices: Record<string, InstallNotice> = {};
 
 vi.mock('./native', () => ({
   isAndroid: false,
@@ -20,6 +22,11 @@ vi.mock('./native', () => ({
     installApp: (id: string) => new Promise<InstallResult>((resolve) => pendingInstalls.push({ id, resolve })),
     installApps: (ids: string[]) => new Promise<{ results: BatchInstallResult[] }>((resolve) => pendingBatches.push({ ids, resolve })),
     installStatus: () => new Promise<{ states: Record<string, InstallPhase> }>((resolve) => pendingStatuses.push(resolve)),
+    takeInstallNotices: async () => {
+      const left = keptNotices;
+      keptNotices = {};
+      return left;
+    },
   },
 }));
 vi.mock('./ui.svelte', () => ({
@@ -211,7 +218,7 @@ describe('catalog', () => {
     const batch = catalog.updateAll([kakiume, fixplor]);
     pendingBatches.shift()?.resolve({
       results: [
-        { id: 'kakiume', ok: true, version: '1.3.0', notice: 'restartInputApps' },
+        { id: 'kakiume', ok: true, version: '1.3.0', notice: 'restartFcitx5' },
         { id: 'fixplor', ok: true, version: '1.2.0' },
       ],
     });
@@ -219,9 +226,18 @@ describe('catalog', () => {
     await answer([installed, fixplor]);
     await answer([installed, fixplor]);
     await batch;
-    expect(catalog.results.kakiume.text).toBe('入力先のアプリの再起動が必要');
+    expect(catalog.results.kakiume.text).toBe('fcitx5 の再起動が必要');
     expect(catalog.results.fixplor).toBeUndefined();
-    expect(toasts).toEqual(['2 件のアプリを更新しました', '入力先のアプリの再起動が必要']);
+    expect(toasts).toEqual(['2 件のアプリを更新しました', 'fcitx5 の再起動が必要']);
+  });
+
+  it('shows once, after the restart, what was left before Pinohub updated itself', async () => {
+    keptNotices = { kakiume: 'restartFcitx5' };
+    await catalog.showLeftNotices();
+    expect(catalog.results.kakiume).toEqual({ ok: true, warn: true, text: 'fcitx5 の再起動が必要' });
+    expect(toasts).toEqual(['fcitx5 の再起動が必要']);
+    await catalog.showLeftNotices();
+    expect(toasts).toEqual(['fcitx5 の再起動が必要']);
   });
 
   it('keeps the restart notice when an update requires restarting Pinohub', async () => {

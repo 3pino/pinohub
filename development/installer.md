@@ -79,11 +79,13 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ### 入れたあとの処理
 
-アプリごとの入れたあとの処理は、カタログの `after_install`（`scripts/works-apps.mjs` の `PC_TRAITS` の `afterInstall`）で指定する。入ったアプリのプログラム（Linux は `/usr/bin/<product>`、Windows はレジストリの場所）を、Pinohub の権限（利用者。`pkexec`・UAC は使わない）で実行する。1 個の更新、「すべて更新」、初めてのインストールどれでも実行し、「すべて更新」では Pinohub の再起動の前に行う。失敗してもインストールは成功とし、必要なときのみ画面で伝える。結果は診断ログの `app.log` に残る。
+アプリごとの入れたあとの処理は、カタログの `after_install`（`scripts/works-apps.mjs` の `PC_TRAITS` の `afterInstall`）で指定する。Linux のみで、入ったアプリのプログラム（`/usr/bin/<product>`）を Pinohub の権限（利用者。`pkexec` は使わない）で実行する（Windows は何も実行せず、何も表示しない）。1 個の更新、「すべて更新」、初めてのインストールどれでも実行する。失敗してもインストールは成功とし、必要なときのみ画面で伝える。結果は診断ログの `app.log` に残る。
+
+「すべて更新」で Pinohub 自身も更新するときは、処理のあとに再起動する。再起動は画面に結果を返さないので、伝えることを状態ファイル（`local/state.json` の `installNotices`）に残し、再起動後の画面が 1 回だけ行とトーストに表示する（`take_install_notices`）。
 
 | アプリ | 処理 | 終了コード |
 | --- | --- | --- |
-| Kakiume（`ReloadIme`） | `kakiume-tool --reload-ime`。fcitx5 を再起動して新しいファイルを読み込ませる（方法は Kakiume の development/architecture.md） | 0: 再起動した・fcitx5 が動いていない。2: オプションの無い古い版（使い方を出して終わり、ウィンドウは開かない）。どちらも何も伝えない。それ以外（実行できない・60 秒で終わらないを含む）は、Linux では「fcitx5 の再起動が必要」、Windows では更新のときのみ「入力先のアプリの再起動が必要」を表示する |
+| Kakiume（`ReloadIme`） | `kakiume-tool --reload-ime`。fcitx5 を再起動して新しいファイルを読み込ませる（方法は Kakiume の development/architecture.md） | 0: 再起動した・fcitx5 が動いていない。2: オプションの無い古い版（使い方を出して終わり、ウィンドウは開かない）。どちらも何も伝えない。それ以外（実行できない・60 秒で終わらないを含む）は「fcitx5 の再起動が必要」を表示する |
 
 60 秒で終わらなくても、処理は止めない（仮想キーボードを切った途中で止めると、切れたままになる）。
 
