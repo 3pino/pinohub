@@ -63,6 +63,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(window_state.build())
+        // The number of apps with an update on the taskbar and dock icons (Linux; `tray::set_update_badge`)
+        .plugin(tauri_kit::launcher_badge::plugin(&tray::DESKTOP_FILES))
         // Started at login: in the tray, without the window
         .plugin(
             tauri_plugin_autostart::Builder::new()

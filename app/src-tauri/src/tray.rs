@@ -6,7 +6,8 @@
 //! would be no way back to a closed window.
 //!
 //! The 3pino Works apps' updates (the screen counts them, `set_update_badge`) mark the tray icon with a dot and,
-//! on Windows, the taskbar button. The count stays here while the window is closed.
+//! on Windows, the taskbar button. On Linux, the taskbar and dock icons show the number (tauri-kit's
+//! `launcher_badge`; the plugin takes it away when pinohub exits). The count stays here while the window is closed.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::{App, AppHandle, Manager, WebviewWindowBuilder};
@@ -17,6 +18,11 @@ const LABEL: &str = "main";
 /// The argument of the login item: start without the window.
 pub const HIDDEN_ARG: &str = "--hidden";
 
+/// The .desktop files the Linux package installs, both of which can stand for pinohub on the taskbar: Tauri's
+/// `pinohub.desktop` (a launcher pinned from the application menu) and `pinohub-app.desktop` (the window, and a
+/// launcher pinned from it; `tauri.linux.conf.json`).
+pub const DESKTOP_FILES: [&str; 2] = ["pinohub.desktop", "pinohub-app.desktop"];
+
 static TRAY: AtomicBool = AtomicBool::new(false);
 
 /// How many 3pino Works apps have an update (the last count the screen sent).
@@ -25,9 +31,12 @@ static UPDATES: AtomicU32 = AtomicU32::new(0);
 const TOOLTIP: &str = "Pinohub";
 const TOOLTIP_UPDATES: &str = "Pinohub: 更新があります";
 
-/// The screen's count of the apps with an update: the tray icon and the taskbar button show a mark while it is not 0.
+/// The screen's count of the apps with an update: the tray icon and the taskbar button show a mark while it is not 0,
+/// and Linux's taskbar shows the number.
 #[tauri::command]
 pub fn set_update_badge(app: AppHandle, count: u32) {
+    // Nothing on Windows. Sent every time, unlike the marks below: a taskbar may have lost the number
+    tauri_kit::launcher_badge::set(&app, count);
     if UPDATES.swap(count, Ordering::SeqCst) == count {
         return;
     }
@@ -254,4 +263,22 @@ pub fn open_window(app: &AppHandle) {
             Err(e) => crate::diag::warn("tray", &format!("the window could not be made ({e})")),
         }
     });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::DESKTOP_FILES;
+
+    /// The number goes to the .desktop files the .deb installs: Tauri's (named after productName) and the one named
+    /// like the window's app_id (the binary's name). A rename of either would silently lose the number.
+    #[test]
+    fn the_badge_names_the_desktop_files_of_the_deb() {
+        let conf: serde_json::Value = serde_json::from_str(include_str!("../tauri.conf.json")).unwrap();
+        let linux: serde_json::Value = serde_json::from_str(include_str!("../tauri.linux.conf.json")).unwrap();
+        let product = format!("{}.desktop", conf["productName"].as_str().unwrap());
+        let window = concat!(env!("CARGO_PKG_NAME"), ".desktop");
+        assert_eq!(DESKTOP_FILES, [product.as_str(), window]);
+        let files = &linux["bundle"]["linux"]["deb"]["files"];
+        assert!(files[format!("/usr/share/applications/{window}")].is_string());
+    }
 }
