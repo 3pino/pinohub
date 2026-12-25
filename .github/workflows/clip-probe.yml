@@ -25,10 +25,10 @@ jobs:
             cp "$src/$f.kt" "$dst/"
           done
           for f in ShizukuShell.kt SettingChecks.kt; do
-            curl -fsSL "https://raw.githubusercontent.com/3pino/tauri-kit/v0.12.2/crates/shizuku/android/src/main/java/dev/threepino/shizuku/$f" \
+            curl -fsSL --retry 6 --retry-all-errors "https://raw.githubusercontent.com/3pino/tauri-kit/v0.12.2/crates/shizuku/android/src/main/java/dev/threepino/shizuku/$f" \
               -o "probe/app/src/main/java/dev/threepino/shizuku/$f"
           done
-          curl -fsSL -o probe/shizuku.apk \
+          curl -fsSL --retry 6 --retry-all-errors -o probe/shizuku.apk \
             https://github.com/RikkaApps/Shizuku/releases/download/v13.6.0/shizuku-v13.6.0.r1086.2650830c-release.apk
       - uses: actions/setup-java@v6
         with:

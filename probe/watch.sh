@@ -52,9 +52,14 @@ screen_off_on() {
 }
 kill_reader() { adb shell "pkill -f 'logcat -v [b]rief'"; sleep 2; }
 copy() { adb shell am start -S -n dev.pinohub.other/.CopyActivity --es text "$1" >/dev/null; }
-start_server() { adb shell "$lib/lib/x86_64/libshizuku.so" | tail -n 3; sleep 5; }
+# As the shell user, as adb starts it on a real device
+start_server() { adb shell su shell "$lib/lib/x86_64/libshizuku.so" | tail -n 3; sleep 5; }
 
 adb wait-for-device
+# Before the server: restarting adbd ends what it started. Root is for opening Shizuku's list of apps
+adb root >/dev/null
+adb wait-for-device
+sleep 3
 say "Android $(adb shell getprop ro.build.version.release | tr -d '\r')"
 adb logcat -G 8M
 adb logcat -c
@@ -73,20 +78,26 @@ sleep 3
 say "1. Shizuku's permission given later, in the Shizuku app"
 cmd on
 watching no "on, without Shizuku's permission"
-adb root >/dev/null
-adb wait-for-device
-sleep 3
-adb shell am start -n $SHIZUKU/moe.shizuku.manager.management.ApplicationManagementActivity >/dev/null
-sleep 8
-adb shell uiautomator dump /sdcard/ui.xml >/dev/null
-bounds=$(adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -m 1 'text="clip-probe"' |
+adb shell am start -W -n $SHIZUKU/moe.shizuku.manager.management.ApplicationManagementActivity
+sleep 10
+adb shell uiautomator dump /sdcard/ui.xml
+ui=$(adb shell cat /sdcard/ui.xml | tr '>' '\n')
+bounds=$(echo "$ui" | grep -m 1 'text="clip-probe"' |
     sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
 if [ -z "$bounds" ]; then
-    adb shell cat /sdcard/ui.xml | tr '>' '\n' | grep -o 'text="[^"]*"' | head -n 30
+    echo "$ui" | grep -o 'text="[^"]\+"' | head -n 40
+    adb shell dumpsys activity activities | grep 'ResumedActivity' | head -n 3
     fail "clip-probe is not in Shizuku's list"
+    # So that the rest still runs: allow it in the server's config and restart the server
+    uid=$(adb shell pm list packages -U $PKG | tr -d '\r' | sed 's/.*uid://')
+    adb shell "echo '{\"version\":2,\"packages\":[{\"uid\":$uid,\"flags\":2,\"packages\":[\"$PKG\"]}]}' > /data/user_de/0/com.android.shell/shizuku.json"
+    adb shell "pkill -f '[s]hizuku_server'"
+    sleep 2
+    start_server
 else
     read -r x1 y1 x2 y2 <<<"$bounds"
     adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
+    echo "tapped clip-probe in Shizuku's list"
 fi
 sleep 3
 adb shell input keyevent KEYCODE_HOME
@@ -163,10 +174,13 @@ sleep 3
 watching no "server gone"
 start_server
 watching yes "started again with the server"
-readers 1 "one reader"
 mark copy2
 copy copy-two
 expect 10 'SENT copy-two' "copy-two sent"
+adb shell input keyevent KEYCODE_HOME
+sleep 2
+# After the copy: a logcat of the old server ends only when it next writes a line
+readers 1 "one reader"
 
 say "log of the watch"
 logs | grep -E 'CopyWatch|CopyReader|SENT|process started|other app'
