@@ -117,11 +117,19 @@ watching yes "started at the next screen on"
 readers 1 "one reader"
 fi
 
-say "2. a copy in another app is sent"
-mark copy1
-copy copy-one
-expect 10 'SENT copy-one' "copy-one sent"
-adb shell input keyevent KEYCODE_HOME
+say "2. copies in another app are sent"
+for i in 1 2 3 4 5 6; do
+    mark "copy$i"
+    copy "copy-$i"
+    expect 15 "SENT copy-$i" "copy-$i sent"
+    since | grep -E 'CopyReader|CopyWatch|other app'
+    if ! since | grep -q "SENT copy-$i"; then
+        adb logcat -d -v time | grep -E "ClipboardService|Denying|dev.pinohub.other" | tail -n 8
+    fi
+    adb shell input keyevent KEYCODE_HOME
+    sleep 2
+done
+[ "${QUICK:-}" = 1 ] && { say "failed checks: $fails"; exit "$fails"; }
 
 say "3. the reader ends after running for over a minute"
 sleep 65
