@@ -9,7 +9,10 @@ mod mask;
 mod pc;
 
 #[cfg(any(windows, target_os = "linux"))]
-use std::sync::{Mutex, OnceLock};
+use std::sync::{
+    atomic::{AtomicU64, Ordering},
+    Mutex, OnceLock,
+};
 use tauri::Wry;
 use tauri_plugin_diag::DiagConfig;
 #[cfg(any(windows, target_os = "linux"))]
@@ -47,13 +50,34 @@ fn secrets() -> Vec<String> {
     SECRETS.lock().unwrap_or_else(|e| e.into_inner()).clone()
 }
 
+/// The other control servers a PC's pinohub has been set to in this run.
+#[cfg(any(windows, target_os = "linux"))]
+static CONTROL_URLS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+
+/// Keeps what is under `url` (a sign-in link) out of the logs and the report from now on.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn remember_control_url(url: &str) {
+    let mut urls = CONTROL_URLS.lock().unwrap_or_else(|e| e.into_inner());
+    if !url.is_empty() && !urls.iter().any(|u| u == url) {
+        urls.push(url.to_owned());
+    }
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn control_urls() -> Vec<String> {
+    CONTROL_URLS
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .clone()
+}
+
 fn masked(text: &str) -> String {
     #[cfg(any(windows, target_os = "linux"))]
-    let secrets = secrets();
-    // Android: the secrets are the core's, which masks its own lines
+    let (secrets, control_urls) = (secrets(), control_urls());
+    // Android: the secrets and the control server are the core's, which masks its own lines
     #[cfg(not(any(windows, target_os = "linux")))]
-    let secrets: Vec<String> = Vec::new();
-    mask::mask(text, &secrets)
+    let (secrets, control_urls): (Vec<String>, Vec<String>) = Default::default();
+    mask::mask(text, &secrets, &control_urls)
 }
 
 /// Where [`log`] writes to, once the plugin is there.
@@ -83,4 +107,50 @@ pub(crate) fn info(scope: &str, message: &str) {
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) fn warn(scope: &str, message: &str) {
     log(Level::Warn, scope, message);
+}
+
+/// `message` with this run's next number.
+#[cfg(any(windows, target_os = "linux"))]
+fn numbered(message: &str) -> String {
+    static CHANGES: AtomicU64 = AtomicU64::new(0);
+    format!("{message} #{}", CHANGES.fetch_add(1, Ordering::Relaxed) + 1)
+}
+
+/// [`info`] for a change of state (connected or lost, the core started or stopped): numbered, because the log thins
+/// out a line it has just written, and a second connection would then not show.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn info_change(scope: &str, message: &str) {
+    info(scope, &numbered(message));
+}
+
+/// [`warn`] for a change of state ([`info_change`]).
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) fn warn_change(scope: &str, message: &str) {
+    warn(scope, &numbered(message));
+}
+
+#[cfg(all(test, any(windows, target_os = "linux")))]
+mod tests {
+    use super::*;
+    use std::time::Instant;
+    use tauri_plugin_diag::writer::{LogRateLimiter, RateDecision};
+    use tauri_plugin_diag::RateLimitConfig;
+
+    #[test]
+    fn every_change_of_state_is_written() {
+        let now = Instant::now();
+        let mut limiter = LogRateLimiter::new(RateLimitConfig::default(), now);
+        let mut written = |line: &str| {
+            matches!(
+                limiter.check(Level::Info, "server", line, now),
+                RateDecision::Emit { .. }
+            )
+        };
+        for _ in 0..3 {
+            assert!(written(&numbered("connected as someone")));
+        }
+        // Without the number the log thins it out
+        assert!(written("the same line"));
+        assert!(!written("the same line"));
+    }
 }

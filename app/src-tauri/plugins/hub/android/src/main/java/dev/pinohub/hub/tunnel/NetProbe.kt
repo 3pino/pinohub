@@ -151,6 +151,19 @@ object NetProbe {
         return out
     }
 
+    /**
+     * What the screen names as failed (the report has every detail): the Pinohub proxy ([proxy], null while the core
+     * is stopped), and each test that failed on all of its targets on what apps use by default (the first of [paths]).
+     * IPv6 is not named: a network without it is not a fault.
+     */
+    fun failures(paths: List<PathResult>, proxy: Outcome?): List<String> {
+        val probes = paths.firstOrNull()?.probes.orEmpty()
+        val failed = listOf(Kind.DNS, Kind.TCP, Kind.UDP, Kind.HTTPS).filter { kind ->
+            probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.none { it.outcome.ok } }
+        }
+        return listOfNotNull("Pinohub 経由".takeIf { proxy?.ok == false }) + failed.map { it.name }
+    }
+
     fun render(paths: List<PathResult>): String {
         val sb = StringBuilder()
         for (line in summarize(paths)) sb.append("=> ").append(line).append('\n')

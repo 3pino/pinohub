@@ -19,9 +19,12 @@ import dev.pinohub.hub.tunnel.NetProbe
 import dev.pinohub.hub.tunnel.NetState
 import dev.pinohub.hub.tunnel.Recovery
 import dev.pinohub.hub.tunnel.StopWatchdog
+import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelPaths
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.io.RandomAccessFile
 import java.text.SimpleDateFormat
@@ -51,14 +54,23 @@ object DiagReport {
     /** The values that must not be written anywhere. */
     fun secrets(context: Context): List<String> = runCatching {
         val s = TunnelSettings(context)
-        val o = s.options
-        listOfNotNull(
-            o.authKey, o.exitUser, o.exitPassword, s.adguardPassword, s.adguardVpnPassword,
-            TunnelService.runningOptions?.authKey, TunnelService.runningOptions?.exitPassword,
-        )
+        secrets(s.options, TunnelService.runningOptions, s.adguardPassword, s.adguardVpnPassword)
     }.getOrDefault(emptyList())
 
-    fun mask(context: Context, text: String): String = DiagMask.mask(text, secrets(context))
+    /**
+     * The auth key and the passwords, of the saved and of the running settings. Not the exit's user name: a short,
+     * ordinary one (`pino`, `user`) would be cut out of words all over the logs; it is masked where its key
+     * (`username`) is beside it.
+     */
+    internal fun secrets(saved: TunnelOptions, running: TunnelOptions?, vararg passwords: String): List<String> =
+        listOfNotNull(saved.authKey, saved.exitPassword, *passwords, running?.authKey, running?.exitPassword)
+
+    /** Other control servers' URLs: what is under them is a sign-in link or alike. */
+    private fun controlUrls(context: Context): List<String> = runCatching {
+        listOfNotNull(TunnelSettings(context).options.controlUrl, TunnelService.runningOptions?.controlUrl)
+    }.getOrDefault(emptyList())
+
+    fun mask(context: Context, text: String): String = DiagMask.mask(text, secrets(context), controlUrls(context))
 
     /** Versions, settings and the connection to the server. */
     fun context(context: Context): String {
@@ -137,7 +149,8 @@ object DiagReport {
     fun logs(context: Context): List<LogPart> {
         val paths = TunnelPaths(context.filesDir)
         val secrets = secrets(context)
-        val hide = { text: String -> DiagMask.mask(text, secrets) }
+        val controlUrls = controlUrls(context)
+        val hide = { text: String -> DiagMask.mask(text, secrets, controlUrls) }
         val parts = mutableListOf<LogPart>()
         tail(paths.log, THIS_RUN_BYTES, hide)?.let { parts += LogPart("core log: this run", it) }
         tail(paths.prevLog, PREVIOUS_RUN_BYTES, hide)?.let { parts += LogPart("core log: previous run", it) }
@@ -179,18 +192,25 @@ object DiagReport {
 
     /** The Go core's last words of earlier runs, for the report's crash section. */
     fun crash(context: Context): List<String> =
-        CrashReports.render(TunnelPaths(context.filesDir).crashReports)
-            ?.let { listOf(mask(context, "core crash reports (the Go core's last words, newest first): $it")) }
+        CrashReports.render(TunnelPaths(context.filesDir).crashReports) { mask(context, it) }
+            ?.let { listOf("core crash reports (the Go core's last words, newest first): $it") }
             ?: emptyList()
 
-    /** The connection test: what "no connection" breaks on each network (NetProbe). Takes some seconds. */
-    fun runConnectionTest(context: Context) {
+    /**
+     * The connection test: what "no connection" breaks on each network (NetProbe). Takes some seconds. The whole
+     * result is kept for the report; returns what the screen shows, `{ ok, failed }` ([NetProbe.failures]).
+     */
+    fun runConnectionTest(context: Context): JSONObject {
         val o = TunnelService.runningOptions ?: TunnelSettings(context).effectiveOptions
+        var failed: List<String>? = null
         val result = runCatching {
-            val proxy = if (TunnelService.state == CoreState.Running) "pinohub proxy: ${NetProbe.proxyListening(o.proxyPort)}\n" else ""
-            proxy + NetProbe.render(NetProbe.run(NetState.paths()))
+            val proxy = if (TunnelService.state == CoreState.Running) NetProbe.proxyListening(o.proxyPort) else null
+            val paths = NetProbe.run(NetState.paths())
+            failed = NetProbe.failures(paths, proxy)
+            (if (proxy != null) "pinohub proxy: $proxy\n" else "") + NetProbe.render(paths)
         }.getOrElse { "failed: ${it.javaClass.simpleName}" }
         keep(context, CONNECTION_TEST, "=> lines first. Run at ${now()}\n$result")
+        return JSONObject().put("ok", failed?.isEmpty() == true).put("failed", JSONArray(failed.orEmpty()))
     }
 
     fun keepExternalIp(context: Context, viaProxy: String, direct: String) {

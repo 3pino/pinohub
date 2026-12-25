@@ -189,6 +189,12 @@ export interface ShizukuStatus {
   icon: string | null;
 }
 
+/** What the connection test says on the screen: the names of the tests that failed (none when `ok`). */
+export interface ConnectionResult {
+  ok: boolean;
+  failed: string[];
+}
+
 /** The check of AdGuard's settings export. */
 export type BackupResult = { cancelled: true } | { cancelled: false; items: CheckItem[]; needsFix: boolean; pinSet: boolean };
 
@@ -256,8 +262,8 @@ export const native = {
   stop: () => call<void>('stop'),
   restart: () => call<void>('restart'),
   testInternet: () => call<{ viaProxy: string; direct: string }>('test_internet'),
-  /** Android: tries the connection on every network; the result goes into the diagnostic log. */
-  connectionTest: () => call<void>('connection_test'),
+  /** Android: tries the connection on every network. The whole result goes into the diagnostic log. */
+  connectionTest: () => call<ConnectionResult>('connection_test'),
   /** `ok` is false when the app's Automation password is missing. */
   runAction: (action: string) => call<{ ok: boolean }>('run_action', { action }),
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,

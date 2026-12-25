@@ -1,6 +1,7 @@
 package dev.pinohub.hub.diag
 
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.threepino.diag.NativeLog
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -38,6 +39,29 @@ class DiagTest {
     }
 
     @Test
+    fun whatIsUnderTheControlServerSetHereIsMasked() {
+        val servers = listOf("https://hs.example:8443/", "", "https://")
+        val text = "control: https://hs.example:8443/oidc/start?state=Zq93kd, https://hs.example:8443/a1b2c3\n" +
+            "Get \"https://hs.example:8443/key?v=115\": timeout; https://hs.example:8443 and https://other.example/docs"
+        val masked = DiagMask.mask(text, emptyList(), servers)
+        for (secret in listOf("Zq93kd", "a1b2c3", "key?v=115", "oidc")) {
+            assertFalse("$secret in $masked", masked.contains(secret))
+        }
+        // The server's own address stays: it tells what was asked
+        assertTrue(masked, masked.contains("Get \"https://hs.example:8443/[REDACTED]\": timeout"))
+        assertTrue(masked, masked.contains("https://hs.example:8443 and https://other.example/docs"))
+        assertEquals(masked, DiagMask.mask(masked, emptyList(), servers))
+    }
+
+    @Test
+    fun theExitsUserNameIsNotCutOutOfTheLogs() {
+        val saved = TunnelOptions(authKey = "key-of-pino", exitUser = "pino", exitPassword = "word-of-pino")
+        val secrets = DiagReport.secrets(saved, null, "adguard-password", "vpn-password")
+        val masked = DiagMask.mask("pinohub: key-of-pino word-of-pino adguard-password vpn-password", secrets)
+        assertEquals("pinohub: [REDACTED] [REDACTED] [REDACTED] [REDACTED]", masked)
+    }
+
+    @Test
     fun aLogIsMaskedBeforeItIsCut() {
         val file = File(dir, "core.log")
         val secret = "SECRET-0123456789"
@@ -66,6 +90,24 @@ class DiagTest {
         assertTrue(log, log.contains("start failed (bad key [REDACTED])"))
         assertFalse(log, log.contains("tunnel-secret-42"))
         assertFalse(log, log.contains("holiday"))
+    }
+
+    @Test
+    fun everyChangeOfStateIsWritten() {
+        NativeLog.initDir(dir, "core")
+        repeat(3) {
+            AppLog.i("Test", "connected as someone", change = true)
+            AppLog.w("Test", "connection lost", change = true)
+            AppLog.e("Test", "start failed", IllegalStateException("no"), change = true)
+            AppLog.i("Test", "a line that says the same again")
+        }
+        val log = NativeLog.read()
+        fun count(what: String) = log.lineSequence().count { it.contains(what) }
+        assertEquals(log, 3, count("connected as someone #"))
+        assertEquals(log, 3, count("connection lost #"))
+        assertEquals(log, 3, count("start failed #"))
+        // Without the number NativeLog thins it out
+        assertEquals(log, 1, count("a line that says the same again"))
     }
 
     @Test

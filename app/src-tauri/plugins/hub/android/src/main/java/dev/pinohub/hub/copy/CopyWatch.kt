@@ -53,7 +53,7 @@ object CopyWatch {
                 start()
             }
             Action.STOP -> {
-                AppLog.i(TAG, "stopping the watch (${describe(app)})")
+                AppLog.i(TAG, "stopping the watch (${describe(app)})", change = true)
                 cleanUpCapture(app)
                 runCatching { process?.destroy() }
                 runCatching { input?.close() }
@@ -95,7 +95,7 @@ object CopyWatch {
                     }
                 }
             }
-            AppLog.i(TAG, "reading logcat through Shizuku")
+            AppLog.i(TAG, "reading logcat through Shizuku", change = true)
             stream.bufferedReader().useLines { lines ->
                 for (line in lines) {
                     if (CopyRules.isClipChange(line, app.packageName)) changed(app)
@@ -103,14 +103,14 @@ object CopyWatch {
             }
         } catch (t: Throwable) {
             synchronized(this) {
-                if (gate.accepting) AppLog.w(TAG, "Shizuku logcat ended: ${t.javaClass.simpleName}")
+                if (gate.accepting) AppLog.w(TAG, "Shizuku logcat ended: ${t.javaClass.simpleName}", change = true)
             }
         } finally {
             runCatching { child?.destroy() }
             synchronized(this) {
                 if (child != null && gate.accepting) {
                     val running = runCatching { Shizuku.pingBinder() }.getOrDefault(false)
-                    AppLog.w(TAG, "watch ended by itself, not restarted (Shizuku running: ${if (running) "yes" else "no"})")
+                    AppLog.w(TAG, "watch ended by itself, not restarted (Shizuku running: ${if (running) "yes" else "no"})", change = true)
                 }
                 process = null
                 input = null
@@ -143,7 +143,7 @@ object CopyWatch {
         val own = ownAtMs
         if (own != null && CopyRules.isWithinOwnCopy(now, own)) {
             // A few ms: Pinohub's own write. Longer: possibly the user's copy, dropped by the same rule.
-            AppLog.i(TAG, "not sent: ${now - own} ms after Pinohub's own copy")
+            AppLog.i(TAG, "not sent: ${now - own} ms after Pinohub's own copy", change = true)
             return
         }
         cancelPendingRead()

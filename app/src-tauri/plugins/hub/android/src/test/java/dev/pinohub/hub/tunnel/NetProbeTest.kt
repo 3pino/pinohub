@@ -179,6 +179,19 @@ class NetProbeTest {
     }
 
     @Test
+    fun theScreenNamesWhatFailedOnWhatAppsUse() {
+        assertEquals(emptyList<String>(), NetProbe.failures(listOf(good("default", false)), ok))
+        assertEquals(emptyList<String>(), NetProbe.failures(listOf(good("default", false)), null))
+        assertEquals(listOf("DNS", "HTTPS"), NetProbe.failures(listOf(path("default", false, bad, ok, ok, bad)), null))
+        assertEquals(listOf("Pinohub 経由", "UDP"), NetProbe.failures(listOf(path("default", true, ok, ok, bad, ok)), bad))
+        // One target of two answering is enough; IPv6 and another network's failures are the report's
+        val one = PathResult("default", false, listOf(Probe("TCP a", Kind.TCP, bad), Probe("TCP b", Kind.TCP, ok)))
+        assertEquals(emptyList<String>(), NetProbe.failures(listOf(one), null))
+        val noIpv6 = path("default", false, ok, ok, ok, ok, tcp6 = bad)
+        assertEquals(emptyList<String>(), NetProbe.failures(listOf(noIpv6, path("mobile", false, bad, bad, bad, bad)), ok))
+    }
+
+    @Test
     fun noNetworkAtAll() {
         assertEquals(listOf("no network to test"), NetProbe.summarize(emptyList()))
     }

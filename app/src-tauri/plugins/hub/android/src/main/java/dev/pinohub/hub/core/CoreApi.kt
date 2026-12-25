@@ -103,7 +103,7 @@ object CoreApi {
             DiagReport.keepExternalIp(ctx, via, direct)
             JSONObject().put("viaProxy", via).put("direct", direct)
         }
-        "connection_test" -> JSONObject().also { DiagReport.runConnectionTest(ctx) }
+        "connection_test" -> DiagReport.runConnectionTest(ctx)
         // The diagnostic report's parts (diag/DiagReport.kt)
         "diag_route" -> {
             val (server, proxy, device) = DiagReport.route(ctx)

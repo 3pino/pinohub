@@ -76,7 +76,7 @@ object CopyReader {
             // Wait for the already-attached overlay to gain focus and read the latest primary clip.
             if (activeView != null) return@post
             if (!Settings.canDrawOverlays(app)) {
-                AppLog.w(TAG, "not sent: no permission to draw over other apps")
+                AppLog.w(TAG, "not sent: no permission to draw over other apps", change = true)
                 return@post
             }
             try {
@@ -122,7 +122,7 @@ object CopyReader {
                     if (!handled) {
                         handled = true
                         val locked = app.getSystemService(KeyguardManager::class.java)?.isKeyguardLocked == true
-                        AppLog.w(TAG, "not sent: no focus in $FOCUS_TIMEOUT_MS ms (screen locked: ${if (locked) "yes" else "no"})")
+                        AppLog.w(TAG, "not sent: no focus in $FOCUS_TIMEOUT_MS ms (screen locked: ${if (locked) "yes" else "no"})", change = true)
                         detach(probeView)
                     }
                 }
@@ -132,7 +132,7 @@ object CopyReader {
                 timeoutRunnable = timeout
                 main.postDelayed(timeout, FOCUS_TIMEOUT_MS)
             } catch (t: Throwable) {
-                AppLog.w(TAG, "not sent: could not attach focus overlay", t)
+                AppLog.w(TAG, "not sent: could not attach focus overlay", t, change = true)
                 cancel()
             }
         }
@@ -161,10 +161,10 @@ object CopyReader {
         val clip = runCatching { ctx.getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
         val snapshot = clip?.let { extract(ctx, it) }
         if (snapshot == null) {
-            AppLog.i(TAG, "not sent: the clipboard gave nothing to read")
+            AppLog.i(TAG, "not sent: the clipboard gave nothing to read", change = true)
             return
         }
-        if (inFlightSignature != null) AppLog.i(TAG, "waiting: an earlier send has not finished")
+        if (inFlightSignature != null) AppLog.i(TAG, "waiting: an earlier send has not finished", change = true)
         sender.execute { send(ctx, snapshot) }
     }
 
@@ -187,7 +187,7 @@ object CopyReader {
 
     private fun send(ctx: Context, snapshot: Snapshot) {
         if (!CopyRules.shouldSendClip(snapshot.signature, snapshot.sensitive, lastSignature, inFlightSignature)) {
-            AppLog.i(TAG, "not sent: ${CopyRules.skipReason(snapshot.signature, snapshot.sensitive)}")
+            AppLog.i(TAG, "not sent: ${CopyRules.skipReason(snapshot.signature, snapshot.sensitive)}", change = true)
             return
         }
         val sig = snapshot.signature ?: return
@@ -200,17 +200,17 @@ object CopyReader {
                 !snapshot.text.isNullOrBlank() -> {
                     Clips.sendText(ctx, snapshot.text, emptyList())
                     lastSignature = sig
-                    AppLog.i(TAG, "sent: text, ${snapshot.text.length} chars, ${took()}")
+                    AppLog.i(TAG, "sent: text, ${snapshot.text.length} chars, ${took()}", change = true)
                 }
                 snapshot.uri != null -> {
                     Clips.sendFile(ctx, snapshot.uri, emptyList())
                     lastSignature = sig
-                    AppLog.i(TAG, "sent: file, ${took()}")
+                    AppLog.i(TAG, "sent: file, ${took()}", change = true)
                 }
             }
         } catch (t: Throwable) {
             val why = CopyRules.failureReason(t, isFile, offline = PushClient.http() == null)
-            AppLog.w(TAG, "not sent: $why, ${took()}")
+            AppLog.w(TAG, "not sent: $why, ${took()}", change = true)
         } finally {
             if (inFlightSignature == sig) inFlightSignature = null
         }

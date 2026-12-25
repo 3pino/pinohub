@@ -4,13 +4,15 @@
   import DiagnosticsPage from '@3pino/app-kit-web/diag/DiagnosticsPage.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
+  import { connectionSummary } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { isAndroid, native } from '../lib/native';
+  import { isAndroid, native, type ConnectionResult } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
 
   // 診断ログ: the shared page, plus Android's two checks of the connection. Each is a button of its own (they can take
-  // long on a bad network, and the report must not wait for them); the report has their last results.
+  // long on a bad network, and the report must not wait for them); the report has their last results. One runs at a
+  // time: the page does not rebuild the report while it is building it, so a second result would be left out.
   let { onback }: { onback: () => void } = $props();
 
   let page = $state<{ refresh: () => Promise<void> }>();
@@ -18,7 +20,9 @@
 
   let internet = $state<{ viaProxy: string; direct: string } | null>(null);
   let checkingIp = $state(false);
+  let connection = $state<ConnectionResult | null>(null);
   let testing = $state(false);
+  const checking = $derived(testing || checkingIp);
 
   async function check(busy: (on: boolean) => void, work: () => Promise<unknown>) {
     busy(true);
@@ -33,22 +37,27 @@
     }
   }
 
-  const testConnection = () => check((on) => (testing = on), native.connectionTest);
+  const testConnection = () => check((on) => (testing = on), async () => (connection = await native.connectionTest()));
   const testInternet = () => check((on) => (checkingIp = on), async () => (internet = await native.testInternet()));
 
   const isFailure = (text: string) => text.startsWith('failed');
 </script>
 
 {#snippet checks()}
-  <SettingRow name="通信テスト" icon={Activity}>
+  <SettingRow
+    name="通信テスト"
+    description={connection ? connectionSummary(connection) : undefined}
+    icon={Activity}
+    class={connection && !connection.ok ? 'connection-failed check-bad' : ''}
+  >
     {#snippet control()}
-      <Button disabled={testing} onclick={testConnection}>{testing ? '確認中' : '確認'}</Button>
+      <Button disabled={checking} onclick={testConnection}>{testing ? '確認中' : '確認'}</Button>
     {/snippet}
   </SettingRow>
   {#if running}
     <SettingRow name="外部 IP アドレス" icon={Globe}>
       {#snippet control()}
-        <Button disabled={checkingIp} onclick={testInternet}>{checkingIp ? '確認中' : '確認'}</Button>
+        <Button disabled={checking} onclick={testInternet}>{checkingIp ? '確認中' : '確認'}</Button>
       {/snippet}
     </SettingRow>
     {#if internet}
@@ -70,6 +79,9 @@
 />
 
 <style>
+  :global(.connection-failed .setting-row-description) {
+    color: var(--danger);
+  }
   .internet {
     margin: 0;
     display: grid;

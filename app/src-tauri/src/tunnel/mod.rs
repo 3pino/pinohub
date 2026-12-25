@@ -93,6 +93,7 @@ impl Options {
             .unwrap_or_default();
         let options = saved.clone().cleaned().unwrap_or(saved);
         crate::diag::remember_secret(&options.auth_key);
+        crate::diag::remember_control_url(&options.control_url);
         options
     }
 
@@ -272,6 +273,7 @@ impl Tunnel {
             *failed = None;
         }
         crate::diag::remember_secret(&options.auth_key);
+        crate::diag::remember_control_url(&options.control_url);
         self.inner.options.send_if_modified(|current| {
             let changed = *current != options;
             *current = options;
@@ -947,7 +949,7 @@ async fn run(
             quick_ends = 0;
             continue;
         };
-        crate::diag::warn("tunnel", &format!("the tailnet core stopped: {why}"));
+        crate::diag::warn_change("tunnel", &format!("the tailnet core stopped: {why}"));
         let tries = match plan {
             Plan::Proxy => None,
             Plan::ChildTun => Some(1),
@@ -1241,7 +1243,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan) -> Stri
         }
         paths.keep_pid(pid);
     }
-    crate::diag::info(
+    crate::diag::info_change(
         "tunnel",
         &format!("the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {tun})"),
     );
@@ -1279,7 +1281,7 @@ async fn session_elevated(tunnel: &Tunnel, core: &Path, installed: &elevated::In
         return "ProgramData がありません".into();
     };
     crate::diag::remember_secret(&installed.secret);
-    crate::diag::info(
+    crate::diag::info_change(
         "tunnel",
         &format!(
             "the elevated tailnet core runs (proxy 127.0.0.1:{}, tun)",

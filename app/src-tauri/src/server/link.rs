@@ -312,7 +312,7 @@ async fn run(
                 Route::Proxy(_) => "the tailnet core's proxy",
                 _ => "the OS's network",
             };
-            crate::diag::warn("server", &format!("connection lost (via {via}): {why}"));
+            crate::diag::warn_change("server", &format!("connection lost (via {via}): {why}"));
             logged = Some(why.clone());
         }
         link.update(|s| {
@@ -380,7 +380,7 @@ async fn session(app: &AppHandle, link: &ServerLink, server: &str, via: &Route) 
                 };
                 match protocol::parse(&text) {
                     Incoming::Ready { login, up } => {
-                        crate::diag::info("server", &format!("connected as {login}"));
+                        crate::diag::info_change("server", &format!("connected as {login}"));
                         link.inner.takes_up.store(up, Ordering::Relaxed);
                         link.update(|s| {
                             s.state = "connected";

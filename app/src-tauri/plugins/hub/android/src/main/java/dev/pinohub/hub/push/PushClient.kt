@@ -151,7 +151,7 @@ object PushClient {
                         serverTakesUp = m.up
                         backoffMs = MIN_BACKOFF_MS
                     }
-                    AppLog.i(TAG, "connected as ${m.login}")
+                    AppLog.i(TAG, "connected as ${m.login}", change = true)
                     // The apps learn who we are on the server
                     Link.announce(ctx)
                 }
@@ -184,7 +184,7 @@ object PushClient {
                 response != null -> "サーバーに接続できません（HTTP ${response.code}）"
                 else -> "サーバーに接続できません（${t.message ?: t.javaClass.simpleName}）"
             }
-            AppLog.w(TAG, "connection lost: $why")
+            AppLog.w(TAG, "connection lost: $why", change = true)
             lost(gen, why)
         }
     }

@@ -2,8 +2,7 @@
 //! extra screen (`display/diagnose.rs`), and the ends of the logs of the core, of the extra screen and of the virtual
 //! driver. When the move of the old folders failed, the logs are read where they are (`data::layout`).
 
-use super::mask::mask;
-use super::secrets;
+use super::masked;
 use crate::display::{self, Display};
 use std::path::{Path, PathBuf};
 use tauri::{AppHandle, Manager, Wry};
@@ -36,8 +35,8 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
                 .and_then(|link| link.proxy_url())
         })
         .device_label(|_| Some(crate::server::device_name()))
-        .context(|ctx| Some(mask(&context(ctx.app), &secrets())))
-        .extra_logs(|_| extra_logs(&sources(), &secrets()))
+        .context(|ctx| Some(masked(&context(ctx.app))))
+        .extra_logs(|_| extra_logs(&sources(), &masked))
         .extra_sections(|ctx| vec![extra_screen(ctx.app)])
         .clear_extra(|_| clear(&sources()))
 }
@@ -117,7 +116,7 @@ fn extra_screen(app: &AppHandle) -> ReportSection {
     }
     ReportSection {
         title: "extra screen".into(),
-        body: mask(&body, &secrets()),
+        body: masked(&body),
     }
 }
 
@@ -143,10 +142,10 @@ fn sources() -> Vec<Source> {
 }
 
 /// One log as the report takes it: masked, and cut to its size by the plugin.
-fn inline(title: &str, text: &str, bytes: usize, secrets: &[String]) -> ExtraLog {
+fn inline(title: &str, text: &str, bytes: usize, mask: &dyn Fn(&str) -> String) -> ExtraLog {
     ExtraLog::Inline {
         title: title.into(),
-        content: mask(text, secrets),
+        content: mask(text),
         max_bytes: Some(bytes),
     }
 }
@@ -161,13 +160,13 @@ fn tail(source: &Source) -> String {
 }
 
 /// The ends of the logs; one that is not there or empty is left out.
-fn extra_logs(sources: &[Source], secrets: &[String]) -> Vec<ExtraLog> {
+fn extra_logs(sources: &[Source], mask: &dyn Fn(&str) -> String) -> Vec<ExtraLog> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut logs: Vec<ExtraLog> = sources
         .iter()
         .filter_map(|source| {
             let text = tail(source);
-            (!text.trim().is_empty()).then(|| inline(source.title, &text, source.bytes, secrets))
+            (!text.trim().is_empty()).then(|| inline(source.title, &text, source.bytes, mask))
         })
         .collect();
     #[cfg(windows)]
@@ -176,7 +175,7 @@ fn extra_logs(sources: &[Source], secrets: &[String]) -> Vec<ExtraLog> {
             "virtual driver log (not its debug lines)",
             &text,
             DRIVER_LOG_BYTES,
-            secrets,
+            mask,
         ));
     }
     logs
@@ -206,7 +205,13 @@ fn is_earlier(path: &Path) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::diag::mask::mask;
     use tauri_plugin_diag::{ReportInput, ReportMeta};
+
+    /// What the hooks mask with, for a run that has used `secrets`.
+    fn hiding(secrets: &[String]) -> impl Fn(&str) -> String + '_ {
+        move |text| mask(text, secrets, &[])
+    }
 
     fn temp(name: &str) -> PathBuf {
         let dir = std::env::temp_dir().join(format!("pinohub-diag-{name}-{}", std::process::id()));
@@ -247,7 +252,7 @@ mod tests {
             "7f3a9c0d11e2b4aa5566".to_owned(),
             "9d8e7f6a5b4c3d2e".to_owned(),
         ];
-        let text = report(extra_logs(&sources, &secrets), String::new());
+        let text = report(extra_logs(&sources, &hiding(&secrets)), String::new());
         for secret in [
             "7f3a9c0d11e2b4aa5566",
             "9d8e7f6a5b4c3d2e",
@@ -286,7 +291,7 @@ mod tests {
                 bytes: 100,
             },
         ];
-        let text = report(extra_logs(&sources, &[]), String::new());
+        let text = report(extra_logs(&sources, &hiding(&[])), String::new());
         assert!(!text.contains("missing"));
         assert!(text.contains("the last line"));
         assert!(text.matches("old line").count() < 12, "{text}");
@@ -309,10 +314,8 @@ mod tests {
             path,
             bytes: 116,
         }];
-        let text = report(
-            extra_logs(&sources, &["SECRET-0123456789".to_owned()]),
-            String::new(),
-        );
+        let secrets = ["SECRET-0123456789".to_owned()];
+        let text = report(extra_logs(&sources, &hiding(&secrets)), String::new());
         assert!(!text.contains("456789"), "{text}");
         assert!(text.contains(&"z".repeat(80)));
         let _ = std::fs::remove_dir_all(&dir);

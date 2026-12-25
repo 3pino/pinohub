@@ -2,6 +2,7 @@
 import type {
   CheckItem,
   CheckLevel,
+  ConnectionResult,
   FoundServer,
   FoundServers,
   HubStatus,
@@ -19,6 +20,12 @@ export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error
   if (bad > 0) return { kind: 'error', text: `要対応 ${bad} 件` + (warn > 0 ? `・注意 ${warn} 件` : '') };
   if (warn > 0) return { kind: 'warn', text: `注意 ${warn} 件` };
   return { kind: 'ok', text: 'すべて問題ありません' };
+}
+
+/** The connection test's result as its row says it: 成功, or what failed. */
+export function connectionSummary(result: ConnectionResult): string {
+  if (result.ok) return '成功';
+  return result.failed.length ? `失敗: ${result.failed.join('・')}` : '失敗';
 }
 
 /** Problems first, then warnings, then what is fine (stable within a level). */
