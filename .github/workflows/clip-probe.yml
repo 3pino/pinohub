@@ -13,11 +13,8 @@ jobs:
       fail-fast: false
       matrix:
         image: ['34', '36', '37.2']
-        code: [before-mark, with-mark]
     steps:
       - uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
       - name: Sources under test
         run: |
           set -eu
@@ -25,13 +22,8 @@ jobs:
           dst=probe/app/src/main/java/dev/pinohub/hub/copy
           mkdir -p "$dst" probe/app/src/main/java/dev/threepino/shizuku
           for f in CopyWatch CopyWatchGate CopyFeature CopyReader CopyRules CopySettings; do
-            if [ '${{ matrix.code }}' = before-mark ]; then
-              git show "708962b:$src/$f.kt" > "$dst/$f.kt"
-            else
-              cp "$src/$f.kt" "$dst/"
-            fi
+            cp "$src/$f.kt" "$dst/"
           done
-          grep -c pkill "$dst/CopyWatch.kt" || true
           for f in ShizukuShell.kt SettingChecks.kt; do
             curl -fsSL --retry 6 --retry-all-errors "https://raw.githubusercontent.com/3pino/tauri-kit/v0.12.2/crates/shizuku/android/src/main/java/dev/threepino/shizuku/$f" \
               -o "probe/app/src/main/java/dev/threepino/shizuku/$f"
@@ -55,8 +47,6 @@ jobs:
           sudo udevadm control --reload-rules
           sudo udevadm trigger --name-match=kvm
       - uses: ReactiveCircus/android-emulator-runner@v2
-        env:
-          QUICK: 1
         with:
           api-level: ${{ matrix.image == '37.2' && '37.0' || matrix.image }}
           system-image-api-level: ${{ matrix.image }}
