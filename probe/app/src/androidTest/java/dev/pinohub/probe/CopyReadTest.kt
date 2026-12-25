@@ -69,6 +69,21 @@ class CopyReadTest {
         check(results)
     }
 
+    @Test
+    fun copyWhileAnotherAppHasTheKeyboardOpen() {
+        shell("am start -W -n ${instrumentation.context.packageName}/dev.pinohub.probe.TypingActivity")
+        SystemClock.sleep(30_000) // the first start of a keyboard is slow on an emulator
+        Log.i(TAG, "typing: before the copies, ${inputShown()}")
+        val results = (1..3).map { copyAndRead("typing $it").also { SystemClock.sleep(2_000) } }
+        val after = inputShown()
+        Log.i(TAG, "RESULT typing: ms until sent $results, after the copies $after")
+        assertEquals("mInputShown=true", after)
+        check(results)
+    }
+
+    private fun inputShown(): String =
+        Regex("mInputShown=\\w+").find(shell("dumpsys input_method"))?.value ?: "mInputShown not found"
+
     /** Copies, has CopyReader read it, and returns the ms until it was sent (null: not sent). */
     private fun copyAndRead(label: String): Long? {
         val text = "$label ${SystemClock.uptimeMillis()}"
@@ -93,10 +108,9 @@ class CopyReadTest {
         }
     }
 
-    private fun shell(command: String) {
+    private fun shell(command: String): String =
         ParcelFileDescriptor.AutoCloseInputStream(instrumentation.uiAutomation.executeShellCommand(command))
-            .use { it.readBytes() }
-    }
+            .use { it.readBytes().decodeToString() }
 
     private companion object {
         const val TAG = "CopyProbe"
