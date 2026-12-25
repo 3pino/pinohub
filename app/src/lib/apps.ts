@@ -1,6 +1,6 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
 import { isNewer } from '@3pino/app-kit-web/core/semver';
-import type { CatalogApp, InstallPhase, ShizukuState } from './native';
+import type { CatalogApp, InstallNotice, InstallPhase, ShizukuState } from './native';
 import { WORKS_APPS } from './worksApps';
 
 export type AppAction = 'install' | 'update' | 'none';
@@ -29,7 +29,14 @@ export function appAction(app: CatalogApp): AppAction {
 export interface AppUpdateResult {
   ok: boolean;
   text: string;
+  /** Installed, but something is left to the user (shown as a warning). */
+  warn?: boolean;
 }
+
+/** What is left to the user after an install. */
+export const INSTALL_NOTICE_TEXT: Record<InstallNotice, string> = {
+  restartFcitx5: 'fcitx5 の再起動が必要',
+};
 
 export const PHASE_TEXT: Record<InstallPhase, string> = {
   downloading: 'ダウンロード中',
@@ -55,6 +62,11 @@ export function keepLatest(next: CatalogApp[], prev: CatalogApp[]): CatalogApp[]
     const old = prev.find((p) => p.id === a.id);
     return a.latest || a.latestError || !old ? a : { ...a, latest: old.latest, latestError: old.latestError };
   });
+}
+
+/** The list with one app's installed version replaced: what an install has just put on the device. */
+export function withInstalled(apps: CatalogApp[], id: string, version: string): CatalogApp[] {
+  return apps.map((a) => (a.id === id ? { ...a, installed: version } : a));
 }
 
 /** AdGuard's copy button for the 自動化 password copies `password: <it>`: keep only the password. */

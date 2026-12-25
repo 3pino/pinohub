@@ -63,6 +63,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 2. ファイルと、その `.sig` を GitHub から取る（`github.com` と `*.githubusercontent.com` に限定。HTTPS のみ）。名前は works のリリースの決まり: `<アプリ>_<版>_amd64.deb`・`_x64-setup.exe`
 3. **署名を確認する**: `.sig`（minisign）を、カタログに固定した公開鍵（apps.json の `updaterPubkey`。各アプリの `tauri.conf.json` の `plugins.updater.pubkey` と同じ）で確認する。合わなければ入れない。一覧は `apps/catalog_entries.rs`（`scripts/works-apps.mjs` が書く。どのアプリを載せるかは、そのスクリプトの `PC_APPS`）
 4. OS ごとに入れる
+5. アプリの入れたあとの処理があれば実行する（`apps/after_install.rs`。下の「入れたあとの処理」）
 
 | OS | 入っているかの見分け方 | 入れ方 |
 | --- | --- | --- |
@@ -76,9 +77,22 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 - 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
 - 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
 
+### 入れたあとの処理
+
+アプリごとの入れたあとの処理は、カタログの `after_install`（`scripts/works-apps.mjs` の `PC_TRAITS` の `afterInstall`）で指定する。Linux のみで、入ったアプリのプログラム（`/usr/bin/<product>`）を Pinohub の権限（利用者。`pkexec` は使わない）で実行する（Windows は何も実行せず、何も表示しない）。1 個の更新、「すべて更新」、初めてのインストールどれでも実行する。失敗してもインストールは成功とし、必要なときのみ画面で伝える。結果は診断ログの `app.log` に残る。
+
+「すべて更新」で Pinohub 自身も更新するときは、処理のあとに再起動する。再起動は画面に結果を返さないので、伝えることを状態ファイル（`local/state.json` の `installNotices`）に残し、再起動後の画面が 1 回だけ行とトーストに表示する（`take_install_notices`）。
+
+| アプリ | 処理 | 終了コード |
+| --- | --- | --- |
+| Kakiume（`ReloadIme`） | `kakiume-tool --reload-ime`。fcitx5 を再起動して新しいファイルを読み込ませる（方法は Kakiume の development/architecture.md） | 0: 再起動した・fcitx5 が動いていない。2: オプションの無い古い版（使い方を出して終わり、ウィンドウは開かない）。どちらも何も伝えない。それ以外（実行できない・60 秒で終わらないを含む）は「fcitx5 の再起動が必要」を表示する |
+
+60 秒で終わらなくても、処理は止めない（仮想キーボードを切った途中で止めると、切れたままになる）。
+
 ## 並行更新と一括更新
 
 - ダウンロードと検証はアプリごとに並行する。インストール直前にファイルを再検証する。各行の状態は `install_status` で取得する。
-- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行う。
+- 入ったアプリの行は、一覧の読み直しを待たずに、入った版にする。Android は Pinohub 自身の更新で画面が終わるので、読み直しまで待てない。PC の `install_apps` は最後にまとめて結果を返すので、先に終わったアプリは `install_status` の `done` で反映する。
+- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行い、それまで Pinohub の行は「待機中」になる。
 - PC の一括更新は `install_apps` が処理する。Linux の `.deb` は `pkexec dpkg -i` 1 回でまとめて処理し、Windows の全ユーザー向けインストーラーでは個別に UAC の承認が必要になる。
 - 対応アプリは [Pinohub に自分の更新を依頼](link.md#更新を頼むandroid)できる。アプリ自身が Shizuku の許可を持つ必要はない。

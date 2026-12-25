@@ -52,4 +52,20 @@ object CoreLogs {
     /** The kept logs of runs that ended unexpectedly, newest first. */
     fun lost(paths: TunnelPaths): List<File> =
         (1..KEEP).map { paths.lostLog(it) }.filter { it.length() > 0 }
+
+    /**
+     * The log of the run before. Right after the move, that run wrote in the folder left behind ([old]): until a run
+     * of [paths] is filed, it is the one.
+     */
+    fun previous(paths: TunnelPaths, old: TunnelPaths?): File =
+        if (old == null || paths.prevLog.exists() || lost(paths).isNotEmpty()) paths.prevLog else old.log
+
+    /** Deletes the logs and crash reports of a folder that no core writes in (the one left behind). */
+    fun delete(paths: TunnelPaths) {
+        paths.log.delete()
+        paths.prevLog.delete()
+        for (n in 1..KEEP) paths.lostLog(n).delete()
+        paths.crashReports.deleteRecursively()
+        paths.crashOutput.delete()
+    }
 }

@@ -13,9 +13,10 @@
   import { ui } from '../lib/ui.svelte';
 
   // A PC: whether other applications (ssh, file sharing) reach the tailnet. On Windows that takes administrator rights
-  // once, asked only by the button here. Used on the home screen (problems only), in the settings and in the first-run
-  // setup.
-  let { problemsOnly = false }: { problemsOnly?: boolean } = $props();
+  // once, asked only by the button here. On the home screen and in the settings the row is there only while something
+  // is to be done or they cannot. That follows `tun` alone, not the connection's state, so the row does not come and
+  // go while the core starts or reconnects. The first-run setup shows it in every state (`always`): its step's result.
+  let { always = false }: { always?: boolean } = $props();
 
   const name = '他のアプリケーション';
   const status = $derived(hub.pcTunnel);
@@ -52,7 +53,7 @@
   {#if error && problem.approve}
     <p class="small" role="alert"><strong>失敗:</strong> {error}</p>
   {/if}
-{:else if !problemsOnly && status}
+{:else if always && status}
   <div class="setting-row" class:check-ok={connected}>
     {#if connected}<CircleCheck size={20} class="setting-row-icon" />{/if}
     <div class="setting-row-info">

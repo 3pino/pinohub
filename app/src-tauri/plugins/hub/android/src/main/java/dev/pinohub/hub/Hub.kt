@@ -4,6 +4,7 @@ import android.app.Application
 import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
+import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.diag.DiagReport
 import java.io.File
 
@@ -35,6 +36,10 @@ object Hub {
             // The log of the versions before this one (now in the shared diagnostic log's folder)
             runCatching { File(app.filesDir, "hub.log").delete() }
             runCatching { File(app.filesDir, "hub.log.1").delete() }
+            // The settings and the node's state move to the unified folder before anything of the core reads them
+            // (a ContentProvider runs this first in the core's process, before the service and the receivers)
+            runCatching { DataFolder.start(app) }
+                .onFailure { AppLog.e("Hub", "the data folder is not ready", it, change = true) }
         }
         // tauri-kit's Shizuku library writes its warnings to pinohub's log
         dev.threepino.shizuku.ShizukuShell.warn = { msg, t -> AppLog.w("ShizukuShell", msg, t) }

@@ -4,10 +4,13 @@ import android.content.Context
 import android.content.SharedPreferences
 import dev.pinohub.hub.Companions
 
-/** Stored settings of the tunnel, plus the hub's own switches. Plain SharedPreferences. */
+/**
+ * Stored settings of the tunnel, plus the hub's own switches. Read and written here in SharedPreferences; the settings'
+ * master copy is in the unified folder, which [dev.pinohub.hub.data.DataFolder] keeps the same.
+ */
 class TunnelSettings(private val context: Context) {
     private val prefs: SharedPreferences =
-        context.applicationContext.getSharedPreferences("pinohub-tunnel", Context.MODE_PRIVATE)
+        context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
     var options: TunnelOptions
         get() = TunnelOptions(
@@ -89,7 +92,7 @@ class TunnelSettings(private val context: Context) {
         get() = if (prefs.contains("onboarded")) {
             prefs.getBoolean("onboarded", false)
         } else {
-            TunnelPaths(context.filesDir).tailscaleState.listFiles()?.isNotEmpty() == true
+            TunnelPaths.of(context.filesDir).tailscaleState.listFiles()?.isNotEmpty() == true
         }
         set(v) = prefs.edit().putBoolean("onboarded", v).apply()
 
@@ -115,4 +118,8 @@ class TunnelSettings(private val context: Context) {
         set(v) = prefs.edit().putBoolean("beta", v).apply()
 
     private fun str(key: String, def: String = ""): String = prefs.getString(key, def) ?: def
+
+    companion object {
+        const val PREFS = "pinohub-tunnel"
+    }
 }

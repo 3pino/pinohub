@@ -5,7 +5,11 @@
     <!-- AndroidTV support -->
     <uses-feature android:name="android.software.leanback" android:required="false" />
 
+    <!-- Auto Backup and the transfer to another device leave the tailnet node's key behind (the hub plugin's
+         res/xml; development/data.md, "Android") -->
     <application
+        android:dataExtractionRules="@xml/pinohub_data_extraction_rules"
+        android:fullBackupContent="@xml/pinohub_backup_rules"
         android:icon="@mipmap/ic_launcher"
         android:label="@string/app_name"
         android:theme="@style/Theme.pinohub_app"

@@ -37,8 +37,9 @@ const AUTH_KEY: &str = "authKey";
 /// The keys of settings.jsonc.
 const SETTING_KEYS: [&str; 5] = [SERVER, "beta", "onboarded", TUNNEL, "display"];
 /// Keys of `local/state.json`: what the last notification about the administrator rights was for, the digests of
-/// the old folder's values, and the settings as last read.
+/// the old folder's values, the settings as last read, and what installs left that the screen has not shown yet.
 const NOTICE: &str = "tunnelNotice";
+const INSTALL_NOTICES: &str = "installNotices";
 const LEGACY: &str = "legacy";
 const LAST: &str = "settings";
 /// The old config.json's values that an older version can change, besides the tunnel's choices.
@@ -803,17 +804,49 @@ pub(crate) fn notice_in(layout: &Layout) -> Option<String> {
 
 #[cfg(any(windows, test))]
 pub(crate) fn set_notice_in(layout: &Layout, what: &str) -> Result<(), String> {
+    set_state_in(layout, NOTICE, json!(what))
+}
+
+/// A key of `local/state.json` (of the old config.json while there is no unified folder).
+#[cfg(any(windows, target_os = "linux", test))]
+fn set_state_in(layout: &Layout, key: &str, value: Value) -> Result<(), String> {
     let _guard = lock();
     match layout.unified() {
         Some(app) => {
             let mut state = state(app);
-            state.insert(NOTICE.into(), json!(what));
+            state.insert(key.into(), value);
             write_object(&app.state_json(), &state)
         }
         None => write_old(&layout.roots, |map| {
-            map.insert(NOTICE.into(), json!(what));
+            map.insert(key.into(), value);
         }),
     }
+}
+
+/// What installs left to the user before Pinohub started again for its own update, for that start to show.
+#[cfg(any(target_os = "linux", test))]
+pub(crate) fn set_install_notices_in(layout: &Layout, notices: Value) -> Result<(), String> {
+    set_state_in(layout, INSTALL_NOTICES, notices)
+}
+
+/// What [`set_install_notices_in`] kept, removed: it is shown once.
+#[cfg(any(windows, target_os = "linux", test))]
+pub(crate) fn take_install_notices_in(layout: &Layout) -> Option<Value> {
+    let _guard = lock();
+    let Some(app) = layout.unified() else {
+        if !old_values(&layout.roots).contains_key(INSTALL_NOTICES) {
+            return None;
+        }
+        let mut found = None;
+        if let Err(e) = write_old(&layout.roots, |map| found = map.remove(INSTALL_NOTICES)) {
+            crate::diag::warn("data", &e);
+        }
+        return found;
+    };
+    let mut state = state(app);
+    let found = state.remove(INSTALL_NOTICES)?;
+    write_state(app, &state);
+    Some(found)
 }
 
 /// `device_id`, `started_version`, `autostart`.
@@ -951,6 +984,16 @@ pub fn notice() -> Option<String> {
 #[cfg(any(windows, test))]
 pub fn set_notice(what: &str) -> Result<(), String> {
     set_notice_in(&current()?, what)
+}
+
+#[cfg(target_os = "linux")]
+pub fn set_install_notices(notices: Value) -> Result<(), String> {
+    set_install_notices_in(&current()?, notices)
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+pub fn take_install_notices() -> Option<Value> {
+    take_install_notices_in(&current().ok()?)
 }
 
 pub fn device_id(make: impl FnOnce() -> String) -> Result<String, String> {
