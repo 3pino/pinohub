@@ -242,10 +242,15 @@ export interface DisplayOptions {
 
 export type InstallPhase = 'downloading' | 'waiting' | 'installing';
 
-export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
+/** What the app's step after an install left to the user (a PC: src-tauri/src/apps/after_install.rs). */
+export type InstallNotice = 'restartFcitx5';
+
+export type InstallResult =
+  | { ok: true; version: string; notice?: InstallNotice }
+  | { ok: false; code: string; message: string };
 
 export type BatchInstallResult =
-  | { id: string; ok: true; version: string; needsRestart?: boolean }
+  | { id: string; ok: true; version: string; needsRestart?: boolean; notice?: InstallNotice }
   | { id: string; ok: false; code: string; message: string };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
@@ -295,6 +300,8 @@ export const native = {
   installApp: (id: string) => call<InstallResult>('install_app', { id }),
   /** Desktop: downloads and verifies all targets in parallel, installing Linux debs in one `pkexec dpkg -i` call. */
   installApps: (ids: string[]) => call<{ results: BatchInstallResult[] }>('install_apps', { ids }),
+  /** What installs left before Pinohub started again for its own update, by app id; shown once (a PC). */
+  takeInstallNotices: () => call<Record<string, InstallNotice>>('take_install_notices'),
   /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). */
   installStatus: () => call<{ states: Record<string, InstallPhase> }>('install_status'),
   /** AdGuard / AdGuard VPN from the official APK, through Shizuku. */

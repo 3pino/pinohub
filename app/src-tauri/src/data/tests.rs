@@ -162,6 +162,32 @@ fn a_new_install_starts_in_the_unified_folder_and_makes_no_old_one() {
 }
 
 #[test]
+fn what_an_install_left_is_shown_once_after_the_restart() {
+    // In the unified folder, and in the old one when the move failed
+    for failed_move in [false, true] {
+        let pc = Pc::new(if failed_move { "left-old" } else { "left" });
+        if failed_move {
+            pc.set_up_old();
+            std::fs::create_dir_all(pc.app().device_json()).unwrap();
+        }
+        let layout = pc.start();
+        assert_eq!(
+            layout.unified().is_none(),
+            failed_move,
+            "{}",
+            layout.describe()
+        );
+        assert_eq!(store::take_install_notices_in(&layout), None);
+        let left = json!({ "kakiume": "restartFcitx5" });
+        store::set_install_notices_in(&layout, left.clone()).unwrap();
+        // The new start
+        let layout = pc.start();
+        assert_eq!(store::take_install_notices_in(&layout), Some(left));
+        assert_eq!(store::take_install_notices_in(&layout), None);
+    }
+}
+
+#[test]
 fn the_old_data_is_split_into_the_unified_folder() {
     let pc = Pc::new("move");
     pc.set_up_old();

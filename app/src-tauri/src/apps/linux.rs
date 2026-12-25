@@ -6,6 +6,7 @@ use super::{
     parse, Failure, Installed,
 };
 use std::{
+    os::unix::process::CommandExt,
     path::Path,
     process::{Command, Stdio},
 };
@@ -122,6 +123,15 @@ pub fn install(_entry: &Entry, file: &Path) -> Result<(), Failure> {
     }
 }
 
+/// The installed program of the deb, for the step after an install (`after_install`): not what PATH finds first (a build
+/// in ~/.local would be another one). In a process group of its own, so that Ctrl+C on Pinohub's terminal does not stop
+/// it half way.
+pub fn after_install_command(entry: &Entry) -> Option<Command> {
+    let mut command = Command::new(Path::new("/usr/bin").join(entry.product));
+    command.process_group(0);
+    Some(command)
+}
+
 /// Starts the app (not waiting for it).
 pub fn launch(entry: &Entry) -> Result<(), String> {
     if installed(entry).is_none() {
@@ -138,4 +148,16 @@ pub fn launch(entry: &Entry) -> Result<(), String> {
         let _ = child.wait();
     });
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_step_after_an_install_runs_the_program_of_the_deb() {
+        let kakiume = super::super::catalog::by_id("kakiume").unwrap();
+        let command = after_install_command(kakiume).unwrap();
+        assert_eq!(command.get_program(), "/usr/bin/kakiume-tool");
+    }
 }

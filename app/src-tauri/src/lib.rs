@@ -110,6 +110,7 @@ pub fn run() {
             apps::install_apps,
             apps::install_status,
             apps::open_catalog_app,
+            apps::take_install_notices,
             tray::set_update_badge,
             onboarding::pc_onboarded,
             onboarding::set_pc_onboarded,
