@@ -299,16 +299,24 @@ fn what_the_user_writes_in_the_file_stays_and_a_broken_one_is_left_alone() {
     let file = pc.app().settings_jsonc();
 
     edit(&file, "  \"beta\": true", "  // mine\n  \"beta\": false");
-    edit(&file, "http://s:8100\"", "other:8100\"");
+    edit(&file, "http://s:8100\"", "http://other:8100/\"");
+    let typed = text(&file);
     assert_eq!(store::settings_changed_in(&layout), None);
-    // The address is written the way the screen saves it, for the other apps and the older ones
-    assert_eq!(settings_of(&pc)["server_url"], "http://other:8100");
+    assert_eq!(text(&file), typed, "what the user typed is not rewritten");
+    assert_eq!(store::server_url_in(&layout), "http://other:8100");
     assert_eq!(pc.old_config()["server_url"], "http://other:8100");
     // The older apps' file keeps the rest
     assert_eq!(pc.old_config()["beta"], true);
     assert!(!store::beta_in(&layout));
     store::set_beta_in(&layout, true).unwrap();
     assert!(text(&file).contains("// mine"));
+
+    // An address the other apps could not read: the last one stays in use
+    edit(&file, "http://other:8100/", "typo:8100");
+    assert!(store::settings_changed_in(&layout).is_some());
+    assert_eq!(store::server_url_in(&layout), "http://other:8100");
+    assert_eq!(pc.old_config()["server_url"], "http://other:8100");
+    edit(&file, "typo:8100", "http://other:8100");
 
     // A value a key cannot have: the last one stays in use, the rest applies
     edit(&file, "https://hs.example", "hs.example");

@@ -202,10 +202,17 @@ fn read_file(path: &Path) -> File {
     }
 }
 
+/// An `http` or `https` address, or empty: what the other apps read too.
+fn is_address(url: &str) -> bool {
+    let url = url.trim();
+    let web = url.starts_with("http://") || url.starts_with("https://");
+    url.is_empty() || (web && normalize_server(url).is_some())
+}
+
 /// Whether the value is one the key can have.
 fn valid(key: &str, value: &Value) -> bool {
     match key {
-        SERVER => value.as_str().and_then(normalize_server).is_some(),
+        SERVER => value.as_str().is_some_and(is_address),
         "beta" | "onboarded" => value.is_boolean(),
         TUNNEL => value.as_object().is_some_and(|tunnel| {
             let url = tunnel.get("controlUrl").map_or(Some(""), Value::as_str);
@@ -334,25 +341,6 @@ fn update_setting(app: &AppPaths, key: &str, value: Value) -> Result<(), String>
         })
 }
 
-/// Writes an address typed in the file the way the screen saves it: the other apps read it as it is written.
-/// The caller holds the lock.
-fn tidy_address(app: &AppPaths) {
-    let File::Values(values) = read_file(&app.settings_jsonc()) else {
-        return;
-    };
-    let Some(typed) = values.get(SERVER).and_then(Value::as_str) else {
-        return;
-    };
-    match normalize_server(typed) {
-        Some(tidy) if tidy != typed => {
-            if let Err(e) = update_setting(app, SERVER, json!(tidy)) {
-                eprintln!("pinohub: {e}");
-            }
-        }
-        _ => {}
-    }
-}
-
 /// Keeps the values as read, for when the file cannot be read. The caller holds the lock.
 fn remember(app: &AppPaths) {
     if !matches!(read_file(&app.settings_jsonc()), File::Values(_)) {
@@ -368,10 +356,14 @@ fn remember(app: &AppPaths) {
     }
 }
 
-/// The server's address as it is used: tidied like one typed on the screen.
+/// An address the way the screen saves it (one that is none stays as it is).
+fn tidy(url: &str) -> String {
+    normalize_server(url).unwrap_or_else(|| url.to_owned())
+}
+
+/// The server's address as it is used.
 fn address(values: &Map<String, Value>) -> String {
-    let typed = values.get(SERVER).and_then(Value::as_str).unwrap_or("");
-    normalize_server(typed).unwrap_or_else(|| typed.to_owned())
+    tidy(values.get(SERVER).and_then(Value::as_str).unwrap_or(""))
 }
 
 /// Writes a changed server address into the old config.json too: the older apps read it there. A failure is tried
@@ -421,7 +413,11 @@ fn take_over(roots: &Roots, app: &AppPaths) {
             None => {}
             Some(_) => {
                 if let Some(theirs) = theirs {
-                    if let Err(e) = take(app, key, theirs.clone()) {
+                    let theirs = match theirs.as_str() {
+                        Some(url) if key == SERVER => json!(tidy(url)),
+                        _ => theirs.clone(),
+                    };
+                    if let Err(e) = take(app, key, theirs) {
                         eprintln!("pinohub: {key} of the old config.json is not taken over ({e})");
                         continue;
                     }
@@ -465,7 +461,6 @@ pub(super) fn at_start(layout: &Layout) {
         }
     }
     take_over(&layout.roots, app);
-    tidy_address(app);
     remember(app);
     mirror_server(&layout.roots, app);
 }
@@ -476,7 +471,6 @@ pub(super) fn settings_changed_in(layout: &Layout) -> Option<String> {
     let app = layout.unified()?;
     {
         let _guard = lock();
-        tidy_address(app);
         remember(app);
         mirror_server(&layout.roots, app);
     }
@@ -579,7 +573,7 @@ pub(super) fn state_from_old(old: Option<&Map<String, Value>>, tailnet: String) 
 
 /// settings.jsonc of the old config.json. Only the known values: nothing else may hold a secret there.
 pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
-    let server = old.get(SERVER).and_then(Value::as_str).unwrap_or("");
+    let server = tidy(old.get(SERVER).and_then(Value::as_str).unwrap_or(""));
     let mut values = Map::new();
     values.insert(SERVER.into(), json!(server));
     if let Some(beta) = old.get("beta").and_then(Value::as_bool) {
