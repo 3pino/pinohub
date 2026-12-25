@@ -5,9 +5,11 @@
 //!
 //! The steps of an install: the latest version (`release`) -> the file and its `.sig` from GitHub ->
 //! the signature against the key pinned in the catalog (`signature`) -> the OS's way to install
-//! (`linux`, `windows`). A file with a wrong signature is never installed. Downloads run in parallel
-//! across apps; only the OS install step waits its turn so package managers and prompts do not collide.
+//! (`linux`, `windows`) -> the app's own step, if it has one (`after_install`). A file with a wrong
+//! signature is never installed. Downloads run in parallel across apps; only the OS install step waits
+//! its turn so package managers and prompts do not collide.
 
+mod after_install;
 mod catalog;
 #[cfg(target_os = "linux")]
 mod linux;
@@ -23,6 +25,7 @@ use linux as platform;
 use windows as platform;
 
 use crate::data::store;
+use after_install::Notice;
 use catalog::Entry;
 use serde::Serialize;
 use serde_json::{json, Value};
@@ -270,7 +273,7 @@ fn hold_until_exit(guard: tokio::sync::MutexGuard<'static, ()>) {
     std::mem::forget(guard);
 }
 
-async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
+async fn run_install(app: AppHandle, id: &str) -> Result<(String, Option<Notice>), Failure> {
     let entry = catalog::by_id(id)
         .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
     let _job = JobGuard::start(&JOBS, entry.id)
@@ -321,14 +324,16 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
 
     let installed = {
         let file = file.clone();
-        tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
+        tauri::async_runtime::spawn_blocking(move || -> Result<Option<Notice>, Failure> {
             // Once more, now that it is this file's turn
             verify_file(pubkey, &sig, &file)?;
             if is_self {
                 // The app ends and starts again (the detached installer on Windows still reads the file)
-                return platform::install_self(entry, &file, &app);
+                return platform::install_self(entry, &file, &app).map(|()| None);
             }
-            platform::install(entry, &file)
+            let was_installed = platform::installed(entry).is_some();
+            platform::install(entry, &file)?;
+            Ok(after_install::run(entry, was_installed))
         })
         .await
         .map_err(|e| Failure::install(e.to_string()))?
@@ -337,8 +342,8 @@ async fn run_install(app: AppHandle, id: &str) -> Result<String, Failure> {
         dir_guard.keep = true;
         hold_until_exit(install_guard);
     }
-    installed?;
-    Ok(version)
+    let notice = installed?;
+    Ok((version, notice))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -354,6 +359,9 @@ pub struct BatchItemResult {
     message: Option<String>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     needs_restart: bool,
+    /// Installed, but the app's step after it left something to the user.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    notice: Option<Notice>,
 }
 
 impl BatchItemResult {
@@ -365,7 +373,13 @@ impl BatchItemResult {
             code: None,
             message: None,
             needs_restart,
+            notice: None,
         }
+    }
+
+    fn with_notice(mut self, notice: Option<Notice>) -> Self {
+        self.notice = notice;
+        self
     }
 
     fn err(id: &str, f: Failure) -> Self {
@@ -376,6 +390,7 @@ impl BatchItemResult {
             code: Some(f.code.to_string()),
             message: Some(f.message),
             needs_restart: false,
+            notice: None,
         }
     }
 }
@@ -580,7 +595,18 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
                     .iter()
                     .map(|(e, v, f)| (*e, v.as_str(), f.as_path()))
                     .collect();
+                let was_installed: Vec<bool> = refs
+                    .iter()
+                    .map(|(e, ..)| platform::installed(e).is_some())
+                    .collect();
+                // Each installed app's own step, before Pinohub restarts for its own update
                 platform::install_debs(&refs)
+                    .into_iter()
+                    .zip(refs.iter().zip(was_installed))
+                    .map(|(outcome, (&(entry, ..), was))| {
+                        outcome.map(|()| after_install::run(entry, was))
+                    })
+                    .collect::<Vec<_>>()
             })
             .await
             .unwrap_or_else(|e| {
@@ -604,11 +630,11 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
                 drop(dir_guard);
                 drop(job_guard);
                 match outcome {
-                    Ok(()) => {
+                    Ok(notice) => {
                         if entry.id == SELF_ID {
                             self_succeeded = true;
                         }
-                        deb_results.push((entry.id, Ok(version)));
+                        deb_results.push((entry.id, Ok((version, notice))));
                     }
                     Err(f) => {
                         if entry.id != SELF_ID {
@@ -620,11 +646,10 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             }
             for (id, outcome) in deb_results {
                 match outcome {
-                    Ok(version) => results.push(BatchItemResult::ok(
-                        id,
-                        version,
-                        id == SELF_ID && other_failed,
-                    )),
+                    Ok((version, notice)) => results.push(
+                        BatchItemResult::ok(id, version, id == SELF_ID && other_failed)
+                            .with_notice(notice),
+                    ),
                     Err(f) => results.push(BatchItemResult::err(id, f)),
                 }
             }
@@ -656,17 +681,22 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
                 }
             };
             JOBS.set_phase(entry.id, Phase::Installing);
-            let res = tauri::async_runtime::spawn_blocking(move || -> Result<(), Failure> {
-                verify_file(entry.pubkey, &sig, &file)?;
-                platform::install(entry, &file)
-            })
+            let res = tauri::async_runtime::spawn_blocking(
+                move || -> Result<Option<Notice>, Failure> {
+                    verify_file(entry.pubkey, &sig, &file)?;
+                    let was_installed = platform::installed(entry).is_some();
+                    platform::install(entry, &file)?;
+                    Ok(after_install::run(entry, was_installed))
+                },
+            )
             .await
             .map_err(|e| Failure::install(e.to_string()))
             .and_then(|r| r);
             drop(dir_guard);
             drop(job_guard);
             match res {
-                Ok(()) => results.push(BatchItemResult::ok(entry.id, version, false)),
+                Ok(notice) => results
+                    .push(BatchItemResult::ok(entry.id, version, false).with_notice(notice)),
                 Err(f) => results.push(BatchItemResult::err(entry.id, f)),
             }
         }
@@ -731,7 +761,13 @@ pub fn install_status() -> InstallStatusReply {
 #[tauri::command]
 pub async fn install_app(app: AppHandle, id: String) -> Value {
     match run_install(app, &id).await {
-        Ok(version) => json!({ "ok": true, "version": version }),
+        Ok((version, notice)) => {
+            let mut reply = json!({ "ok": true, "version": version });
+            if let Some(notice) = notice {
+                reply["notice"] = json!(notice);
+            }
+            reply
+        }
         Err(f) => json!({ "ok": false, "code": f.code, "message": f.message }),
     }
 }
@@ -833,6 +869,20 @@ mod tests {
         let wrong = verify_file(pubkey, "aGVsbG8=", &file).unwrap_err();
         assert_eq!(wrong.code, "bad_signature");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn a_batch_result_says_what_is_left_only_when_something_is() {
+        let done = BatchItemResult::ok("kakiume", "1.0.0".into(), false);
+        let left = done.clone().with_notice(Some(Notice::RestartFcitx5));
+        assert_eq!(
+            serde_json::to_value(&done).unwrap(),
+            json!({ "id": "kakiume", "ok": true, "version": "1.0.0" })
+        );
+        assert_eq!(
+            serde_json::to_value(&left).unwrap(),
+            json!({ "id": "kakiume", "ok": true, "version": "1.0.0", "notice": "restartFcitx5" })
+        );
     }
 
     #[test]

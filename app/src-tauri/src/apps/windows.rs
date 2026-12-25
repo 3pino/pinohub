@@ -5,7 +5,8 @@
 //! (`Entry::machine_wide`) is started with the administrator's rights.
 
 use super::{
-    catalog::{Entry, Package},
+    after_install::Notice,
+    catalog::{AfterInstall, Entry, Package},
     parse, Failure, Installed,
 };
 use std::{
@@ -132,6 +133,21 @@ fn exe_path(entry: &Entry) -> Option<PathBuf> {
     Some(PathBuf::from(dir).join(exe))
 }
 
+/// The installed program, for the step after an install (`after_install`).
+pub fn after_install_command(entry: &Entry) -> Option<Command> {
+    let mut command = Command::new(exe_path(entry)?);
+    command.creation_flags(CREATE_NO_WINDOW);
+    Some(command)
+}
+
+/// What is left to the user when the step after an install did not do it.
+pub fn restart_notice(action: AfterInstall, was_installed: bool) -> Option<Notice> {
+    match action {
+        // The applications that loaded the old DLL; a first install has none
+        AfterInstall::ReloadIme => was_installed.then_some(Notice::RestartInputApps),
+    }
+}
+
 /// Starts the app (not waiting for it).
 pub fn launch(entry: &Entry) -> Result<(), String> {
     let exe = exe_path(entry).ok_or("not installed")?;
@@ -150,6 +166,13 @@ pub fn launch(entry: &Entry) -> Result<(), String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_first_install_of_the_input_method_needs_no_restart_of_applications() {
+        let reload = AfterInstall::ReloadIme;
+        assert_eq!(restart_notice(reload, true), Some(Notice::RestartInputApps));
+        assert_eq!(restart_notice(reload, false), None);
+    }
 
     #[test]
     fn an_update_does_not_make_the_shortcuts_again() {

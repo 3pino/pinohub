@@ -194,6 +194,36 @@ describe('catalog', () => {
     expect(catalog.results.disnans).toBeUndefined();
   });
 
+  it('says what is left after an install, on the row and once in a toast', async () => {
+    const kakiume = { ...app('1.0.0', '1.3.0'), id: 'kakiume', name: 'Kakiume' };
+    const installed = { ...kakiume, installed: '1.3.0' };
+    const single = catalog.install(kakiume);
+    pendingInstalls.shift()?.resolve({ ok: true, version: '1.3.0', notice: 'restartFcitx5' });
+    await settle();
+    await answer([installed]);
+    await answer([installed]);
+    await single;
+    expect(catalog.results.kakiume).toEqual({ ok: true, warn: true, text: 'fcitx5 の再起動が必要' });
+    expect(toasts).toEqual(['Kakiume v1.3.0 をインストールしました', 'fcitx5 の再起動が必要']);
+
+    toasts.length = 0;
+    const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
+    const batch = catalog.updateAll([kakiume, fixplor]);
+    pendingBatches.shift()?.resolve({
+      results: [
+        { id: 'kakiume', ok: true, version: '1.3.0', notice: 'restartInputApps' },
+        { id: 'fixplor', ok: true, version: '1.2.0' },
+      ],
+    });
+    await settle();
+    await answer([installed, fixplor]);
+    await answer([installed, fixplor]);
+    await batch;
+    expect(catalog.results.kakiume.text).toBe('入力先のアプリの再起動が必要');
+    expect(catalog.results.fixplor).toBeUndefined();
+    expect(toasts).toEqual(['2 件のアプリを更新しました', '入力先のアプリの再起動が必要']);
+  });
+
   it('keeps the restart notice when an update requires restarting Pinohub', async () => {
     const self = { ...app('0.3.0', '0.4.0'), id: 'pinohub' };
     const batch = catalog.updateAll([self]);

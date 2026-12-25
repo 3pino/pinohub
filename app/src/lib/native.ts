@@ -242,10 +242,15 @@ export interface DisplayOptions {
 
 export type InstallPhase = 'downloading' | 'waiting' | 'installing';
 
-export type InstallResult = { ok: true; version: string } | { ok: false; code: string; message: string };
+/** What the app's step after an install left to the user (a PC: src-tauri/src/apps/after_install.rs). */
+export type InstallNotice = 'restartFcitx5' | 'restartInputApps';
+
+export type InstallResult =
+  | { ok: true; version: string; notice?: InstallNotice }
+  | { ok: false; code: string; message: string };
 
 export type BatchInstallResult =
-  | { id: string; ok: true; version: string; needsRestart?: boolean }
+  | { id: string; ok: true; version: string; needsRestart?: boolean; notice?: InstallNotice }
   | { id: string; ok: false; code: string; message: string };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install

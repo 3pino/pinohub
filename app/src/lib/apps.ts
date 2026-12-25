@@ -1,6 +1,6 @@
 // Pure helpers for the apps screen (tested in apps.test.ts).
 import { isNewer } from '@3pino/app-kit-web/core/semver';
-import type { CatalogApp, InstallPhase, ShizukuState } from './native';
+import type { CatalogApp, InstallNotice, InstallPhase, ShizukuState } from './native';
 import { WORKS_APPS } from './worksApps';
 
 export type AppAction = 'install' | 'update' | 'none';
@@ -29,7 +29,15 @@ export function appAction(app: CatalogApp): AppAction {
 export interface AppUpdateResult {
   ok: boolean;
   text: string;
+  /** Installed, but something is left to the user (shown as a warning). */
+  warn?: boolean;
 }
+
+/** What is left to the user after an install. */
+export const INSTALL_NOTICE_TEXT: Record<InstallNotice, string> = {
+  restartFcitx5: 'fcitx5 の再起動が必要',
+  restartInputApps: '入力先のアプリの再起動が必要',
+};
 
 export const PHASE_TEXT: Record<InstallPhase, string> = {
   downloading: 'ダウンロード中',

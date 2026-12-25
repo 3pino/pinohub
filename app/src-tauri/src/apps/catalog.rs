@@ -19,6 +19,25 @@ pub struct Entry {
     /// Whether the installer is for every user of the PC (it needs the administrator's rights on Windows).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub machine_wide: bool,
+    /// What the app needs once it is installed or updated (`after_install`); none for most.
+    pub after_install: Option<AfterInstall>,
+}
+
+/// A step an app needs after it was installed or updated, run from its installed program.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum AfterInstall {
+    /// An input method: fcitx5 must be restarted to load the new files (`kakiume-tool --reload-ime`: exit 0 done, 2 a
+    /// version without the option, anything else by hand). On Windows the applications being typed into must be.
+    ReloadIme,
+}
+
+impl AfterInstall {
+    /// The arguments of the app's program.
+    pub fn args(self) -> &'static [&'static str] {
+        match self {
+            Self::ReloadIme => &["--reload-ime"],
+        }
+    }
 }
 
 // ENTRIES: from 3pino/works apps.json (written by scripts/works-apps.mjs)
@@ -285,6 +304,9 @@ mod tests {
         // Its deb package, executable and Windows uninstall key are the product name, not the id
         assert_eq!(e.product, "kakiume-tool");
         assert!(e.machine_wide);
+        // An input method is restarted after it is installed; the others need nothing
+        assert_eq!(e.after_install, Some(AfterInstall::ReloadIme));
+        assert!(ENTRIES.iter().all(|other| other.id == "kakiume" || other.after_install.is_none()));
         assert_eq!(
             e.asset_name("0.11.11-beta.1", Package::Deb),
             "kakiume_0.11.11-beta.1_amd64.deb"

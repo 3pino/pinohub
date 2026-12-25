@@ -1,7 +1,14 @@
 // node --test scripts/works-apps.test.mjs
 import assert from 'node:assert/strict';
 import { test } from 'node:test';
-import { fetchText } from './works-apps.mjs';
+import { fetchText, pc, PC_APPS } from './works-apps.mjs';
+
+test('the PC table gives a step after the install to the input method only', () => {
+  const apps = PC_APPS.map((id) => ({ id, name: id, identifier: id, repo: id, updaterPubkey: 'k', description: '' }));
+  const table = pc(apps);
+  assert.match(table, /id: "kakiume",[^}]*after_install: Some\(AfterInstall::ReloadIme\),/);
+  assert.equal(table.match(/after_install: None,/g).length, PC_APPS.length - 1);
+});
 
 /** Replaces fetch with answers in order (a number is a status, an Error is thrown) and counts the calls. */
 function answers(t, list) {
