@@ -67,6 +67,15 @@ adb install probe/app/build/outputs/apk/debug/app-debug.apk
 adb install probe/other/build/outputs/apk/debug/other-debug.apk
 adb install probe/shizuku.apk
 lib=$(adb shell pm path $SHIZUKU | head -n 1 | tr -d '\r' | sed 's/^package://; s,/base.apk$,,')
+api=$(adb shell getprop ro.build.version.sdk | tr -d '\r')
+allow_in_config() {
+    local uid
+    uid=$(adb shell pm list packages -U $PKG | tr -d '\r' | sed 's/.*uid://')
+    adb shell "echo '{\"version\":2,\"packages\":[{\"uid\":$uid,\"flags\":2,\"packages\":[\"$PKG\"]}]}' > /data/user_de/0/com.android.shell/shizuku.json"
+    adb shell chown shell:shell /data/user_de/0/com.android.shell/shizuku.json
+}
+# Shizuku 13.6.0 lists no apps on Android 17: there, allow it in the server's config before the server starts
+[ "$api" -ge 37 ] && allow_in_config
 adb shell settings put system screen_off_timeout 1800000
 adb shell input keyevent KEYCODE_WAKEUP
 adb shell wm dismiss-keyguard
@@ -75,6 +84,12 @@ adb shell appops set $PKG SYSTEM_ALERT_WINDOW allow
 adb shell am start-foreground-service -n $PKG/.ProbeService
 sleep 3
 
+if [ "$api" -ge 37 ]; then
+    say "1. (Android 17: allowed from the start)"
+    cmd on
+    watching yes "on, with Shizuku's permission"
+    readers 1 "one reader"
+else
 say "1. Shizuku's permission given later, in the Shizuku app"
 cmd on
 watching no "on, without Shizuku's permission"
@@ -86,14 +101,7 @@ bounds=$(echo "$ui" | grep -m 1 'text="clip-probe"' |
     sed -n 's/.*bounds="\[\([0-9]*\),\([0-9]*\)\]\[\([0-9]*\),\([0-9]*\)\]".*/\1 \2 \3 \4/p')
 if [ -z "$bounds" ]; then
     echo "$ui" | grep -o 'text="[^"]\+"' | head -n 40
-    adb shell dumpsys activity activities | grep 'ResumedActivity' | head -n 3
     fail "clip-probe is not in Shizuku's list"
-    # So that the rest still runs: allow it in the server's config and restart the server
-    uid=$(adb shell pm list packages -U $PKG | tr -d '\r' | sed 's/.*uid://')
-    adb shell "echo '{\"version\":2,\"packages\":[{\"uid\":$uid,\"flags\":2,\"packages\":[\"$PKG\"]}]}' > /data/user_de/0/com.android.shell/shizuku.json"
-    adb shell "pkill -f '[s]hizuku_server'"
-    sleep 2
-    start_server
 else
     read -r x1 y1 x2 y2 <<<"$bounds"
     adb shell input tap $(((x1 + x2) / 2)) $(((y1 + y2) / 2))
@@ -107,6 +115,7 @@ mark screen
 screen_off_on
 watching yes "started at the next screen on"
 readers 1 "one reader"
+fi
 
 say "2. a copy in another app is sent"
 mark copy1
@@ -173,14 +182,32 @@ adb shell "pkill -f '[s]hizuku_server'"
 sleep 3
 watching no "server gone"
 start_server
+# On Android 17 this Shizuku hands its binder only to a process that starts
+if [ "$api" -ge 37 ]; then
+    adb shell am force-stop $PKG
+    adb shell am start-foreground-service -n $PKG/.ProbeService >/dev/null
+    sleep 5
+fi
 watching yes "started again with the server"
+processes() {
+    adb shell 'ps -A -o PID,PPID,USER,ELAPSED,ARGS' | grep -E 'logcat -v brief|shizuku_server'
+    for p in $(adb shell "pgrep -f 'logcat -v [b]rief'" | tr -d '\r'); do
+        echo "pid $p $(adb shell "grep SigIgn /proc/$p/status" | tr -d '\r')"
+    done
+}
 mark copy2
 copy copy-two
 expect 10 'SENT copy-two' "copy-two sent"
 adb shell input keyevent KEYCODE_HOME
 sleep 2
-# After the copy: a logcat of the old server ends only when it next writes a line
-readers 1 "one reader"
+processes
+mark copy3
+copy copy-three
+expect 10 'SENT copy-three' "copy-three sent"
+adb shell input keyevent KEYCODE_HOME
+sleep 3
+processes
+readers 1 "one reader after two copies"
 
 say "log of the watch"
 logs | grep -E 'CopyWatch|CopyReader|SENT|process started|other app'
