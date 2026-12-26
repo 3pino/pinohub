@@ -4,6 +4,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -21,13 +22,14 @@ use super::{private_dirs, Picked};
 
 /// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
 /// go on.
-struct Address(Mutex<String>, Mutex<()>);
+struct Address(Mutex<String>, Mutex<()>, AtomicUsize);
 
 impl Server for Address {
     fn url(&self) -> String {
         lock(&self.0).clone()
     }
     fn client(&self) -> Result<Client, String> {
+        self.2.fetch_add(1, Ordering::SeqCst);
         drop(lock(&self.1));
         Client::builder()
             .no_proxy()
@@ -52,7 +54,11 @@ impl Pc {
         let mut pc = Self {
             name,
             dir: tempfile::tempdir().unwrap(),
-            address: Arc::new(Address(Mutex::new(server.to_owned()), Mutex::default())),
+            address: Arc::new(Address(
+                Mutex::new(server.to_owned()),
+                Mutex::default(),
+                AtomicUsize::default(),
+            )),
             host: None,
         };
         pc.start();
@@ -373,7 +379,7 @@ fn pause_and_a_restart_keep_the_folder() {
     pc.host().set_paused(&id, true).unwrap();
     fs::write(root.join("b.md"), "two").unwrap();
     pc.host().sync_now(None);
-    assert_eq!(pc.folder().state, State::Paused);
+    pc.until("paused", |f| f.state == State::Paused);
 
     pc.end();
     pc.start();
@@ -627,9 +633,14 @@ fn switching_off_or_removing_during_a_cycle_is_said() {
     fs::write(root.join("a.md"), "one").unwrap();
     let id = pc.add(&root, "notes");
 
-    // The server does not answer: the cycle runs on
+    // The server does not answer: the cycle runs on. Waits until it asks, so that it has begun.
+    let cycle_waits = || {
+        let asked = pc.address.2.load(Ordering::SeqCst);
+        pc.host().sync_now(None);
+        eventually("asking", || pc.address.2.load(Ordering::SeqCst) > asked);
+    };
     let closed = lock(&pc.address.1);
-    pc.host().sync_now(None);
+    cycle_waits();
     pc.host().set_paused(&id, true).unwrap();
     assert_eq!(pc.folder().state, State::Pausing);
     drop(closed);
@@ -638,7 +649,7 @@ fn switching_off_or_removing_during_a_cycle_is_said() {
     pc.host().set_paused(&id, false).unwrap();
     pc.until("resumed", |f| f.state == State::UpToDate);
     let closed = lock(&pc.address.1);
-    pc.host().sync_now(None);
+    cycle_waits();
     let removal = pc.host().remove(&id).unwrap();
     assert_eq!(pc.folder().state, State::Pausing);
     drop(closed);
@@ -728,7 +739,11 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
     let private = private_dirs(&layout, Some(&home));
     let host = SyncHost::start(Options {
         dir: layout.sync_dir(),
-        server: Arc::new(Address(Mutex::new(server.url()), Mutex::default())),
+        server: Arc::new(Address(
+            Mutex::new(server.url()),
+            Mutex::default(),
+            AtomicUsize::default(),
+        )),
         device: "NucBox".into(),
         home: Some(home.clone()),
         private,
