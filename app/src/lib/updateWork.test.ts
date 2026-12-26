@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { RestartPlugin } from '@3pino/app-kit-web/updater';
 import type { AppWork } from './native';
-import { confirmBody, withOthersWork } from './updateWork';
+import { withOthersWork } from './updateWork';
 
 const disnans: AppWork = { id: 'disnans', name: 'Disnans', work: ['通話中', '送信中'], mark: 'd:1' };
 
@@ -15,18 +15,13 @@ function plugin(own: string[]) {
   } as unknown as RestartPlugin;
 }
 
-/** The body the updater makes of a status. */
-const body = (work: { label: string }[]) => confirmBody(work.map((w) => w.label).join('・'));
+const labels = (work: { label: string }[]) => work.map((w) => w.label);
 
 describe("Pinohub's own update button", () => {
-  it('asks about the other apps\' work over its tailnet, each app on a line of its own', async () => {
-    const others = async () => [disnans];
-    const status = await withOthersWork(plugin(['送信中']), others).status();
-    expect(body(status!.work)).toBe('送信中\nDisnans: 通話中・送信中');
+  it('asks about the other apps\' work over its tailnet with its own, under their names', async () => {
+    const status = await withOthersWork(plugin(['送信中']), async () => [disnans]).status();
+    expect(labels(status!.work)).toEqual(['送信中', 'Disnans: 通話中・送信中']);
     expect(status!.mark).toBe('p:1');
-
-    const only = await withOthersWork(plugin([]), others).status();
-    expect(body(only!.work)).toBe('Disnans: 通話中・送信中');
 
     const none = await withOthersWork(plugin([]), async () => []).status();
     expect(none!.work).toEqual([]);
@@ -41,7 +36,7 @@ describe("Pinohub's own update button", () => {
     found = [disnans];
     const first = await wrapped.installDeb(1, 'p:1');
     expect(first.result).toBe('confirm');
-    expect(first.result === 'confirm' && body(first.status.work)).toBe('Disnans: 通話中・送信中');
+    expect(first.result === 'confirm' && labels(first.status.work)).toEqual(['Disnans: 通話中・送信中']);
     expect(inner.installDeb).not.toHaveBeenCalled();
     // Confirmed: the same work is not asked about again
     expect(await wrapped.installDeb(1, 'p:1')).toEqual({ result: 'installed' });
