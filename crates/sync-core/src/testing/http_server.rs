@@ -281,6 +281,14 @@ impl TestServer for HttpMemoryServer {
         self.memory.share_delete(folder, path);
     }
 
+    fn share_write_unnoticed(&self, folder: &str, path: &str, content: &[u8]) {
+        self.memory.share_write_unnoticed(folder, path, content);
+    }
+
+    fn share_notice(&self, folder: &str) {
+        self.memory.share_notice(folder);
+    }
+
     fn snapshot(&self) -> Box<dyn Any> {
         self.memory.snapshot()
     }

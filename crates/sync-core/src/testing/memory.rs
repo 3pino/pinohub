@@ -9,7 +9,8 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pinohub_sync_protocol::api::{
     code, ChangesQuery, ChangesResponse, Choice, CommitRequest, CommitResponse, CreateFolder,
-    NewContent, Op, OpResult, PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder,
+    NewContent, Op, OpResult, PendingAction, PendingRequest, ResolveRequest, RestoreRequest,
+    UpdateFolder,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
@@ -56,6 +57,10 @@ struct Folder {
     nonces: Vec<String>,
     history: Vec<(String, Version)>,
     conflicts: Vec<Conflict>,
+    /// Files written to the share which are not read yet.
+    unread: BTreeMap<String, Content>,
+    /// The large change which those make, while it waits for a person.
+    waiting: Option<(MassCounts, String)>,
 }
 
 impl Folder {
@@ -120,6 +125,8 @@ impl Folder {
             author: by.clone(),
         };
         self.nonces.push(nonce);
+        // what was at the path on the share is replaced
+        self.unread.remove(path);
         self.entries.insert(path.to_owned(), entry.clone());
         self.history.push((
             path.to_owned(),
@@ -197,7 +204,13 @@ impl Folder {
             id: id.to_owned(),
             path: self.path.clone(),
             settings: self.settings.clone(),
-            status: FolderState::Ok,
+            status: match &self.waiting {
+                Some((counts, token)) => FolderState::NeedsConfirm {
+                    counts: *counts,
+                    token: token.clone(),
+                },
+                None => FolderState::Ok,
+            },
             files: files.len() as u64,
             bytes: files.iter().map(|c| c.size).sum(),
             conflicts: self.conflicts.len() as u64,
@@ -211,6 +224,43 @@ impl Folder {
             self.record(path, EntryKind::File, Some(content), by);
         }
         possible
+    }
+
+    /// The numbers and the name of the change which the unread writes make, if it is large.
+    fn unread_mass_change(&self) -> Option<(MassCounts, String)> {
+        let total = self
+            .entries
+            .values()
+            .filter(|e| e.kind == EntryKind::File)
+            .count() as u64;
+        let changed = self
+            .unread
+            .iter()
+            .filter(|(path, new)| {
+                let old = self.live(path).and_then(|e| e.content.as_ref());
+                old.is_some_and(|old| old.hash != new.hash)
+            })
+            .count() as u64;
+        let counts = MassCounts {
+            deleted: 0,
+            changed,
+            total,
+        };
+        let lines: String = self
+            .unread
+            .iter()
+            .map(|(path, c)| format!("{path}\t{}\n", c.hash))
+            .collect();
+        rules::is_mass_change(&counts, false).then(|| (counts, hash::hash_bytes(lines.as_bytes())))
+    }
+
+    fn read_share(&mut self) {
+        for (path, content) in std::mem::take(&mut self.unread) {
+            assert!(
+                self.put_file(&path, content, author("", Via::Share)),
+                "cannot read {path}"
+            );
+        }
     }
 
     /// The numbers of the change these operations make, if it is large.
@@ -260,6 +310,20 @@ impl State {
             return Err(RemoteError::Unavailable("away".into()));
         }
         self.folders.get_mut(id).ok_or(RemoteError::FolderNotFound)
+    }
+
+    /// The content of a file which is written to the share now.
+    fn written(&mut self, bytes: &[u8]) -> Content {
+        let content = Content {
+            hash: hash::hash_bytes(bytes),
+            size: bytes.len() as u64,
+            executable: false,
+            modified_ms: now_ms(),
+            edited_ms: Some(now_ms()),
+        };
+        self.objects
+            .insert(content.hash.clone(), Arc::new(bytes.to_vec()));
+        content
     }
 
     /// The content of an operation, if it was uploaded.
@@ -431,18 +495,25 @@ impl MemoryServer {
         }
     }
 
+    pub fn share_write_unnoticed(&self, folder: &str, path: &str, bytes: &[u8]) {
+        let mut state = lock(&self.state);
+        let content = state.written(bytes);
+        let folder = state.folder(folder).expect("folder");
+        folder.unread.insert(path.to_owned(), content);
+    }
+
+    pub fn share_notice(&self, folder: &str) {
+        let mut state = lock(&self.state);
+        let folder = state.folder(folder).expect("folder");
+        folder.waiting = folder.unread_mass_change();
+        if folder.waiting.is_none() {
+            folder.read_share();
+        }
+    }
+
     pub fn share_write(&self, folder: &str, path: &str, bytes: &[u8]) {
         let mut state = lock(&self.state);
-        let content = Content {
-            hash: hash::hash_bytes(bytes),
-            size: bytes.len() as u64,
-            executable: false,
-            modified_ms: now_ms(),
-            edited_ms: Some(now_ms()),
-        };
-        state
-            .objects
-            .insert(content.hash.clone(), Arc::new(bytes.to_vec()));
+        let content = state.written(bytes);
         let folder = state.folder(folder).expect("folder");
         let by = author("", Via::Share);
         // as over SMB: what is in the way is removed first
@@ -516,6 +587,8 @@ impl Remote for MemoryRemote {
             nonces: vec![nonce()],
             history: Vec::new(),
             conflicts: Vec::new(),
+            unread: BTreeMap::new(),
+            waiting: None,
         };
         let info = folder.info(&id);
         state.folders.insert(id, folder);
@@ -737,7 +810,22 @@ impl Remote for MemoryRemote {
             .ok_or(RemoteError::Stale)
     }
 
-    fn pending(&self, id: &str, _request: &PendingRequest) -> RemoteResult<()> {
-        lock(&self.state).folder(id).map(drop)
+    fn pending(&self, id: &str, request: &PendingRequest) -> RemoteResult<()> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        if folder
+            .waiting
+            .as_ref()
+            .is_none_or(|(_, token)| *token != request.token)
+        {
+            return Err(RemoteError::Stale);
+        }
+        match request.action {
+            PendingAction::Apply => folder.read_share(),
+            // the share becomes as the index says
+            PendingAction::Restore => folder.unread.clear(),
+        }
+        folder.waiting = None;
+        Ok(())
     }
 }

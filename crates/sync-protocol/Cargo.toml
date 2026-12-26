@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-sync-protocol"
-version = "0.3.16"
+version = "0.3.17-beta.1"
 description = "Wire types and shared rules of Pinohub Sync"
 edition = "2021"
 # MIT: pino-works-server (MIT) uses it too

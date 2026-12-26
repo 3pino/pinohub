@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-sync-core"
-version = "0.3.16"
+version = "0.3.17-beta.1"
 description = "The device engine of Pinohub Sync"
 edition = "2021"
 # MIT: pino-works-server (MIT) runs its scenario tests with it

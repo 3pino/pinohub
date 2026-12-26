@@ -40,6 +40,10 @@ pub trait TestServer: Send + Sync {
     /// Writes a file into the share itself, as over SMB, and has the server notice it.
     fn share_write(&self, folder: &str, path: &str, content: &[u8]);
     fn share_delete(&self, folder: &str, path: &str);
+    /// Writes a file into the share itself which the server does not notice yet.
+    fn share_write_unnoticed(&self, folder: &str, path: &str, content: &[u8]);
+    /// Has the server read what was written to the share. A large change waits for a person.
+    fn share_notice(&self, folder: &str);
     /// A copy of the database, to put back with [`TestServer::restore`].
     fn snapshot(&self) -> Box<dyn Any>;
     fn restore(&self, snapshot: Box<dyn Any>);
@@ -372,6 +376,10 @@ pub struct Wrapped {
     pub downloads: AtomicUsize,
     /// Each download breaks off after half of the content.
     pub break_downloads: bool,
+    /// So many commits reach the server; the connection is broken at the next ones.
+    pub commits: AtomicUsize,
+    /// The server applies commits, and its answers are lost.
+    pub lose_answers: bool,
     /// Added to every page of changes.
     pub extra_entries: Vec<Entry>,
 }
@@ -383,6 +391,8 @@ impl Wrapped {
             uploads: AtomicUsize::new(0),
             downloads: AtomicUsize::new(0),
             break_downloads: false,
+            commits: AtomicUsize::new(usize::MAX),
+            lose_answers: false,
             extra_entries: Vec::new(),
         }
     }
@@ -430,7 +440,17 @@ impl Remote for Wrapped {
         self.inner.download(folder, hash, into)
     }
     fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse> {
-        self.inner.commit(folder, request)
+        // one thread uses it, so nothing changes it in between
+        let left = self.commits.load(Ordering::SeqCst);
+        let Some(left) = left.checked_sub(1) else {
+            return Err(crate::RemoteError::Offline("the connection broke".into()));
+        };
+        self.commits.store(left, Ordering::SeqCst);
+        let response = self.inner.commit(folder, request)?;
+        if self.lose_answers {
+            return Err(crate::RemoteError::Offline("the answer was lost".into()));
+        }
+        Ok(response)
     }
     fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>> {
         self.inner.conflicts(folder)
@@ -533,6 +553,17 @@ macro_rules! sync_scenarios {
             pause_and_preview,
             confirmation_covers_only_what_was_shown,
             runner_follows_its_triggers,
+            unread_share_writes_are_kept,
+            share_changes_can_be_undone,
+            interrupted_undo_is_finished,
+            undo_keeps_later_edits,
+            leftovers_do_not_stop_sync,
+            case_renames_meet_edits,
+            old_copies_do_not_win,
+            folder_emptied_during_a_cycle,
+            lost_requests_and_answers,
+            choices_keep_names_apart,
+            permissions_are_kept,
             random_operations,
         );
 

@@ -3,14 +3,17 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
+use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
-use pinohub_sync_protocol::api::{Choice, CommitRequest, NewContent, Op, OpResult, UpdateFolder};
+use pinohub_sync_protocol::api::{
+    Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, UpdateFolder,
+};
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::path::MARKER_DIR;
 use pinohub_sync_protocol::{ConflictPolicy, FolderSettings};
@@ -19,7 +22,7 @@ use serde::{Deserialize, Serialize};
 pub use super::random::random_operations;
 use super::{converge, Device, Rig, TestServer, Wrapped, CHILD_ENV};
 use crate::{
-    preview, Direction, Engine, EngineError, MassChange, ProblemKind, Runner, Status, Step,
+    preview, Direction, Engine, EngineError, MassChange, ProblemKind, Remote, Runner, Status, Step,
     SyncReport, Triggers,
 };
 
@@ -74,6 +77,49 @@ fn numbered(device: &Device, count: usize, text: &str) {
     for i in 0..count {
         device.write(&format!("f{i:03}.md"), &format!("{text} {i}"));
     }
+}
+
+fn replace_remote(device: &mut Device, remote: Wrapped) -> Arc<dyn Remote> {
+    let working = std::mem::replace(&mut device.remote, Arc::new(remote));
+    device.reopen();
+    working
+}
+
+/// The device's connection breaks after so many commits. Returns the working one, for [`repair`].
+fn break_after(device: &mut Device, commits: usize) -> Arc<dyn Remote> {
+    let mut broken = Wrapped::new(device.remote.clone());
+    broken.commits = AtomicUsize::new(commits);
+    replace_remote(device, broken)
+}
+
+/// The server applies the device's commits, and its answers are lost.
+fn lose_answers(device: &mut Device) -> Arc<dyn Remote> {
+    let mut broken = Wrapped::new(device.remote.clone());
+    broken.lose_answers = true;
+    replace_remote(device, broken)
+}
+
+fn repair(device: &mut Device, working: Arc<dyn Remote>) {
+    device.remote = working;
+    device.reopen();
+}
+
+/// Runs `work` and ends it at the `nth` step which `matches`, as when the app ends there.
+fn stopped(
+    device: &mut Device,
+    nth: usize,
+    matches: impl Fn(&Step<'_>) -> bool + Send + Sync + 'static,
+    work: impl FnOnce(&mut Engine),
+) {
+    let seen = AtomicUsize::new(0);
+    device.observe(move |step: Step<'_>| {
+        if matches(&step) && seen.fetch_add(1, Ordering::SeqCst) + 1 == nth {
+            resume_unwind(Box::new(()));
+        }
+    });
+    let result = catch_unwind(AssertUnwindSafe(|| work(device.engine())));
+    assert!(result.is_err(), "the step was not passed");
+    device.reopen();
 }
 
 /// 1: a large part is deleted: nothing else changes, and "undo" brings it all back.
@@ -524,16 +570,38 @@ pub fn server_rollback_deletes_nothing(server: Server) {
     a.sync_ok();
     b.sync_ok();
     rig.server.restore(snapshot);
+    // the server went back: nothing here is replaced without a confirmation
+    let change = needs_confirm(&a.sync());
+    assert_eq!(change.direction, Direction::Incoming);
+    assert_eq!((change.counts.deleted, change.counts.changed), (0, 1));
+    assert_eq!(a.read("old.md").as_deref(), Some("old v2"));
+    // "undo": what is here stays
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::UpToDate, "{report:?}");
     for device in [&mut a, &mut b] {
         let report = device.sync_ok();
         assert_eq!((report.deleted_local, report.deleted_remote), (0, 0));
         assert_eq!(device.read("after.md").as_deref(), Some("after"));
+        assert_eq!(device.read("old.md").as_deref(), Some("old v2"));
     }
     converge(&rig, &mut [&mut a, &mut b]);
     assert!(a.exists("deleted_later.md"), "a deletion the server forgot");
     for content in ["old v0", "old v2", "after"] {
         assert!(kept(content, &rig, &[&a, &b]), "{content}");
     }
+
+    // "apply": the server's content is taken, and the other is kept
+    let snapshot = rig.server.snapshot();
+    a.write("old.md", "old v3");
+    a.sync_ok();
+    b.sync_ok();
+    rig.server.restore(snapshot);
+    let change = needs_confirm(&b.sync());
+    assert_eq!(b.read("old.md").as_deref(), Some("old v3"));
+    b.engine().approve(&change.token).expect("approve");
+    b.sync_ok();
+    assert_eq!(b.read("old.md").as_deref(), Some("old v2"));
+    assert!(kept("old v3", &rig, &[&a, &b]));
 }
 
 fn has_problem(report: &SyncReport, path: &str, kind: &ProblemKind) -> bool {
@@ -591,6 +659,20 @@ pub fn unusable_names_are_listed(server: Server) {
         a.remove("note.md");
         a.remove("bad:name.md");
         assert_eq!(a.sync_ok().deleted_remote, 0);
+        assert_eq!(rig.share().len(), 2);
+
+        // names which Windows keeps for devices
+        let devices = ["COM0", "lpt\u{b9}.txt", "conin$"];
+        for name in devices {
+            a.write(name, "x");
+        }
+        let report = a.sync_ok();
+        for name in devices {
+            assert!(
+                has_problem(&report, name, &ProblemKind::InvalidName),
+                "{name}"
+            );
+        }
         assert_eq!(rig.share().len(), 2);
     }
 }
@@ -990,6 +1072,26 @@ pub fn folders_and_excluded_leftovers(server: Server) {
     b.sync_ok();
     assert!(!b.exists("d"));
     converge(&rig, &mut [&mut a, &mut b]);
+
+    // a change of folders only is a change
+    a.mkdir("only");
+    assert!(a.sync_ok().changed());
+    assert!(b.sync_ok().changed());
+
+    // a kept folder which is removed by hand is forgotten
+    a.write("k/f.md", "f");
+    a.sync_ok();
+    b.sync_ok();
+    b.write("k/.DS_Store", "junk");
+    a.remove("k");
+    a.sync_ok();
+    b.sync_ok();
+    b.remove("k");
+    b.sync_ok();
+    b.mkdir("k");
+    b.sync_ok();
+    assert!(b.exists("k"), "a folder made anew stays");
+    converge(&rig, &mut [&mut a, &mut b]);
 }
 
 /// The choices of a conflict; none of them loses a content.
@@ -1165,6 +1267,20 @@ pub fn confirmation_covers_only_what_was_shown(server: Server) {
     a.engine().approve(&second.token).expect("approve");
     a.sync_ok();
     assert_eq!(rig.share().len(), 5);
+
+    // the same files with other contents than were shown
+    numbered(&a, 40, "more");
+    a.sync_ok();
+    numbered(&a, 40, "encrypted");
+    let shown = needs_confirm(&a.sync());
+    a.engine().approve(&shown.token).expect("approve");
+    numbered(&a, 40, "encrypted again");
+    let again = needs_confirm(&a.sync());
+    assert_ne!(shown.token, again.token);
+    assert_eq!(
+        rig.share().get("f000.md").map(String::as_str),
+        Some("more 0")
+    );
 }
 
 /// The host chooses when to synchronise, and can change it while running.
@@ -1224,5 +1340,558 @@ pub fn runner_follows_its_triggers(server: Server) {
             break;
         }
     }
+    let mut engine = runner.stop().expect("engine");
+    engine.set_paused(false).expect("resume");
+
+    // a folder which is away when the watching starts is watched once it is back
+    let away = rig.scratch("away").join("a");
+    fs::rename(&a.root, &away).expect("move away");
+    let (send, reports) = mpsc::channel();
+    let watch = Triggers {
+        interval: None,
+        watch: Some(Duration::from_millis(100)),
+    };
+    let runner = Runner::start(engine, watch, move |report| {
+        let _ = send.send(report.expect("sync"));
+    });
+    runner.sync_now();
+    assert_eq!(
+        reports.recv_timeout(wait).expect("asked").status,
+        Status::FolderMissing
+    );
+    fs::rename(&away, &a.root).expect("move back");
+    runner.sync_now();
+    reports.recv_timeout(wait).expect("asked again");
+    a.write("z.md", "z");
+    loop {
+        if reports
+            .recv_timeout(wait)
+            .expect("a change is noticed")
+            .uploaded
+            == 1
+        {
+            break;
+        }
+    }
     assert!(runner.stop().is_some());
+}
+
+/// 1, 14: what is written to the share and not read yet is never overwritten or removed.
+pub fn unread_share_writes_are_kept(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("doc.md", "doc v1");
+    a.write("gone.md", "gone v1");
+    a.write("old.md", "old v1");
+    a.write("dir/x.md", "x");
+    a.sync_ok();
+    a.write("old.md", "old v2");
+    a.sync_ok();
+    b.sync_ok();
+
+    let smb = |path: &str, content: &str| {
+        rig.server
+            .share_write_unnoticed(&rig.folder, path, content.as_bytes());
+    };
+    // a change, a deletion, a new file and a folder's deletion meet writes not read yet
+    smb("doc.md", "doc over smb");
+    smb("gone.md", "gone over smb");
+    smb("new.md", "new over smb");
+    smb("dir/added.md", "added over smb");
+    smb("Case.md", "case over smb");
+    a.write("doc.md", "doc from a");
+    a.remove("gone.md");
+    a.write("new.md", "new from a");
+    a.write("case.md", "case from a");
+    a.remove("dir");
+    a.sync();
+
+    // the restore of a version
+    smb("old.md", "old over smb");
+    let remote = rig.remote();
+    let versions = remote.versions(&rig.folder, "old.md").expect("versions");
+    let current = versions.iter().find(|v| v.current);
+    let first = hash::hash_bytes(b"old v1");
+    let first = versions
+        .iter()
+        .find(|v| v.content.as_ref().is_some_and(|c| c.hash == first))
+        .expect("the first version");
+    let request = RestoreRequest {
+        path: "old.md".into(),
+        version: first.version.clone(),
+        current_version: current.map(|v| v.version.clone()),
+    };
+    // refused or not, nothing may be lost
+    let _ = remote.restore(&rig.folder, &request);
+
+    rig.server.share_notice(&rig.folder);
+    a.sync();
+    assert_eq!(a.read("case.md").as_deref(), Some("case from a"));
+    assert!(rig.server_has("case over smb"));
+    a.remove("case.md");
+    converge(&rig, &mut [&mut a, &mut b]);
+    for content in [
+        "doc over smb",
+        "doc from a",
+        "gone over smb",
+        "new over smb",
+        "new from a",
+        "added over smb",
+        "old over smb",
+        "old v2",
+        "case over smb",
+    ] {
+        assert!(kept(content, &rig, &[&a, &b]), "{content}");
+    }
+}
+
+/// Whether the server has a content in the history of a path.
+fn in_history(rig: &Rig, path: &str, content: &str) -> bool {
+    let wanted = hash::hash_bytes(content.as_bytes());
+    let versions = rig.remote().versions(&rig.folder, path).expect("versions");
+    versions
+        .iter()
+        .any(|v| v.content.as_ref().is_some_and(|c| c.hash == wanted))
+}
+
+/// 1: a large change on the share waits; "undo" keeps what was written there.
+pub fn share_changes_can_be_undone(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    numbered(&a, 40, "content");
+    a.sync_ok();
+    b.sync_ok();
+    let before = a.files();
+    let encrypt = || {
+        for i in 0..40 {
+            let path = format!("f{i:03}.md");
+            let content = format!("encrypted {i}");
+            rig.server
+                .share_write_unnoticed(&rig.folder, &path, content.as_bytes());
+        }
+        rig.server
+            .share_write_unnoticed(&rig.folder, "ransom.txt", b"pay");
+        rig.server.share_notice(&rig.folder);
+    };
+
+    encrypt();
+    let change = needs_confirm(&a.sync());
+    assert_eq!(change.direction, Direction::Share);
+    assert_eq!(change.counts.changed, 40);
+    assert_eq!(rig.share(), before);
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::UpToDate, "{report:?}");
+    b.sync_ok();
+    assert_eq!(a.files(), before);
+    assert_eq!(rig.share(), before);
+    for i in [0, 39] {
+        let path = format!("f{i:03}.md");
+        assert!(in_history(&rig, &path, &format!("encrypted {i}")), "{path}");
+    }
+    assert!(in_history(&rig, "ransom.txt", "pay"));
+
+    // "apply" records it, and each device asks before it takes it
+    encrypt();
+    let change = needs_confirm(&a.sync());
+    a.engine().approve(&change.token).expect("approve");
+    let change = needs_confirm(&a.sync());
+    assert_eq!(change.direction, Direction::Incoming);
+    a.engine().approve(&change.token).expect("approve");
+    a.sync_ok();
+    assert_eq!(a.read("f000.md").as_deref(), Some("encrypted 0"));
+    assert_eq!(a.read("ransom.txt").as_deref(), Some("pay"));
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// 1, 6: an "undo" which is stopped half way is finished; the rest is not sent or applied.
+pub fn interrupted_undo_is_finished(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    numbered(&a, 60, "content");
+    a.sync_ok();
+    b.sync_ok();
+    let before = a.files();
+
+    // of this device's own change, as the connection breaks
+    numbered(&a, 60, "encrypted");
+    let change = needs_confirm(&a.sync());
+    let working = break_after(&mut a, 40);
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert!(matches!(report.status, Status::Offline(_)), "{report:?}");
+    repair(&mut a, working);
+    a.sync_ok();
+    assert_eq!(a.files(), before);
+    assert_eq!(rig.share(), before);
+    assert!(in_history(&rig, "f059.md", "encrypted 59"));
+
+    // of this device's own change, as the app ends
+    numbered(&a, 60, "encrypted again");
+    let change = needs_confirm(&a.sync());
+    stopped(
+        &mut a,
+        30,
+        |s| matches!(s, Step::Installed(_)),
+        |engine| {
+            let _ = engine.revert(&change.token);
+        },
+    );
+    a.sync_ok();
+    assert_eq!(a.files(), before);
+    assert_eq!(rig.share(), before);
+    assert!(in_history(&rig, "f059.md", "encrypted again 59"));
+
+    // of changes which arrive
+    numbered(&a, 60, "overwritten");
+    let change = needs_confirm(&a.sync());
+    a.engine().approve(&change.token).expect("approve");
+    a.sync_ok();
+    let change = needs_confirm(&b.sync());
+    assert_eq!(change.direction, Direction::Incoming);
+    let working = break_after(&mut b, 40);
+    let report = b.engine().revert(&change.token).expect("undo");
+    assert!(matches!(report.status, Status::Offline(_)), "{report:?}");
+    repair(&mut b, working);
+    b.sync_ok();
+    assert_eq!(b.files(), before);
+    assert_eq!(rig.share(), before);
+    converge(&rig, &mut [&mut a, &mut b]);
+    assert_eq!(a.files(), before);
+}
+
+/// 1: "undo" does not overwrite what another device changed after the change was shown.
+pub fn undo_keeps_later_edits(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    numbered(&a, 40, "content");
+    a.sync_ok();
+    b.sync_ok();
+    numbered(&a, 40, "overwritten");
+    let change = needs_confirm(&a.sync());
+    a.engine().approve(&change.token).expect("approve");
+    a.sync_ok();
+    let change = needs_confirm(&b.sync());
+    a.write("f000.md", "edited since");
+    a.sync_ok();
+
+    let report = b.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::UpToDate, "{report:?}");
+    let share = rig.share();
+    assert_eq!(
+        share.get("f000.md").map(String::as_str),
+        Some("edited since")
+    );
+    assert_eq!(share.get("f001.md").map(String::as_str), Some("content 1"));
+    assert!(in_history(&rig, "f000.md", "content 0"));
+    let conflicts = rig.conflicts();
+    assert_eq!(conflicts.len(), 1);
+    assert_eq!(conflicts[0].path, "f000.md");
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// 6: what a stopped process left aside never keeps the folder from being synchronised.
+pub fn leftovers_do_not_stop_sync(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("dir/f.md", "f v1");
+    a.write("keep.md", "keep");
+    a.sync_ok();
+    b.sync_ok();
+    a.write("dir/f.md", "f v2");
+    a.sync_ok();
+    stopped(
+        &mut b,
+        1,
+        |s| matches!(s, Step::MovedAside(_)),
+        |engine| {
+            let _ = engine.sync_once();
+        },
+    );
+    // and one whose content is not on the server
+    let aside = b
+        .root
+        .join(MARKER_DIR)
+        .join("aside")
+        .join(hash::hash_bytes(b"another"))
+        .join("dir");
+    fs::create_dir_all(&aside).expect("folders");
+    fs::write(aside.join("g.md"), "never sent").expect("write");
+    // then a file takes the place of the folder above them
+    b.remove("dir");
+    b.write("dir", "a file now");
+    b.sync();
+    converge(&rig, &mut [&mut a, &mut b]);
+    for content in ["a file now", "never sent", "f v2"] {
+        assert!(kept(content, &rig, &[&a, &b]), "{content}");
+    }
+    b.take_engine().remove().expect("remove");
+}
+
+/// 9: a rename of the case only, met by an edit of the same file or folder elsewhere.
+pub fn case_renames_meet_edits(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    for i in 1..=5 {
+        a.write(&format!("projects/{i}.md"), &format!("note {i}"));
+    }
+    a.write("note.md", "n");
+    a.sync_ok();
+    b.sync_ok();
+
+    // a renames, b edits
+    a.rename("projects", "Projects");
+    a.rename("note.md", "Note.md");
+    a.sync_ok();
+    b.write("projects/1.md", "edited by b");
+    b.write("note.md", "n edited by b");
+    b.write("projects/new.md", "new by b");
+    b.sync();
+    converge(&rig, &mut [&mut a, &mut b]);
+    let expected = map(&[
+        ("Projects/1.md", "edited by b"),
+        ("Projects/2.md", "note 2"),
+        ("Projects/3.md", "note 3"),
+        ("Projects/4.md", "note 4"),
+        ("Projects/5.md", "note 5"),
+        ("Projects/new.md", "new by b"),
+        ("Note.md", "n edited by b"),
+    ]);
+    assert_eq!(a.files(), expected);
+
+    // a edits, b renames: the names may stay, the edits must
+    a.write("Projects/2.md", "edited by a");
+    a.write("Note.md", "n edited by a");
+    a.sync_ok();
+    b.rename("Projects", "PROJECTS");
+    b.rename("Note.md", "NOTE.md");
+    b.sync();
+    converge(&rig, &mut [&mut a, &mut b]);
+    let files: BTreeSet<String> = a.files().into_values().collect();
+    assert_eq!(a.files().len(), 7, "{:?}", a.files());
+    for content in ["edited by a", "n edited by a", "edited by b", "note 3"] {
+        assert!(files.contains(content), "{content}");
+    }
+}
+
+/// 10: contents which a joining device has without knowing what they are based on never take the
+/// place of the current ones unasked, however new the times of the files are.
+pub fn old_copies_do_not_win(server: Server) {
+    for settings in [latest(), FolderSettings::default()] {
+        let rig = Rig::with(server.clone(), settings);
+        let mut a = rig.device("a");
+        numbered(&a, 40, "current");
+        a.write(".obsidian/app.json", "{current}");
+        a.sync_ok();
+        let mut b = rig.device("b");
+        numbered(&b, 40, "old copy");
+        b.write(".obsidian/app.json", "{old}");
+        let change = needs_confirm(&b.sync());
+        assert_eq!(change.direction, Direction::Incoming);
+        assert_eq!(change.counts.changed, 41);
+        assert_eq!(rig.share(), a.files());
+        b.engine().approve(&change.token).expect("approve");
+        b.sync_ok();
+        assert_eq!(rig.share(), a.files());
+        assert_eq!(b.files(), a.files());
+        assert!(rig.server_has("old copy 0"));
+        assert!(rig.server_has("{old}"));
+        assert!(!a.sync_ok().changed());
+    }
+
+    // "undo" keeps this device's contents
+    let rig = Rig::new(server.clone());
+    let mut a = rig.device("a");
+    numbered(&a, 40, "current");
+    a.sync_ok();
+    let mut b = rig.device("b");
+    numbered(&b, 40, "mine");
+    let change = needs_confirm(&b.sync());
+    let report = b.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::UpToDate, "{report:?}");
+    assert_eq!(rig.share(), b.files());
+    assert!(rig.server_has("current 0"));
+
+    // a few files under "latest", and after the state is lost
+    let rig = Rig::with(server, latest());
+    let mut a = rig.device("a");
+    a.write("n.md", "current");
+    a.sync_ok();
+    let mut b = rig.device("b");
+    b.write("n.md", "old copy");
+    b.sync_ok();
+    assert_eq!(rig.share(), map(&[("n.md", "current")]));
+    assert_eq!(b.files(), map(&[("n.md", "current")]));
+    assert!(rig.server_has("old copy"));
+    b.write("n.md", "edited, then the state was lost");
+    a.write("n.md", "newer on the server");
+    a.sync_ok();
+    b.lose_state();
+    b.sync_ok();
+    assert_eq!(rig.share(), map(&[("n.md", "newer on the server")]));
+    assert!(rig.server_has("edited, then the state was lost"));
+}
+
+/// 2: the folder is emptied while files are received: nothing is written there, or deleted.
+pub fn folder_emptied_during_a_cycle(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.sync_ok();
+    b.sync_ok();
+    numbered(&a, 20, "content");
+    a.sync_ok();
+    let away = rig.scratch("away").join("b");
+    let (root, to) = (b.root.clone(), away.clone());
+    // as when a disk is taken out, and the empty folder it was mounted on remains
+    b.observe(once(
+        |s| matches!(s, Step::Downloaded(_)),
+        move || {
+            fs::rename(&root, &to).expect("move away");
+            fs::create_dir(&root).expect("empty folder");
+        },
+    ));
+    let report = b.sync();
+    assert_eq!(report.status, Status::FolderMissing, "{report:?}");
+    assert_eq!(fs::read_dir(&b.root).expect("the folder").count(), 0);
+    fs::remove_dir(&b.root).expect("remove the empty folder");
+    fs::rename(&away, &b.root).expect("move back");
+    b.sync_ok();
+    converge(&rig, &mut [&mut a, &mut b]);
+    assert_eq!(rig.share().len(), 21);
+}
+
+/// 4, 6: requests or answers which are lost lead to no deletion and no conflict.
+pub fn lost_requests_and_answers(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.write("n.md", "n");
+    a.sync_ok();
+    b.sync_ok();
+
+    // b's file never arrives; another device makes the same, and b deletes its own
+    b.write("empty.md", "");
+    let working = break_after(&mut b, 0);
+    assert!(matches!(b.sync().status, Status::Offline(_)));
+    repair(&mut b, working);
+    a.write("empty.md", "");
+    a.sync_ok();
+    b.remove("empty.md");
+    b.sync_ok();
+    assert!(rig.share().contains_key("empty.md"));
+    assert_eq!(b.read("empty.md").as_deref(), Some(""));
+
+    // the answer is lost, and another device goes on from what arrived
+    b.write("n.md", "from b");
+    let working = lose_answers(&mut b);
+    assert!(matches!(b.sync().status, Status::Offline(_)));
+    repair(&mut b, working);
+    a.sync_ok();
+    assert_eq!(a.read("n.md").as_deref(), Some("from b"));
+    a.write("n.md", "a on top");
+    a.sync_ok();
+    assert_eq!(b.sync_ok().new_conflicts, 0);
+    assert!(rig.conflicts().is_empty());
+    assert_eq!(b.read("n.md").as_deref(), Some("a on top"));
+
+    // the deletion of what did arrive is still sent
+    b.write("mine.md", "mine");
+    let working = lose_answers(&mut b);
+    assert!(matches!(b.sync().status, Status::Offline(_)));
+    repair(&mut b, working);
+    b.remove("mine.md");
+    b.sync_ok();
+    assert!(!rig.share().contains_key("mine.md"));
+    assert!(in_history(&rig, "mine.md", "mine"));
+}
+
+/// 9: the choice of a conflict and the restore of a version never make two names which differ only
+/// by case, and always end.
+pub fn choices_keep_names_apart(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("other.md", "other");
+    a.write("Photo.md", "first");
+    a.sync_ok();
+    a.remove("Photo.md");
+    a.sync_ok();
+    a.write("photo.md", "second");
+    a.sync_ok();
+    let remote = rig.remote();
+    let first = hash::hash_bytes(b"first");
+    let version = remote
+        .versions(&rig.folder, "Photo.md")
+        .expect("versions")
+        .into_iter()
+        .find(|v| v.content.as_ref().is_some_and(|c| c.hash == first))
+        .expect("the first version")
+        .version;
+    let request = RestoreRequest {
+        path: "Photo.md".into(),
+        version,
+        current_version: None,
+    };
+    let restored = remote.restore(&rig.folder, &request);
+    assert!(restored.is_err(), "{restored:?}");
+    let names: Vec<String> = rig.share().into_keys().collect();
+    assert_eq!(names, ["other.md", "photo.md"]);
+
+    b.sync_ok();
+    a.write("d/n.md", "base");
+    a.sync_ok();
+    b.sync_ok();
+    a.write("d/n.md", "from a");
+    b.write("d/n.md", "from b");
+    a.sync_ok();
+    b.sync_ok();
+    a.remove("d");
+    a.write("D/m.md", "m");
+    a.sync_ok();
+    let open = rig.conflicts();
+    assert_eq!(open.len(), 1);
+    let (id, folder) = (open[0].id.clone(), rig.folder.clone());
+    let (done, is_done) = mpsc::channel();
+    thread::spawn(move || {
+        let request = ResolveRequest {
+            choice: Choice::Both,
+            current_version: None,
+        };
+        let _ = done.send(remote.resolve(&folder, &id, &request));
+    });
+    let chosen = is_done
+        .recv_timeout(Duration::from_secs(30))
+        .expect("the choice ends");
+    // refused or kept somewhere else: nothing is lost
+    if chosen.is_err() {
+        assert_eq!(rig.conflicts().len(), 1);
+    }
+    assert!(rig.server_has("from b"));
+}
+
+#[cfg(unix)]
+fn set_mode(path: &Path, mode: u32) {
+    use std::os::unix::fs::PermissionsExt;
+    fs::set_permissions(path, fs::Permissions::from_mode(mode)).expect("permissions");
+}
+
+#[cfg(unix)]
+fn mode(path: &Path) -> u32 {
+    use std::os::unix::fs::PermissionsExt;
+    fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+/// Receiving a new content keeps who can read the file.
+pub fn permissions_are_kept(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("private.md", "v1");
+    a.sync_ok();
+    b.sync_ok();
+    #[cfg(unix)]
+    set_mode(&b.path("private.md"), 0o600);
+    a.write("private.md", "v2");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(b.read("private.md").as_deref(), Some("v2"));
+    #[cfg(unix)]
+    assert_eq!(mode(&b.path("private.md")), 0o600);
 }
