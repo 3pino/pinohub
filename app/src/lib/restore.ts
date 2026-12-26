@@ -1,9 +1,11 @@
 // What comes back after an update restarts Pinohub (tauri-plugin-update-restart): the screen that was shown. A PC's
-// window place and size are the plugin's.
+// window place and size are the plugin's. The screen changes only with the app in front, so what it shows as it goes to
+// the background is also what is saved if it cannot answer there.
 import { updateRestart } from '@3pino/app-kit-web/core/updateRestart';
 import { ui } from './ui.svelte';
 
 export function restoreScreenAfterUpdate(): void {
   updateRestart.tabs(ui);
-  updateRestart.screen('settingsSub', () => ui.settingsSub, (sub) => (ui.settingsSub = sub));
+  const settingsSub = () => ui.settingsSub;
+  updateRestart.screen('settingsSub', settingsSub, (sub) => (ui.settingsSub = sub), settingsSub);
 }
