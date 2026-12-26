@@ -7,7 +7,7 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.R
-import dev.pinohub.hub.core.OwnWork
+import dev.pinohub.hub.core.duringWork
 import dev.pinohub.hub.tunnel.TunnelSettings
 import dev.threepino.updaterestart.WorkKind
 import okhttp3.MediaType
@@ -35,7 +35,7 @@ object Clips {
     fun get(ctx: Context, id: String): Clip =
         Clip.of(JSONObject(getText(ctx, ClipRequests.clipPath(id)))) ?: error(ctx.getString(R.string.pinohub_clip_gone))
 
-    fun sendText(ctx: Context, text: String, to: List<String>): JSONObject = OwnWork.during(WorkKind.SEND) {
+    fun sendText(ctx: Context, text: String, to: List<String>): JSONObject = duringWork(WorkKind.SEND) {
         val path = ClipRequests.createPath("text", to, "", "text/plain", TunnelSettings(ctx).deviceId)
         post(ctx, path, text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaTypeOrNull()))
     }
@@ -52,13 +52,13 @@ object Clips {
                 c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
             }
         }
-        return OwnWork.during(WorkKind.SEND) {
+        return duringWork(WorkKind.SEND) {
             sendStream(ctx, name.ifEmpty { "file" }, mime, size, to) { resolver.openInputStream(uri) ?: error("ファイルを開けません") }
         }
     }
 
     /** Sends what another app shared (ShareRequest), then forgets it. Returns the clips made. */
-    fun sendShared(ctx: Context, pending: ShareRequest.Pending, to: List<String>): JSONArray = OwnWork.during(WorkKind.SEND) {
+    fun sendShared(ctx: Context, pending: ShareRequest.Pending, to: List<String>): JSONArray = duringWork(WorkKind.SEND) {
         val made = JSONArray()
         pending.text?.let { made.put(sendText(ctx, it, to)) }
         for (f in pending.files) {
@@ -140,7 +140,7 @@ object Clips {
         val name = clip.name.ifEmpty { if (clip.kind == "text") "${clip.id}.txt" else clip.id }
         val call = client.newCall(request)
         // An update of pinohub cancels it, and nothing of the file stays (Downloads.save)
-        return OwnWork.during(WorkKind.DOWNLOAD, { call.cancel() }) {
+        return duringWork(WorkKind.DOWNLOAD, { call.cancel() }) {
             call.execute().use { res ->
                 if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
                 val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))

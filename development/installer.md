@@ -39,7 +39,7 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 
 Pinohub 自身の更新:
 
-- 作業は、クリップの送信と保存、拡張画面の接続（`core/OwnWork.kt`）。tailnet が切れるので、他のアプリの通話・送信・転送も確認に含める
+- 作業は、クリップの送信と保存、拡張画面の接続。常駐の作業なので、Kotlin の `UpdateRestart.begin` で登録し（`core/UpdateWork.kt`）、Pinohub 自身の `dev.pinohub.app.updaterestart` に尋ねる。tailnet が切れるので、他のアプリの通話・送信・転送も確認に含める
 - 他のインストール（アプリが頼んだものを含む）が終わるのを待つ
 - 画面の状態を保存する（tauri-plugin-update-restart の `prepare`）。拡張画面を終わらせ、保存中のクリップは中止する
 - 他のアプリの結果と、画面が前面かを `local/` に残す（`installer/SelfUpdate.kt`）

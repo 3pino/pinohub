@@ -3,7 +3,6 @@ package dev.pinohub.hub.installer
 import android.content.Context
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
-import dev.pinohub.hub.core.OwnWork
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
@@ -29,15 +28,10 @@ object ScreenInstall {
     private val held = ConcurrentHashMap<String, Held>()
 
     /** The work that updating [ids] would interrupt. */
-    fun work(ctx: Context, ids: List<String>): List<AppWork> {
-        val own = OwnWork.snapshot()
-        return Survey.survey(
-            ids,
-            Catalog.ENTRIES,
-            AppWork(UpdateRules.SELF, "Pinohub", own.labels, own.mark),
-            tailnet = TunnelService.state == CoreState.Running,
-        ) { RunningApps.status(ctx, it.pkg) }
-    }
+    fun work(ctx: Context, ids: List<String>): List<AppWork> =
+        Survey.survey(ids, Catalog.ENTRIES, tailnet = TunnelService.state == CoreState.Running) {
+            RunningApps.status(ctx, it.pkg)
+        }
 
     fun json(work: List<AppWork>): JSONArray = JSONArray().also { out ->
         work.forEach {
@@ -70,7 +64,7 @@ object ScreenInstall {
             val answer = if (entry.id == UpdateRules.SELF) {
                 installSelf(ctx, entry, got, confirmed, a, progress)
             } else {
-                installOther(ctx, entry, got, confirmed, progress)
+                replace(ctx, entry, got, confirmed, progress)
             }
             keep = answer.optString("code") in KEPT
             return answer
@@ -91,24 +85,33 @@ object ScreenInstall {
         held.remove(id)?.apk?.delete()
     }
 
-    /** Before pinohub's update from the settings screen (the system's installer), whose screen has saved. */
-    fun prepareOwn(ctx: Context) {
+    /**
+     * Before pinohub's update from the settings screen (the system's installer), whose screen has saved: the service's
+     * work that was [confirmed] is interrupted.
+     */
+    fun prepareOwn(ctx: Context, confirmed: String?) {
         waitForOtherInstalls()
-        OwnWork.interrupt()
+        val entry = Catalog.byId(UpdateRules.SELF) ?: return
+        val gate = Survey.gate(entry, RunningApps.prepare(ctx, ctx.packageName, confirmed))
+        // New work since the question: the button says it failed, and asks when pressed again
+        if (gate != Survey.Gate.Go) throw IllegalStateException("保存できませんでした")
         SelfUpdate.askReopen(ctx.filesDir, Hub.versionName())
     }
 
-    private fun installOther(
+    /** Has the app save and interrupt, and installs. [beforeInstall] runs once it has, right before `pm install`. */
+    private fun replace(
         ctx: Context,
         entry: Catalog.Entry,
         ready: Held,
         confirmed: Map<String, String>,
         progress: Installer.Progress,
+        beforeInstall: () -> Unit = {},
     ): JSONObject {
         try {
             Installer.installFetched(ctx, entry, ready.latest, ready.apk, progress) {
                 val gate = Survey.gate(entry, RunningApps.prepare(ctx, entry.pkg, confirmed[entry.id]))
                 if (gate != Survey.Gate.Go) throw Stopped(gate)
+                beforeInstall()
             }
         } catch (s: Stopped) {
             return when (val gate = s.gate) {
@@ -120,7 +123,7 @@ object ScreenInstall {
                 Survey.Gate.Go -> throw s
             }
         }
-        return installed(ready)
+        return JSONObject().put("ok", true).put("version", ready.latest.version)
     }
 
     private fun installSelf(
@@ -135,12 +138,12 @@ object ScreenInstall {
         if (!a.optBoolean("saved")) return failure("save", "")
         InstallJobs.setPhase(entry.id, InstallJobs.WAITING)
         waitForOtherInstalls()
+        // Also the other apps' work over the tailnet that began during the download
         val started = Survey.unconfirmed(work(ctx, listOf(entry.id)), confirmed)
         if (started.isNotEmpty()) return confirm(started)
         try {
-            Installer.installFetched(ctx, entry, ready.latest, ready.apk, progress) {
+            return replace(ctx, entry, ready, confirmed, progress) {
                 // The last things before Android ends pinohub
-                OwnWork.interrupt()
                 SelfUpdate.keepResults(ctx.filesDir, a.optJSONArray("results") ?: JSONArray(), ready.latest.version)
                 if (RunningApps.screenVisible(ctx)) SelfUpdate.askReopen(ctx.filesDir, Hub.versionName())
             }
@@ -148,7 +151,6 @@ object ScreenInstall {
             SelfUpdate.forget(ctx.filesDir)
             throw t
         }
-        return installed(ready)
     }
 
     /** Pinohub's update ends every install it runs: those go first. */
@@ -172,8 +174,6 @@ object ScreenInstall {
 
     private fun marks(confirmed: JSONObject?): Map<String, String> =
         confirmed?.keys()?.asSequence()?.associateWith { confirmed.getString(it) }.orEmpty()
-
-    private fun installed(ready: Held) = JSONObject().put("ok", true).put("version", ready.latest.version)
 
     private fun confirm(work: List<AppWork>) = failure("confirm", "").put("apps", json(work))
 

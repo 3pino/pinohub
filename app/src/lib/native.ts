@@ -350,8 +350,11 @@ export const native = {
   /** The work that updating the apps would interrupt; empty: nothing to ask about. */
   updateWork: async (ids: string[]) =>
     isAndroid ? (await call<{ apps: AppWork[] }>('update_work', { ids })).apps : call<AppWork[]>('update_work', { ids }),
-  /** Android: Pinohub's screen has saved, and the system's installer updates it (the settings screen). */
-  prepareOwnUpdate: () => call<void>('prepare_own_update'),
+  /**
+   * Android: Pinohub's screen has saved, and the system's installer updates it (the settings screen). `confirmed` is
+   * the mark of the service's work the user agreed to interrupt.
+   */
+  prepareOwnUpdate: (confirmed?: string) => call<void>('prepare_own_update', { confirmed }),
   /** A PC: Pinohub restarts into its installed version once that interrupts nothing but what `confirmed` names. */
   restartWhenClear: (confirmed: Record<string, string>) => call<void>('restart_when_clear', { confirmed }),
   /** How installs ended whose screen could not be told (Pinohub restarted, a PC's window was closed); shown once. */

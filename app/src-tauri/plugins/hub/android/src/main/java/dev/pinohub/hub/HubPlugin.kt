@@ -634,7 +634,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     /** The screen has saved and pinohub's own update follows (the settings screen's button). */
     @Command
-    fun prepareOwnUpdate(invoke: Invoke) = core(invoke, "prepare_own_update")
+    fun prepareOwnUpdate(invoke: Invoke) = core(invoke, "prepare_own_update", invoke.getArgs())
 
     /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). Answers at once. */
     @Command

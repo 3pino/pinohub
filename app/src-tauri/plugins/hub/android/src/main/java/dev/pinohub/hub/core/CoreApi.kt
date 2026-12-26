@@ -144,7 +144,9 @@ object CoreApi {
         "install_app" -> ScreenInstall.install(ctx, a)
         "discard_install" -> JSONObject().also { ScreenInstall.discard(a.getString("id")) }
         "take_install_results" -> JSONObject().put("results", SelfUpdate.takeResults(ctx.filesDir, Hub.versionName()))
-        "prepare_own_update" -> JSONObject().also { ScreenInstall.prepareOwn(ctx) }
+        "prepare_own_update" -> JSONObject().also {
+            ScreenInstall.prepareOwn(ctx, a.optString("confirmed").ifEmpty { null })
+        }
         "install_status" -> installStatus()
         "install_companion" -> installCompanion(ctx, a.getString("id"))
         "shizuku_status" -> JSONObject().put("state", ShizukuShell.state(ctx).code)

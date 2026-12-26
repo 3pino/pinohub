@@ -14,21 +14,18 @@ object Survey {
     private val OVER_PINOHUB = setOf("call", "send", "transfer")
 
     /**
-     * The work that updating [ids] would interrupt: of the running apps among them, of pinohub itself ([own]), and, as
-     * pinohub's update cuts its tailnet, the calls, sends and transfers of the other apps. [status] is asked only for
-     * those.
+     * The work that updating [ids] would interrupt: of the running apps among them (pinohub included) and, as pinohub's
+     * update cuts its tailnet, the calls, sends and transfers of the other apps. [status] is asked only for those.
      */
     fun survey(
         ids: Collection<String>,
         entries: List<Catalog.Entry>,
-        own: AppWork?,
         tailnet: Boolean,
         status: (Catalog.Entry) -> Answer,
     ): List<AppWork> {
         val self = UpdateRules.SELF in ids
         return entries.mapNotNull { entry ->
             val found = when {
-                entry.id == UpdateRules.SELF -> own.takeIf { self }
                 entry.id in ids -> running(entry, status(entry)) { true }
                 self && tailnet -> running(entry, status(entry)) { it in OVER_PINOHUB }
                 else -> null

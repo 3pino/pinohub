@@ -21,7 +21,7 @@ if (backend.restartPlugin) {
       // The row of the apps screen waits too
       await catalog.loadApps(false, { quiet: true });
     },
-    prepared: isAndroid ? () => native.prepareOwnUpdate() : undefined,
+    prepared: isAndroid ? (confirmed) => native.prepareOwnUpdate(confirmed) : undefined,
   });
 }
 

@@ -62,6 +62,7 @@ describe("Pinohub's own update button", () => {
     expect(prepared).not.toHaveBeenCalled();
     expect(await wrapped.prepare('p:1')).toEqual({ result: 'ready' });
     expect(prepared).toHaveBeenCalledOnce();
+    expect(prepared).toHaveBeenCalledWith('s:1');
   });
 
   it('goes on when the other apps cannot be asked', async () => {

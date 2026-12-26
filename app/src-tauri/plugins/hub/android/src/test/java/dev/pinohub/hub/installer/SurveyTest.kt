@@ -20,8 +20,10 @@ class SurveyTest {
         "fixplor" to Answer.Running(status(files)),
     )
 
-    private fun survey(ids: List<String>, own: AppWork? = null, tailnet: Boolean = true): List<AppWork> =
-        Survey.survey(ids, Catalog.ENTRIES, own, tailnet) { running[it.id] ?: Answer.NotRunning }
+    private fun survey(ids: List<String>, tailnet: Boolean = true, own: Work? = null): List<AppWork> =
+        Survey.survey(ids, Catalog.ENTRIES, tailnet) {
+            if (it.id == "pinohub" && own != null) Answer.Running(status(own)) else running[it.id] ?: Answer.NotRunning
+        }
 
     @Test fun onlyWhatWouldBeInterrupted() {
         assertEquals(listOf(AppWork("fixplor", "Fixplor", listOf("ファイル操作中"), "m:1")), survey(listOf("fixplor")))
@@ -29,20 +31,20 @@ class SurveyTest {
     }
 
     @Test fun pinohubsUpdateAlsoCutsTheOtherAppsOverItsTailnet() {
-        val own = AppWork("pinohub", "Pinohub", listOf("送信中"), "own:2")
+        val send = Work("send", "送信中")
         // Fixplor's file work goes on; Disnans' call would be cut
-        assertEquals(listOf("pinohub", "disnans"), survey(listOf("pinohub"), own).map { it.id })
-        assertEquals(listOf("pinohub"), survey(listOf("pinohub"), own, tailnet = false).map { it.id })
+        assertEquals(listOf("pinohub", "disnans"), survey(listOf("pinohub"), own = send).map { it.id })
+        assertEquals(listOf("pinohub"), survey(listOf("pinohub"), tailnet = false, own = send).map { it.id })
         // Updated too: all of its work
-        assertEquals(listOf("pinohub", "disnans", "fixplor"), survey(listOf("pinohub", "fixplor"), own).map { it.id })
-        assertTrue(survey(listOf("pinohub"), own.copy(work = emptyList()), tailnet = false).isEmpty())
+        assertEquals(listOf("pinohub", "disnans", "fixplor"), survey(listOf("pinohub", "fixplor"), own = send).map { it.id })
+        assertTrue(survey(listOf("pinohub"), tailnet = false).isEmpty())
         // Pinohub's own work is interrupted only by its own update
-        assertEquals(listOf("disnans"), survey(listOf("disnans"), own).map { it.id })
+        assertEquals(listOf("disnans"), survey(listOf("disnans"), own = send).map { it.id })
     }
 
     @Test fun anAppWithoutTheMechanismIsNotAskedAbout() {
         for (answer in listOf(Answer.Unsupported, Answer.NoReply, Answer.Failed("x"), Answer.NotRunning)) {
-            assertTrue(Survey.survey(listOf("disnans"), Catalog.ENTRIES, null, true) { answer }.isEmpty())
+            assertTrue(Survey.survey(listOf("disnans"), Catalog.ENTRIES, true) { answer }.isEmpty())
         }
     }
 

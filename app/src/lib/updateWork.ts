@@ -23,8 +23,8 @@ export interface Others {
   installing: () => Promise<boolean>;
   /** Linux: restarts Pinohub once that interrupts nothing but what `confirmed` names. */
   restartWhenClear: (confirmed: Record<string, string>) => Promise<void>;
-  /** Android: the screen has saved, and the install follows. */
-  prepared?: () => Promise<void>;
+  /** Android: the screen has saved, and the install follows. `confirmed`: the mark of Pinohub's service's work. */
+  prepared?: (confirmed?: string) => Promise<void>;
 }
 
 /** The lines of the question in Pinohub's own button: its own work by itself, the others' under their names. */
@@ -70,7 +70,7 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
       const work = await fresh();
       if (work.length > 0) return { result: 'confirm', status: { work, mark: confirmed } };
       const outcome = await plugin.prepare(confirmed);
-      if (outcome.result === 'ready') await others.prepared?.();
+      if (outcome.result === 'ready') await others.prepared?.(asked.get('pinohub'));
       return outcome;
     },
     async installDeb(rid, confirmed) {
