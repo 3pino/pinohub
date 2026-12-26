@@ -136,6 +136,25 @@ describe('PcOtherApps on the home screen and in the settings', () => {
   });
 });
 
+// The design system colors the row's icon by these classes: .check-bad is the error color, .check-warn the warning one
+const colored = () =>
+  ['check-bad', 'check-warn', 'check-ok'].filter((c) => document.querySelector(`.setting-row.${c} > svg.setting-row-icon`));
+
+describe('PcOtherApps icon color', () => {
+  // The home screen and the settings, then the first-run setup
+  describe.each([false, true])('always: %s', (always) => {
+    it.each(SHOWN)('is the error color only while the rights can be given here: %s', (_, status, _name, _detail, button) => {
+      show(status, always);
+      expect(colored()).toEqual([button ? 'check-bad' : 'check-warn']);
+    });
+  });
+
+  it('stays the success color for a working PC', () => {
+    show(tunnel('on', 'running'), true);
+    expect(colored()).toEqual(['check-ok']);
+  });
+});
+
 describe('PcOtherApps in the first-run setup', () => {
   it('shows nothing before the status is read', () => {
     show(null, true);
