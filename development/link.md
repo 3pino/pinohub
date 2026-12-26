@@ -69,7 +69,7 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 
 | メソッド | 引数 | 答え |
 | --- | --- | --- |
-| `update_ready` | なし | `ok`: いま入れられる（Shizuku が使える）。だめなら `reason`（`shizuku_not_running` など。Pinohub 自身は `self`） |
+| `update_ready` | なし | `ok`: いま入れられる（Shizuku が使える）。だめなら `reason`（`shizuku_not_running` など） |
 | `update` | タグ（`v0.3.13`） | `ok`: 始めた（すぐ答え、取得と入れるのは裏で続く）。だめなら `reason` |
 | `update_download` | タグ | `ok`: 取得を始めた・取得中・取得済み。取得して確認した APK を持つ。だめなら `reason` |
 | `update_install` | タグ | `ok`: 持っている APK を入れ始めた・入れている途中。だめなら `reason` |

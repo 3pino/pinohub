@@ -52,7 +52,7 @@ class LinkProvider : ContentProvider() {
             throw SecurityException("not a 3pino Works app")
         }
         return when (method) {
-            "update_ready" -> AppUpdates.ready(ctx, entry)
+            "update_ready" -> AppUpdates.ready(ctx)
             "update" -> AppUpdates.start(ctx, entry, arg)
             "update_download" -> AppUpdates.download(ctx, entry, arg)
             "update_install" -> AppUpdates.install(ctx, entry, arg)

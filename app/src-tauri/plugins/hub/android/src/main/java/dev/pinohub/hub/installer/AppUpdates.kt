@@ -2,6 +2,8 @@ package dev.pinohub.hub.installer
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.link.Link
 import dev.threepino.shizuku.ShizukuShell
@@ -27,9 +29,9 @@ object AppUpdates {
         return if (state == ShizukuShell.State.READY) null else "shizuku_${state.code}"
     }
 
-    /** `update_ready`: whether the app may hand its update to pinohub. Pinohub's own is not taken. */
-    fun ready(ctx: Context, entry: Catalog.Entry): Bundle {
-        val why = if (entry.id == UpdateRules.SELF) "self" else notReady(ctx)
+    /** `update_ready`: whether the app may hand its update to pinohub. */
+    fun ready(ctx: Context): Bundle {
+        val why = notReady(ctx)
         return answer(why == null, why ?: "")
     }
 
@@ -56,7 +58,12 @@ object AppUpdates {
                 replace(app, entry, tag, held)
             } else {
                 val apk = Installer.fetch(app, entry, latest(tag), progress(entry), subdir = "app-${entry.id}")
-                if (jobs.fetched(entry.pkg, apk)) replace(app, entry, tag, apk)
+                if (jobs.fetched(entry.pkg, apk)) {
+                    replace(app, entry, tag, apk)
+                } else {
+                    // Held: let go after a day also when no app asks again
+                    Handler(Looper.getMainLooper()).postDelayed({ sweep(app) }, UpdateJobs.HELD_MS + 1_000)
+                }
             }
         }
         return answer(true, "")
