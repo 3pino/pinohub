@@ -5,7 +5,7 @@
 //! version or a conflict. Whenever the engine takes content away from a path, the server has it.
 //! When the operations end, both devices and the share become the same.
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
 use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
@@ -152,13 +152,17 @@ fn apply(root: &Path, change: Change) {
     }
 }
 
-/// The contents of the files of a folder.
-fn held(root: &Path) -> BTreeSet<String> {
+/// The files of a folder and the hashes of their contents.
+fn files(root: &Path) -> BTreeMap<String, String> {
     tree(root)
         .0
-        .values()
-        .map(|c| hash::hash_bytes(c.as_bytes()))
+        .into_iter()
+        .map(|(path, c)| (path, hash::hash_bytes(c.as_bytes())))
         .collect()
+}
+
+fn held(root: &Path) -> BTreeSet<String> {
+    files(root).into_values().collect()
 }
 
 #[derive(Clone)]
@@ -173,12 +177,18 @@ impl World {
         contents_of(self.remote.as_ref(), &self.folder)
     }
 
-    fn anywhere(&self) -> BTreeSet<String> {
-        let mut all = self.on_server();
-        for root in &self.roots {
-            all.extend(held(root));
-        }
-        all
+    fn on_devices(&self) -> BTreeSet<String> {
+        self.roots.iter().flat_map(|root| held(root)).collect()
+    }
+
+    /// Whether the server has a content which was last seen at `path`.
+    fn server_has(&self, path: &str, content: &str) -> bool {
+        let versions = self.remote.versions(&self.folder, path).expect("versions");
+        versions
+            .iter()
+            .any(|v| v.content.as_ref().is_some_and(|c| c.hash == content))
+            // in a conflict, or under another path
+            || self.on_server().contains(content)
     }
 }
 
@@ -201,7 +211,7 @@ fn checked(
     at: usize,
     work: impl FnOnce(&mut Device) -> Option<Status>,
 ) -> Option<Status> {
-    let before = held(&device.root);
+    let before = files(&device.root);
     // what the disturbance itself took away, before the engine may have read it
     let destroyed = Arc::new(Mutex::new(BTreeSet::<String>::new()));
     let unsafe_removals = Arc::new(Mutex::new(Vec::<String>::new()));
@@ -213,7 +223,7 @@ fn checked(
         let steps = AtomicUsize::new(0);
         device.observe(move |step| {
             if let Step::Removed { path, hash } = step {
-                if !world.on_server().contains(hash) {
+                if !world.server_has(path, hash) {
                     unsafe_removals.lock().expect("lock").push(path.to_owned());
                 }
             }
@@ -252,11 +262,13 @@ fn checked(
         device.name
     );
     let destroyed = destroyed.lock().expect("lock").clone();
-    let anywhere = world.anywhere();
-    for content in before.difference(&destroyed) {
+    let on_devices = world.on_devices();
+    for (path, content) in &before {
         assert!(
-            anywhere.contains(content),
-            "{}: a content is gone ({content})",
+            destroyed.contains(content)
+                || on_devices.contains(content)
+                || world.server_has(path, content),
+            "{}: the content of {path} is gone ({content})",
             device.name
         );
     }
@@ -396,12 +408,16 @@ pub fn random_operations(server: Arc<dyn TestServer>) {
                 }
             }
         }
-        seen.extend(world.on_server());
+        // now and then: it reads the whole history
+        if number % 100 == 99 {
+            seen.extend(world.on_server());
+        }
     }
 
     let [a, b] = &mut devices;
     converge(&rig, &mut [a, b]);
-    let anywhere = world.anywhere();
+    let mut anywhere = world.on_server();
+    anywhere.extend(world.on_devices());
     let gone: Vec<&String> = seen.difference(&anywhere).collect();
     assert!(
         gone.is_empty(),

@@ -1,7 +1,11 @@
 //! [`MemoryServer`] over HTTP, with the paths and errors of the real server, so that
-//! [`HttpRemote`] and the JSON of the protocol are exercised.
+//! [`HttpRemote`] and the JSON of the protocol are exercised. Only as much HTTP as that client
+//! needs.
 
 use std::any::Any;
+use std::io::{self, BufRead, BufReader, Read, Write};
+use std::net::{SocketAddr, TcpListener, TcpStream};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
@@ -11,7 +15,6 @@ use pinohub_sync_protocol::api::{
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
-use tiny_http::{Method, Response, Server};
 
 use super::memory::MemoryServer;
 use super::TestServer;
@@ -20,8 +23,8 @@ use crate::HttpRemote;
 
 pub struct HttpMemoryServer {
     memory: MemoryServer,
-    server: Arc<Server>,
-    url: String,
+    address: SocketAddr,
+    stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
 }
 
@@ -74,11 +77,11 @@ fn body(status: u16, code: &str, message: String) -> (u16, Vec<u8>) {
 
 fn route(
     remote: &impl Remote,
-    method: &Method,
-    url: &str,
+    method: &str,
+    target: &str,
     content: Vec<u8>,
 ) -> RemoteResult<(u16, Vec<u8>)> {
-    let url = reqwest::Url::parse(&format!("http://server{url}")).map_err(bad_request)?;
+    let url = reqwest::Url::parse(&format!("http://server{target}")).map_err(bad_request)?;
     let rest = url
         .path()
         .strip_prefix(api::BASE)
@@ -90,13 +93,13 @@ fn route(
             .map(|(_, v)| v.into_owned())
     };
     match (method, parts.as_slice()) {
-        (Method::Get, ["folders"]) => json(&FolderList {
+        ("GET", ["folders"]) => json(&FolderList {
             folders: remote.folders()?,
         }),
-        (Method::Post, ["folders"]) => json(&remote.create_folder(&parse(&content)?)?),
-        (Method::Patch, ["folders", id]) => json(&remote.update_folder(id, &parse(&content)?)?),
-        (Method::Delete, ["folders", id]) => empty(remote.delete_folder(id)),
-        (Method::Get, ["folders", id, "changes"]) => {
+        ("POST", ["folders"]) => json(&remote.create_folder(&parse(&content)?)?),
+        ("PATCH", ["folders", id]) => json(&remote.update_folder(id, &parse(&content)?)?),
+        ("DELETE", ["folders", id]) => empty(remote.delete_folder(id)),
+        ("GET", ["folders", id, "changes"]) => {
             let number = |name: &str| query(name).and_then(|v| v.parse::<u64>().ok());
             let changes = ChangesQuery {
                 since: number("since").ok_or_else(|| bad_request("since"))?,
@@ -105,81 +108,141 @@ fn route(
             };
             json(&remote.changes(id, &changes)?)
         }
-        (Method::Post, ["folders", id, "content", "missing"]) => {
+        ("POST", ["folders", id, "content", "missing"]) => {
             let request: MissingRequest = parse(&content)?;
             json(&MissingResponse {
                 missing: remote.missing_content(id, &request.hashes)?,
             })
         }
-        (Method::Put, ["folders", id, "content", hash]) => {
+        ("PUT", ["folders", id, "content", hash]) => {
             let size = content.len() as u64;
-            empty(remote.upload(id, hash, size, Box::new(std::io::Cursor::new(content))))
+            empty(remote.upload(id, hash, size, Box::new(io::Cursor::new(content))))
         }
-        (Method::Get, ["folders", id, "content", hash]) => {
+        ("GET", ["folders", id, "content", hash]) => {
             let mut bytes = Vec::new();
             remote.download(id, hash, &mut bytes)?;
             Ok((200, bytes))
         }
-        (Method::Post, ["folders", id, "commit"]) => json(&remote.commit(id, &parse(&content)?)?),
-        (Method::Get, ["folders", id, "conflicts"]) => json(&ConflictList {
+        ("POST", ["folders", id, "commit"]) => json(&remote.commit(id, &parse(&content)?)?),
+        ("GET", ["folders", id, "conflicts"]) => json(&ConflictList {
             conflicts: remote.conflicts(id)?,
         }),
-        (Method::Post, ["folders", id, "conflicts", conflict, "resolve"]) => {
+        ("POST", ["folders", id, "conflicts", conflict, "resolve"]) => {
             empty(remote.resolve(id, conflict, &parse(&content)?))
         }
-        (Method::Get, ["folders", id, "versions"]) => {
+        ("GET", ["folders", id, "versions"]) => {
             let path = query("path").ok_or_else(|| bad_request("path"))?;
             json(&VersionList {
                 versions: remote.versions(id, &path)?,
             })
         }
-        (Method::Post, ["folders", id, "restore"]) => json(&remote.restore(id, &parse(&content)?)?),
-        (Method::Post, ["folders", id, "pending"]) => empty(remote.pending(id, &parse(&content)?)),
+        ("POST", ["folders", id, "restore"]) => json(&remote.restore(id, &parse(&content)?)?),
+        ("POST", ["folders", id, "pending"]) => empty(remote.pending(id, &parse(&content)?)),
         _ => Err(RemoteError::NotFound),
     }
+}
+
+struct Request {
+    method: String,
+    target: String,
+    device: String,
+    body: Vec<u8>,
+}
+
+/// None when the client has closed the connection.
+fn read_request(from: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> {
+    let mut line = String::new();
+    if from.read_line(&mut line)? == 0 {
+        return Ok(None);
+    }
+    let mut parts = line.split_whitespace();
+    let (Some(method), Some(target)) = (parts.next(), parts.next()) else {
+        return Ok(None);
+    };
+    let mut request = Request {
+        method: method.to_owned(),
+        target: target.to_owned(),
+        device: String::new(),
+        body: Vec::new(),
+    };
+    let mut length = 0u64;
+    loop {
+        let mut header = String::new();
+        if from.read_line(&mut header)? == 0 {
+            return Ok(None);
+        }
+        let Some((name, value)) = header.trim_end().split_once(':') else {
+            if header.trim_end().is_empty() {
+                break;
+            }
+            continue;
+        };
+        if name.eq_ignore_ascii_case("content-length") {
+            length = value.trim().parse().unwrap_or(0);
+        } else if name.eq_ignore_ascii_case(api::DEVICE_HEADER) {
+            request.device = value.trim().to_owned();
+        }
+    }
+    from.take(length).read_to_end(&mut request.body)?;
+    Ok((request.body.len() as u64 == length).then_some(request))
+}
+
+fn serve(memory: &MemoryServer, stream: TcpStream) -> io::Result<()> {
+    stream.set_nodelay(true)?;
+    let mut writer = stream.try_clone()?;
+    let mut reader = BufReader::new(stream);
+    while let Some(request) = read_request(&mut reader)? {
+        let remote = memory.connect(&request.device);
+        let (status, body) =
+            route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error);
+        let head = format!(
+            "HTTP/1.1 {status} -\r\ncontent-length: {}\r\n\r\n",
+            body.len()
+        );
+        // in one write: a second one would wait for the client's delayed acknowledgement
+        let mut response = head.into_bytes();
+        response.extend_from_slice(&body);
+        writer.write_all(&response)?;
+    }
+    Ok(())
 }
 
 impl HttpMemoryServer {
     pub fn new() -> Self {
         let memory = MemoryServer::new();
-        let server = Arc::new(Server::http("127.0.0.1:0").expect("listen"));
-        let address = server.server_addr().to_ip().expect("address");
+        let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
+        let address = listener.local_addr().expect("address");
+        let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
-            let (memory, server) = (memory.clone(), server.clone());
+            let (memory, stop) = (memory.clone(), stop.clone());
             move || {
-                for mut request in server.incoming_requests() {
-                    let device = request
-                        .headers()
-                        .iter()
-                        .find(|h| h.field.equiv(api::DEVICE_HEADER))
-                        .map(|h| h.value.as_str().to_owned())
-                        .unwrap_or_default();
-                    let mut content = Vec::new();
-                    let read = request.as_reader().read_to_end(&mut content);
-                    let (status, body) = match read {
-                        Ok(_) => route(
-                            &memory.connect(&device),
-                            request.method(),
-                            request.url(),
-                            content,
-                        )
-                        .unwrap_or_else(error),
-                        Err(e) => error(bad_request(e)),
-                    };
-                    let _ = request.respond(Response::from_data(body).with_status_code(status));
+                for stream in listener.incoming() {
+                    if stop.load(Ordering::SeqCst) {
+                        break;
+                    }
+                    let Ok(stream) = stream else { continue };
+                    let memory = memory.clone();
+                    // ends when the client closes its connection
+                    thread::spawn(move || {
+                        let _ = serve(&memory, stream);
+                    });
                 }
             }
         });
         Self {
             memory,
-            server,
-            url: format!("http://{address}"),
+            address,
+            stop,
             thread: Some(thread),
         }
     }
 
     pub fn start() -> Arc<dyn TestServer> {
         Arc::new(Self::new())
+    }
+
+    fn base_url(&self) -> String {
+        format!("http://{}", self.address)
     }
 }
 
@@ -191,7 +254,9 @@ impl Default for HttpMemoryServer {
 
 impl Drop for HttpMemoryServer {
     fn drop(&mut self) {
-        self.server.unblock();
+        self.stop.store(true, Ordering::SeqCst);
+        // wakes the listener
+        let _ = TcpStream::connect(self.address);
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
@@ -200,12 +265,16 @@ impl Drop for HttpMemoryServer {
 
 impl TestServer for HttpMemoryServer {
     fn remote(&self, device: &str) -> Arc<dyn Remote> {
-        let client = reqwest::blocking::Client::new();
-        Arc::new(HttpRemote::new(&self.url, device, client))
+        let client = reqwest::blocking::Client::builder()
+            // never through a proxy of the environment
+            .no_proxy()
+            .build()
+            .expect("client");
+        Arc::new(HttpRemote::new(&self.base_url(), device, client))
     }
 
     fn url(&self) -> Option<String> {
-        Some(self.url.clone())
+        Some(self.base_url())
     }
 
     fn share_write(&self, folder: &str, path: &str, content: &[u8]) {

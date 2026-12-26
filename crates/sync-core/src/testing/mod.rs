@@ -460,11 +460,11 @@ pub fn crash_child() {
         return;
     };
     let task: scenarios::ChildTask = serde_json::from_str(&text).expect("task");
-    let remote = Arc::new(HttpRemote::new(
-        &task.url,
-        task.device.clone(),
-        reqwest::blocking::Client::new(),
-    ));
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+    let remote = Arc::new(HttpRemote::new(&task.url, task.device.clone(), client));
     let mut config = EngineConfig::new(task.folder, task.root, task.state_db, task.device);
     config.quiet = Duration::ZERO;
     config.reserve_bytes = 0;
