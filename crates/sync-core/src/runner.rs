@@ -273,6 +273,24 @@ mod tests {
         }
     }
 
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_link_leads_to_is_not_watched() {
+        let dir = std::env::temp_dir().join(format!("pino-sync-watch-{}", crate::fsutil::unique()));
+        let (root, outside) = (dir.join("root"), dir.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let (send, changes) = mpsc::channel();
+        let _watching = watcher(root.clone(), send).unwrap();
+        std::fs::write(outside.join("a.md"), "a").unwrap();
+        let noticed = changes.recv_timeout(Duration::from_millis(500));
+        assert!(noticed.is_err(), "a change outside was noticed");
+        std::fs::write(root.join("b.md"), "b").unwrap();
+        assert!(changes.recv_timeout(Duration::from_secs(30)).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
     #[test]
     fn what_stays_left_over_is_tried_less_often() {
         let still = Duration::from_secs(3);

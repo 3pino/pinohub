@@ -7,23 +7,23 @@ use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::thread;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::api::{
     Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, UpdateFolder,
 };
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::path::MARKER_DIR;
-use pinohub_sync_protocol::{ConflictPolicy, FolderSettings};
+use pinohub_sync_protocol::{ConflictPolicy, Failure, FolderSettings, ShareSummary};
 use serde::{Deserialize, Serialize};
 
 pub use super::random::random_operations;
 use super::{converge, Device, Rig, TestServer, Wrapped, CHILD_ENV};
 use crate::{
-    preview, Direction, Engine, EngineError, MassChange, ProblemKind, Remote, Runner, Status, Step,
-    SyncReport, Triggers,
+    preview, Direction, Engine, EngineConfig, EngineError, MassChange, ProblemKind, Remote, Runner,
+    Status, Step, SyncReport, Triggers,
 };
 
 type Server = Arc<dyn TestServer>;
@@ -104,6 +104,28 @@ fn repair(device: &mut Device, working: Arc<dyn Remote>) {
     device.reopen();
 }
 
+/// The device does not reach the server.
+fn cut_off(device: &mut Device) -> Arc<dyn Remote> {
+    let mut broken = Wrapped::new(device.remote.clone());
+    broken.offline = true;
+    replace_remote(device, broken)
+}
+
+/// Asks the device's cycle to end at the `nth` step which `matches`.
+fn interrupt_at(
+    device: &mut Device,
+    nth: usize,
+    matches: impl Fn(&Step<'_>) -> bool + Send + Sync + 'static,
+) {
+    let interrupt = device.engine().interrupt_handle();
+    let seen = AtomicUsize::new(0);
+    device.observe(move |step: Step<'_>| {
+        if matches(&step) && seen.fetch_add(1, Ordering::SeqCst) + 1 == nth {
+            interrupt.request();
+        }
+    });
+}
+
 /// Runs `work` and ends it at the `nth` step which `matches`, as when the app ends there.
 fn stopped(
     device: &mut Device,
@@ -168,6 +190,13 @@ pub fn half_deleted_can_be_applied(server: Server) {
         a.remove(&format!("f{i:03}.md"));
     }
     let change = needs_confirm(&a.sync());
+    let paths = a.engine().pending_paths(&change.token).expect("paths");
+    assert_eq!(paths.len(), 50);
+    assert!(paths.iter().all(|p| p.deleted));
+    assert_eq!(
+        (paths[0].path.as_str(), paths[49].path.as_str()),
+        ("f000.md", "f049.md")
+    );
     a.engine().approve(&change.token).expect("approve");
     assert_eq!(a.sync_ok().deleted_remote, 50);
     assert_eq!(rig.share().len(), 50);
@@ -1877,6 +1906,364 @@ fn set_mode(path: &Path, mode: u32) {
 fn mode(path: &Path) -> u32 {
     use std::os::unix::fs::PermissionsExt;
     fs::metadata(path).expect("metadata").permissions().mode() & 0o777
+}
+
+/// 10: what differs when a folder is added is told apart from what others changed.
+pub fn joining_is_told_apart(server: Server) {
+    for settings in [latest(), FolderSettings::default()] {
+        let rig = Rig::with(server.clone(), settings);
+        let mut a = rig.device("a");
+        numbered(&a, 40, "shared");
+        a.sync_ok();
+        let mut b = rig.device("b");
+        numbered(&b, 40, "mine");
+        let change = needs_confirm(&b.sync());
+        assert!(change.joining, "{change:?}");
+        let paths = b.engine().pending_paths(&change.token).expect("paths");
+        assert_eq!(paths.len(), 40);
+        assert!(paths.iter().all(|p| !p.deleted));
+        // still the same question after a restart
+        b.reopen();
+        assert!(needs_confirm(&b.sync()).joining);
+        b.engine().approve(&change.token).expect("approve");
+        b.sync_ok();
+        assert_eq!(b.files(), a.files());
+        assert!(rig.server_has("mine 39"));
+
+        // a change of another device is not one of joining
+        numbered(&a, 40, "changed");
+        let change = needs_confirm(&a.sync());
+        assert!(!change.joining);
+        a.engine().approve(&change.token).expect("approve");
+        a.sync_ok();
+        let change = needs_confirm(&b.sync());
+        assert_eq!(change.direction, Direction::Incoming);
+        assert!(!change.joining, "{change:?}");
+        b.engine().approve(&change.token).expect("approve");
+        b.sync_ok();
+
+        // without its state the device joins again
+        numbered(&b, 40, "edited offline");
+        b.lose_state();
+        let change = needs_confirm(&b.sync());
+        assert!(change.joining, "{change:?}");
+        let report = b.engine().revert(&change.token).expect("this device's");
+        assert_eq!(report.status, Status::UpToDate, "{report:?}");
+        assert_eq!(rig.share(), b.files());
+        assert!(rig.server_has("changed 39"));
+    }
+}
+
+/// 1: what is edited after "undo" was asked for, and before it was done, is not taken back.
+pub fn undo_leaves_later_edits(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    numbered(&a, 60, "content");
+    a.sync_ok();
+    b.sync_ok();
+
+    // changed files: one is written again while the server is not reached
+    numbered(&a, 60, "encrypted");
+    let change = needs_confirm(&a.sync());
+    let working = cut_off(&mut a);
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert!(matches!(report.status, Status::Offline(_)), "{report:?}");
+    assert!(a.engine().undo_waits().expect("undo"));
+    a.write("f005.md", "written after the undo");
+    repair(&mut a, working);
+    a.sync_ok();
+    assert!(!a.engine().undo_waits().expect("undo"));
+    assert_eq!(a.read("f005.md").as_deref(), Some("written after the undo"));
+    assert_eq!(a.read("f006.md").as_deref(), Some("content 6"));
+    assert_eq!(rig.share(), a.files());
+    assert!(rig.conflicts().is_empty());
+
+    // deleted files: one is made anew
+    for i in 0..40 {
+        a.remove(&format!("f{i:03}.md"));
+    }
+    let change = needs_confirm(&a.sync());
+    let working = cut_off(&mut a);
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert!(matches!(report.status, Status::Offline(_)), "{report:?}");
+    a.write("f003.md", "made anew");
+    repair(&mut a, working);
+    a.sync_ok();
+    assert_eq!(a.read("f003.md").as_deref(), Some("made anew"));
+    assert_eq!(a.read("f004.md").as_deref(), Some("content 4"));
+    assert_eq!(rig.share(), a.files());
+    assert!(rig.conflicts().is_empty());
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// 6: a cycle can be ended between two files, to pause or to end the app; the next one goes on.
+pub fn cycles_end_between_files(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    let downloads = |s: &Step<'_>| matches!(s, Step::Downloading(_));
+
+    // while files are sent
+    numbered(&a, 20, "content");
+    interrupt_at(&mut a, 3, |s| matches!(s, Step::Uploading(_)));
+    assert_eq!(a.sync().status, Status::Interrupted);
+    assert!(rig.share().is_empty());
+    // for as long as it is asked for
+    assert_eq!(a.sync().status, Status::Interrupted);
+    a.engine().interrupt_handle().withdraw();
+    a.sync_ok();
+
+    // while files are received
+    interrupt_at(&mut b, 3, downloads);
+    assert_eq!(b.sync().status, Status::Interrupted);
+    assert_eq!(b.files().len(), 3);
+    b.engine().interrupt_handle().withdraw();
+    b.sync_ok();
+    assert_eq!(b.files(), a.files());
+
+    // during an "undo"
+    numbered(&a, 20, "more");
+    a.sync_ok();
+    b.sync_ok();
+    let before = a.files();
+    for i in 0..20 {
+        a.remove(&format!("f{i:03}.md"));
+    }
+    let change = needs_confirm(&a.sync());
+    interrupt_at(&mut a, 3, downloads);
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::Interrupted);
+    assert_eq!(a.files().len(), 3);
+    a.engine().interrupt_handle().withdraw();
+    a.sync_ok();
+    assert_eq!(a.files(), before);
+
+    // with a runner: a pause, and then the end, are asked for while a cycle runs
+    numbered(&a, 20, "newer");
+    a.sync_ok();
+    let wait = Duration::from_secs(30);
+    // holds the first download until the cycle is asked to end
+    let hold = |engine: &mut Engine| {
+        let interrupt = engine.interrupt_handle();
+        let (reached, is_reached) = mpsc::channel();
+        let reached = Mutex::new(reached);
+        engine.set_observer(Arc::new(once(downloads, move || {
+            let _ = reached.lock().expect("channel").send(());
+            let end = Instant::now() + wait;
+            while !interrupt.is_requested() && Instant::now() < end {
+                thread::sleep(Duration::from_millis(5));
+            }
+        })));
+        is_reached
+    };
+    let start = |engine: Engine| {
+        let (send, reports) = mpsc::channel();
+        let runner = Runner::start(engine, Triggers::default(), move |report| {
+            let _ = send.send(report.expect("sync"));
+        });
+        runner.sync_now();
+        (runner, reports)
+    };
+    let mut engine = b.take_engine();
+    let is_reached = hold(&mut engine);
+    let (runner, reports) = start(engine);
+    is_reached.recv_timeout(wait).expect("receiving");
+    runner.interrupt_then(|engine| engine.set_paused(true).expect("pause"));
+    let report = reports.recv_timeout(wait).expect("the cycle ends");
+    assert_eq!(report.status, Status::Interrupted);
+    assert_eq!(report.downloaded, 1);
+    let report = reports.recv_timeout(wait).expect("paused");
+    assert_eq!(report.status, Status::Paused);
+    let mut engine = runner.stop().expect("engine");
+    engine.set_paused(false).expect("resume");
+
+    let is_reached = hold(&mut engine);
+    let (runner, reports) = start(engine);
+    is_reached.recv_timeout(wait).expect("receiving");
+    let mut engine = runner.stop().expect("engine");
+    let report = reports.recv_timeout(wait).expect("the cycle ends");
+    assert_eq!(report.status, Status::Interrupted);
+    assert_eq!(report.downloaded, 1);
+    assert!(!engine.interrupt_handle().is_requested());
+    assert_eq!(engine.sync_once().expect("sync").status, Status::UpToDate);
+    assert_eq!(b.files(), a.files());
+}
+
+/// 4: what the server cannot do is told with its reason, and tried again.
+pub fn server_failures_have_a_reason(server: Server) {
+    let rig = Rig::new(server);
+    let mut a = rig.device("a");
+    let fail = |device: &mut Device, path: &str, reason: Failure| {
+        let mut broken = Wrapped::new(device.remote.clone());
+        broken.failing = vec![(path.to_owned(), reason)];
+        replace_remote(device, broken)
+    };
+    a.write("good.md", "good");
+    a.write("bad.md", "bad");
+    let working = fail(&mut a, "bad.md", Failure::NoSpace);
+    let report = a.sync();
+    assert_eq!(report.status, Status::Syncing, "{report:?}");
+    let reason = ProblemKind::Server(Failure::NoSpace);
+    assert!(has_problem(&report, "bad.md", &reason), "{report:?}");
+    assert_eq!(rig.share(), map(&[("good.md", "good")]));
+    repair(&mut a, working);
+    a.sync_ok();
+    assert_eq!(rig.share().len(), 2);
+
+    // an "undo" which the server cannot carry out waits, and says why
+    numbered(&a, 40, "content");
+    a.sync_ok();
+    numbered(&a, 40, "encrypted");
+    let change = needs_confirm(&a.sync());
+    let working = fail(&mut a, "f007.md", Failure::Permission);
+    let report = a.engine().revert(&change.token).expect("undo");
+    let reason = ProblemKind::Server(Failure::Permission);
+    assert!(has_problem(&report, "f007.md", &reason), "{report:?}");
+    assert!(a.engine().undo_waits().expect("undo"));
+    repair(&mut a, working);
+    a.sync_ok();
+    assert_eq!(a.read("f007.md").as_deref(), Some("content 7"));
+    assert_eq!(rig.share(), a.files());
+}
+
+/// What a folder of the share holds is told without registering it.
+pub fn share_is_counted_without_registering(server: Server) {
+    let rig = Rig::new(server);
+    let mut a = rig.device("a");
+    a.write("one.md", "1");
+    a.write("d/two.md", "22");
+    a.sync_ok();
+    let remote = rig.remote();
+    let registered = remote.folders().expect("folders");
+    let folder = registered
+        .iter()
+        .find(|f| f.id == rig.folder)
+        .expect("the folder");
+    let summary = remote.share_summary(&folder.path).expect("summary");
+    assert!(summary.exists);
+    assert_eq!((summary.files, summary.bytes), (2, 3));
+    let registered = summary.folder.map(|f| f.id);
+    assert_eq!(registered.as_deref(), Some(rig.folder.as_str()));
+    let other = format!("{}-not-there", folder.path);
+    let summary = remote.share_summary(&other).expect("summary");
+    assert_eq!(summary, ShareSummary::default());
+    let folders = remote.folders().expect("folders");
+    assert!(folders.iter().all(|f| f.path != other));
+    assert!(remote.share_summary("../outside").is_err());
+}
+
+/// What adding a folder would meet is told path by path.
+pub fn preview_tells_the_differences(server: Server) {
+    let rig = Rig::new(server);
+    let mut a = rig.device("a");
+    a.write("same.md", "same");
+    a.write("differs.md", "shared");
+    a.write("share_only.md", "x");
+    a.sync_ok();
+    let root = rig.scratch("new");
+    for (name, content) in [
+        ("same.md", "same"),
+        ("differs.md", "mine"),
+        ("local_only.md", "y"),
+    ] {
+        fs::write(root.join(name), content).expect("write");
+    }
+    let state = rig.scratch("state").join("preview.db");
+    let config = EngineConfig::new(&rig.folder, &root, state, "p");
+    let found = preview(&config, rig.server.remote("p").as_ref()).expect("preview");
+    assert_eq!(found.different, 1);
+    assert_eq!(found.different_paths, ["differs.md"]);
+    assert_eq!((found.local_only, found.remote_only), (1, 1));
+}
+
+/// A difference of the execute permission alone is no conflict.
+pub fn permission_alone_makes_no_conflict(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("p.md", "v1");
+    a.sync_ok();
+    b.sync_ok();
+    let remote = rig.remote();
+    let version = || rig.entries()["p.md"].version.clone();
+    // as when only the permission of the file changes on the share
+    let put = |base: String, text: &str| {
+        let request = CommitRequest {
+            device: "other".into(),
+            ops: vec![Op::Put {
+                path: "p.md".into(),
+                base: Some(base),
+                content: NewContent {
+                    hash: hash::hash_bytes(text.as_bytes()),
+                    size: text.len() as u64,
+                    executable: true,
+                    modified_ms: 1,
+                    edit_age_ms: None,
+                },
+            }],
+            allow_mass_change: false,
+        };
+        let mut response = remote.commit(&rig.folder, &request).expect("commit");
+        response.results.remove(0)
+    };
+    let result = put(version(), "v1");
+    assert!(matches!(result, OpResult::Applied { .. }), "{result:?}");
+
+    // the content changed here, only the permission there
+    let shown = version();
+    b.write("p.md", "v2 from b");
+    assert_eq!(b.sync_ok().new_conflicts, 0);
+    assert_eq!(b.read("p.md").as_deref(), Some("v2 from b"));
+    assert_eq!(rig.share(), map(&[("p.md", "v2 from b")]));
+
+    // only the permission here, the content there
+    let result = put(shown, "v1");
+    assert!(matches!(result, OpResult::Superseded { .. }), "{result:?}");
+    assert_eq!(rig.share(), map(&[("p.md", "v2 from b")]));
+    assert!(rig.conflicts().is_empty());
+
+    // the permission is the owner's: not the group's, which an ACL uses as a mask
+    #[cfg(unix)]
+    {
+        let executable = || {
+            let entry = rig.entries().remove("run.sh").expect("the file");
+            entry.content.expect("content").executable
+        };
+        a.sync_ok();
+        a.write("run.sh", "echo");
+        set_mode(&a.path("run.sh"), 0o654);
+        a.sync_ok();
+        assert!(!executable());
+        set_mode(&a.path("run.sh"), 0o744);
+        a.sync_ok();
+        assert!(executable());
+    }
+}
+
+/// Every version of a path is reached, a page at a time.
+pub fn versions_come_in_pages(server: Server) {
+    let rig = Rig::new(server);
+    let mut a = rig.device("a");
+    for i in 0..25 {
+        a.write("n.md", &format!("version {i}"));
+        a.sync_ok();
+    }
+    let remote = rig.remote();
+    let all = remote.versions(&rig.folder, "n.md").expect("versions");
+    assert_eq!(all.len(), 25);
+    let mut paged = Vec::new();
+    let mut before: Option<String> = None;
+    loop {
+        let page = remote
+            .versions_page(&rig.folder, "n.md", before.as_deref())
+            .expect("page");
+        assert!(!page.versions.is_empty());
+        paged.extend(page.versions);
+        assert!(paged.len() <= all.len());
+        match page.next {
+            Some(next) => before = Some(next),
+            None => break,
+        }
+    }
+    assert_eq!(paged, all);
 }
 
 /// Receiving a new content keeps who can read the file.

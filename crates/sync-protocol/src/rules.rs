@@ -244,6 +244,50 @@ mod tests {
     }
 
     #[test]
+    fn a_difference_of_the_permission_alone_is_no_conflict() {
+        let executable = |version, hash| Current::File {
+            version,
+            hash,
+            executable: true,
+            edited_ms: None,
+        };
+        for policy in [ConflictPolicy::Manual, ConflictPolicy::Latest] {
+            let decide = |hash, base_hash, current| {
+                let incoming = Incoming {
+                    hash,
+                    base_hash,
+                    ..put("a", Some("v1"), Some(1))
+                };
+                decide_put(policy, &incoming, Some(current))
+            };
+            // only the permission changed since `base`: the new content is written
+            assert_eq!(
+                decide("new", Some("old"), executable("v2", "old")),
+                PutDecision::Write
+            );
+            // only the permission is brought, to a content which changed since
+            assert_eq!(
+                decide("old", Some("old"), executable("v2", "newer")),
+                PutDecision::KeepInHistory
+            );
+            // the same content as the current one, the permission of which changed since
+            assert_eq!(
+                decide("new", Some("old"), executable("v2", "new")),
+                PutDecision::KeepInHistory
+            );
+        }
+        let both = decide_put(
+            ConflictPolicy::Manual,
+            &Incoming {
+                base_hash: Some("old"),
+                ..put("a", Some("v1"), None)
+            },
+            Some(executable("v2", "other")),
+        );
+        assert_eq!(both, PutDecision::KeepAsConflict);
+    }
+
+    #[test]
     fn both_changed_by_policy() {
         use ConflictPolicy::{Latest, Manual};
         let d = |policy, path, edited, old| {
