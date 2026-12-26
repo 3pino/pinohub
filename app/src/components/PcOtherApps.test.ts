@@ -117,8 +117,9 @@ describe('PcOtherApps on the home screen and in the settings', () => {
 
     approveButton()!.click();
     flushSync();
-    expect(description()).toBe('設定中');
+    expect(approveButton()!.getAttribute('aria-busy')).toBe('true');
     expect(approveButton()!.disabled).toBe(true);
+    expect(description()).toBe('他のアプリケーションは tailnet に接続できません');
 
     finish();
     await vi.waitFor(() => expect(rows()).toBe(0));

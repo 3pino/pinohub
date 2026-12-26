@@ -22,6 +22,8 @@
   // Only the problems are listed (under the service state); when there are none, the state has a check mark.
   const problems = $derived(sortChecks(status.checks).filter((c) => c.level !== 'ok'));
   const level = $derived(serviceLevel(status));
+  // Starting, settling after a start, or stopping: the row's name says which, and its icon is the loader
+  const changing = $derived(status.state === 'starting' || status.state === 'stopping' || (running && status.settling));
 
   let busy = $state(false);
 
@@ -79,6 +81,7 @@
   name={serviceLabel(status)}
   description={running ? undefined : status.lastError}
   icon={level ? levelIcon(level) : undefined}
+  busy={changing}
   class={level ? `check-${level}` : ''}
 >
   {#snippet control()}

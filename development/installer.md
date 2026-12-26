@@ -1,6 +1,6 @@
 # アプリのインストールと更新（installer）
 
-最終更新: v0.3.16
+最終更新: v0.3.17
 
 Android の「Apps」では [Shizuku](https://github.com/RikkaApps/Shizuku) を使い、shell 権限で `pm install` する。Pinohub の初回導入は [README](../README.md#インストールと初期設定) を参照。
 
@@ -58,7 +58,7 @@ Pinohub 自身の更新:
 | Offsave | `dev.offsave.app` | 3pino/offsave |
 | Widfull | `dev.widfull.app` | 3pino/widfull |
 
-`widfull` はベータ版がオンのときのみ一覧に出ます。
+apps.json で `beta` のアプリは、ベータ版がオンのときのみ一覧に出ます。
 
 中身（名前・パッケージ・リポジトリ・証明書の SHA-256・説明・ベータ版か）は、[3pino/works の apps.json](https://github.com/3pino/works/blob/main/apps.json) から `scripts/works-apps.mjs` が書く `installer/CatalogEntries.kt`（手で直さない）。APK を出すアプリが全部入る。Pinohub の説明は「このアプリ」に置き換える。アプリの鍵や説明を変えるときは、apps.json を変えて works をリリースし、`scripts/works-apps.mjs` の固定を上げて実行する（CI の `--check` が、ずれを見つける）。アプリを足すときは、`AndroidManifest.xml` の `<queries>` にもパッケージを足す（入っているかを見るため）。
 

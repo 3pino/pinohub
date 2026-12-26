@@ -13,10 +13,10 @@
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { canDelete, describe, merge, sharedSummary, title, toggle, type Clip, type ClipUser } from '../lib/clips';
   import { copyImage } from '../lib/clipImage';
@@ -31,12 +31,14 @@
   let clips = $state<Clip[]>([]);
   let users = $state<ClipUser[]>([]);
   let me = $state('');
-  let loading = $state(false);
+  /** What is being read: the list again (更新), or the older clips (もっと見る). Its button has the loader. */
+  let loading = $state<'list' | 'older' | null>(null);
   /** More older clips may be on the server. */
   let more = $state(false);
   /** Friends the next clip goes to (my own devices always get it). None by default, and none again after each send. */
   let to = $state<string[]>([]);
-  let sending = $state(false);
+  /** What is being sent: what another app shared (送る), or files (ファイル, or dropped on the window). */
+  let sending = $state<'shared' | 'files' | null>(null);
   /** The clip a button is working on. */
   let busy = $state<string | null>(null);
 
@@ -78,7 +80,7 @@
 
   async function load() {
     if (loading) return;
-    loading = true;
+    loading = 'list';
     try {
       const [list, others] = await Promise.all([native.clipsList(), native.clipsUsers()]);
       me = list.login;
@@ -90,14 +92,14 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      loading = false;
+      loading = null;
     }
   }
 
   async function loadMore() {
     const last = clips.at(-1);
     if (!last || loading) return;
-    loading = true;
+    loading = 'older';
     try {
       const list = await native.clipsList(last.id);
       clips = merge(clips, list.clips);
@@ -105,7 +107,7 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      loading = false;
+      loading = null;
     }
   }
 
@@ -153,7 +155,7 @@
 
   async function sendFile() {
     if (sending) return;
-    sending = true;
+    sending = 'files';
     try {
       const r = await native.clipSendFile(to);
       if (!r.cancelled) {
@@ -164,13 +166,13 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      sending = false;
+      sending = null;
     }
   }
 
   async function sendPaths(paths: string[]) {
     if (sending || !connected) return;
-    sending = true;
+    sending = 'files';
     try {
       const made = await native.clipSendPaths(paths, to);
       clips = merge(clips, made);
@@ -179,13 +181,13 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      sending = false;
+      sending = null;
     }
   }
 
   async function sendShared() {
     if (sending) return;
-    sending = true;
+    sending = 'shared';
     try {
       const made = await native.sendShared(to);
       clips = merge(clips, made);
@@ -195,7 +197,7 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      sending = false;
+      sending = null;
     }
   }
 
@@ -277,7 +279,7 @@
 
 <Page title="Pinohub Clip" header={false}>
   {#if !hub.server}
-    <StatusLine busy>確認中</StatusLine>
+    <Loader center label="確認中" />
   {:else if !connected}
     <Section title="サーバー">
       <p class="note">サーバーに接続していません</p>
@@ -301,14 +303,14 @@
           <div class="setting-row-description">{sharedSummary(ui.shared)}</div>
           {#if ui.shared.text}<p class="shared-text">{ui.shared.text}</p>{/if}
           <div class="row">
-            <Button disabled={sending} onclick={discardShared}>やめる</Button>
+            <Button disabled={sending !== null} onclick={discardShared}>やめる</Button>
             <span class="grow"></span>
-            <Button variant="primary" icon={Send} disabled={sending} onclick={sendShared}>{sending ? '送っています' : '送る'}</Button>
+            <Button variant="primary" icon={Send} busy={sending === 'shared'} disabled={sending !== null} onclick={sendShared}>送る</Button>
           </div>
         </div>
       {/if}
       <div class="row">
-        <Button icon={Paperclip} disabled={sending} onclick={sendFile}>ファイル</Button>
+        <Button icon={Paperclip} busy={sending === 'files'} disabled={sending !== null} onclick={sendFile}>ファイル</Button>
       </div>
     </Section>
 
@@ -316,7 +318,7 @@
       <div class="row">
         <span class="note">30 日で消えます</span>
         <span class="grow"></span>
-        <Button icon={RefreshCw} disabled={loading} onclick={load}>{loading ? '読み込み中' : '更新'}</Button>
+        <Button icon={RefreshCw} busy={loading === 'list'} disabled={loading !== null} onclick={load}>更新</Button>
       </div>
       {#if clips.length === 0 && !loading}
         <p class="note">まだありません。</p>
@@ -331,7 +333,7 @@
           </div>
           <div class="setting-row-control row">
             {#if busy === clip.id}
-              <StatusLine busy>処理中</StatusLine>
+              <Loader label="処理中" />
             {:else}
               {#if clip.kind === 'image' && !previews[clip.id] && clip.size > AUTO_PREVIEW_MAX}
                 <IconButton label="表示" icon={Eye} onclick={() => show(clip)} />
@@ -350,7 +352,7 @@
       {#if more}
         <div class="row">
           <span class="grow"></span>
-          <Button disabled={loading} onclick={loadMore}>もっと見る</Button>
+          <Button busy={loading === 'older'} disabled={loading !== null} onclick={loadMore}>もっと見る</Button>
         </div>
       {/if}
     </Section>

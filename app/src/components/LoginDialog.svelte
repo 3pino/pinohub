@@ -2,7 +2,6 @@
   import { onMount } from 'svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native } from '../lib/native';
@@ -58,9 +57,8 @@
     <span class="field-label">このデバイスの名前</span>
     <input class="input" type="text" autocomplete="off" placeholder="pinohub-（機種名）" bind:value={name} disabled={waiting} />
   </label>
-  {#if waiting}<StatusLine busy>準備中</StatusLine>{/if}
   <div class="modal-actions">
     <Button onclick={onclose}>キャンセル</Button>
-    <Button variant="primary" disabled={waiting} onclick={login}>ログイン</Button>
+    <Button variant="primary" busy={waiting} onclick={login}>ログイン</Button>
   </div>
 </Modal>

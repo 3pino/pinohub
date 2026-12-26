@@ -46,13 +46,13 @@
   <!-- The error color only while the rights are still to be given here: what no button changes stays a warning -->
   <SettingRow
     name={problem.name}
-    description={applying ? '設定中' : problem.detail || undefined}
+    description={problem.detail || undefined}
     icon={CircleAlert}
     class={problem.approve ? 'check-bad' : 'check-warn'}
   >
     {#snippet control()}
       {#if problem.approve}
-        <Button variant="primary" disabled={applying} onclick={approve}>許可</Button>
+        <Button variant="primary" busy={applying} onclick={approve}>許可</Button>
       {/if}
     {/snippet}
   </SettingRow>

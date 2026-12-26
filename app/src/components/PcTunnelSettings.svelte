@@ -83,7 +83,7 @@
       <SettingRow name="tailnet" description={status ? pcTunnelLabel(status) : undefined} />
       {#if status?.state === 'conflict'}
         <div class="row">
-          <Button variant="primary" disabled={working} onclick={stopTailscale}>Tailscale を終了</Button>
+          <Button variant="primary" busy={working} onclick={stopTailscale}>Tailscale を終了</Button>
         </div>
         {#if stopError}
           <p class="small" role="alert"><strong>失敗:</strong> {stopError}</p>
