@@ -1,12 +1,13 @@
 {
   "$schema": "../gen/schemas/desktop-schema.json",
   "identifier": "desktop",
-  "description": "デスクトップ版のアプリの更新と、クリップ（通知・保存したファイルの表示・画像のコピー）",
+  "description": "デスクトップ版のアプリの更新（保存して終了し、元の状態に戻る）と、クリップ（通知・保存したファイルの表示・画像のコピー）",
   "platforms": ["linux", "windows"],
   "windows": ["main"],
   "permissions": [
     "dev:default",
     "updater:default",
+    "update-restart:default",
     "process:allow-restart",
     "notification:default",
     "opener:allow-reveal-item-in-dir",
