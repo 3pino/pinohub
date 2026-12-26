@@ -272,6 +272,8 @@ export interface AppWork {
 export interface InstallOptions {
   confirmed: Record<string, string>;
   ask: (apps: AppWork[]) => Promise<boolean>;
+  /** Android: the app `name` cannot save what was typed; whether to update it all the same. */
+  askUnsaved: (name: string) => Promise<boolean>;
   /** Android, Pinohub's own: saves what the screen shows before the new version replaces it. */
   save?: () => Promise<void>;
   /** Android, Pinohub's own: how the other installs ended, shown after it. */

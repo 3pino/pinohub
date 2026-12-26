@@ -50,11 +50,16 @@ object Survey {
         /** Work that was not confirmed is in progress. */
         data class Ask(val work: AppWork) : Gate()
 
-        /** It did not save: nothing is installed. */
-        data class Stop(val code: String, val message: String) : Gate()
+        /** It did not save: nothing is installed. [detail] is why, for the log. */
+        data class Stop(val code: String, val message: String, val detail: String = "") : Gate()
     }
 
-    private const val NOT_SAVED = "保存できませんでした"
+    /** [Gate.Stop.code] of an app that did not save: the user may have it updated all the same. */
+    const val SAVE_FAILED = "save_failed"
+
+    private const val NOT_SAVED = "入力中の内容を保存できませんでした"
+
+    private fun notSaved(detail: String) = Gate.Stop(SAVE_FAILED, NOT_SAVED, detail)
 
     fun gate(entry: Catalog.Entry, answer: Answer): Gate = when (answer) {
         // Not running, or a version without the mechanism: installed as before
@@ -64,8 +69,9 @@ object Survey {
         )
         // Its own update button is saving now
         Answer.Busy -> Gate.Stop("busy", "このアプリのインストールを実行中です")
-        Answer.NoReply, is Answer.Failed -> Gate.Stop("save_failed", NOT_SAVED)
-        is Answer.Running -> Gate.Stop("save_failed", NOT_SAVED)
+        Answer.NoReply -> notSaved("no answer")
+        is Answer.Failed -> notSaved(answer.message)
+        is Answer.Running -> notSaved("answered with a status")
     }
 
     /**

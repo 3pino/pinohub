@@ -18,7 +18,13 @@ function core(...steps: InstallStep[]) {
   };
 }
 
-const options = (rest: Partial<InstallOptions> = {}): InstallOptions => ({ confirmed: {}, ask: vi.fn(async () => true), ...rest });
+const options = (rest: Partial<InstallOptions> = {}): InstallOptions => ({
+  confirmed: {},
+  ask: vi.fn(async () => true),
+  askUnsaved: vi.fn(async () => true),
+  ...rest,
+});
+const unsaved: InstallStep = { ok: false, code: 'unsaved', message: '入力中の内容を保存できませんでした', name: 'Disnans' };
 const confirm: InstallStep = { ok: false, code: 'confirm', message: '', apps: [disnans] };
 const save: InstallStep = { ok: false, code: 'save', message: '' };
 const done: InstallStep = { ok: true, version: '1.1.0' };
@@ -75,6 +81,25 @@ describe('an install on Android', () => {
     expect(native.calls).toHaveLength(1);
     expect(native.discard).toHaveBeenCalledOnce();
     vi.restoreAllMocks();
+  });
+
+  it('updates an app that cannot save only when the user says so', async () => {
+    const native = core(unsaved, done);
+    const asked = options();
+    expect(await installOnAndroid(native, asked)).toEqual(done);
+    expect(asked.askUnsaved).toHaveBeenCalledWith('Disnans');
+    expect(native.calls.map((c) => [c.resume, c.discard])).toEqual([
+      [false, false],
+      [true, true],
+    ]);
+  });
+
+  it('keeps the app as it is when the user does not want to lose what it holds', async () => {
+    const native = core(unsaved);
+    const r = await installOnAndroid(native, options({ askUnsaved: async () => false }));
+    expect(r).toEqual({ ok: false, code: 'cancelled', message: '' });
+    expect(native.discard).toHaveBeenCalledOnce();
+    expect(native.calls).toHaveLength(1);
   });
 
   it('answers a failure as it is', async () => {
