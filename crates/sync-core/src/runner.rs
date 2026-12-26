@@ -10,7 +10,7 @@ use std::time::{Duration, Instant};
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::path::MARKER_DIR;
 
-use crate::{Engine, EngineError, SyncReport};
+use crate::{Engine, EngineError, Status, SyncReport};
 
 /// When to synchronise by itself. The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -23,6 +23,15 @@ pub struct Triggers {
 
 /// A change which never becomes still is synchronised after this long.
 const LONGEST_WAIT: Duration = Duration::from_secs(60);
+/// The longest wait before what a cycle left over is tried again.
+const LONGEST_RETRY: Duration = Duration::from_secs(300);
+
+/// What stays left over (a file another program holds open) is tried ever less often.
+fn retry_delay(still: Duration, retries: u32) -> Duration {
+    still
+        .saturating_mul(1 << retries.min(16))
+        .min(LONGEST_RETRY.max(still))
+}
 
 type Task = Box<dyn FnOnce(&mut Engine) + Send>;
 
@@ -74,6 +83,8 @@ struct State {
     due: Option<Instant>,
     changed_since: Option<Instant>,
     every: Option<Instant>,
+    /// The cycles in a row which left something over.
+    retries: u32,
 }
 
 impl State {
@@ -124,11 +135,15 @@ impl State {
                 self.due = None;
                 self.changed_since = None;
                 let result = self.engine.sync_once();
-                // Changes left over are looked at again once they are still.
-                if let (Ok(r), Some(still)) = (&result, self.triggers.watch) {
-                    if r.pending > 0 {
-                        self.due = Some(Instant::now() + still);
+                // Changes left over are looked at again once they are still. What stopped the
+                // cycle (no connection, a full disk) waits for the next trigger instead.
+                if matches!(&result, Ok(r) if r.status == Status::Syncing) {
+                    if let Some(still) = self.triggers.watch {
+                        self.due = Some(Instant::now() + retry_delay(still, self.retries));
+                        self.retries = self.retries.saturating_add(1);
                     }
+                } else {
+                    self.retries = 0;
                 }
                 self.every = self.triggers.interval.map(|i| Instant::now() + i);
                 report(result);
@@ -156,6 +171,7 @@ impl Runner {
                 due: None,
                 changed_since: None,
                 every: None,
+                retries: 0,
             };
             state.set(triggers);
             state.run(receive, report)
@@ -192,5 +208,19 @@ impl Drop for Runner {
         if let Some(thread) = self.thread.take() {
             let _ = thread.join();
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_stays_left_over_is_tried_less_often() {
+        let still = Duration::from_secs(3);
+        assert_eq!(retry_delay(still, 0), still);
+        assert_eq!(retry_delay(still, 2), still * 4);
+        assert_eq!(retry_delay(still, 40), LONGEST_RETRY);
+        assert_eq!(retry_delay(LONGEST_RETRY * 2, 3), LONGEST_RETRY * 2);
     }
 }
