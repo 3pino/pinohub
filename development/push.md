@@ -1,6 +1,6 @@
 # 通知の配達と Pinohub Clip（push）
 
-最終更新: v0.3.16-beta.9
+最終更新: v0.3.16
 
 Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pino-works-server) の `/pinohub`）に WebSocket を 1 本つなぎ、サーバーからのメッセージを受け取る。Google の FCM の代わり。サーバー側の仕様は [pino-works-server の Pinohub クレート](https://github.com/3pino/pino-works-server/blob/master/crates/pinohub/README.md) を参照。
 
@@ -79,7 +79,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 
 ## アプリごとのメッセージ
 
-- Disnans: 通知（`notify`）と既読の位置（`read`）。形と保持の時間は、サーバー（pino-works-server）の `crates/pinohub/README.md`。サーバーは互換用の WebSocket にも同じ通知を流す。アプリは `message_id` で重複を見分ける。
-  - アプリ（Android）は、Pinohub がサーバーにつながっている間、自分の常駐サービスを止める。つながっていない・Pinohub が無いときは、これまでどおり自分でつなぐ
+- Disnans: 通知（`notify`）と既読の位置（`read`）。形と保持の時間は、サーバー（pino-works-server）の `crates/pinohub/README.md`。サーバーは WebSocket にも同じ通知を流す。アプリは `message_id` で重複を見分ける。
+  - アプリ（Android）の通知は push のみで受け取る。通知用の常駐サービスは持たない
   - 通知を出すのは、いつもアプリ。Pinohub は出さない
 - Offsave（Android）: 同じサーバーに Pinohub が接続中なら、アプリはハートビート・使用時間などを `up` で送る。応答と方針の変更は対象デバイスにのみ届く。友達への通知は既存の WebSocket と push の両方に配達し、アプリ側で重複を除く。
