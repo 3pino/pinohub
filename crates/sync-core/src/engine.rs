@@ -802,12 +802,15 @@ impl Engine {
             let message = "the server answered another number of operations".to_owned();
             return Err(Stop::Status(Status::Failed(message)));
         }
-        for (op, result) in request.ops.iter().zip(response.results) {
-            self.step(Step::Recording(op.path()));
-            self.sent(op, result, look, report, wanted)?;
-        }
-        self.db.set_head(&response.head)?;
-        self.db.clear_intents()?;
+        // One transaction: a first synchronisation has thousands of results.
+        self.db.batch(|db| {
+            for (op, result) in request.ops.iter().zip(response.results) {
+                self.step(Step::Recording(op.path()));
+                self.sent(op, result, look, report, wanted)?;
+            }
+            db.set_head(&response.head)?;
+            db.clear_intents()
+        })?;
         Ok(())
     }
 
