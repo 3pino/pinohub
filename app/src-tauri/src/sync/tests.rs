@@ -155,6 +155,11 @@ fn on_server(server: &Arc<dyn TestServer>, id: &str) -> Vec<(String, String)> {
     files
 }
 
+/// Whether the file has this content now. While the engine replaces a file it is briefly not there.
+fn holds(path: &Path, content: &str) -> bool {
+    fs::read_to_string(path).is_ok_and(|found| found == content)
+}
+
 fn eventually(what: &str, done: impl Fn() -> bool) {
     let end = Instant::now() + Duration::from_secs(30);
     while !done() {
@@ -258,9 +263,7 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     second.host().sync_now(None);
     let view = second.until("conflict", |f| f.conflicts == 1);
     assert_eq!(view.attention(), 1);
-    eventually("received", || {
-        fs::read_to_string(b.join("a.md")).unwrap() == "one\nNucBox\n"
-    });
+    eventually("received", || holds(&b.join("a.md"), "one\nNucBox\n"));
 
     let listed = second.host().conflicts(&id).unwrap();
     assert_eq!((listed.len(), listed[0].path.as_str()), (1, "a.md"));
@@ -282,9 +285,7 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
         .resolve(&id, &listed[0].id, Choice::Conflict, detail.current_version)
         .unwrap();
     second.until("resolved", |f| f.conflicts == 0);
-    eventually("chosen", || {
-        fs::read_to_string(b.join("a.md")).unwrap() == "one\nMINI-S\n"
-    });
+    eventually("chosen", || holds(&b.join("a.md"), "one\nMINI-S\n"));
 
     // The history names both, and an earlier version comes back
     let changes = second.host().history(&id).unwrap();
@@ -297,9 +298,7 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
         .host()
         .restore(&id, "a.md", &first_version, Some(current))
         .unwrap();
-    eventually("restored", || {
-        fs::read_to_string(b.join("a.md")).unwrap() == "one\ntwo\n"
-    });
+    eventually("restored", || holds(&b.join("a.md"), "one\ntwo\n"));
 
     // The setting is the folder's, for both PCs
     second
