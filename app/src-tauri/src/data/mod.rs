@@ -194,11 +194,6 @@ pub(crate) fn layout_under(dir: &Path) -> Layout {
     })
 }
 
-/// See [`Layout::sync_dir`]; `None` when there is no folder at all.
-pub(crate) fn sync_dir() -> Option<PathBuf> {
-    layout().map(|layout| layout.sync_dir())
-}
-
 /// See [`Layout::diag_logs_dir`]; `None` when there is no folder at all.
 pub(crate) fn diag_logs_dir() -> Option<PathBuf> {
     layout().map(|layout| layout.diag_logs_dir())
