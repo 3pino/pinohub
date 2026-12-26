@@ -11,8 +11,9 @@ import java.net.URL
 
 /**
  * Installs and updates the catalog's apps with the shell's rights (Shizuku), as `adb install`
- * would. Steps: the latest release's tag, the APK of that tag, Android's own reading of the
- * file (package, version, signer), then `pm install`. All calls block.
+ * would. Steps: the latest release's tag, the APK of that tag into pinohub's own storage (which no
+ * other app can write), Android's own reading of the file (package, version, signer), then
+ * `pm install`. All calls block.
  */
 object Installer {
     private const val TAG = "Installer"
@@ -104,56 +105,86 @@ object Installer {
         fun installing() {}
     }
 
-    /** Downloads concurrently with other apps; only `pm install` waits its turn ([InstallJobs]). */
+    /** The apps screen's install. */
     fun install(
         ctx: Context,
         entry: Catalog.Entry,
         beta: Boolean,
         progress: Progress = object : Progress {},
     ): Latest {
-        val state = ShizukuShell.state(ctx)
-        if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
-
+        requireShizuku(ctx)
         val latest = latest(entry, beta) ?: throw Failure("no_release", "no release in ${entry.repo}")
-        return installRelease(ctx, entry, latest, progress, subdir = entry.id)
+        val apk = fetch(ctx, entry, latest, progress, subdir = entry.id)
+        try {
+            installFetched(ctx, entry, latest, apk, progress)
+        } finally {
+            apk.delete()
+        }
+        return latest
     }
 
-    /** Installs the release [latest] of [entry] (an app asked for it: [AppUpdates]). */
-    fun installRelease(
-        ctx: Context,
-        entry: Catalog.Entry,
-        latest: Latest,
-        progress: Progress,
-        subdir: String = "app-${entry.id}",
-    ): Latest {
+    /** Throws [Failure] `shizuku_<state>` while Shizuku is not ready. */
+    fun requireShizuku(ctx: Context) {
         val state = ShizukuShell.state(ctx)
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
+    }
 
+    /**
+     * Downloads the APK of the release [latest] into the folder [subdir] and checks it. The caller installs it
+     * ([installFetched]) and deletes it. Downloads run concurrently with other apps'.
+     */
+    fun fetch(ctx: Context, entry: Catalog.Entry, latest: Latest, progress: Progress, subdir: String): File {
+        requireShizuku(ctx)
         return InstallJobs.withDir("apks/$subdir") {
-            val dir = File(ctx.getExternalFilesDir(null), "apks/$subdir").apply { mkdirs() }
+            // Not the cache: Android may clear that while the APK is held
+            val dir = File(ctx.noBackupFilesDir, "apks/$subdir").apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val apk = File(dir, entry.assetName(latest.version))
             AppLog.i(TAG, "downloading ${entry.id} ${latest.tag}")
-            // Only GitHub's release downloads (the redirect goes to its asset host).
-            download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
-
             try {
+                // Only GitHub's release downloads (the redirect goes to its asset host).
+                download(entry.downloadUrl(latest.tag), apk, progress) { it == "github.com" || it.endsWith(".githubusercontent.com") }
                 verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
-                InstallJobs.withInstallLock(onWait = { progress.waiting() }) {
-                    val ready = ShizukuShell.state(ctx)
-                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
-                    // Once more, now that it is this file's turn (it waited while another app installed)
-                    verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
-                    AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
-                    progress.installing()
-                    pmInstall(ctx, apk)
-                    AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
-                    latest
-                }
-            } finally {
+            } catch (t: Throwable) {
                 apk.delete()
+                throw t
+            }
+            apk
+        }
+    }
+
+    /**
+     * Installs the [apk] that [fetch] got, checking its package, version and signer again right before. Only one
+     * `pm install` runs at a time ([InstallJobs]). [beforeInstall] runs when it is this file's turn and before
+     * [Progress.installing] is told; what it throws stops the install.
+     */
+    fun installFetched(
+        ctx: Context,
+        entry: Catalog.Entry,
+        latest: Latest,
+        apk: File,
+        progress: Progress,
+        beforeInstall: () -> Unit = {},
+    ) {
+        InstallJobs.withDir("apks/${apk.parentFile?.name}") {
+            InstallJobs.withInstallLock(onWait = { progress.waiting() }) {
+                requireShizuku(ctx)
+                verify(ctx, entry.pkg, entry.certSha256, apk, latest.version)
+                beforeInstall()
+                AppLog.i(TAG, "installing ${entry.id} ${latest.version}")
+                progress.installing()
+                pmInstall(ctx, apk)
+                AppLog.i(TAG, "installed ${entry.id} ${latest.version}")
             }
         }
+    }
+
+    /**
+     * Removes the APKs an earlier run left: Android ends pinohub while it installs itself, before it can delete its own
+     * APK. Versions before this one kept them in external storage ([roots]), where Auto Backup took them.
+     */
+    fun clearLeftovers(vararg roots: File?) {
+        roots.filterNotNull().forEach { File(it, "apks").deleteRecursively() }
     }
 
     /**
@@ -161,12 +192,10 @@ object Installer {
      * link serves, if the package and the signer are right). Returns the installed version.
      */
     fun installCompanion(ctx: Context, app: Companions.App): String {
-        val state = ShizukuShell.state(ctx)
-        if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
-
+        requireShizuku(ctx)
         val subdir = "apks/companion-${app.id}"
         return InstallJobs.withDir(subdir) {
-            val dir = File(ctx.getExternalFilesDir(null), subdir).apply { mkdirs() }
+            val dir = File(ctx.noBackupFilesDir, subdir).apply { mkdirs() }
             dir.listFiles()?.forEach { it.delete() }
             val apk = File(dir, "${app.id}.apk")
             AppLog.i(TAG, "downloading ${app.id} from ${app.apkUrl}")
@@ -174,8 +203,7 @@ object Installer {
             try {
                 verify(ctx, app.pkg, app.certSha256, apk, null)
                 InstallJobs.withInstallLock {
-                    val ready = ShizukuShell.state(ctx)
-                    if (ready != ShizukuShell.State.READY) throw Failure("shizuku_${ready.code}", "Shizuku is $ready")
+                    requireShizuku(ctx)
                     // Once more, now that it is this file's turn (it waited while another app installed)
                     val version = verify(ctx, app.pkg, app.certSha256, apk, null)
                     AppLog.i(TAG, "installing ${app.id} $version")
@@ -248,17 +276,13 @@ object Installer {
     }
 
     /**
-     * `pm install` as the shell user. The file path first (it survives pinohub replacing itself,
-     * since nothing streams from this process); if the shell cannot read it, stream it on stdin.
+     * `pm install` as the shell user. The shell cannot read pinohub's own storage, so the file is streamed on stdin:
+     * all of it is in Android's session before the install commits, so pinohub replacing itself does not cut it.
      */
     private fun pmInstall(ctx: Context, apk: File) {
-        val base = listOf("pm", "install", "-r", "-i", ctx.packageName, "--user", "current")
-        var r = ShizukuShell.exec(base + apk.path)
-        if (!r.ok && !r.output.contains("Success")) {
-            AppLog.w(TAG, "pm install by path failed (${r.exitCode}): ${r.output.take(300)}; streaming instead")
-            r = ShizukuShell.exec(base + listOf("-S", apk.length().toString())) { out ->
-                apk.inputStream().use { it.copyTo(out, 64 * 1024) }
-            }
+        val command = listOf("pm", "install", "-r", "-i", ctx.packageName, "--user", "current", "-S", apk.length().toString())
+        val r = ShizukuShell.exec(command) { out ->
+            apk.inputStream().use { it.copyTo(out, 64 * 1024) }
         }
         if (!r.output.contains("Success")) {
             throw Failure("install_failed", r.output.lines().lastOrNull { it.isNotBlank() } ?: "exit ${r.exitCode}")

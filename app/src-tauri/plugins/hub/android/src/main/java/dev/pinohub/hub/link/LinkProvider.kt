@@ -39,8 +39,9 @@ class LinkProvider : ContentProvider() {
     }
 
     /**
-     * An app asks pinohub to update it (`update_ready`, `update` with the tag, `update_status`).
-     * Only for the catalog's apps, each about itself. Null for a method this pinohub does not know.
+     * An app asks pinohub to update it (`update_ready`, `update` or `update_download` and `update_install` with the
+     * tag, `update_status`). Only for the catalog's apps, each about itself. Null for a method this pinohub does not
+     * know.
      */
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
@@ -51,9 +52,11 @@ class LinkProvider : ContentProvider() {
             throw SecurityException("not a 3pino Works app")
         }
         return when (method) {
-            "update_ready" -> AppUpdates.ready(ctx)
+            "update_ready" -> AppUpdates.ready(ctx, entry)
             "update" -> AppUpdates.start(ctx, entry, arg)
-            "update_status" -> AppUpdates.status(entry)
+            "update_download" -> AppUpdates.download(ctx, entry, arg)
+            "update_install" -> AppUpdates.install(ctx, entry, arg)
+            "update_status" -> AppUpdates.status(ctx, entry)
             "up" -> up(entry.id, arg)
             else -> null
         }

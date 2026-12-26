@@ -81,6 +81,8 @@ windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Noti
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-hub = { path = "plugins/hub" }
 tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
+# 更新のときに画面を保存して元に戻る（Pinohub 自身）。Kotlin の部品は、他のアプリの作業を尋ねる側にも使う（plugins/hub）
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
 # Shizuku の Kotlin の部品（ShizukuShell・SettingChecks）。hub の core のプロセスから使う（Shizuku の binder はそこに来る）。
 # 画面（:ui のプロセス）からは hub の命令を通すので、プラグインとしては登録しない。Android のライブラリを入れるために、直接の依存に置く
 tauri-plugin-shizuku = { git = "https://github.com/3pino/tauri-kit", tag = "v0.14.0" }
