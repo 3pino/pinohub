@@ -101,6 +101,11 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
+  // A PC: what is still to be allowed for the tailnet (said by its row, whose icon takes the error color)
+  const approval = $derived.by(() => {
+    const problem = pcTunProblem(hub.pcTunnel);
+    return problem?.approve ? problem.name : undefined;
+  });
 
   async function act(task: () => Promise<unknown>) {
     try {
@@ -203,7 +208,8 @@
         <SettingRow
           name="tailnet"
           icon={Network}
-          description={pcTunProblem(hub.pcTunnel)?.approve ? pcTunProblem(hub.pcTunnel)?.name : undefined}
+          description={approval}
+          class={approval ? 'check-bad' : ''}
           onclick={() => (ui.settingsSub = 'tunnel')}
         />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
