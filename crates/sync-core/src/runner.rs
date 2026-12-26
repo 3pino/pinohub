@@ -3,7 +3,9 @@
 //! ([`Runner::sync_now`]).
 
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -47,6 +49,7 @@ enum Command {
 pub struct Runner {
     commands: Sender<Command>,
     thread: Option<JoinHandle<Engine>>,
+    watch_failed: Arc<AtomicBool>,
 }
 
 /// Whether a change at a path can matter: not the engine's own files, nor what is excluded
@@ -90,6 +93,7 @@ struct State {
     commands: Sender<Command>,
     triggers: Triggers,
     watching: Option<RecommendedWatcher>,
+    watch_failed: Arc<AtomicBool>,
     /// When the next cycle is due because of a change or a request.
     due: Option<Instant>,
     changed_since: Option<Instant>,
@@ -112,6 +116,8 @@ impl State {
         if self.triggers.watch.is_some() && self.watching.is_none() {
             self.watching = watcher(self.engine.config().root.clone(), self.commands.clone()).ok();
         }
+        let failed = self.triggers.watch.is_some() && self.watching.is_none();
+        self.watch_failed.store(failed, Ordering::Relaxed);
     }
 
     fn changed(&mut self) {
@@ -183,12 +189,15 @@ impl Runner {
     ) -> Self {
         let (commands, receive) = mpsc::channel();
         let sender = commands.clone();
+        let watch_failed = Arc::new(AtomicBool::new(false));
+        let failed = watch_failed.clone();
         let thread = thread::spawn(move || {
             let mut state = State {
                 engine,
                 commands: sender,
                 triggers: Triggers::default(),
                 watching: None,
+                watch_failed: failed,
                 due: None,
                 changed_since: None,
                 every: None,
@@ -200,7 +209,14 @@ impl Runner {
         Self {
             commands,
             thread: Some(thread),
+            watch_failed,
         }
+    }
+
+    /// Whether it is to watch the folder and could not (too many folders, the folder away): local
+    /// changes then wait for the interval.
+    pub fn watch_failed(&self) -> bool {
+        self.watch_failed.load(Ordering::Relaxed)
     }
 
     pub fn sync_now(&self) {

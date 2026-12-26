@@ -14,7 +14,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | --- | --- |
 | `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（`hostname`・`controlUrl`）・`display` |
 | `secrets/` | `tunnel-auth.json`（認証キー）、`core.json`（コアの設定。認証キーを含む）、`tailscale-state/`（ノードの状態） |
-| `local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json` |
+| `local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、フォルダごとの状態の DB `state/`、CLI が読む `status.json`） |
 | `cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
 | `tools/display/` | adb・ffmpeg |
 | `logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |

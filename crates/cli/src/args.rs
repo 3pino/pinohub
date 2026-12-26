@@ -70,6 +70,15 @@ pub enum DevAction {
     Dom(DomArgs),
     /// JavaScript を実行する。
     Eval(EvalArgs),
+    /// Pinohub Sync の同期の状態を表示する（Pinohub のみ）。
+    Sync(SyncArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct SyncArgs {
+    /// JSON で出力する。
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -346,6 +355,13 @@ mod tests {
                 }) if e.code == "1 === 1" && e.json && e.timeout_ms == 5000
             ));
         }
+        assert!(matches!(
+            dev(&["pinohub", "sync", "--json"]),
+            Ok(DevArgs {
+                action: DevAction::Sync(SyncArgs { json: true }),
+                ..
+            })
+        ));
         for code in ["-1", "-", "code=1"] {
             assert!(matches!(
                 dev(&["pinohub", "eval", code]),

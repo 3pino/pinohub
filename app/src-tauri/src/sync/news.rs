@@ -1,0 +1,116 @@
+//! What the user is told by a notification, once: the window is often closed (Pinohub stays in the tray).
+
+use std::collections::{HashMap, HashSet};
+
+use super::view::{State, SyncView};
+
+fn stopped_text(state: State) -> &'static str {
+    match state {
+        State::LocalMissing | State::RemoteMissing => "フォルダが見つかりません",
+        State::ServerChanged => "サーバーが変更されました",
+        State::DiskFull => "空き容量が不足しています",
+        State::UpdateRequired => "更新が必要です",
+        State::Unsupported => "サーバーが未対応です",
+        _ => "同期に失敗しました",
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct Told {
+    /// (folder, what) which was told and still holds.
+    keys: HashSet<(String, String)>,
+    conflicts: HashMap<String, u64>,
+}
+
+impl Told {
+    /// The bodies of the notifications for what is new in `view`.
+    pub fn news(&mut self, view: &SyncView) -> Vec<String> {
+        let mut news = Vec::new();
+        for folder in &view.folders {
+            let known = self.conflicts.insert(folder.id.clone(), folder.conflicts);
+            if folder.conflicts > known.unwrap_or(0) {
+                news.push(format!("{}: 競合 {} 件", folder.name, folder.conflicts));
+            }
+            // A state which was told is told again only after the folder was well meanwhile: a folder which is
+            // tried again passes through other states
+            if matches!(
+                folder.state,
+                State::UpToDate | State::Paused | State::Removing
+            ) {
+                self.keys
+                    .retain(|(id, what)| id != &folder.id || what == "stale");
+            }
+            if !folder.stale {
+                self.keys.remove(&(folder.id.clone(), "stale".into()));
+            }
+            let mut tell = |what: String, body: &str| {
+                if self.keys.insert((folder.id.clone(), what)) {
+                    news.push(format!("{}: {body}", folder.name));
+                }
+            };
+            if let Some(confirm) = &folder.confirm {
+                tell(
+                    format!("confirm:{}", confirm.token),
+                    "確認が必要な変更があります",
+                );
+            }
+            if folder.state.stopped() {
+                tell(format!("{:?}", folder.state), stopped_text(folder.state));
+            }
+            if folder.stale {
+                tell("stale".into(), "1 日以上同期していません");
+            }
+        }
+        news
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::super::view::FolderView;
+    use super::*;
+
+    fn folder(state: State, conflicts: u64) -> SyncView {
+        SyncView {
+            attention: 0,
+            folders: vec![FolderView {
+                id: "f".into(),
+                name: "notes".into(),
+                path: "notes".into(),
+                root: "~/notes".into(),
+                state,
+                paused: state == State::Paused,
+                conflicts,
+                problems: 0,
+                transferred: 0,
+                confirm: None,
+                policy: None,
+                excludes: Vec::new(),
+                last_synced_ms: None,
+                stale: false,
+                watch_failed: false,
+            }],
+        }
+    }
+
+    #[test]
+    fn a_thing_is_told_once_until_the_folder_was_well() {
+        let mut told = Told::default();
+        assert!(told.news(&folder(State::UpToDate, 0)).is_empty());
+        assert_eq!(told.news(&folder(State::UpToDate, 1)), ["notes: 競合 1 件"]);
+        assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
+        assert_eq!(told.news(&folder(State::UpToDate, 2)), ["notes: 競合 2 件"]);
+        assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
+
+        assert_eq!(
+            told.news(&folder(State::LocalMissing, 1)),
+            ["notes: フォルダが見つかりません"]
+        );
+        assert!(told.news(&folder(State::Syncing, 1)).is_empty());
+        assert!(told.news(&folder(State::LocalMissing, 1)).is_empty());
+        assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
+        assert_eq!(told.news(&folder(State::LocalMissing, 1)).len(), 1);
+        // Offline is not news: it passes
+        assert!(told.news(&folder(State::Offline, 1)).is_empty());
+    }
+}

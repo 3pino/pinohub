@@ -37,7 +37,7 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
         .device_label(|_| Some(crate::server::device_name()))
         .context(|ctx| Some(masked(&context(ctx.app))))
         .extra_logs(|_| extra_logs(&sources(), &masked))
-        .extra_sections(|ctx| vec![extra_screen(ctx.app)])
+        .extra_sections(|ctx| vec![sync(ctx.app), extra_screen(ctx.app)])
         .clear_extra(|_| clear(&sources()))
 }
 
@@ -105,6 +105,14 @@ fn state_text(state: Option<serde_json::Result<serde_json::Value>>) -> String {
         }
     }
     serde_json::to_string_pretty(&state).unwrap_or_else(|e| format!("failed: {e}"))
+}
+
+/// Pinohub Sync's folders: states and counts, without their names.
+fn sync(app: &AppHandle) -> ReportSection {
+    ReportSection {
+        title: "sync".into(),
+        body: masked(&crate::sync::diagnose(app)),
+    }
 }
 
 /// The extra screen's state and Windows' word about the graphics. Blocks (some seconds; at most about a minute).

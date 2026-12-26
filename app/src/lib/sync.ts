@@ -1,0 +1,281 @@
+// Pinohub Sync: what the PC's Rust says of the sync folders (src-tauri/src/sync), and how the screen words it.
+
+export type SyncState =
+  | 'up_to_date'
+  | 'syncing'
+  | 'paused'
+  | 'confirm'
+  | 'offline'
+  | 'no_server'
+  | 'local_missing'
+  | 'remote_missing'
+  | 'server_changed'
+  | 'disk_full'
+  | 'update_required'
+  | 'unsupported'
+  | 'failed'
+  | 'removing';
+
+export type ServerSyncState = 'ok' | 'unset' | 'unsupported' | 'update_required' | 'offline';
+
+export interface Confirm {
+  token: string;
+  /** Whose files changed: this device's, what arrives from others, or writes to the share. */
+  source: 'this' | 'server' | 'share';
+  deleted: number;
+  changed: number;
+  /** The server is in an earlier state than this device has seen. */
+  rolledBack: boolean;
+}
+
+export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
+
+export interface SyncFolder {
+  id: string;
+  name: string;
+  /** Under the share's `public/`. */
+  path: string;
+  /** The folder of this device. */
+  root: string;
+  state: SyncState;
+  paused: boolean;
+  conflicts: number;
+  problems: number;
+  /** The files sent or received by the running cycle. */
+  transferred: number;
+  confirm: Confirm | null;
+  policy: ConflictPolicy | null;
+  excludes: string[];
+  lastSyncedMs: number | null;
+  stale: boolean;
+  /** Local changes are not watched (they are synchronised at the interval). */
+  watchFailed: boolean;
+}
+
+export interface SyncView {
+  folders: SyncFolder[];
+  attention: number;
+}
+
+export interface SyncCheck {
+  exists: boolean;
+  localFiles: number;
+  localBytes: number;
+  remoteFiles: number;
+  remoteBytes: number;
+  different: number;
+  unsyncable: number;
+  tools: string[];
+}
+
+export interface ServerFolder {
+  path: string;
+  files: number;
+  bytes: number;
+}
+
+export interface Who {
+  /** Empty: a write to the share. */
+  device: string;
+  thisDevice: boolean;
+}
+
+export interface SyncChange extends Who {
+  path: string;
+  atMs: number;
+  deleted: boolean;
+}
+
+export interface SyncVersion extends Who {
+  version: string;
+  atMs: number;
+  /** null: the deletion. */
+  size: number | null;
+  current: boolean;
+}
+
+export interface ConflictSummary extends Who {
+  id: string;
+  path: string;
+  atMs: number;
+}
+
+export interface ConflictSide extends Who {
+  timeMs: number;
+  size: number;
+  /** null: not a small text. */
+  text: string | null;
+}
+
+export interface ConflictDetail {
+  id: string;
+  path: string;
+  /** The content which was kept aside. */
+  kept: ConflictSide;
+  /** The current content; null: deleted. */
+  current: ConflictSide | null;
+  currentVersion: string | null;
+}
+
+export interface SyncProblem {
+  path: string;
+  kind: string;
+}
+
+export type ConflictChoice = 'current' | 'conflict' | 'both';
+
+const STATE_TEXT: Record<SyncState, string> = {
+  up_to_date: '最新',
+  syncing: '同期中',
+  paused: '一時停止中',
+  confirm: '確認が必要',
+  offline: '接続できません',
+  no_server: 'サーバー未設定',
+  local_missing: 'フォルダが見つかりません',
+  remote_missing: '共有のフォルダが見つかりません',
+  server_changed: 'サーバーが変更されました',
+  disk_full: '空き容量不足',
+  update_required: '更新が必要',
+  unsupported: 'サーバーが未対応',
+  failed: '同期エラー',
+  removing: '解除中',
+};
+
+const STOPPED: readonly SyncState[] = [
+  'local_missing',
+  'remote_missing',
+  'server_changed',
+  'disk_full',
+  'update_required',
+  'unsupported',
+  'failed',
+];
+
+/** Nothing is synchronised until a person does something. */
+export const stopped = (state: SyncState) => STOPPED.includes(state);
+
+export const stateText = (state: SyncState) => STATE_TEXT[state] ?? state;
+
+export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
+
+/** The word at the right of a folder's row. */
+export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
+  if (folder.state === 'removing') return { text: stateText('removing'), tone: 'muted' };
+  if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
+  if (stopped(folder.state)) return { text: stateText(folder.state), tone: 'warn' };
+  if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
+  if (folder.stale) return { text: '1 日以上未同期', tone: 'warn' };
+  if (folder.state === 'syncing') {
+    return { text: folder.transferred > 0 ? `同期中 ${folder.transferred} 件` : '同期中', tone: 'busy' };
+  }
+  if (folder.state === 'up_to_date') return { text: stateText('up_to_date'), tone: 'ok' };
+  return { text: stateText(folder.state), tone: 'muted' };
+}
+
+export type RowIcon = 'alert' | 'ok' | 'busy' | 'folder';
+
+export function rowIcon(folder: SyncFolder): RowIcon {
+  const { tone } = rowStatus(folder);
+  if (tone === 'warn' || (folder.problems > 0 && folder.state !== 'removing')) return 'alert';
+  if (tone === 'ok') return 'ok';
+  return tone === 'busy' ? 'busy' : 'folder';
+}
+
+const SOURCE_TEXT: Record<Confirm['source'], string> = { this: 'このデバイス', server: '他のデバイス', share: '共有' };
+
+/** 「このデバイス　削除 240 件」 */
+export function confirmText(confirm: Confirm): string {
+  const counts = [
+    confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
+    confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',
+  ]
+    .filter(Boolean)
+    .join('・');
+  return [SOURCE_TEXT[confirm.source], counts].filter(Boolean).join('　');
+}
+
+export const whoText = (who: Who) => who.device || '共有から';
+
+const PROBLEM_TEXT: Record<string, string> = {
+  invalid_name: '使えない名前',
+  name_clash: '大文字と小文字のみ違う名前',
+  link: 'リンク',
+  special: '通常のファイルではありません',
+  other_file_system: '別のドライブ',
+  unreadable: '読み取れません',
+  blocked: '書き込めません',
+  bad_server_entry: 'サーバーの内容が不正',
+  rejected: 'サーバーが拒否',
+  failed: '読み書きに失敗',
+};
+
+export const problemText = (kind: string) => PROBLEM_TEXT[kind] ?? '同期できません';
+
+/** `12/26 14:32`, with the year when it is another one. */
+export function dateTime(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const two = (n: number) => String(n).padStart(2, '0');
+  const day = `${d.getMonth() + 1}/${d.getDate()} ${two(d.getHours())}:${two(d.getMinutes())}`;
+  return d.getFullYear() === new Date(now).getFullYear() ? day : `${d.getFullYear()}/${day}`;
+}
+
+export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `最終同期 ${dateTime(ms)}`);
+
+export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
+
+/** The name a local folder gets on the share unless another is typed. */
+export function baseName(root: string): string {
+  return root.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
+}
+
+export interface DiffLine {
+  text: string;
+  /** Not in the other version. */
+  diff: boolean;
+}
+
+/** Beyond this many pairs of differing lines, all of them are marked. */
+const DIFF_CELLS = 4_000_000;
+
+/** The lines of two texts, each marked when the other has no matching line (longest common subsequence). */
+export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] } {
+  const split = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
+  const left = split(a);
+  const right = split(b);
+  const same = [new Array<boolean>(left.length).fill(false), new Array<boolean>(right.length).fill(false)] as const;
+  let start = 0;
+  while (start < left.length && start < right.length && left[start] === right[start]) {
+    same[0][start] = same[1][start] = true;
+    start++;
+  }
+  let endLeft = left.length;
+  let endRight = right.length;
+  while (endLeft > start && endRight > start && left[endLeft - 1] === right[endRight - 1]) {
+    same[0][--endLeft] = true;
+    same[1][--endRight] = true;
+  }
+  const rows = endLeft - start;
+  const columns = endRight - start;
+  if (rows > 0 && columns > 0 && rows * columns <= DIFF_CELLS) {
+    // length[i][j]: the common subsequence of left[start + i..] and right[start + j..]
+    const width = columns + 1;
+    const length = new Uint32Array((rows + 1) * width);
+    for (let i = rows - 1; i >= 0; i--) {
+      for (let j = columns - 1; j >= 0; j--) {
+        length[i * width + j] =
+          left[start + i] === right[start + j]
+            ? length[(i + 1) * width + j + 1]! + 1
+            : Math.max(length[(i + 1) * width + j]!, length[i * width + j + 1]!);
+      }
+    }
+    for (let i = 0, j = 0; i < rows && j < columns; ) {
+      if (left[start + i] === right[start + j]) {
+        same[0][start + i++] = true;
+        same[1][start + j++] = true;
+      } else if (length[(i + 1) * width + j]! >= length[i * width + j + 1]!) i++;
+      else j++;
+    }
+  }
+  const mark = (lines: string[], kept: boolean[]) => lines.map((text, i) => ({ text, diff: !kept[i] }));
+  return { a: mark(left, same[0]), b: mark(right, same[1]) };
+}

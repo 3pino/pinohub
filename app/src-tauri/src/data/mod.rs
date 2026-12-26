@@ -118,6 +118,20 @@ impl Layout {
         }
     }
 
+    /// Pinohub Sync's folders and their state (`local/sync/`). In the unified folder also while the old ones are in
+    /// use, when it can be made, so that the same folders are found in every run.
+    pub fn sync_dir(&self) -> PathBuf {
+        if let Some(app) = &self.unified {
+            return app.local_dir().join("sync");
+        }
+        match &self.roots.unified {
+            Some(root) if app_paths::fs::ensure_dir(&root.join("local")).is_ok() => {
+                root.join("local").join("sync")
+            }
+            _ => self.roots.config.join("sync"),
+        }
+    }
+
     /// Where the apps' installers are downloaded to.
     pub fn downloads_dir(&self) -> PathBuf {
         match &self.unified {
@@ -178,6 +192,11 @@ pub(crate) fn layout_under(dir: &Path) -> Layout {
         cache: dir.join("cache"),
         local_data: dir.join("local-data"),
     })
+}
+
+/// See [`Layout::sync_dir`]; `None` when there is no folder at all.
+pub(crate) fn sync_dir() -> Option<PathBuf> {
+    layout().map(|layout| layout.sync_dir())
 }
 
 /// See [`Layout::diag_logs_dir`]; `None` when there is no folder at all.

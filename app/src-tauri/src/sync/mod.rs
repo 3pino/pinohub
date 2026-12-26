@@ -1,0 +1,464 @@
+//! Pinohub Sync on a PC (development/sync.md, 「PC の Pinohub」): folders of this PC kept the same as folders of the
+//! server's share. The engine is `pinohub-sync-core`; `host` runs one for each folder and this file joins it to the
+//! app: the screen's commands and event, the tray, notifications, the connection to the server and its pushes.
+
+mod detect;
+mod host;
+mod news;
+mod remote;
+mod store;
+mod view;
+
+#[cfg(test)]
+mod tests;
+
+use std::path::PathBuf;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
+
+use pinohub_sync_core::protocol::api::Choice;
+use pinohub_sync_core::protocol::ConflictPolicy;
+use reqwest::blocking::Client;
+use serde::Serialize;
+use tauri::{AppHandle, Emitter, Manager, State};
+use tauri_kit::app_paths;
+
+use self::host::{
+    Change, Check, ConflictDetail, ConflictSummary, Options, ServerFolder, SyncHost, VersionView,
+};
+use self::news::Told;
+use self::remote::{lock, Server};
+use self::view::{ProblemView, SyncView};
+use crate::server::ServerLink;
+use crate::tunnel::{proxy_url, Route};
+
+/// The event the screen hears when something of the sync changed: it reads `sync_status` again.
+pub(crate) const EVENT: &str = "pinohub://sync";
+/// What the developer CLI reads (`3pino-works dev pinohub sync`): the view, as the screen has it.
+const STATUS_FILE: &str = "status.json";
+/// How long after the screen was told that an update is about to replace Pinohub the sync goes on again, when
+/// Pinohub did not end.
+const UPDATE_GRACE: Duration = Duration::from_secs(90);
+
+/// The server as the sync reaches it: the saved address, through the tailnet core's proxy while that carries the
+/// traffic.
+struct LinkServer {
+    link: ServerLink,
+    /// The client made for the proxy port (None: direct).
+    client: Mutex<Option<(Option<u16>, Client)>>,
+}
+
+impl Server for LinkServer {
+    fn url(&self) -> String {
+        self.link.status().url
+    }
+
+    fn client(&self) -> Result<Client, String> {
+        let proxy = match self.link.route() {
+            Route::Proxy(port) => Some(port),
+            Route::Waiting(why) => return Err(why),
+            Route::Direct => None,
+        };
+        let mut cached = lock(&self.client);
+        if let Some((made_for, client)) = &*cached {
+            if *made_for == proxy {
+                return Ok(client.clone());
+            }
+        }
+        // A blocking client: made, used and dropped outside the async runtime only
+        let mut builder = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            // A connection which died while the PC slept is noticed
+            .tcp_keepalive(Duration::from_secs(60));
+        if let Some(port) = proxy {
+            builder = builder.proxy(
+                reqwest::Proxy::all(proxy_url(port)).map_err(|e| format!("bad proxy: {e}"))?,
+            );
+        }
+        let client = builder
+            .build()
+            .map_err(|e| format!("no HTTP client: {e}"))?;
+        *cached = Some((proxy, client.clone()));
+        Ok(client)
+    }
+
+    fn device_id(&self) -> String {
+        self.link.device().to_owned()
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StatusFile<'a> {
+    version: &'static str,
+    updated_ms: u128,
+    #[serde(flatten)]
+    view: &'a SyncView,
+}
+
+pub(crate) struct SyncApp {
+    app: AppHandle,
+    host: SyncHost,
+    dir: PathBuf,
+    /// What the user was told, and the view last written for the CLI.
+    told: Mutex<(Told, Option<SyncView>)>,
+}
+
+impl SyncApp {
+    /// Something the view shows may have changed. Called from the engines' threads.
+    fn changed(&self) {
+        let mut told = lock(&self.told);
+        let view = self.host.view();
+        let _ = self.app.emit(EVENT, ());
+        crate::tray::set_sync_attention(&self.app, view.attention);
+        for body in told.0.news(&view) {
+            self.notify(body);
+        }
+        // Nothing is written for a PC which has never had a sync folder
+        let nothing_yet = view.folders.is_empty() && told.1.is_none();
+        if !nothing_yet && told.1.as_ref() != Some(&view) {
+            self.write_status(&view);
+            told.1 = Some(view);
+        }
+    }
+
+    fn notify(&self, body: String) {
+        let app = self.app.clone();
+        // The OS's notification service can be slow to answer: not on the engine's thread
+        tauri::async_runtime::spawn_blocking(move || {
+            use tauri_plugin_notification::NotificationExt;
+            if let Err(e) = app
+                .notification()
+                .builder()
+                .title("Pinohub Sync")
+                .body(body)
+                .show()
+            {
+                crate::diag::warn("sync", &format!("cannot show the notification: {e}"));
+            }
+        });
+    }
+
+    fn write_status(&self, view: &SyncView) {
+        let file = StatusFile {
+            version: env!("CARGO_PKG_VERSION"),
+            updated_ms: std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |d| d.as_millis()),
+            view,
+        };
+        let written = serde_json::to_vec_pretty(&file)
+            .map_err(std::io::Error::from)
+            .and_then(|bytes| app_paths::fs::atomic_write(&self.dir.join(STATUS_FILE), &bytes));
+        if let Err(e) = written {
+            crate::diag::warn_change("sync", &format!("cannot write the status: {}", e.kind()));
+        }
+    }
+}
+
+/// Starts the folders (a sync at start). Nothing runs while there is none.
+pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
+    let Some(dir) = crate::data::sync_dir() else {
+        crate::diag::warn("sync", "no data folder: the sync does not run");
+        return;
+    };
+    let home = dirs::home_dir();
+    // Pinohub's own files, and the works' folder they are in (other apps' secrets)
+    let private = [dir.parent().and_then(|local| local.parent()), dir.parent()]
+        .into_iter()
+        .flatten()
+        .map(PathBuf::from)
+        .chain(
+            home.as_ref()
+                .map(|home| home.join(app_paths::ROOT_DIR_NAME)),
+        )
+        .chain(std::env::var_os(app_paths::HOME_ENV).map(PathBuf::from))
+        .collect();
+    let handle = app.clone();
+    let host = SyncHost::start(Options {
+        dir: dir.clone(),
+        server: Arc::new(LinkServer {
+            link: link.clone(),
+            client: Mutex::new(None),
+        }),
+        device: crate::server::device_name(),
+        home,
+        private,
+        triggers: host::TRIGGERS,
+        quiet: Duration::from_secs(3),
+        changed: Arc::new(move || {
+            if let Some(sync) = handle.try_state::<SyncApp>() {
+                sync.changed();
+            }
+        }),
+    });
+    app.manage(SyncApp {
+        app: app.clone(),
+        host: host.clone(),
+        dir,
+        told: Mutex::default(),
+    });
+    follow(app.clone(), link.clone(), host);
+}
+
+/// A cycle once the server is reached again (also after the PC slept), or at once for another address.
+fn follow(app: AppHandle, link: ServerLink, host: SyncHost) {
+    let mut changes = link.changes();
+    tauri::async_runtime::spawn(async move {
+        let mut last = (String::new(), "off");
+        loop {
+            let status = link.status();
+            let now = (status.url, status.state);
+            let ask = now != last && (now.1 == "connected" || now.0 != last.0);
+            last = now;
+            let (app, host) = (app.clone(), host.clone());
+            tauri::async_runtime::spawn_blocking(move || {
+                if ask {
+                    host.sync_now(None);
+                }
+                if let Some(sync) = app.try_state::<SyncApp>() {
+                    sync.changed();
+                }
+            });
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    });
+}
+
+/// A push of the server: a folder changed.
+pub(crate) fn pushed(app: &AppHandle, data: &serde_json::Value) {
+    let Some(folder) = data.get("folder").and_then(|v| v.as_str()) else {
+        return;
+    };
+    if let Some(sync) = app.try_state::<SyncApp>() {
+        let (host, folder) = (sync.host.clone(), folder.to_owned());
+        tauri::async_runtime::spawn_blocking(move || host.sync_now(Some(&folder)));
+    }
+}
+
+/// Before Pinohub ends.
+pub(crate) fn shutdown(app: &AppHandle) {
+    if let Some(sync) = app.try_state::<SyncApp>() {
+        sync.host.shutdown();
+    }
+}
+
+/// Before an update replaces Pinohub; it goes on when the update did not end it.
+pub(crate) fn before_update(app: &AppHandle) {
+    let Some(sync) = app.try_state::<SyncApp>() else {
+        return;
+    };
+    sync.host.quiesce(Duration::from_secs(5));
+    let host = sync.host.clone();
+    std::thread::spawn(move || {
+        std::thread::sleep(UPDATE_GRACE);
+        host.resume();
+    });
+}
+
+/// The diagnostic report's section: states and counts.
+pub(crate) fn diagnose(app: &AppHandle) -> String {
+    app.try_state::<SyncApp>()
+        .map_or_else(|| "not started\n".into(), |sync| sync.host.diagnose())
+}
+
+/// Runs a call of the host, which may block, away from the async runtime.
+async fn blocking<T: Send + 'static>(
+    sync: State<'_, SyncApp>,
+    call: impl FnOnce(&SyncHost) -> Result<T, String> + Send + 'static,
+) -> Result<T, String> {
+    let host = sync.host.clone();
+    tauri::async_runtime::spawn_blocking(move || call(&host))
+        .await
+        .map_err(|e| e.to_string())?
+}
+
+#[tauri::command]
+pub async fn sync_status(sync: State<'_, SyncApp>) -> Result<SyncView, String> {
+    blocking(sync, |host| Ok(host.view())).await
+}
+
+#[tauri::command]
+pub async fn sync_server_state(sync: State<'_, SyncApp>) -> Result<&'static str, String> {
+    blocking(sync, |host| Ok(host.server_state())).await
+}
+
+#[tauri::command]
+pub async fn sync_server_folders(sync: State<'_, SyncApp>) -> Result<Vec<ServerFolder>, String> {
+    blocking(sync, SyncHost::server_folders).await
+}
+
+/// The folder picker; None when it was cancelled.
+#[tauri::command]
+pub async fn sync_pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+    use tauri_plugin_dialog::DialogExt;
+    let (picked, wait) = tokio::sync::oneshot::channel();
+    app.dialog()
+        .file()
+        .set_title("同期するフォルダ")
+        .pick_folder(move |folder| {
+            let _ = picked.send(folder);
+        });
+    Ok(wait
+        .await
+        .ok()
+        .flatten()
+        .and_then(|folder| folder.into_path().ok())
+        .map(|path| path.display().to_string()))
+}
+
+#[tauri::command]
+pub async fn sync_check(
+    sync: State<'_, SyncApp>,
+    root: String,
+    path: String,
+) -> Result<Check, String> {
+    blocking(sync, move |host| host.check(&root, &path)).await
+}
+
+#[tauri::command]
+pub async fn sync_add(
+    sync: State<'_, SyncApp>,
+    root: String,
+    path: String,
+    seen_new: bool,
+) -> Result<bool, String> {
+    blocking(sync, move |host| host.add(&root, &path, seen_new)).await
+}
+
+#[tauri::command]
+pub async fn sync_cancel_add(sync: State<'_, SyncApp>) -> Result<(), String> {
+    blocking(sync, |host| {
+        host.cancel_add();
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_open(app: AppHandle, sync: State<'_, SyncApp>, id: String) -> Result<(), String> {
+    use tauri_plugin_opener::OpenerExt;
+    let root = blocking(sync, move |host| host.root_of(&id)).await?;
+    app.opener()
+        .open_path(root.display().to_string(), None::<&str>)
+        .map_err(|e| format!("フォルダを開けません: {e}"))
+}
+
+#[tauri::command]
+pub async fn sync_now(sync: State<'_, SyncApp>, id: Option<String>) -> Result<(), String> {
+    blocking(sync, move |host| {
+        host.sync_now(id.as_deref());
+        Ok(())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_set_paused(
+    sync: State<'_, SyncApp>,
+    id: String,
+    paused: bool,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.set_paused(&id, paused)).await
+}
+
+#[tauri::command]
+pub async fn sync_set_policy(
+    sync: State<'_, SyncApp>,
+    id: String,
+    policy: ConflictPolicy,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.set_policy(&id, policy)).await
+}
+
+#[tauri::command]
+pub async fn sync_approve(
+    sync: State<'_, SyncApp>,
+    id: String,
+    token: String,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.approve(&id, &token)).await
+}
+
+#[tauri::command]
+pub async fn sync_revert(
+    sync: State<'_, SyncApp>,
+    id: String,
+    token: String,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.revert(&id, &token)).await
+}
+
+#[tauri::command]
+pub async fn sync_remove(sync: State<'_, SyncApp>, id: String) -> Result<(), String> {
+    blocking(sync, move |host| host.remove(&id).map(drop)).await
+}
+
+#[tauri::command]
+pub async fn sync_problems(
+    sync: State<'_, SyncApp>,
+    id: String,
+) -> Result<Vec<ProblemView>, String> {
+    blocking(sync, move |host| host.problems(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_conflicts(
+    sync: State<'_, SyncApp>,
+    id: String,
+) -> Result<Vec<ConflictSummary>, String> {
+    blocking(sync, move |host| host.conflicts(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_conflict(
+    sync: State<'_, SyncApp>,
+    id: String,
+    conflict: String,
+) -> Result<ConflictDetail, String> {
+    blocking(sync, move |host| host.conflict(&id, &conflict)).await
+}
+
+#[tauri::command]
+pub async fn sync_resolve(
+    sync: State<'_, SyncApp>,
+    id: String,
+    conflict: String,
+    choice: Choice,
+    current_version: Option<String>,
+) -> Result<(), String> {
+    blocking(sync, move |host| {
+        host.resolve(&id, &conflict, choice, current_version)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_history(sync: State<'_, SyncApp>, id: String) -> Result<Vec<Change>, String> {
+    blocking(sync, move |host| host.history(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_versions(
+    sync: State<'_, SyncApp>,
+    id: String,
+    path: String,
+) -> Result<Vec<VersionView>, String> {
+    blocking(sync, move |host| host.versions(&id, &path)).await
+}
+
+#[tauri::command]
+pub async fn sync_restore(
+    sync: State<'_, SyncApp>,
+    id: String,
+    path: String,
+    version: String,
+    current_version: Option<String>,
+) -> Result<(), String> {
+    blocking(sync, move |host| {
+        host.restore(&id, &path, &version, current_version)
+    })
+    .await
+}

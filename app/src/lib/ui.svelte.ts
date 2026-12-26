@@ -1,7 +1,15 @@
 import { TabUi } from '@3pino/app-kit-web/shell';
 import type { Shared } from './clips';
 
-export type Tab = 'home' | 'clips' | 'apps' | 'settings';
+export type Tab = 'home' | 'clips' | 'sync' | 'apps' | 'settings';
+/** Sub-pages inside the sync tab (a PC), each opened from the one before. `id`: a sync folder. */
+export type SyncPage =
+  | { name: 'folder'; id: string }
+  | { name: 'conflicts'; id: string }
+  | { name: 'conflict'; id: string; conflict: string }
+  | { name: 'problems'; id: string }
+  | { name: 'history'; id: string }
+  | { name: 'versions'; id: string; path: string };
 /** Sub-pages inside the settings tab. */
 /** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */
 export type SettingsSub = 'tunnel' | 'adguard' | 'server' | 'diag';
@@ -11,6 +19,8 @@ export type OnboardingStep = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 
 /** Screen state: toasts, confirmations, the current tab and the back layers (the shared TabUi), plus pinohub's own pages. */
 class Ui extends TabUi<Tab> {
   settingsSub = $state<SettingsSub | null>(null);
+  /** The open sync sub-pages, the list's child first. */
+  syncPages = $state<SyncPage[]>([]);
   /** The first-run setup, when it is shown: on its own the first time, or opened again from the settings. */
   onboarding = $state<'first' | 'again' | null>(null);
   /** The step it opens at (null: the first). */
@@ -26,6 +36,15 @@ class Ui extends TabUi<Tab> {
 
   protected tabChanged(tab: Tab) {
     if (tab !== 'settings') this.settingsSub = null;
+    if (tab !== 'sync') this.syncPages = [];
+  }
+
+  openSyncPage(page: SyncPage) {
+    this.syncPages = [...this.syncPages, page];
+  }
+
+  closeSyncPage() {
+    this.syncPages = this.syncPages.slice(0, -1);
   }
 
   /** Opens the first-run setup again, at [step] or from the start. */

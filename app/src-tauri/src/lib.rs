@@ -10,6 +10,9 @@ mod server;
 // A device on USB as an extra screen of this PC (Windows now; the device side is the Kotlin plugin's display/).
 #[cfg(any(windows, target_os = "linux"))]
 mod display;
+// Pinohub Sync: folders of this PC kept the same as folders of the server's share (development/sync.md).
+#[cfg(any(windows, target_os = "linux"))]
+mod sync;
 // Start at login: kept across updates (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod autostart;
@@ -92,6 +95,8 @@ pub fn run() {
             app.manage(tunnel);
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
+            // The folders which are synchronised (nothing runs while there is none)
+            sync::start(app.handle(), &link);
             app.manage(link);
             // A change of settings.jsonc made by hand takes effect at once
             if let Some(layout) = &layout {
@@ -106,6 +111,7 @@ pub fn run() {
             {
                 use tauri_plugin_update_restart::UpdateRestartExt;
                 app.update_restart().on_interrupt(|app| {
+                    sync::before_update(app);
                     server::interrupt_saves();
                     if let Some(display) = app.try_state::<display::Display>() {
                         display.stop_now();
@@ -165,6 +171,27 @@ pub fn run() {
             server::clip_preview,
             server::clip_save,
             server::clip_delete,
+            sync::sync_status,
+            sync::sync_server_state,
+            sync::sync_server_folders,
+            sync::sync_pick_folder,
+            sync::sync_check,
+            sync::sync_add,
+            sync::sync_cancel_add,
+            sync::sync_open,
+            sync::sync_now,
+            sync::sync_set_paused,
+            sync::sync_set_policy,
+            sync::sync_approve,
+            sync::sync_revert,
+            sync::sync_remove,
+            sync::sync_problems,
+            sync::sync_conflicts,
+            sync::sync_conflict,
+            sync::sync_resolve,
+            sync::sync_history,
+            sync::sync_versions,
+            sync::sync_restore,
         ]);
     #[cfg(not(any(windows, target_os = "linux")))]
     let builder =
@@ -185,6 +212,8 @@ pub fn run() {
         #[cfg(any(windows, target_os = "linux"))]
         if let tauri::RunEvent::Exit = &_event {
             use tauri::Manager;
+            // Before the core: a running cycle goes through it
+            sync::shutdown(_app);
             if let Some(tunnel) = _app.try_state::<tunnel::Tunnel>() {
                 tunnel.stop_now();
             }

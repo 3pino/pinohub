@@ -13,8 +13,11 @@ use dev_ipc::{
 };
 use serde::Serialize;
 
-use crate::args::{DevAction, DevApp, DevArgs, EvalArgs, MobileArgs, ScreenshotArgs, Switch};
+use crate::args::{
+    DevAction, DevApp, DevArgs, EvalArgs, MobileArgs, ScreenshotArgs, Switch, SyncArgs,
+};
 use crate::output;
+use crate::sync;
 
 /// Added to the app's own timeouts, so that the app's answer arrives.
 const MARGIN: Duration = Duration::from_secs(3);
@@ -131,6 +134,8 @@ struct Context<'a> {
     app: DevApp,
     endpoint: &'a Endpoint,
     cwd: &'a Path,
+    /// What Pinohub Sync writes of its folders; None: no data folder can be told.
+    sync_status: Option<PathBuf>,
 }
 
 fn eval_code(args: &EvalArgs, stdin: &mut impl Read) -> Result<String, Error> {
@@ -339,6 +344,33 @@ fn write_eval(
     Ok(())
 }
 
+/// The status is a file of the app: it is shown only while the app runs. An answer of any kind (also that no window
+/// is open) says so.
+async fn sync_status(
+    args: &SyncArgs,
+    context: &Context<'_>,
+    stdout: &mut impl Write,
+) -> Result<(), Error> {
+    if context.app != DevApp::Pinohub {
+        return Err(Error::Usage("sync は Pinohub のみです".to_owned()));
+    }
+    let probe = DevRequest::Mobile {
+        action: MobileAction::Status,
+    };
+    match send(context, &probe, WINDOW_TIMEOUT).await {
+        Ok(_) | Err(Error::Dev(DevError::Remote { .. })) => {}
+        Err(e) => return Err(e),
+    }
+    let status = sync::read(context.sync_status.as_deref())?;
+    if args.json {
+        return write_json(&status, stdout);
+    }
+    for line in sync::lines(&status) {
+        writeln!(stdout, "{}", output::escape_human_multiline(&line))?;
+    }
+    Ok(())
+}
+
 async fn execute(
     action: &DevAction,
     context: &Context<'_>,
@@ -381,6 +413,7 @@ async fn execute(
                 _ => Err(unexpected()),
             }
         }
+        DevAction::Sync(args) => sync_status(args, context, stdout).await,
         DevAction::Eval(args) => {
             let request = DevRequest::Eval {
                 code: eval_code(args, stdin)?,
@@ -430,6 +463,7 @@ pub async fn run(
         app: args.app,
         endpoint: &endpoint,
         cwd: &cwd,
+        sync_status: sync::status_file(),
     };
     run_at(&args.action, &context, stdin, stdout, stderr).await
 }
@@ -564,6 +598,7 @@ mod tests {
                 app: dev.app,
                 endpoint: &self.endpoint,
                 cwd: self.cwd.path(),
+                sync_status: Some(self.cwd.path().join("status.json")),
             };
             let (mut out, mut err) = (Vec::new(), Vec::new());
             let code = run_at(
@@ -799,6 +834,39 @@ mod tests {
             err.contains("Fixplor はモバイル表示に対応していません"),
             "{err}"
         );
+    }
+
+    #[tokio::test]
+    async fn sync_shows_what_the_running_app_wrote() {
+        let test = setup();
+        let (code, _, err) = test.run(&["pinohub", "sync"], "").await;
+        assert_eq!(code, 3, "{err}");
+
+        let _server = test.serve().await;
+        let (code, out, _) = test.run(&["pinohub", "sync"], "").await;
+        assert_eq!((code, out.as_str()), (0, "同期フォルダはありません\n"));
+        fs::write(
+            test.cwd.path().join("status.json"),
+            r#"{"version":"0.4.0","updatedMs":1,"attention":2,"folders":[{"name":"notes","path":"notes",
+                "root":"~/notes\u001b","state":"confirm","conflicts":1,"problems":2,
+                "confirm":{"deleted":240,"changed":0},"lastSyncedMs":null}]}"#,
+        )
+        .unwrap();
+        let (code, out, err) = test.run(&["pinohub", "sync"], "").await;
+        assert_eq!(code, 0, "{err}");
+        assert!(
+            out.contains("notes: 確認が必要") && out.contains("競合 1 件"),
+            "{out}"
+        );
+        assert!(
+            out.contains("削除 240 件") && !out.contains('\u{1b}'),
+            "{out}"
+        );
+        let (_, out, _) = test.run(&["pinohub", "sync", "--json"], "").await;
+        assert_eq!(json(&out)["folders"][0]["state"], "confirm");
+
+        let (code, _, err) = test.run(&["disnans", "sync"], "").await;
+        assert_eq!(code, 2, "{err}");
     }
 
     #[tokio::test]
