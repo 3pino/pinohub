@@ -1,0 +1,325 @@
+//! The decisions which the server and the devices have to make alike: what a commit operation does
+//! to the current state of its path, when a change is so large that a person has to confirm it, and
+//! when an edit time can be trusted.
+
+use std::collections::HashMap;
+
+use crate::path;
+use crate::{ConflictPolicy, MassCounts};
+
+/// A change of this many files which is also this share of the folder waits for a person.
+pub const MASS_MIN: u64 = 30;
+pub const MASS_PERCENT: u64 = 25;
+/// So many deletions wait for a person, however large the folder is.
+pub const MASS_DELETED: u64 = 200;
+/// Within what two times of a file count as the same.
+pub const TIME_TOLERANCE_MS: i64 = 2_000;
+
+/// Whether a change waits for a person. `empties`: it leaves the folder without a file.
+/// Moves ([`moved`]) are not part of the counts.
+pub fn is_mass_change(counts: &MassCounts, empties: bool) -> bool {
+    let changed = counts.deleted + counts.changed;
+    empties
+        || counts.deleted >= MASS_DELETED
+        || (changed >= MASS_MIN && changed * 100 >= counts.total * MASS_PERCENT)
+}
+
+/// Pairs deletions with additions of the same content: a move or a rename. Returns for each
+/// deletion whether it is one. Empty files never pair.
+pub fn moved<'a>(
+    deleted: impl IntoIterator<Item = &'a str>,
+    added: impl IntoIterator<Item = &'a str>,
+) -> Vec<bool> {
+    let mut free: HashMap<&str, u64> = HashMap::new();
+    for hash in added {
+        *free.entry(hash).or_default() += 1;
+    }
+    deleted
+        .into_iter()
+        .map(|hash| {
+            if hash == crate::hash::EMPTY_HASH {
+                return false;
+            }
+            match free.get_mut(hash) {
+                Some(n) if *n > 0 => {
+                    *n -= 1;
+                    true
+                }
+                _ => false,
+            }
+        })
+        .collect()
+}
+
+/// How long ago a local change was made, from the file's modification time, or None when that time
+/// cannot be that of the change: it is later than when the change was seen, or earlier than when
+/// the file was last the same as on the server (a copy which kept an old time). Both times and
+/// `now_ms` are from the device's clock.
+pub fn edit_age(
+    modified_ms: i64,
+    synced_ms: Option<i64>,
+    seen_ms: i64,
+    now_ms: i64,
+) -> Option<u64> {
+    if modified_ms > seen_ms.saturating_add(TIME_TOLERANCE_MS) {
+        return None;
+    }
+    if synced_ms.is_some_and(|synced| modified_ms < synced.saturating_sub(TIME_TOLERANCE_MS)) {
+        return None;
+    }
+    Some(now_ms.saturating_sub(modified_ms).max(0) as u64)
+}
+
+/// The live state of a path, for the decisions.
+#[derive(Debug, Clone, Copy)]
+pub enum Current<'a> {
+    Dir {
+        version: &'a str,
+    },
+    File {
+        version: &'a str,
+        hash: &'a str,
+        executable: bool,
+        edited_ms: Option<i64>,
+    },
+}
+
+/// The file an [`crate::api::Op::Put`] brings.
+#[derive(Debug, Clone, Copy)]
+pub struct Incoming<'a> {
+    pub path: &'a str,
+    pub hash: &'a str,
+    pub executable: bool,
+    pub base: Option<&'a str>,
+    pub edited_ms: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PutDecision {
+    /// The content is already current.
+    Unchanged,
+    /// It becomes current; the old content stays in the history.
+    Write,
+    /// It is kept as a conflict (and in the history); the current content stays.
+    KeepAsConflict,
+    /// It is kept in the history only; the current content stays.
+    KeepInHistory,
+    /// A folder is there.
+    Stale,
+}
+
+pub fn decide_put(
+    policy: ConflictPolicy,
+    incoming: &Incoming<'_>,
+    current: Option<Current<'_>>,
+) -> PutDecision {
+    match current {
+        // Nothing to lose: also when the file was deleted since `base` (the change is kept).
+        None => PutDecision::Write,
+        Some(Current::Dir { .. }) => PutDecision::Stale,
+        Some(Current::File {
+            version,
+            hash,
+            executable,
+            edited_ms,
+        }) => {
+            if hash == incoming.hash {
+                return if executable == incoming.executable {
+                    PutDecision::Unchanged
+                } else {
+                    PutDecision::Write
+                };
+            }
+            if incoming.base == Some(version) {
+                return PutDecision::Write;
+            }
+            // Both sides changed.
+            match policy {
+                ConflictPolicy::Latest => match (incoming.edited_ms, edited_ms) {
+                    (Some(new), Some(old)) if old > new => PutDecision::KeepInHistory,
+                    // When a time is not known, the one which arrives later wins.
+                    _ => PutDecision::Write,
+                },
+                // Obsidian's settings are not worth a person's choice. Content which is based on
+                // no version may be an old copy: the current one stays.
+                _ if path::is_obsidian_setting(incoming.path) => match incoming.base {
+                    Some(_) => PutDecision::Write,
+                    None => PutDecision::KeepInHistory,
+                },
+                _ => PutDecision::KeepAsConflict,
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DeleteDecision {
+    Unchanged,
+    Delete,
+    /// The path changed since `base` (a change wins over a deletion), or the folder is not empty.
+    Stale,
+}
+
+pub fn decide_delete(
+    base: &str,
+    current: Option<Current<'_>>,
+    has_children: bool,
+) -> DeleteDecision {
+    match current {
+        None => DeleteDecision::Unchanged,
+        Some(Current::File { version, .. }) if version == base => DeleteDecision::Delete,
+        Some(Current::Dir { version }) if version == base && !has_children => {
+            DeleteDecision::Delete
+        }
+        Some(_) => DeleteDecision::Stale,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MkdirDecision {
+    Unchanged,
+    Create,
+    /// A file is there.
+    Stale,
+}
+
+pub fn decide_mkdir(current: Option<Current<'_>>) -> MkdirDecision {
+    match current {
+        None => MkdirDecision::Create,
+        Some(Current::Dir { .. }) => MkdirDecision::Unchanged,
+        Some(Current::File { .. }) => MkdirDecision::Stale,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn file(version: &'static str, hash: &'static str, edited_ms: Option<i64>) -> Current<'static> {
+        Current::File {
+            version,
+            hash,
+            executable: false,
+            edited_ms,
+        }
+    }
+
+    fn put(
+        path: &'static str,
+        base: Option<&'static str>,
+        edited: Option<i64>,
+    ) -> Incoming<'static> {
+        Incoming {
+            path,
+            hash: "new",
+            executable: false,
+            base,
+            edited_ms: edited,
+        }
+    }
+
+    #[test]
+    fn a_put_on_the_version_it_is_based_on_is_written() {
+        for policy in [ConflictPolicy::Manual, ConflictPolicy::Latest] {
+            let d = |base, current| decide_put(policy, &put("a", base, None), current);
+            assert_eq!(
+                d(Some("v1"), Some(file("v1", "old", None))),
+                PutDecision::Write
+            );
+            assert_eq!(d(None, None), PutDecision::Write);
+            // deleted since `base`: the change is kept
+            assert_eq!(d(Some("v1"), None), PutDecision::Write);
+            assert_eq!(
+                d(None, Some(file("v2", "new", None))),
+                PutDecision::Unchanged
+            );
+            assert_eq!(
+                d(None, Some(Current::Dir { version: "v" })),
+                PutDecision::Stale
+            );
+        }
+    }
+
+    #[test]
+    fn both_changed_by_policy() {
+        use ConflictPolicy::{Latest, Manual};
+        let d = |policy, path, edited, old| {
+            decide_put(
+                policy,
+                &put(path, Some("v1"), edited),
+                Some(file("v2", "old", old)),
+            )
+        };
+        assert_eq!(
+            d(Manual, "a", Some(9), Some(1)),
+            PutDecision::KeepAsConflict
+        );
+        assert_eq!(
+            d(Manual, ".obsidian/app.json", None, None),
+            PutDecision::Write
+        );
+        for policy in [Manual, ConflictPolicy::Unknown] {
+            assert_eq!(
+                decide_put(
+                    policy,
+                    &put(".obsidian/app.json", None, None),
+                    Some(file("v2", "old", None))
+                ),
+                PutDecision::KeepInHistory
+            );
+        }
+        assert_eq!(d(Latest, "a", Some(9), Some(1)), PutDecision::Write);
+        assert_eq!(d(Latest, "a", Some(1), Some(9)), PutDecision::KeepInHistory);
+        assert_eq!(
+            d(Latest, ".obsidian/app.json", Some(1), Some(9)),
+            PutDecision::KeepInHistory
+        );
+        assert_eq!(d(Latest, "a", None, Some(9)), PutDecision::Write);
+        assert_eq!(d(Latest, "a", Some(1), None), PutDecision::Write);
+    }
+
+    #[test]
+    fn a_deletion_never_removes_a_change() {
+        let current = Some(file("v2", "x", None));
+        assert_eq!(decide_delete("v1", current, false), DeleteDecision::Stale);
+        assert_eq!(decide_delete("v2", current, false), DeleteDecision::Delete);
+        assert_eq!(decide_delete("v1", None, false), DeleteDecision::Unchanged);
+        let dir = Some(Current::Dir { version: "d" });
+        assert_eq!(decide_delete("d", dir, true), DeleteDecision::Stale);
+        assert_eq!(decide_delete("d", dir, false), DeleteDecision::Delete);
+    }
+
+    #[test]
+    fn mass_changes() {
+        let c = |deleted, changed, total| MassCounts {
+            deleted,
+            changed,
+            total,
+        };
+        assert!(!is_mass_change(&c(29, 0, 29), false));
+        assert!(is_mass_change(&c(20, 10, 120), false));
+        assert!(!is_mass_change(&c(20, 10, 121), false));
+        assert!(is_mass_change(&c(200, 0, 1_000_000), false));
+        assert!(!is_mass_change(&c(199, 0, 1_000_000), false));
+        assert!(is_mass_change(&c(1, 0, 1), true));
+    }
+
+    #[test]
+    fn moves_pair_one_to_one() {
+        let empty = crate::hash::EMPTY_HASH;
+        assert_eq!(
+            moved(["a", "a", "b", empty], ["a", "c", empty]),
+            [true, false, false, false]
+        );
+    }
+
+    #[test]
+    fn edit_times_which_cannot_be_right_are_not_used() {
+        assert_eq!(edit_age(9_000, Some(1_000), 10_000, 12_000), Some(3_000));
+        assert_eq!(edit_age(9_000, None, 10_000, 12_000), Some(3_000));
+        // later than when it was seen
+        assert_eq!(edit_age(100_000, None, 10_000, 12_000), None);
+        // older than the last time both sides were the same
+        assert_eq!(edit_age(9_000, Some(50_000), 60_000, 60_000), None);
+    }
+}

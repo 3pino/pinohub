@@ -1,0 +1,36 @@
+[package]
+name = "pinohub-sync-core"
+version = "0.3.17"
+description = "The device engine of Pinohub Sync"
+edition = "2021"
+# MIT: pino-works-server (MIT) runs its scenario tests with it
+license = "MIT"
+publish = false
+
+[features]
+default = ["http"]
+# The client of the server's HTTP API
+http = ["dep:reqwest"]
+# An in-memory server and the scenario tests, which also run against the real server
+test-support = ["http", "dep:tempfile"]
+
+[dependencies]
+jiff = "0.2"
+notify = "8.2"
+pinohub-sync-protocol = { path = "../sync-protocol" }
+# The app adds a TLS feature of reqwest for an https server
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"], optional = true }
+# 0.32 uses the libsqlite3-sys of sqlx 0.8 (pino-works-server); only one can be in a build
+rusqlite = { version = "0.32", features = ["bundled"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+tempfile = { version = "3", optional = true }
+
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_Storage_FileSystem"] }
+
+[dev-dependencies]
+pinohub-sync-core = { path = ".", features = ["test-support"] }
