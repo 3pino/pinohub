@@ -16,6 +16,23 @@ pub fn deb_version_matches(installed: &str, target: &str) -> bool {
         == std::cmp::Ordering::Equal
 }
 
+/// The program of a `.desktop` file: the first word of the first `Exec=` of `[Desktop Entry]`. A deb's executable may
+/// be named differently from its package (Disnans installs `disnans-app`; its `disnans` is a helper).
+pub fn desktop_exec(text: &str) -> Option<&str> {
+    let line = text
+        .lines()
+        .skip_while(|line| line.trim() != "[Desktop Entry]")
+        .skip(1)
+        .take_while(|line| !line.starts_with('['))
+        .find_map(|line| line.strip_prefix("Exec="))?;
+    let line = line.trim();
+    let program = match line.strip_prefix('"') {
+        Some(quoted) => quoted.split('"').next()?,
+        None => line.split_whitespace().next()?,
+    };
+    (!program.is_empty()).then_some(program)
+}
+
 /// Picks the most useful error line from `dpkg -i` stderr for one package in a batch.
 pub fn deb_error_for(stderr: &str, product: &str) -> String {
     let lines: Vec<&str> = stderr
@@ -107,6 +124,22 @@ Errors were encountered while processing:
             "dpkg: error: dpkg frontend lock was locked"
         );
         assert_eq!(deb_error_for("", "disnans"), "dpkg");
+    }
+
+    #[test]
+    fn the_program_of_a_desktop_file() {
+        let text = "[Desktop Entry]\nName=Disnans\nExec=disnans-app\nType=Application\n";
+        assert_eq!(desktop_exec(text), Some("disnans-app"));
+        let text = "[Desktop Entry]\nExec=fixplor %U\n[Desktop Action new]\nExec=other\n";
+        assert_eq!(desktop_exec(text), Some("fixplor"));
+        let text = "[Desktop Entry]\nExec=\"/opt/a b/app\" %U\n";
+        assert_eq!(desktop_exec(text), Some("/opt/a b/app"));
+        // Only the entry's own, not an action's
+        assert_eq!(
+            desktop_exec("[Desktop Entry]\n[Desktop Action x]\nExec=a"),
+            None
+        );
+        assert_eq!(desktop_exec(""), None);
     }
 
     #[test]

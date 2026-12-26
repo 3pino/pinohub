@@ -12,6 +12,7 @@
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::{App, AppHandle, Manager, WebviewWindowBuilder};
 use tauri_kit::show_main_window;
+use tauri_plugin_update_restart::{RestoredWindow, UpdateRestartExt};
 
 const LABEL: &str = "main";
 
@@ -24,6 +25,9 @@ pub const HIDDEN_ARG: &str = "--hidden";
 pub const DESKTOP_FILES: [&str; 2] = ["pinohub.desktop", "pinohub-app.desktop"];
 
 static TRAY: AtomicBool = AtomicBool::new(false);
+
+/// How many windows have been made: tells the window there is now from an earlier one.
+static WINDOWS: AtomicU32 = AtomicU32::new(0);
 
 /// How many 3pino Works apps have an update (the last count the screen sent).
 static UPDATES: AtomicU32 = AtomicU32::new(0);
@@ -221,15 +225,39 @@ pub fn present() -> bool {
     TRAY.load(Ordering::SeqCst)
 }
 
-/// The window at start: not made when started at login with a tray (only the icon appears). The first start
-/// of a new version is the exception: an update restarts pinohub with the arguments it had (`--hidden`, when it
-/// was started at login), and without a window there is no sign that the update finished.
+/// The window at start. An update that restarts pinohub brings back what was there: the window, or only the tray icon.
+/// Else it is not made when started at login with a tray, except at the first start of a new version: an update by hand
+/// or from a version without that restarts pinohub with the arguments it had (`--hidden`, when it was started at
+/// login), and without a window there is no sign that the update finished.
 pub fn open_first_window(app: &App) {
     let first_of_version = crate::data::store::first_start_of_version(env!("CARGO_PKG_VERSION"));
-    if present() && std::env::args().any(|a| a == HIDDEN_ARG) && !first_of_version {
-        return;
+    let restored = app.update_restart().restored();
+    let hidden = std::env::args().any(|a| a == HIDDEN_ARG);
+    if window_at_start(restored.as_deref(), present(), hidden, first_of_version) {
+        open_window(app.handle());
     }
-    open_window(app.handle());
+}
+
+fn window_at_start(
+    restored: Option<&[RestoredWindow]>,
+    tray: bool,
+    hidden: bool,
+    first_of_version: bool,
+) -> bool {
+    // Without a tray there would be no way to a window
+    if !tray {
+        return true;
+    }
+    match restored {
+        Some(windows) => windows.iter().any(|w| w.label == LABEL && w.visible),
+        None => !hidden || first_of_version,
+    }
+}
+
+/// The window there is now; None while it is closed.
+pub fn window_id(app: &AppHandle) -> Option<u32> {
+    app.get_webview_window(LABEL)
+        .map(|_| WINDOWS.load(Ordering::SeqCst))
 }
 
 /// Brings the window to the front. Closing the window destroys it with its WebView (a hidden WebView
@@ -255,6 +283,7 @@ pub fn open_window(app: &AppHandle) {
         };
         match WebviewWindowBuilder::from_config(&app, &config).and_then(|b| b.build()) {
             Ok(w) => {
+                WINDOWS.fetch_add(1, Ordering::SeqCst);
                 let _ = w.set_focus();
                 #[cfg(windows)]
                 refresh_approval_badge(&app);
@@ -267,7 +296,29 @@ pub fn open_window(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::DESKTOP_FILES;
+    use super::{window_at_start, RestoredWindow, DESKTOP_FILES};
+
+    #[test]
+    fn an_update_brings_back_the_window_only_when_there_was_one() {
+        let main = |visible| {
+            [RestoredWindow {
+                label: "main".into(),
+                visible,
+            }]
+        };
+        // Restored, whatever the arguments and the version say
+        for (hidden, first) in [(false, false), (true, true)] {
+            assert!(window_at_start(Some(&main(true)), true, hidden, first));
+            assert!(!window_at_start(Some(&main(false)), true, hidden, first));
+            assert!(!window_at_start(Some(&[]), true, hidden, first));
+        }
+        // Without a tray there is a window at any rate
+        assert!(window_at_start(Some(&[]), false, true, false));
+        // Not after an update: hidden at login, unless the version is new
+        assert!(window_at_start(None, true, false, false));
+        assert!(!window_at_start(None, true, true, false));
+        assert!(window_at_start(None, true, true, true));
+    }
 
     /// The number goes to the .desktop files the .deb installs: Tauri's (named after productName) and the one named
     /// like the window's app_id (the binary's name). A rename of either would silently lose the number.

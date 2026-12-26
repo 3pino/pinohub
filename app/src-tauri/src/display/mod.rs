@@ -43,7 +43,7 @@ pub(crate) mod vdd;
 use options::Options as Chosen;
 use serde::Serialize;
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, OnceLock};
 use tauri::{AppHandle, Emitter, State};
 use tokio::sync::watch;
 
@@ -100,6 +100,8 @@ struct Inner {
 pub struct Display {
     inner: Arc<Mutex<Inner>>,
     joined: control::Joined,
+    /// Where a session is registered as work in progress (none in the tests).
+    app: Arc<OnceLock<AppHandle>>,
 }
 
 impl Default for Display {
@@ -117,6 +119,7 @@ impl Display {
                 generation: 0,
             })),
             joined: control::Joined::default(),
+            app: Arc::default(),
         }
     }
 
@@ -184,7 +187,13 @@ impl Display {
             inner.generation
         };
         let display = self.clone();
+        // An update asks before it ends the use
+        let work = self.app.get().map(|app| {
+            use tauri_plugin_update_restart::{UpdateRestartExt, WorkKind};
+            app.update_restart().begin(WorkKind::Display)
+        });
         tauri::async_runtime::spawn(async move {
+            let _work = work;
             let report: session::Report = {
                 let display = display.clone();
                 Arc::new(move |update| display.apply(generation, update))
@@ -286,6 +295,7 @@ pub fn display_dialog_requested() -> Requested {
 
 /// The line for the device's dialog, and (Windows) the question when a device is joined.
 pub fn start_background(app: &AppHandle, display: Display) {
+    let _ = display.app.set(app.clone());
     #[cfg(windows)]
     {
         use tauri::Manager;
@@ -304,8 +314,6 @@ pub fn start_background(app: &AppHandle, display: Display) {
         let control_port = control::start(display, own);
         offer::watch(app.clone(), control_port);
     }
-    #[cfg(not(windows))]
-    let _ = (app, display);
 }
 
 #[tauri::command]

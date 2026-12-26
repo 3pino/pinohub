@@ -37,9 +37,11 @@ const AUTH_KEY: &str = "authKey";
 /// The keys of settings.jsonc.
 const SETTING_KEYS: [&str; 5] = [SERVER, "beta", "onboarded", TUNNEL, "display"];
 /// Keys of `local/state.json`: what the last notification about the administrator rights was for, the digests of
-/// the old folder's values, the settings as last read, and what installs left that the screen has not shown yet.
+/// the old folder's values, the settings as last read, and how installs ended that the screen has not shown yet
+/// (`installNotices`: as the versions before kept it).
 const NOTICE: &str = "tunnelNotice";
 const INSTALL_NOTICES: &str = "installNotices";
+const INSTALL_RESULTS: &str = "installResults";
 const LEGACY: &str = "legacy";
 const LAST: &str = "settings";
 /// The old config.json's values that an older version can change, besides the tunnel's choices.
@@ -823,28 +825,55 @@ fn set_state_in(layout: &Layout, key: &str, value: Value) -> Result<(), String> 
     }
 }
 
-/// What installs left to the user before Pinohub started again for its own update, for that start to show.
-#[cfg(any(target_os = "linux", test))]
+/// What installs left to the user before Pinohub started again for its own update, as the versions before kept it.
+#[cfg(test)]
 pub(crate) fn set_install_notices_in(layout: &Layout, notices: Value) -> Result<(), String> {
     set_state_in(layout, INSTALL_NOTICES, notices)
 }
 
-/// What [`set_install_notices_in`] kept, removed: it is shown once.
-#[cfg(any(windows, target_os = "linux", test))]
+/// What an older version kept, removed: it is shown once.
 pub(crate) fn take_install_notices_in(layout: &Layout) -> Option<Value> {
+    take_state_in(layout, INSTALL_NOTICES)
+}
+
+/// Keeps how installs ended (objects with an `id`) for the screen that could not be told; a later result of an app
+/// replaces the earlier one.
+pub(crate) fn add_install_results_in(layout: &Layout, results: Vec<Value>) -> Result<(), String> {
+    let mut kept = match take_state_in(layout, INSTALL_RESULTS) {
+        Some(Value::Object(kept)) => kept,
+        _ => Map::new(),
+    };
+    for result in results {
+        if let Some(id) = result.get("id").and_then(Value::as_str) {
+            kept.insert(id.to_owned(), result.clone());
+        }
+    }
+    set_state_in(layout, INSTALL_RESULTS, Value::Object(kept))
+}
+
+/// What [`add_install_results_in`] kept, removed: it is shown once.
+pub(crate) fn take_install_results_in(layout: &Layout) -> Vec<Value> {
+    match take_state_in(layout, INSTALL_RESULTS) {
+        Some(Value::Object(kept)) => kept.into_iter().map(|(_, result)| result).collect(),
+        _ => Vec::new(),
+    }
+}
+
+/// The state's value of `key`, removed.
+fn take_state_in(layout: &Layout, key: &str) -> Option<Value> {
     let _guard = lock();
     let Some(app) = layout.unified() else {
-        if !old_values(&layout.roots).contains_key(INSTALL_NOTICES) {
+        if !old_values(&layout.roots).contains_key(key) {
             return None;
         }
         let mut found = None;
-        if let Err(e) = write_old(&layout.roots, |map| found = map.remove(INSTALL_NOTICES)) {
+        if let Err(e) = write_old(&layout.roots, |map| found = map.remove(key)) {
             crate::diag::warn("data", &e);
         }
         return found;
     };
     let mut state = state(app);
-    let found = state.remove(INSTALL_NOTICES)?;
+    let found = state.remove(key)?;
     write_state(app, &state);
     Some(found)
 }
@@ -986,12 +1015,16 @@ pub fn set_notice(what: &str) -> Result<(), String> {
     set_notice_in(&current()?, what)
 }
 
-#[cfg(target_os = "linux")]
-pub fn set_install_notices(notices: Value) -> Result<(), String> {
-    set_install_notices_in(&current()?, notices)
+pub fn add_install_results(results: Vec<Value>) -> Result<(), String> {
+    add_install_results_in(&current()?, results)
 }
 
-#[cfg(any(windows, target_os = "linux"))]
+pub fn take_install_results() -> Vec<Value> {
+    current()
+        .map(|layout| take_install_results_in(&layout))
+        .unwrap_or_default()
+}
+
 pub fn take_install_notices() -> Option<Value> {
     take_install_notices_in(&current().ok()?)
 }

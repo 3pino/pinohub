@@ -21,9 +21,13 @@ export const PC_APPS = ['pinohub', 'disnans', 'fixplor', 'kakiume', 'offsave'];
  * What pinohub knows of installing each PC app, which apps.json does not say (a missing one is the default):
  * `product`: the name the installer gives the app (the deb's package, its executable and the Windows uninstall key:
  * `productName` of tauri.conf.json; the id by default), `machineWide`: whether the installer is for every user of the PC, so it asks for administrator rights,
- * `afterInstall`: what the app needs once installed or updated (`AfterInstall` in apps/catalog.rs; nothing by default).
+ * `afterInstall`: what the app needs once installed or updated (`AfterInstall` in apps/catalog.rs; nothing by default),
+ * `tray`: whether it stays in the tray with its window closed and starts that way with `--hidden` (not by default).
  */
 export const PC_TRAITS = {
+  pinohub: { tray: true },
+  disnans: { tray: true },
+  fixplor: { tray: true },
   // An input method goes into the system, and the running one has to be restarted
   kakiume: { product: 'kakiume-tool', machineWide: true, afterInstall: 'ReloadIme' },
 };
@@ -51,9 +55,9 @@ export function pc(apps) {
   const entries = PC_APPS.map((id) => {
     const a = apps.find((x) => x.id === id);
     if (!a?.updaterPubkey) throw new Error(`apps.json: ${id} has no updaterPubkey`);
-    const t = { product: a.id, machineWide: false, afterInstall: null, ...PC_TRAITS[id] };
+    const t = { product: a.id, machineWide: false, afterInstall: null, tray: false, ...PC_TRAITS[id] };
     const after = t.afterInstall ? `Some(AfterInstall::${t.afterInstall})` : 'None';
-    return `    Entry {\n        id: ${rs(a.id)},\n        name: ${rs(a.name)},\n        identifier: ${rs(a.identifier)},\n        repo: ${rs(a.repo)},\n        pubkey: ${rs(a.updaterPubkey)},\n        description: ${rs(a.description)},\n        product: ${rs(t.product)},\n        machine_wide: ${t.machineWide},\n        after_install: ${after},\n    },`;
+    return `    Entry {\n        id: ${rs(a.id)},\n        name: ${rs(a.name)},\n        identifier: ${rs(a.identifier)},\n        repo: ${rs(a.repo)},\n        pubkey: ${rs(a.updaterPubkey)},\n        description: ${rs(a.description)},\n        product: ${rs(t.product)},\n        machine_wide: ${t.machineWide},\n        after_install: ${after},\n        tray: ${t.tray},\n    },`;
   });
   return `// ${HEADER}\n\n/// The apps pinohub installs on a PC, itself first.\npub const ENTRIES: [Entry; ${entries.length}] = [\n${entries.join('\n')}\n];\n`;
 }

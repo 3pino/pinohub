@@ -4,18 +4,23 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Apps from './Apps.svelte';
 import { catalog } from '../lib/catalog.svelte';
-import type { BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from '../lib/native';
+import type { AppWork, BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from '../lib/native';
 
 /** The device: what is installed on it, and how the installs under way are answered. */
 const device = vi.hoisted(() => ({
   android: false,
   installed: {} as Record<string, string>,
+  /** The Pinohub that is installed and not yet running (Linux). */
+  pending: null as string | null,
   /** Reads of the list are not answered. */
   hold: false,
   states: {} as Record<string, InstallPhase>,
   done: [] as BatchInstallResult[],
   installs: new Map<string, (r: InstallResult) => void>(),
-  batch: null as null | ((r: { results: BatchInstallResult[] }) => void),
+  batch: null as null | ((r: { results: BatchInstallResult[]; restarting?: boolean }) => void),
+  /** A PC: the work in progress an update would interrupt. */
+  work: [] as AppWork[],
+  confirm: vi.fn(async (_opts: { title: string; body: string; okLabel: string }) => true),
 }));
 
 const NAMES: Record<string, string> = { disnans: 'Disnans', fixplor: 'Fixplor', pinohub: 'Pinohub' };
@@ -38,17 +43,19 @@ vi.mock('../lib/native', () => ({
         latest: checkLatest ? LATEST[id] : null,
         latestError: null,
         icon: null,
+        pending: id === 'pinohub' ? device.pending : null,
       }));
       return Promise.resolve({ apps, beta: false });
     },
     shizukuStatus: async () => ({ state: 'ready', manager: null, icon: null }),
     installApp: (id: string) => new Promise<InstallResult>((resolve) => device.installs.set(id, resolve)),
-    installApps: () => new Promise<{ results: BatchInstallResult[] }>((resolve) => (device.batch = resolve)),
+    installApps: () => new Promise<{ results: BatchInstallResult[]; restarting?: boolean }>((resolve) => (device.batch = resolve)),
+    updateWork: async () => device.work,
     installStatus: async () => ({ states: { ...device.states }, done: [...device.done] }),
   },
 }));
 vi.mock('../lib/hub.svelte', () => ({ hub: { apps: [], refresh: vi.fn() } }));
-vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), confirm: async () => true, openOnboarding: vi.fn() } }));
+vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), confirm: device.confirm, openOnboarding: vi.fn() } }));
 vi.mock('../lib/open', () => ({ openExternal: vi.fn() }));
 
 let page: ReturnType<typeof mount> | undefined;
@@ -56,11 +63,14 @@ let page: ReturnType<typeof mount> | undefined;
 beforeEach(() => {
   Object.assign(catalog, { apps: [], jobs: {}, results: {}, beta: null, checked: false, checking: false, shizuku: null });
   device.installed = { disnans: '1.0.0', fixplor: '1.0.0', pinohub: '0.3.0' };
+  device.pending = null;
   device.hold = false;
   device.states = {};
   device.done = [];
   device.installs.clear();
   device.batch = null;
+  device.work = [];
+  device.confirm.mockClear();
 });
 
 afterEach(async () => {
@@ -191,6 +201,19 @@ describe('「すべて更新」 on a PC', () => {
     expect(lines('Pinohub')).toContain(SKIPPED);
   });
 
+  it('shows Pinohub as waiting, not as 更新, while it has not restarted into what is installed (Linux)', async () => {
+    device.pending = '0.4.0';
+    page = mount(Apps, { target: document.body });
+    await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '待機中' }));
+    expect(listButton()!.textContent).toContain('すべて更新（2）');
+    expect(catalog.updates).toBe(2);
+
+    // A release newer than the installed one is offered
+    device.pending = '0.3.5';
+    await catalog.loadApps(true);
+    expect(shows('Pinohub')).toBe('更新');
+  });
+
   it('keeps Pinohub in progress while its installer ends the app (Windows)', async () => {
     await updateAll();
     device.states = { pinohub: 'installing' };
@@ -205,9 +228,39 @@ describe('「すべて更新」 on a PC', () => {
         { id: 'fixplor', ok: true, version: '1.2.0' },
         { id: 'pinohub', ok: true, version: '0.4.0' },
       ],
+      restarting: true,
     });
     await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '開く', Fixplor: '開く', Pinohub: 'インストール中' }));
     expect(listButton()).toBeUndefined();
+  });
+});
+
+describe('the question before an update', () => {
+  const update = (name: string) => row(name).querySelector('button')!.click();
+
+  it('is not asked on a PC without work in progress, not even for Pinohub', async () => {
+    device.android = false;
+    await open();
+    update('Pinohub');
+    await vi.waitFor(() => expect(device.installs.has('pinohub')).toBe(true));
+    expect(device.confirm).not.toHaveBeenCalled();
+  });
+
+  it('names the work on a PC', async () => {
+    device.android = false;
+    device.work = [{ id: 'fixplor', name: 'Fixplor', work: ['ファイル操作中'], mark: 'f:1' }];
+    await open();
+    update('Fixplor');
+    await vi.waitFor(() => expect(device.installs.has('fixplor')).toBe(true));
+    expect(device.confirm).toHaveBeenCalledWith({ title: '中断して更新しますか？', body: 'Fixplor: ファイル操作中', okLabel: '更新' });
+  });
+
+  it('still says on Android that Pinohub closes', async () => {
+    device.android = true;
+    await open();
+    update('Pinohub');
+    await vi.waitFor(() => expect(device.installs.has('pinohub')).toBe(true));
+    expect(device.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pinohub を更新しますか？' }));
   });
 });
 

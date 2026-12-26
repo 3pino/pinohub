@@ -8,13 +8,18 @@
 //! (`linux`, `windows`) -> the app's own step, if it has one (`after_install`). A file with a wrong
 //! signature is never installed. Downloads run in parallel across apps; only the OS install step waits
 //! its turn so package managers and prompts do not collide.
+//!
+//! An app that is running quits and is opened again around it (`running`), after the user's confirmation
+//! when that interrupts work (`update_work`, `confirm`).
 
 mod after_install;
 mod catalog;
+mod confirm;
 #[cfg(target_os = "linux")]
 mod linux;
 mod parse;
 mod release;
+mod running;
 mod signature;
 #[cfg(windows)]
 mod windows;
@@ -27,14 +32,18 @@ use windows as platform;
 use crate::data::store;
 use after_install::Notice;
 use catalog::Entry;
+use confirm::{Asker, ConfirmRequest};
+use running::{AppWork, Confirmed, Proc};
 use serde::Serialize;
 use serde_json::{json, Value};
 use std::{
     collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Mutex,
+    time::Duration,
 };
-use tauri::AppHandle;
+use tauri::{ipc::Channel, AppHandle, Emitter, Manager};
+use tauri_plugin_update_restart::{client, Status, UpdateRestartExt};
 
 /// What is installed on this PC.
 pub struct Installed {
@@ -58,6 +67,20 @@ impl Failure {
     pub fn install(message: String) -> Self {
         Self::new("install_failed", message)
     }
+
+    fn busy() -> Self {
+        Self::new("busy", "このアプリのインストールを実行中です")
+    }
+
+    /// Installed, but the app that ran before could not be started again.
+    fn launch(entry: &Entry) -> Self {
+        Self::new("launch_failed", format!("{} を開けませんでした", entry.name))
+    }
+
+    /// Left out because the user did not agree to interrupt its work: the screen says nothing.
+    fn cancelled() -> Self {
+        Self::new("cancelled", "")
+    }
 }
 
 #[derive(Serialize)]
@@ -73,6 +96,9 @@ pub struct App {
     latest_error: Option<String>,
     /// There is no launcher icon to read on a PC; the screen draws the app's logo.
     icon: Option<String>,
+    /// Pinohub's own, on Linux: the version that is installed and that it has not restarted into yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -113,12 +139,56 @@ async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App 
         latest,
         latest_error,
         icon: None,
+        pending: None,
     }
+}
+
+/// Linux: the version of Pinohub that was installed over the running one; it restarts into it once it can. None on
+/// Windows, where the installer ends the running one.
+async fn pending_self(app: &AppHandle) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Not a development build, whose program no package replaces
+            if !app.update_restart().status().replaced {
+                return None;
+            }
+            let installed = platform::installed(catalog::by_id(SELF_ID)?)?;
+            newer_than(&installed.version, env!("CARGO_PKG_VERSION"))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+/// The installed version, as a release names it (dpkg may write `~` for `-`), when it is newer than `than`.
+#[cfg(any(target_os = "linux", test))]
+fn newer_than(installed: &str, than: &str) -> Option<String> {
+    let installed = installed.replace('~', "-");
+    catalog::compare_versions(&installed, than)
+        .is_gt()
+        .then_some(installed)
 }
 
 /// The apps, what is installed, and (when asked) the latest versions.
 #[tauri::command]
-pub async fn catalog(check_latest: bool) -> CatalogReply {
+pub async fn catalog(app: AppHandle, check_latest: bool) -> CatalogReply {
+    let mut reply = list(check_latest).await;
+    let pending = pending_self(&app).await;
+    if let Some(own) = reply.apps.iter_mut().find(|a| a.id == SELF_ID) {
+        own.pending = pending;
+    }
+    reply
+}
+
+async fn list(check_latest: bool) -> CatalogReply {
     let beta = store::beta();
     let tasks: Vec<_> = catalog::ENTRIES
         .iter()
@@ -215,6 +285,15 @@ impl InstallJobs {
             .remove(id);
     }
 
+    /// Whether an install of an app other than those of `ids` is going.
+    fn busy_besides(&self, ids: &[&str]) -> bool {
+        self.states
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .keys()
+            .any(|id| !ids.contains(&id.as_str()))
+    }
+
     fn snapshot(&self) -> BTreeMap<String, Phase> {
         self.states
             .lock()
@@ -293,145 +372,186 @@ fn verify_file(pubkey: &str, sig: &str, file: &Path) -> Result<(), Failure> {
     signature::verify(pubkey, sig, &data).map_err(|e| Failure::new("bad_signature", e))
 }
 
-/// Pinohub's own installer has started and the app is ending: the install lock stays taken, so no
+/// Pinohub's own install is in and the app is ending: the install lock stays taken, so no
 /// queued install starts another installer (or a UAC prompt) while the app closes.
 fn hold_until_exit(guard: tokio::sync::MutexGuard<'static, ()>) {
     std::mem::forget(guard);
 }
 
-/// What the install flows ask of the PC ([`Pc`]; the tests put a script there).
-trait Os {
-    /// The OS's way to install the checked file.
-    fn install(&self, entry: &'static Entry, file: &Path) -> Result<(), Failure>;
-    /// Pinohub's own: installs it, and the app ends or starts again.
-    fn install_self(&self, entry: &'static Entry, file: &Path) -> Result<(), Failure>;
-    /// The app's own step (`after_install`).
-    fn after_install(&self, entry: &'static Entry) -> Option<Notice>;
-    /// All the debs in one `pkexec dpkg -i`.
-    #[cfg(target_os = "linux")]
-    fn install_debs(&self, items: &[(&'static Entry, &str, &Path)]) -> Vec<Result<(), Failure>>;
-    /// Keeps what is left to the user for the next start of Pinohub, which shows it.
-    #[cfg(target_os = "linux")]
-    fn keep_notices(&self, notices: &BTreeMap<String, Notice>);
-    /// Ends Pinohub and starts it again, after its own deb went in.
-    #[cfg(target_os = "linux")]
-    fn restart(&self);
+/// Takes the OS's install step, showing the apps as waiting while another install has it. Not for an async context.
+fn install_lock(ids: &[&str]) -> tokio::sync::MutexGuard<'static, ()> {
+    if let Ok(guard) = INSTALL_LOCK.try_lock() {
+        return guard;
+    }
+    for id in ids {
+        JOBS.set_phase(id, Phase::Waiting);
+    }
+    INSTALL_LOCK.blocking_lock()
 }
 
-/// This PC.
-struct Pc(AppHandle);
+/// Pinohub's own update ends the app: the installs that are not of this batch go first.
+fn wait_for_other_installs(ids: &[&str]) {
+    while JOBS.busy_besides(ids) {
+        std::thread::sleep(Duration::from_millis(200));
+    }
+}
 
-impl Os for Pc {
-    fn install(&self, entry: &'static Entry, file: &Path) -> Result<(), Failure> {
-        platform::install(entry, file)
+/// This PC, for `running`.
+struct Pc {
+    app: AppHandle,
+    /// The screen that asked for the update; None when nothing is to be asked.
+    asker: Option<Asker>,
+}
+
+impl running::Os for Pc {
+    fn exe(&self, entry: &Entry) -> Option<PathBuf> {
+        platform::exe(entry)
     }
 
-    fn install_self(&self, entry: &'static Entry, file: &Path) -> Result<(), Failure> {
-        platform::install_self(entry, file, &self.0)
+    fn status(&self, entry: &Entry) -> Result<Status, client::Error> {
+        tauri::async_runtime::block_on(client::status(entry.id))
+    }
+
+    fn own_status(&self) -> Option<Status> {
+        Some(self.app.update_restart().status())
+    }
+
+    fn tailnet(&self) -> bool {
+        self.app
+            .try_state::<crate::tunnel::Tunnel>()
+            .is_some_and(|tunnel| tunnel.status().state == "running")
+    }
+
+    fn ask(&self, apps: &[AppWork]) -> bool {
+        self.asker.as_ref().is_some_and(|asker| asker.ask(apps))
+    }
+
+    fn processes(&self, exe: &Path) -> Vec<Proc> {
+        platform::processes(exe)
+    }
+
+    fn launch(&self, entry: &'static Entry, hidden: bool) -> Result<(), String> {
+        platform::launch(entry, hidden)
     }
 
     fn after_install(&self, entry: &'static Entry) -> Option<Notice> {
         after_install::run(entry)
     }
 
-    #[cfg(target_os = "linux")]
+    fn keep_results(&self, results: &[BatchItemResult]) {
+        keep_results(results);
+    }
+}
+
+#[cfg(windows)]
+impl running::WindowsOs for Pc {
+    fn install(&self, entry: &'static Entry, file: &Path) -> Result<(), Failure> {
+        platform::install(entry, file)
+    }
+
+    fn exit(&self, entry: &Entry, confirmed: Option<&str>) -> Result<client::Exit, client::Error> {
+        tauri::async_runtime::block_on(client::exit(entry.id, confirmed))
+    }
+
+    fn has_window(&self, processes: &[Proc]) -> bool {
+        platform::has_window(processes)
+    }
+
+    fn prepare(
+        &self,
+        confirmed: Option<&str>,
+    ) -> Result<tauri_plugin_update_restart::PrepareOutcome, String> {
+        tauri::async_runtime::block_on(self.app.update_restart().prepare(confirmed))
+            .map_err(|e| e.to_string())
+    }
+
+    fn install_self(&self, file: &Path) -> Result<(), Failure> {
+        platform::install_self(file, &self.app)
+    }
+
+    fn abort(&self) {
+        self.app.update_restart().abort();
+    }
+}
+
+#[cfg(target_os = "linux")]
+impl running::LinuxOs for Pc {
     fn install_debs(&self, items: &[(&'static Entry, &str, &Path)]) -> Vec<Result<(), Failure>> {
         platform::install_debs(items)
     }
 
-    #[cfg(target_os = "linux")]
-    fn keep_notices(&self, notices: &BTreeMap<String, Notice>) {
-        if let Err(e) = store::set_install_notices(json!(notices)) {
-            crate::diag::warn("apps", &format!("keeping what installs left: {e}"));
-        }
+    fn restart(
+        &self,
+        entry: &Entry,
+        confirmed: Option<&str>,
+    ) -> Result<client::Restart, client::Error> {
+        tauri::async_runtime::block_on(client::restart(entry.id, confirmed))
     }
 
-    #[cfg(target_os = "linux")]
-    fn restart(&self) {
-        platform::restart_self(&self.0)
+    fn terminate(&self, processes: &[Proc]) -> bool {
+        platform::terminate(processes)
+    }
+
+    fn restart_self(
+        &self,
+        confirmed: Option<&str>,
+    ) -> Result<tauri_plugin_update_restart::RestartOutcome, String> {
+        tauri::async_runtime::block_on(self.app.update_restart().restart(confirmed))
+            .map_err(|e| e.to_string())
+    }
+
+    fn forget_results(&self) {
+        store::take_install_results();
+    }
+
+    fn restart_later(&self, confirmed: &Confirmed) {
+        restart_once_clear(self.app.clone(), confirmed.clone());
+    }
+
+    fn installing(&self) -> bool {
+        !JOBS.snapshot().is_empty()
+    }
+
+    fn pause(&self, time: Duration) {
+        std::thread::sleep(time);
     }
 }
 
-/// One app: the OS's install, then the app's own step. Pinohub, which has none, installs and starts again at once.
-fn install_one(
-    os: &impl Os,
-    entry: &'static Entry,
-    file: &Path,
-) -> Result<Option<Notice>, Failure> {
-    if entry.id == SELF_ID {
-        return os.install_self(entry, file).map(|()| None);
-    }
-    os.install(entry, file)?;
-    Ok(os.after_install(entry))
+/// Linux: Pinohub restarts by itself once nothing it would cut is left (`running::restart_when_clear`). The plugin,
+/// which only knows Pinohub's own work, is held back meanwhile.
+#[cfg(target_os = "linux")]
+fn restart_once_clear(app: AppHandle, confirmed: Confirmed) {
+    let hold = app.update_restart().hold_restart();
+    std::thread::spawn(move || {
+        let _hold = hold;
+        running::restart_when_clear(&Pc { app, asker: None }, &confirmed);
+    });
 }
 
-async fn run_install(app: AppHandle, id: &str) -> Result<(String, Option<Notice>), Failure> {
-    let entry = catalog::by_id(id)
-        .ok_or_else(|| Failure::new("unknown_app", format!("unknown app: {id}")))?;
-    let _job = JobGuard::start(&JOBS, entry.id)
-        .ok_or_else(|| Failure::new("busy", "このアプリのインストールを実行中です"))?;
+/// Linux, for the screen's own update button once it installed Pinohub: restarting now would cut another app's work
+/// over its tailnet or an install that goes on, or what must not be lost could not be saved. Pinohub restarts by itself
+/// once it can. `confirmed`: the work the user agreed to interrupt.
+#[tauri::command]
+pub fn restart_when_clear(app: AppHandle, confirmed: Confirmed) {
+    #[cfg(target_os = "linux")]
+    restart_once_clear(app, confirmed);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, confirmed);
+}
 
-    let tag = release::latest_tag(entry, store::beta(), platform::PACKAGE)
-        .await
-        .map_err(|e| Failure::new("download_failed", e))?
-        .ok_or_else(|| Failure::new("no_release", ""))?;
-    let version = catalog::version_of(&tag).to_string();
-    let is_self = entry.id == SELF_ID;
-    if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
-        return Err(Failure::new("no_release", ""));
+/// What Pinohub starts gets the home folder as its working folder, not the one Pinohub happens to be in.
+fn at_home(command: &mut std::process::Command) -> &mut std::process::Command {
+    if let Some(home) = dirs::home_dir() {
+        command.current_dir(home);
     }
-    let name = entry.asset_name(&version, platform::PACKAGE);
+    command
+}
 
-    let dir = downloads_dir(entry.id).map_err(|e| Failure::new("download_failed", e))?;
-    let mut dir_guard = DirGuard {
-        path: dir.clone(),
-        keep: false,
-    };
-    let file = dir.join(&name);
-    let url = entry.download_url(&tag, &name);
-    release::download(&url, &file)
-        .await
-        .map_err(|e| Failure::new("download_failed", e))?;
-    let sig = release::fetch_text(&format!("{url}.sig"))
-        .await
-        .map_err(|e| Failure::new("download_failed", format!("署名: {e}")))?;
-
-    let pubkey = entry.pubkey;
-    {
-        let file = file.clone();
-        let sig = sig.clone();
-        tauri::async_runtime::spawn_blocking(move || verify_file(pubkey, &sig, &file))
-            .await
-            .map_err(|e| Failure::install(e.to_string()))??;
+fn keep_results(results: &[BatchItemResult]) {
+    let results = results.iter().map(|result| json!(result)).collect();
+    if let Err(e) = store::add_install_results(results) {
+        crate::diag::warn("apps", &format!("keeping how the installs went: {e}"));
     }
-
-    let install_guard = match INSTALL_LOCK.try_lock() {
-        Ok(guard) => guard,
-        Err(_) => {
-            JOBS.set_phase(entry.id, Phase::Waiting);
-            INSTALL_LOCK.lock().await
-        }
-    };
-    JOBS.set_phase(entry.id, Phase::Installing);
-
-    let installed = {
-        let file = file.clone();
-        let os = Pc(app);
-        tauri::async_runtime::spawn_blocking(move || -> Result<Option<Notice>, Failure> {
-            // Once more, now that it is this file's turn
-            verify_file(pubkey, &sig, &file)?;
-            // For Pinohub the app ends and starts again (the detached installer on Windows still reads the file)
-            install_one(&os, entry, &file)
-        })
-        .await
-        .map_err(|e| Failure::install(e.to_string()))?
-    };
-    if is_self && installed.is_ok() {
-        dir_guard.keep = true;
-        hold_until_exit(install_guard);
-    }
-    let notice = installed?;
-    Ok((version, notice))
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
@@ -445,22 +565,19 @@ pub struct BatchItemResult {
     code: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     message: Option<String>,
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    needs_restart: bool,
     /// Installed, but the app's step after it left something to the user.
     #[serde(skip_serializing_if = "Option::is_none")]
     notice: Option<Notice>,
 }
 
 impl BatchItemResult {
-    fn ok(id: &str, version: String, needs_restart: bool) -> Self {
+    fn ok(id: &str, version: String) -> Self {
         Self {
             id: id.to_string(),
             ok: true,
             version: Some(version),
             code: None,
             message: None,
-            needs_restart,
             notice: None,
         }
     }
@@ -477,31 +594,29 @@ impl BatchItemResult {
             version: None,
             code: Some(f.code.to_string()),
             message: Some(f.message),
-            needs_restart: false,
             notice: None,
         }
     }
 }
 
-/// Pinohub's own update ends or restarts the app, so a batch installs it only when every other app in
-/// the batch made it (the user sees the failure first).
-fn self_held_back(results: &[BatchItemResult]) -> bool {
-    results.iter().any(|r| !r.ok)
-}
-
-fn skipped_self() -> BatchItemResult {
-    BatchItemResult::err(
-        SELF_ID,
-        Failure::new(
+/// Why Pinohub's own update is left out of a batch: it ends or restarts Pinohub, so it goes in only when every other
+/// app of the batch made it (the user sees what failed first).
+fn held_back(results: &[BatchItemResult]) -> Option<Failure> {
+    let failed = |r: &BatchItemResult| !r.ok && r.code.as_deref() != Some("cancelled");
+    if results.iter().any(failed) {
+        return Some(Failure::new(
             "skipped",
             "他のアプリの更新に失敗したため、Pinohub の更新を中止しました",
-        ),
-    )
+        ));
+    }
+    results.iter().any(|r| !r.ok).then(Failure::cancelled)
 }
 
 #[derive(Serialize)]
 pub struct BatchInstallReply {
     results: Vec<BatchItemResult>,
+    /// Pinohub is ending or restarting for its own update: its new start shows the results.
+    restarting: bool,
 }
 
 struct PreparedApp {
@@ -510,64 +625,125 @@ struct PreparedApp {
     file: PathBuf,
     /// The signature the file was checked against (checked again right before the install).
     sig: String,
+    /// The two guards are held until the app's install is over: dropping them removes the download and ends the job.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     dir_guard: DirGuard,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     job_guard: JobGuard<'static>,
 }
 
-/// The Linux batch once the files are checked: the debs in one go, each app's own step, and only then Pinohub's
-/// restart for its own update. The restart answers nothing to the screen, so what a step left to the user is kept for
-/// the new start to show.
+/// Linux: the debs in one `pkexec dpkg -i`, then `running`. Whether Pinohub restarts.
 #[cfg(target_os = "linux")]
-fn install_ready_debs(os: &impl Os, debs: Vec<PreparedApp>, results: &mut Vec<BatchItemResult>) {
-    // (When nothing is left, install_debs runs nothing and answers no outcome)
-    let refs: Vec<(&'static Entry, &str, &Path)> = debs
+fn install_prepared(
+    pc: &Pc,
+    prepared: Vec<PreparedApp>,
+    confirmed: &mut Confirmed,
+    results: &mut Vec<BatchItemResult>,
+) -> bool {
+    if prepared.is_empty() {
+        return false;
+    }
+    let ids: Vec<&str> = prepared.iter().map(|p| p.entry.id).collect();
+    if ids.contains(&SELF_ID) {
+        wait_for_other_installs(&ids);
+    }
+    let install_guard = install_lock(&ids);
+    for id in &ids {
+        JOBS.set_phase(id, Phase::Installing);
+    }
+    // Pinohub does not restart by itself into its new version while the other apps are still being handled
+    let _hold = pc.app.update_restart().hold_restart();
+    // Each file once more right before dpkg, with the lock held (they waited in the cache)
+    let mut ready = Vec::new();
+    for item in prepared {
+        match verify_file(item.entry.pubkey, &item.sig, &item.file) {
+            Ok(()) => ready.push(item),
+            Err(f) => {
+                let failed = BatchItemResult::err(item.entry.id, f);
+                JOBS.keep(&failed);
+                results.push(failed);
+            }
+        }
+    }
+    let own = ready.iter().position(|p| p.entry.id == SELF_ID);
+    if let Some((i, reason)) = own.zip(held_back(results)) {
+        drop(ready.remove(i));
+        let skipped = BatchItemResult::err(SELF_ID, reason);
+        // Before dpkg: its password prompt may stay open for a while
+        JOBS.keep(&skipped);
+        results.push(skipped);
+    }
+    let items: Vec<(&'static Entry, &str, &Path)> = ready
         .iter()
         .map(|p| (p.entry, p.version.as_str(), p.file.as_path()))
         .collect();
-    let outcomes: Vec<Result<Option<Notice>, Failure>> = os
-        .install_debs(&refs)
-        .into_iter()
-        .zip(&refs)
-        .map(|(outcome, &(entry, ..))| outcome.map(|()| os.after_install(entry)))
-        .collect();
+    let restarting = running::install_linux(pc, &items, confirmed, results);
+    if restarting {
+        hold_until_exit(install_guard);
+    }
+    restarting
+}
 
-    let mut self_succeeded = false;
-    let mut other_failed = results.iter().any(|r| !r.ok);
-    let mut finished = Vec::new();
-    for (item, outcome) in debs.into_iter().zip(outcomes) {
-        let PreparedApp {
-            entry,
-            version,
-            dir_guard,
-            job_guard,
-            ..
-        } = item;
-        drop(dir_guard);
-        drop(job_guard);
-        match outcome {
-            Ok(_) if entry.id == SELF_ID => self_succeeded = true,
-            Err(_) if entry.id != SELF_ID => other_failed = true,
-            _ => {}
+/// Windows: one app after another (`running`), Pinohub last. Whether Pinohub ends.
+#[cfg(windows)]
+fn install_prepared(
+    pc: &Pc,
+    prepared: Vec<PreparedApp>,
+    confirmed: &mut Confirmed,
+    results: &mut Vec<BatchItemResult>,
+) -> bool {
+    // Work that began during the downloads
+    let ids: Vec<&str> = prepared.iter().map(|p| p.entry.id).collect();
+    let left_out = running::recheck(pc, &ids, confirmed);
+    let (cancelled, prepared): (Vec<_>, Vec<_>) = prepared
+        .into_iter()
+        .partition(|p| left_out.contains(p.entry.id));
+    for item in cancelled {
+        let result = BatchItemResult::err(item.entry.id, Failure::cancelled());
+        drop(item);
+        JOBS.keep(&result);
+        results.push(result);
+    }
+    let (own, others): (Vec<_>, Vec<_>) = prepared.into_iter().partition(|p| p.entry.id == SELF_ID);
+
+    for item in others {
+        let _install_guard = install_lock(&[item.entry.id]);
+        JOBS.set_phase(item.entry.id, Phase::Installing);
+        let done = verify_file(item.entry.pubkey, &item.sig, &item.file)
+            .and_then(|()| running::install_windows(pc, item.entry, &item.file, confirmed));
+        let result = match done {
+            Ok(notice) => {
+                BatchItemResult::ok(item.entry.id, item.version.clone()).with_notice(notice)
+            }
+            Err(f) => BatchItemResult::err(item.entry.id, f),
+        };
+        drop(item);
+        // Told now: the next app's install takes a while
+        JOBS.keep(&result);
+        results.push(result);
+    }
+
+    let mut restarting = false;
+    for mut item in own {
+        if let Some(reason) = held_back(results) {
+            results.push(BatchItemResult::err(SELF_ID, reason));
+            continue;
         }
-        finished.push((entry.id, version, outcome));
-    }
-    for (id, version, outcome) in finished {
-        results.push(match outcome {
-            Ok(notice) => BatchItemResult::ok(id, version, id == SELF_ID && other_failed)
-                .with_notice(notice),
-            Err(f) => BatchItemResult::err(id, f),
-        });
-    }
-    if self_succeeded && !other_failed {
-        let left: BTreeMap<String, Notice> = results
-            .iter()
-            .filter_map(|r| Some((r.id.clone(), r.notice?)))
-            .collect();
-        if !left.is_empty() {
-            os.keep_notices(&left);
+        wait_for_other_installs(&[SELF_ID]);
+        let install_guard = install_lock(&[SELF_ID]);
+        JOBS.set_phase(SELF_ID, Phase::Installing);
+        if let Err(f) = verify_file(item.entry.pubkey, &item.sig, &item.file) {
+            results.push(BatchItemResult::err(SELF_ID, f));
+            continue;
         }
-        os.restart();
+        restarting = running::update_self(pc, &item.version, &item.file, confirmed, results);
+        if restarting {
+            // The detached installer still reads the file
+            item.dir_guard.keep = true;
+            hold_until_exit(install_guard);
+        }
     }
+    restarting
 }
 
 /// Deduplicates app ids preserving order and moves `self_id` to the end.
@@ -601,7 +777,10 @@ async fn prepare_app(
     let version = catalog::version_of(&tag).to_string();
     let is_self = entry.id == SELF_ID;
     if is_self && !catalog::compare_versions(&version, env!("CARGO_PKG_VERSION")).is_gt() {
-        return Err(BatchItemResult::err(entry.id, Failure::new("no_release", "")));
+        return Err(BatchItemResult::err(
+            entry.id,
+            Failure::new("no_release", ""),
+        ));
     }
     let name = entry.asset_name(&version, platform::PACKAGE);
 
@@ -619,7 +798,10 @@ async fn prepare_app(
     let sig = release::fetch_text(&format!("{url}.sig"))
         .await
         .map_err(|e| {
-            BatchItemResult::err(entry.id, Failure::new("download_failed", format!("署名: {e}")))
+            BatchItemResult::err(
+                entry.id,
+                Failure::new("download_failed", format!("署名: {e}")),
+            )
         })?;
 
     let pubkey = entry.pubkey;
@@ -643,10 +825,26 @@ async fn prepare_app(
     })
 }
 
+/// The event that tells a window that there are results for it to take (`take_install_results`).
+const RESULTS_EVENT: &str = "pinohub://install-results";
+
 /// Downloads and verifies all target apps in parallel, then installs them.
 /// On Linux, all `.deb` packages share one `pkexec dpkg -i` call (at most one auth prompt).
-#[tauri::command]
-pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply {
+async fn install(
+    app: AppHandle,
+    ids: Vec<String>,
+    mut confirmed: Confirmed,
+    confirm: Channel<ConfirmRequest>,
+) -> BatchInstallReply {
+    let window = crate::tray::window_id(&app);
+    let pc = Pc {
+        app: app.clone(),
+        asker: Some(Asker {
+            channel: confirm,
+            app: app.clone(),
+            window,
+        }),
+    };
     let beta = store::beta();
     let ordered = dedupe_targets(ids, SELF_ID);
     let mut results = Vec::new();
@@ -661,10 +859,7 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
             continue;
         };
         let Some(job_guard) = JobGuard::start(&JOBS, entry.id) else {
-            results.push(BatchItemResult::err(
-                entry.id,
-                Failure::new("busy", "このアプリのインストールを実行中です"),
-            ));
+            results.push(BatchItemResult::err(entry.id, Failure::busy()));
             continue;
         };
         tasks.push(async move {
@@ -685,176 +880,115 @@ pub async fn install_apps(app: AppHandle, ids: Vec<String>) -> BatchInstallReply
         }
     }
 
-    #[cfg(target_os = "linux")]
-    {
-        let debs = prepared;
-        if !debs.is_empty() {
-            let _install_guard = match INSTALL_LOCK.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    for p in &debs {
-                        JOBS.set_phase(p.entry.id, Phase::Waiting);
-                    }
-                    INSTALL_LOCK.lock().await
-                }
-            };
-            for p in &debs {
-                JOBS.set_phase(p.entry.id, Phase::Installing);
-            }
-            // Each file once more right before dpkg, with the lock held (they waited in the cache)
-            let checks: Vec<(&'static str, String, PathBuf)> = debs
-                .iter()
-                .map(|p| (p.entry.pubkey, p.sig.clone(), p.file.clone()))
-                .collect();
-            let count = checks.len();
-            let rechecked: Vec<Result<(), Failure>> =
-                tauri::async_runtime::spawn_blocking(move || {
-                    checks
-                        .iter()
-                        .map(|(pubkey, sig, file)| verify_file(pubkey, sig, file))
-                        .collect::<Vec<_>>()
-                })
-                .await
-                .unwrap_or_else(|e| {
-                    let msg = e.to_string();
-                    (0..count)
-                        .map(|_| Err(Failure::install(msg.clone())))
-                        .collect()
-                });
-            let mut ready = Vec::new();
-            for (item, check) in debs.into_iter().zip(rechecked) {
-                match check {
-                    Ok(()) => ready.push(item),
-                    Err(f) => {
-                        let failed = BatchItemResult::err(item.entry.id, f);
-                        JOBS.keep(&failed);
-                        results.push(failed);
-                    }
-                }
-            }
-            // Pinohub restarts the app once installed: it goes in only when nothing else has failed
-            // (as on Windows and Android), else it waits for the next update
-            let self_at = ready.iter().position(|p| p.entry.id == SELF_ID);
-            if let Some(i) = self_at.filter(|_| self_held_back(&results)) {
-                drop(ready.remove(i));
-                let skipped = skipped_self();
-                // Before dpkg: its password prompt may stay open for a while
-                JOBS.keep(&skipped);
-                results.push(skipped);
-            }
-            let ids: Vec<&'static str> = ready.iter().map(|p| p.entry.id).collect();
-            let before = results.clone();
-            let os = Pc(app.clone());
-            results = tauri::async_runtime::spawn_blocking(move || {
-                install_ready_debs(&os, ready, &mut results);
-                results
-            })
-            .await
-            .unwrap_or_else(|e| {
-                let msg = e.to_string();
-                let failed = ids
-                    .into_iter()
-                    .map(|id| BatchItemResult::err(id, Failure::install(msg.clone())));
-                before.into_iter().chain(failed).collect()
-            });
-        }
+    let ids: Vec<&'static str> = prepared.iter().map(|p| p.entry.id).collect();
+    let before = results.clone();
+    let (results, restarting) = tauri::async_runtime::spawn_blocking(move || {
+        let restarting = install_prepared(&pc, prepared, &mut confirmed, &mut results);
+        (results, restarting)
+    })
+    .await
+    .unwrap_or_else(|e| {
+        let msg = e.to_string();
+        let failed = ids
+            .into_iter()
+            .map(|id| BatchItemResult::err(id, Failure::install(msg.clone())));
+        (before.into_iter().chain(failed).collect(), false)
+    });
+
+    // The window that asked is gone: the next one shows the results
+    if !restarting && (window.is_none() || crate::tray::window_id(&app) != window) {
+        keep_results(&results);
+        let _ = app.emit(RESULTS_EVENT, ());
     }
-
-    #[cfg(windows)]
-    {
-        let (self_items, regular): (Vec<PreparedApp>, Vec<PreparedApp>) =
-            prepared.into_iter().partition(|p| p.entry.id == SELF_ID);
-
-        for item in regular {
-            let PreparedApp {
-                entry,
-                version,
-                file,
-                sig,
-                dir_guard,
-                job_guard,
-            } = item;
-            let _install_guard = match INSTALL_LOCK.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    JOBS.set_phase(entry.id, Phase::Waiting);
-                    INSTALL_LOCK.lock().await
-                }
-            };
-            JOBS.set_phase(entry.id, Phase::Installing);
-            let os = Pc(app.clone());
-            let res = tauri::async_runtime::spawn_blocking(
-                move || -> Result<Option<Notice>, Failure> {
-                    verify_file(entry.pubkey, &sig, &file)?;
-                    install_one(&os, entry, &file)
-                },
-            )
-            .await
-            .map_err(|e| Failure::install(e.to_string()))
-            .and_then(|r| r);
-            drop(dir_guard);
-            drop(job_guard);
-            let result = match res {
-                Ok(notice) => BatchItemResult::ok(entry.id, version, false).with_notice(notice),
-                Err(f) => BatchItemResult::err(entry.id, f),
-            };
-            // Told now: the next app's install takes a while
-            JOBS.keep(&result);
-            results.push(result);
-        }
-
-        let other_failed = self_held_back(&results);
-        for item in self_items {
-            let PreparedApp {
-                entry,
-                version,
-                file,
-                sig,
-                mut dir_guard,
-                job_guard,
-            } = item;
-            if other_failed {
-                drop(dir_guard);
-                drop(job_guard);
-                results.push(skipped_self());
-                continue;
-            }
-            let install_guard = match INSTALL_LOCK.try_lock() {
-                Ok(guard) => guard,
-                Err(_) => {
-                    JOBS.set_phase(entry.id, Phase::Waiting);
-                    INSTALL_LOCK.lock().await
-                }
-            };
-            JOBS.set_phase(entry.id, Phase::Installing);
-            let os = Pc(app.clone());
-            let res = tauri::async_runtime::spawn_blocking(
-                move || -> Result<Option<Notice>, Failure> {
-                    verify_file(entry.pubkey, &sig, &file)?;
-                    install_one(&os, entry, &file)
-                },
-            )
-            .await
-            .map_err(|e| Failure::install(e.to_string()))
-            .and_then(|r| r);
-            if res.is_ok() {
-                dir_guard.keep = true;
-                hold_until_exit(install_guard);
-            }
-            drop(dir_guard);
-            drop(job_guard);
-            match res {
-                Ok(_) => results.push(BatchItemResult::ok(entry.id, version, false)),
-                Err(f) => results.push(BatchItemResult::err(entry.id, f)),
-            }
-        }
+    BatchInstallReply {
+        results,
+        restarting,
     }
-
-    BatchInstallReply { results }
 }
 
-/// What installs left to the user before Pinohub started again for its own update, so that the screen never got it:
-/// the screen asks at its start and shows it once.
+/// Installs or updates the apps. `confirmed`: the work the user agreed to interrupt (`update_work`); `confirm`: where
+/// to ask about work that begins later.
+#[tauri::command]
+pub async fn install_apps(
+    app: AppHandle,
+    ids: Vec<String>,
+    confirmed: Confirmed,
+    confirm: Channel<ConfirmRequest>,
+) -> BatchInstallReply {
+    install(app, ids, confirmed, confirm).await
+}
+
+/// Downloads the latest version of the app, checks its signature and installs it.
+#[tauri::command]
+pub async fn install_app(
+    app: AppHandle,
+    id: String,
+    confirmed: Confirmed,
+    confirm: Channel<ConfirmRequest>,
+) -> Value {
+    let reply = install(app, vec![id.clone()], confirmed, confirm).await;
+    match reply.results.into_iter().find(|r| r.id == id) {
+        Some(result) => {
+            let mut value = json!(result);
+            value["restarting"] = reply.restarting.into();
+            value
+        }
+        None => json!({ "ok": false, "code": "install_failed", "message": "" }),
+    }
+}
+
+/// The work that updating the apps would interrupt, to be confirmed first; empty: nothing to ask.
+#[tauri::command]
+pub async fn update_work(app: AppHandle, ids: Vec<String>) -> Vec<AppWork> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let ids: Vec<&str> = ids.iter().map(String::as_str).collect();
+        running::survey(&Pc { app, asker: None }, &ids)
+    })
+    .await
+    .unwrap_or_default()
+}
+
+/// The answer to a question of an install that is going.
+#[tauri::command]
+pub fn answer_update_confirm(request: u64, ok: bool) {
+    confirm::answer(request, ok);
+}
+
+/// How installs ended whose screen could not be told: Pinohub restarted for its own update, or the window was closed.
+/// The screen asks and shows it once.
+#[tauri::command]
+pub async fn take_install_results(app: AppHandle) -> Vec<Value> {
+    let installed = pending_self(&app)
+        .await
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    check_own(store::take_install_results(), &installed)
+}
+
+/// Pinohub's own update is kept as done before its installer runs. A version newer than the installed one did not go
+/// in: Windows started the old one again.
+fn check_own(results: Vec<Value>, installed: &str) -> Vec<Value> {
+    let failed = |r: &Value| {
+        r["id"] == SELF_ID
+            && r["ok"] == true
+            && r["version"]
+                .as_str()
+                .is_some_and(|v| catalog::compare_versions(v, installed).is_gt())
+    };
+    results
+        .into_iter()
+        .map(|result| {
+            if failed(&result) {
+                let message = "インストーラーが完了しませんでした".into();
+                json!(BatchItemResult::err(SELF_ID, Failure::install(message)))
+            } else {
+                result
+            }
+        })
+        .collect()
+}
+
+/// What installs left to the user before an older Pinohub started again for its own update: the screen asks at its
+/// start and shows it once.
 #[tauri::command]
 pub fn take_install_notices() -> Value {
     store::take_install_notices().unwrap_or_else(|| json!({}))
@@ -869,36 +1003,59 @@ pub fn install_status() -> InstallStatusReply {
     }
 }
 
-/// Downloads the latest version of the app, checks its signature and installs it.
-#[tauri::command]
-pub async fn install_app(app: AppHandle, id: String) -> Value {
-    match run_install(app, &id).await {
-        Ok((version, notice)) => {
-            let mut reply = json!({ "ok": true, "version": version });
-            if let Some(notice) = notice {
-                reply["notice"] = json!(notice);
-            }
-            reply
-        }
-        Err(f) => json!({ "ok": false, "code": f.code, "message": f.message }),
-    }
-}
-
 /// Starts the app.
 #[tauri::command]
 pub async fn open_catalog_app(id: String) -> Value {
     let Some(entry) = catalog::by_id(&id) else {
         return json!({ "opened": false });
     };
-    let opened = tauri::async_runtime::spawn_blocking(move || platform::launch(entry).is_ok())
-        .await
-        .unwrap_or(false);
+    let opened =
+        tauri::async_runtime::spawn_blocking(move || platform::launch(entry, false).is_ok())
+            .await
+            .unwrap_or(false);
     json!({ "opened": opened })
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinohubs_update_that_did_not_go_in_is_not_told_as_done() {
+        let kept = vec![
+            json!({ "id": "fixplor", "ok": true, "version": "9.0.0" }),
+            json!({ "id": "pinohub", "ok": true, "version": "0.3.16-beta.11" }),
+        ];
+        // The installer failed, and the old version started again
+        let told = check_own(kept.clone(), "0.3.16-beta.10");
+        assert_eq!(told[0], kept[0]);
+        assert_eq!(told[1]["ok"], json!(false));
+        assert_eq!(told[1]["code"], json!("install_failed"));
+        // It went in (on Linux, also before Pinohub has restarted into it)
+        assert_eq!(check_own(kept.clone(), "0.3.16-beta.11"), kept);
+        assert_eq!(check_own(kept.clone(), "0.3.16"), kept);
+    }
+
+    #[test]
+    fn only_a_newer_installed_version_is_waited_for() {
+        let than = "0.3.16-beta.10";
+        assert_eq!(
+            newer_than("0.3.16~beta.11", than).as_deref(),
+            Some("0.3.16-beta.11")
+        );
+        assert_eq!(newer_than("0.3.16", than).as_deref(), Some("0.3.16"));
+        assert_eq!(newer_than("0.3.16-beta.10", than), None);
+        assert_eq!(newer_than("0.3.15", than), None);
+    }
+
+    #[test]
+    fn what_pinohub_starts_is_started_in_the_home_folder() {
+        let mut command = std::process::Command::new("app");
+        assert_eq!(
+            at_home(&mut command).get_current_dir(),
+            dirs::home_dir().as_deref()
+        );
+    }
 
     #[test]
     fn dedupe_targets_preserves_order_and_puts_self_last() {
@@ -930,6 +1087,10 @@ mod tests {
         assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Installing));
         assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
 
+        // Pinohub's own update waits for what is not of its batch
+        assert!(jobs.busy_besides(&["pinohub", "disnans"]));
+        assert!(!jobs.busy_besides(&["pinohub", "disnans", "fixplor"]));
+
         drop(disnans);
         assert!(!jobs.snapshot().contains_key("disnans"));
         assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
@@ -945,7 +1106,7 @@ mod tests {
     fn how_an_app_of_a_batch_ended_is_told_until_its_next_install() {
         let jobs = InstallJobs::new();
         let fixplor = JobGuard::start(&jobs, "fixplor").unwrap();
-        let result = BatchItemResult::ok("fixplor", "1.0.0".into(), false);
+        let result = BatchItemResult::ok("fixplor", "1.0.0".into());
         drop(fixplor);
         jobs.keep(&result);
         assert!(jobs.snapshot().is_empty());
@@ -996,178 +1157,9 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The OS as a script: what is asked of it, in order.
-    #[derive(Default)]
-    struct Script {
-        calls: std::cell::RefCell<Vec<String>>,
-        /// The app whose install fails.
-        failing: &'static str,
-        /// The apps whose own step leaves a restart to the user.
-        left: &'static [&'static str],
-    }
-
-    impl Script {
-        fn say(&self, what: String) {
-            self.calls.borrow_mut().push(what);
-        }
-
-        fn calls(&self) -> Vec<String> {
-            self.calls.borrow().clone()
-        }
-
-        fn outcome(&self, entry: &Entry) -> Result<(), Failure> {
-            if entry.id == self.failing {
-                Err(Failure::install("no".into()))
-            } else {
-                Ok(())
-            }
-        }
-    }
-
-    impl Os for Script {
-        fn install(&self, entry: &'static Entry, _: &Path) -> Result<(), Failure> {
-            self.say(format!("install {}", entry.id));
-            self.outcome(entry)
-        }
-
-        fn install_self(&self, entry: &'static Entry, _: &Path) -> Result<(), Failure> {
-            self.say(format!("install_self {}", entry.id));
-            self.outcome(entry)
-        }
-
-        fn after_install(&self, entry: &'static Entry) -> Option<Notice> {
-            self.say(format!("step {}", entry.id));
-            self.left
-                .contains(&entry.id)
-                .then_some(Notice::RestartFcitx5)
-        }
-
-        #[cfg(target_os = "linux")]
-        fn install_debs(
-            &self,
-            items: &[(&'static Entry, &str, &Path)],
-        ) -> Vec<Result<(), Failure>> {
-            let ids: Vec<_> = items.iter().map(|(e, ..)| e.id).collect();
-            self.say(format!("install_debs {}", ids.join(" ")));
-            items.iter().map(|(e, ..)| self.outcome(e)).collect()
-        }
-
-        #[cfg(target_os = "linux")]
-        fn keep_notices(&self, notices: &BTreeMap<String, Notice>) {
-            let ids: Vec<_> = notices.keys().map(String::as_str).collect();
-            self.say(format!("keep {}", ids.join(" ")));
-        }
-
-        #[cfg(target_os = "linux")]
-        fn restart(&self) {
-            self.say("restart".into());
-        }
-    }
-
-    fn entry(id: &str) -> &'static Entry {
-        catalog::by_id(id).unwrap()
-    }
-
-    /// Checked debs, as a batch has them before dpkg.
-    #[cfg(target_os = "linux")]
-    fn ready(ids: &[&str]) -> Vec<PreparedApp> {
-        static JOBS_OF_TEST: InstallJobs = InstallJobs::new();
-        ids.iter()
-            .map(|id| PreparedApp {
-                entry: entry(id),
-                version: "9.9.9".into(),
-                file: PathBuf::from(format!("/nowhere/{id}.deb")),
-                sig: String::new(),
-                dir_guard: DirGuard {
-                    path: PathBuf::new(),
-                    keep: true,
-                },
-                job_guard: JobGuard {
-                    jobs: &JOBS_OF_TEST,
-                    id: entry(id).id,
-                },
-            })
-            .collect()
-    }
-
-    #[test]
-    fn a_single_update_runs_the_apps_step_after_the_install() {
-        let file = Path::new("/nowhere/file");
-        let os = Script {
-            left: &["kakiume"],
-            ..Default::default()
-        };
-        let notice = install_one(&os, entry("kakiume"), file).ok();
-        assert_eq!(notice, Some(Some(Notice::RestartFcitx5)));
-        assert_eq!(os.calls(), ["install kakiume", "step kakiume"]);
-        // Not after an install that failed
-        let os = Script {
-            failing: "kakiume",
-            ..Default::default()
-        };
-        assert!(install_one(&os, entry("kakiume"), file).is_err());
-        assert_eq!(os.calls(), ["install kakiume"]);
-        // Pinohub installs and starts again at once: it has no step of its own
-        let os = Script::default();
-        assert!(install_one(&os, entry(SELF_ID), file).is_ok());
-        assert_eq!(os.calls(), ["install_self pinohub"]);
-    }
-
-    #[cfg(target_os = "linux")]
-    #[test]
-    fn a_batch_runs_each_step_and_keeps_what_is_left_before_pinohub_restarts() {
-        let os = Script {
-            left: &["kakiume"],
-            ..Default::default()
-        };
-        let mut results = Vec::new();
-        install_ready_debs(&os, ready(&["kakiume", "fixplor", SELF_ID]), &mut results);
-        assert_eq!(
-            os.calls(),
-            [
-                "install_debs kakiume fixplor pinohub",
-                "step kakiume",
-                "step fixplor",
-                "step pinohub",
-                "keep kakiume",
-                "restart",
-            ]
-        );
-        assert_eq!(results[0].notice, Some(Notice::RestartFcitx5));
-        // Nothing left: nothing kept
-        let os = Script::default();
-        install_ready_debs(&os, ready(&["kakiume", SELF_ID]), &mut Vec::new());
-        assert_eq!(
-            os.calls(),
-            [
-                "install_debs kakiume pinohub",
-                "step kakiume",
-                "step pinohub",
-                "restart",
-            ]
-        );
-        // Another app failed: no restart, the screen gets the results
-        let os = Script {
-            failing: "fixplor",
-            left: &["kakiume"],
-            ..Default::default()
-        };
-        let mut results = Vec::new();
-        install_ready_debs(&os, ready(&["kakiume", "fixplor", SELF_ID]), &mut results);
-        assert_eq!(
-            os.calls(),
-            [
-                "install_debs kakiume fixplor pinohub",
-                "step kakiume",
-                "step pinohub",
-            ]
-        );
-        assert!(!results[1].ok && results[2].needs_restart);
-    }
-
     #[test]
     fn a_batch_result_says_what_is_left_only_when_something_is() {
-        let done = BatchItemResult::ok("kakiume", "1.0.0".into(), false);
+        let done = BatchItemResult::ok("kakiume", "1.0.0".into());
         let left = done.clone().with_notice(Some(Notice::RestartFcitx5));
         assert_eq!(
             serde_json::to_value(&done).unwrap(),
@@ -1180,25 +1172,24 @@ mod tests {
     }
 
     #[test]
-    fn pinohub_waits_when_another_app_of_the_batch_failed() {
-        let ok = BatchItemResult::ok("disnans", "1.0.0".into(), false);
+    fn pinohub_waits_when_another_app_of_the_batch_did_not_go_in() {
+        let ok = BatchItemResult::ok("disnans", "1.0.0".into());
         let failed = BatchItemResult::err("fixplor", Failure::new("download_failed", "x"));
-        assert!(!self_held_back(&[]));
-        assert!(!self_held_back(std::slice::from_ref(&ok)));
-        assert!(self_held_back(&[ok, failed]));
-
-        let skipped = skipped_self();
-        assert_eq!(skipped.id, SELF_ID);
-        assert!(!skipped.ok);
-        assert_eq!(skipped.code.as_deref(), Some("skipped"));
-        assert!(!skipped.needs_restart);
+        let cancelled = BatchItemResult::err("fixplor", Failure::cancelled());
+        assert!(held_back(&[]).is_none());
+        assert!(held_back(std::slice::from_ref(&ok)).is_none());
+        let code = |results: &[BatchItemResult]| held_back(results).map(|f| f.code);
+        assert_eq!(code(&[ok.clone(), failed.clone()]), Some("skipped"));
+        // Cancelled by the user: nothing to say
+        assert_eq!(code(&[ok, cancelled.clone()]), Some("cancelled"));
+        assert_eq!(code(&[cancelled, failed]), Some("skipped"));
     }
 
     /// On this PC, against GitHub: `cargo test -- --ignored --nocapture`.
     #[test]
     #[ignore]
     fn the_catalog_lists_what_is_installed_and_the_latest() {
-        let reply = tauri::async_runtime::block_on(super::catalog(true));
+        let reply = tauri::async_runtime::block_on(list(true));
         println!("{}", serde_json::to_string_pretty(&reply).unwrap());
         assert_eq!(reply.apps.len(), 5);
         assert!(reply.apps.iter().all(|a| a.latest.is_some()));

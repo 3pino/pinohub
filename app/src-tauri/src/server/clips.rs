@@ -8,6 +8,7 @@ use serde_json::{json, Value};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tauri::{AppHandle, State};
+use tauri_plugin_update_restart::{UpdateRestartExt, WorkKind};
 use tokio::io::AsyncWriteExt;
 
 /// For the small requests (the history, the users); sending and saving a file has no limit.
@@ -147,6 +148,7 @@ pub async fn clips_users(link: State<'_, ServerLink>) -> Result<Value, String> {
 /// Resolves `{ clip }`.
 #[tauri::command]
 pub async fn clip_send_text(
+    app: AppHandle,
     link: State<'_, ServerLink>,
     text: String,
     to: Vec<String>,
@@ -154,6 +156,8 @@ pub async fn clip_send_text(
     if text.is_empty() {
         return Err("送るテキストがありません".into());
     }
+    // An update asks before it ends Pinohub in the middle of this
+    let _work = app.update_restart().begin(WorkKind::Send);
     let query = protocol::create_query("text", &to, "", "text/plain", link.device());
     let size = text.len() as u64;
     let clip = link
@@ -181,6 +185,7 @@ pub async fn clip_send_file(
         return Ok(json!({ "cancelled": true }));
     };
     let path = picked.into_path().map_err(|e| e.to_string())?;
+    let _work = app.update_restart().begin(WorkKind::Send);
     let clip = send_path(&link, &path, &to).await?;
     Ok(json!({ "cancelled": false, "clip": clip }))
 }
@@ -188,10 +193,12 @@ pub async fn clip_send_file(
 /// Sends files dropped on the window. Resolves `{ clips }`.
 #[tauri::command]
 pub async fn clip_send_paths(
+    app: AppHandle,
     link: State<'_, ServerLink>,
     paths: Vec<String>,
     to: Vec<String>,
 ) -> Result<Value, String> {
+    let _work = app.update_restart().begin(WorkKind::Send);
     let mut made = Vec::new();
     for p in paths {
         made.push(send_path(&link, Path::new(&p), &to).await?);
@@ -270,7 +277,13 @@ pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Val
 /// Saves a clip to Downloads/pinohub (a new name when one is taken). Resolves `{ path }`; the screen offers to
 /// show it in the file manager (opener's `revealItemInDir`).
 #[tauri::command]
-pub async fn clip_save(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
+pub async fn clip_save(
+    app: AppHandle,
+    link: State<'_, ServerLink>,
+    id: String,
+) -> Result<Value, String> {
+    // An update asks before it ends Pinohub in the middle of this, which would leave a partial file
+    let _work = app.update_restart().begin(WorkKind::Download);
     let clip = link.clip(&id).await?;
     let name = clip.get("name").and_then(Value::as_str).unwrap_or("");
     let kind = clip.get("kind").and_then(Value::as_str).unwrap_or("");

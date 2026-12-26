@@ -23,7 +23,8 @@ export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.
 export function appAction(app: CatalogApp): AppAction {
   if (!app.installed) return app.latest ? 'install' : 'none';
   if (!app.latest) return 'none';
-  return isNewer(app.latest, app.installed) ? 'update' : 'none';
+  // What is installed and not yet running is not downloaded and installed again
+  return isNewer(app.latest, app.pending ?? app.installed) ? 'update' : 'none';
 }
 
 export interface AppUpdateResult {

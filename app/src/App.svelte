@@ -50,9 +50,25 @@
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
 
-  // A PC: what an install left before Pinohub started again for its own update
+  // A PC: how installs ended that no screen was told about (before Pinohub started again for its own update, or with
+  // the window closed meanwhile)
   onMount(() => {
-    if (!isAndroid && isTauri()) void catalog.showLeftNotices();
+    if (isAndroid || !isTauri()) return;
+    const show = () => void catalog.showLeftResults();
+    show();
+    let stopped = false;
+    let unlisten: (() => void) | undefined;
+    void import('@tauri-apps/api/event')
+      .then(({ listen }) => listen('pinohub://install-results', show))
+      .then((stop) => {
+        if (stopped) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {});
+    return () => {
+      stopped = true;
+      unlisten?.();
+    };
   });
 
   // A PC: settings.jsonc can be changed by hand. A file that cannot be read is told: its change does not apply.

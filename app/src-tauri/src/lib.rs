@@ -63,6 +63,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(window_state.build())
+        // An update saves, quits and brings back what was there (after the single instance and the window state)
+        .plugin(tauri_plugin_update_restart::init("pinohub"))
         // The number of apps with an update on the taskbar and dock icons (Linux; `tray::set_update_badge`)
         .plugin(tauri_kit::launcher_badge::plugin(&tray::DESKTOP_FILES))
         // Started at login: in the tray, without the window
@@ -99,6 +101,19 @@ pub fn run() {
             app.manage(display.clone());
             // The question, when a device with USB debugging is joined, whether it is to be the extra screen
             display::start_background(app.handle(), display);
+            // Before quitting or restarting for an update: the extra screen ends as when it is stopped, then the core
+            {
+                use tauri_plugin_update_restart::UpdateRestartExt;
+                app.update_restart().on_interrupt(|app| {
+                    if let Some(display) = app.try_state::<display::Display>() {
+                        display.stop_now();
+                    }
+                    if let Some(tunnel) = app.try_state::<tunnel::Tunnel>() {
+                        tunnel.stop_now();
+                    }
+                    Ok(())
+                });
+            }
             tray::setup(app);
             autostart::keep(app.handle());
             tray::open_first_window(app);
@@ -112,6 +127,10 @@ pub fn run() {
             apps::install_apps,
             apps::install_status,
             apps::open_catalog_app,
+            apps::update_work,
+            apps::answer_update_confirm,
+            apps::restart_when_clear,
+            apps::take_install_results,
             apps::take_install_notices,
             tray::set_update_badge,
             onboarding::pc_onboarded,
