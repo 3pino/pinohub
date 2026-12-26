@@ -18,12 +18,12 @@ use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
     ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, PendingRequest,
-    ResolveRequest, RestoreRequest, UpdateFolder,
+    ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
 use pinohub_sync_protocol::{
-    hash, Conflict, Entry, EntryKind, FolderInfo, FolderSettings, Version,
+    hash, Conflict, Entry, EntryKind, FolderInfo, FolderSettings, ShareSummary, Version,
 };
 
 pub use http_server::HttpMemoryServer;
@@ -460,6 +460,17 @@ impl Remote for Wrapped {
     }
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
         self.inner.versions(folder, path)
+    }
+    fn versions_page(
+        &self,
+        folder: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> RemoteResult<VersionList> {
+        self.inner.versions_page(folder, path, before)
+    }
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary> {
+        self.inner.share_summary(path)
     }
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {
         self.inner.restore(folder, request)

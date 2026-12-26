@@ -15,6 +15,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,43 @@ pub enum Direction {
     Share,
 }
 
+/// Asks a running cycle to end at the next file boundary, from another thread: to pause, to
+/// remove the folder or to end the app. While it is asked for, every cycle ends there.
+#[derive(Debug, Clone, Default)]
+pub struct Interrupt(Arc<AtomicUsize>);
+
+impl Interrupt {
+    pub fn request(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Takes one [`Interrupt::request`] back.
+    pub fn withdraw(&self) {
+        let mut now = self.0.load(Ordering::SeqCst);
+        while now > 0 {
+            match self
+                .0
+                .compare_exchange(now, now - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return,
+                Err(other) => now = other,
+            }
+        }
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// One path of a large change which waits for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffectedPath {
+    pub path: String,
+    /// The change removes it; otherwise it replaces its content.
+    pub deleted: bool,
+}
+
 /// A large change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MassChange {
@@ -99,6 +137,12 @@ pub struct MassChange {
     /// it is asked about.
     #[serde(default)]
     pub rolled_back: bool,
+    /// This device has not synchronised the folder yet (it was just added, or its state was
+    /// lost): the files differ, and neither side is a change of the other. "Apply" takes the
+    /// shared content, "undo" makes this device's content the shared one. Either way, what is
+    /// replaced is kept in a conflict or in the history.
+    #[serde(default)]
+    pub joining: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +157,8 @@ pub enum Status {
     UpToDate,
     /// Changes are left for the next cycle.
     Syncing,
+    /// The cycle ended early as asked for ([`Interrupt`]); the next one goes on.
+    Interrupted,
     Paused,
     NeedsConfirm(MassChange),
     /// The server cannot be reached, or its storage is away.
@@ -294,6 +340,7 @@ pub struct Engine {
     db: Db,
     observer: Option<Observer>,
     trash_cleaned: Option<Instant>,
+    interrupt: Interrupt,
 }
 
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
@@ -336,7 +383,13 @@ impl Engine {
             db,
             observer: None,
             trash_cleaned: None,
+            interrupt: Interrupt::default(),
         })
+    }
+
+    /// To end a cycle of this engine early, from another thread.
+    pub fn interrupt_handle(&self) -> Interrupt {
+        self.interrupt.clone()
     }
 
     pub fn config(&self) -> &EngineConfig {
@@ -364,6 +417,22 @@ impl Engine {
     /// The large change of this device which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
+    }
+
+    /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
+    /// ([`Direction::Share`]), of which the server tells only the numbers.
+    pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
+        let mut paths: Vec<AffectedPath> = self
+            .take_pending(token)?
+            .keys
+            .into_iter()
+            .map(|key| AffectedPath {
+                path: key.path,
+                deleted: key.deleted,
+            })
+            .collect();
+        paths.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(paths)
     }
 
     /// "Apply": the large change shown with `token` may happen. Call [`Engine::sync_once`] next.
@@ -537,6 +606,7 @@ impl Engine {
                     counts: *counts,
                     token: token.clone(),
                     rolled_back: false,
+                    joining: false,
                 };
                 self.db.set_meta_json(
                     "pending",

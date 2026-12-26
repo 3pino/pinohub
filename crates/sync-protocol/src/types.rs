@@ -139,6 +139,43 @@ pub struct FolderSettings {
     pub excludes: Vec<String>,
 }
 
+/// Why the server could not do what was asked for one path.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", from = "String")]
+pub enum Failure {
+    /// Not enough space on the server.
+    NoSpace,
+    /// The server is not permitted to write there.
+    Permission,
+    /// Anything else, and a reason of a later version.
+    Other,
+}
+
+impl From<String> for Failure {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "no_space" => Self::NoSpace,
+            "permission" => Self::Permission,
+            _ => Self::Other,
+        }
+    }
+}
+
+/// What a folder of the share holds, without it being registered.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ShareSummary {
+    /// Whether the folder is on the share.
+    pub exists: bool,
+    /// The files which would be synchronised (not those excluded by default, nor those with
+    /// names which cannot be used), and their size.
+    pub files: u64,
+    pub bytes: u64,
+    /// The sync folder of this path, when it is registered.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub folder: Option<FolderInfo>,
+}
+
 /// The numbers of a large change which waits for a person.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]

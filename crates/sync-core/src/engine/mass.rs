@@ -206,6 +206,7 @@ impl Engine {
             counts,
             token: hash::hash_bytes(&text),
             rolled_back,
+            joining: false,
         };
         self.db.set_meta_json(
             "pending",

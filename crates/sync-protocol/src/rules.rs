@@ -91,6 +91,8 @@ pub struct Incoming<'a> {
     pub hash: &'a str,
     pub executable: bool,
     pub base: Option<&'a str>,
+    /// The hash of the content of the version `base`, if the server has that version.
+    pub base_hash: Option<&'a str>,
     pub edited_ms: Option<i64>,
 }
 
@@ -214,6 +216,7 @@ mod tests {
             hash: "new",
             executable: false,
             base,
+            base_hash: None,
             edited_ms: edited,
         }
     }
