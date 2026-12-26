@@ -17,13 +17,13 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, PendingRequest,
-    ResolveRequest, RestoreRequest, UpdateFolder,
+    ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, OpResult,
+    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
 use pinohub_sync_protocol::{
-    hash, Conflict, Entry, EntryKind, FolderInfo, FolderSettings, Version,
+    hash, Conflict, Entry, EntryKind, Failure, FolderInfo, FolderSettings, ShareSummary, Version,
 };
 
 pub use http_server::HttpMemoryServer;
@@ -382,6 +382,10 @@ pub struct Wrapped {
     pub lose_answers: bool,
     /// Added to every page of changes.
     pub extra_entries: Vec<Entry>,
+    /// The server cannot apply what is sent for these paths.
+    pub failing: Vec<(String, Failure)>,
+    /// The server is not reached at all.
+    pub offline: bool,
 }
 
 impl Wrapped {
@@ -394,6 +398,8 @@ impl Wrapped {
             commits: AtomicUsize::new(usize::MAX),
             lose_answers: false,
             extra_entries: Vec::new(),
+            failing: Vec::new(),
+            offline: false,
         }
     }
 }
@@ -412,6 +418,9 @@ impl Remote for Wrapped {
         self.inner.delete_folder(folder)
     }
     fn changes(&self, folder: &str, query: &ChangesQuery) -> RemoteResult<ChangesResponse> {
+        if self.offline {
+            return Err(crate::RemoteError::Offline("not connected".into()));
+        }
         let mut response = self.inner.changes(folder, query)?;
         response.changes.extend(self.extra_entries.iter().cloned());
         Ok(response)
@@ -446,7 +455,24 @@ impl Remote for Wrapped {
             return Err(crate::RemoteError::Offline("the connection broke".into()));
         };
         self.commits.store(left, Ordering::SeqCst);
-        let response = self.inner.commit(folder, request)?;
+        let fails = |path: &str| self.failing.iter().find(|(p, _)| p == path).map(|f| f.1);
+        let mut sent = request.clone();
+        sent.ops.retain(|op| fails(op.path()).is_none());
+        let mut response = self.inner.commit(folder, &sent)?;
+        if response.refused.is_none() {
+            let mut applied = response.results.into_iter();
+            response.results = request
+                .ops
+                .iter()
+                .map(|op| match fails(op.path()) {
+                    Some(reason) => OpResult::Failed {
+                        reason,
+                        message: "injected".into(),
+                    },
+                    None => applied.next().expect("a result for each operation"),
+                })
+                .collect();
+        }
         if self.lose_answers {
             return Err(crate::RemoteError::Offline("the answer was lost".into()));
         }
@@ -460,6 +486,17 @@ impl Remote for Wrapped {
     }
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
         self.inner.versions(folder, path)
+    }
+    fn versions_page(
+        &self,
+        folder: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> RemoteResult<VersionList> {
+        self.inner.versions_page(folder, path, before)
+    }
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary> {
+        self.inner.share_summary(path)
     }
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {
         self.inner.restore(folder, request)
@@ -564,6 +601,14 @@ macro_rules! sync_scenarios {
             lost_requests_and_answers,
             choices_keep_names_apart,
             permissions_are_kept,
+            joining_is_told_apart,
+            undo_leaves_later_edits,
+            cycles_end_between_files,
+            server_failures_have_a_reason,
+            share_is_counted_without_registering,
+            preview_tells_the_differences,
+            permission_alone_makes_no_conflict,
+            versions_come_in_pages,
             random_operations,
         );
 

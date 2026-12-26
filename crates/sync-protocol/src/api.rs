@@ -3,7 +3,7 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Conflict, Cursor, Entry, FolderInfo, FolderSettings, MassCounts, Version};
+use crate::{Conflict, Cursor, Entry, Failure, FolderInfo, FolderSettings, MassCounts, Version};
 
 pub const BASE: &str = "/pinohub/api/sync";
 /// The sending device's pinohub id.
@@ -229,6 +229,14 @@ pub enum OpResult {
         code: String,
         message: String,
     },
+    /// Not applied: the server could not do it. The path is as it was, and the device tries
+    /// again later. A device which does not know this result does the same.
+    Failed {
+        reason: Failure,
+        /// For the logs, not for the screen.
+        #[serde(default)]
+        message: String,
+    },
     /// A result which this version does not know: the path is compared again.
     #[serde(other)]
     Unknown,
@@ -274,11 +282,18 @@ pub struct ResolveRequest {
     pub current_version: Option<String>,
 }
 
-/// `GET /folders/{id}/versions?path=`, the newest first.
+/// `GET /folders/{id}/versions?path=&before=`: a page of the versions of a path, the newest first.
+/// The server chooses the size of a page.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct VersionList {
     pub versions: Vec<Version>,
+    /// The `before` of the request for the page of the older ones; None: there are no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
 }
+
+// `GET /share?path=` answers [`crate::ShareSummary`] for a folder of the share, registered or
+// not. It changes nothing.
 
 /// `POST /folders/{id}/restore` → [`Entry`]: makes an earlier version current.
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -309,7 +324,7 @@ pub struct PendingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConflictPolicy, EntryKind, FolderState, Via};
+    use crate::{ConflictPolicy, EntryKind, Failure, FolderState, Via};
 
     #[test]
     fn the_json_of_an_operation() {
@@ -368,6 +383,21 @@ mod tests {
         let result: OpResult =
             serde_json::from_value(serde_json::json!({ "result": "later", "at": 1 })).unwrap();
         assert_eq!(result, OpResult::Unknown);
+        let result: OpResult = serde_json::from_value(
+            serde_json::json!({ "result": "failed", "reason": "quota", "at": 1 }),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            OpResult::Failed {
+                reason: Failure::Other,
+                message: String::new()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(Failure::NoSpace).unwrap(),
+            serde_json::json!("no_space")
+        );
         let notice: Notice =
             serde_json::from_value(serde_json::json!({ "type": "other" })).unwrap();
         assert_eq!(notice, Notice::Unknown);

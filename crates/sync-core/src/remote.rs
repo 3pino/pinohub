@@ -6,9 +6,9 @@ use std::io::{Read, Write};
 
 use pinohub_sync_protocol::api::{
     ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, PendingRequest,
-    ResolveRequest, RestoreRequest, UpdateFolder,
+    ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, Version};
+use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareSummary, Version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteError {
@@ -83,8 +83,27 @@ pub trait Remote: Send + Sync {
     fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse>;
     fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>>;
     fn resolve(&self, folder: &str, conflict: &str, request: &ResolveRequest) -> RemoteResult<()>;
+    /// Every version of a path, the newest first.
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>>;
+    /// One page of [`Remote::versions`]. `before`: the `next` of the page of the newer ones.
+    fn versions_page(
+        &self,
+        folder: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> RemoteResult<VersionList> {
+        let versions = match before {
+            None => self.versions(folder, path)?,
+            Some(_) => Vec::new(),
+        };
+        Ok(VersionList {
+            versions,
+            next: None,
+        })
+    }
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry>;
     /// Answers the server's own waiting large change.
     fn pending(&self, folder: &str, request: &PendingRequest) -> RemoteResult<()>;
+    /// What a folder of the share holds, without registering it. `path`: relative to `public/`.
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary>;
 }

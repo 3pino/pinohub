@@ -81,12 +81,13 @@ pub(crate) fn stat_of(meta: &Metadata) -> Stat {
     }
 }
 
-/// None on a system without the permission.
+/// The owner's execute permission: with an ACL the group's bits are its mask. None on a system
+/// without the permission.
 pub(crate) fn executable(meta: &Metadata) -> Option<bool> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        Some(meta.permissions().mode() & 0o111 != 0)
+        Some(meta.permissions().mode() & 0o100 != 0)
     }
     #[cfg(not(unix))]
     {
@@ -142,7 +143,7 @@ pub(crate) fn keep_permissions(old: &Path, new: &Path) {
             return;
         };
         let mut mode = before.permissions().mode() & 0o666;
-        if now.permissions().mode() & 0o111 != 0 {
+        if now.permissions().mode() & 0o100 != 0 {
             mode |= (mode & 0o444) >> 2;
         }
         // Not every file system takes every permission; the content matters.

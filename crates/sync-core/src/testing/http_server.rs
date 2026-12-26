@@ -11,7 +11,6 @@ use std::thread::{self, JoinHandle};
 
 use pinohub_sync_protocol::api::{
     self, code, ChangesQuery, ConflictList, ErrorBody, FolderList, MissingRequest, MissingResponse,
-    VersionList,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -133,9 +132,11 @@ fn route(
         }
         ("GET", ["folders", id, "versions"]) => {
             let path = query("path").ok_or_else(|| bad_request("path"))?;
-            json(&VersionList {
-                versions: remote.versions(id, &path)?,
-            })
+            json(&remote.versions_page(id, &path, query("before").as_deref())?)
+        }
+        ("GET", ["share"]) => {
+            let path = query("path").ok_or_else(|| bad_request("path"))?;
+            json(&remote.share_summary(&path)?)
         }
         ("POST", ["folders", id, "restore"]) => json(&remote.restore(id, &parse(&content)?)?),
         ("POST", ["folders", id, "pending"]) => empty(remote.pending(id, &parse(&content)?)),

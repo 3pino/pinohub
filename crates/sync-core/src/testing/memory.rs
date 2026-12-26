@@ -10,14 +10,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 use pinohub_sync_protocol::api::{
     code, ChangesQuery, ChangesResponse, Choice, CommitRequest, CommitResponse, CreateFolder,
     NewContent, Op, OpResult, PendingAction, PendingRequest, ResolveRequest, RestoreRequest,
-    UpdateFolder,
+    UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
 use pinohub_sync_protocol::{
     hash, Author, Conflict, ConflictPolicy, Content, Cursor, Entry, EntryKind, FolderInfo,
-    FolderSettings, FolderState, MassCounts, Version, Via,
+    FolderSettings, FolderState, MassCounts, ShareSummary, Version, Via,
 };
 
 use crate::fsutil::now_ms;
@@ -25,6 +25,7 @@ use crate::remote::{Remote, RemoteError, RemoteResult};
 
 /// Small, so that the engine's reading of several pages is exercised.
 const PAGE: usize = 7;
+const VERSION_PAGE: usize = 10;
 
 fn nonce() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -418,11 +419,20 @@ impl State {
                 let Some(content) = content else {
                     return Ok(OpResult::MissingContent);
                 };
+                let base_hash = base.as_deref().and_then(|base| {
+                    folder
+                        .history
+                        .iter()
+                        .find(|(p, v)| p == path && v.version == base)
+                        .and_then(|(_, v)| v.content.as_ref())
+                        .map(|c| c.hash.clone())
+                });
                 let incoming = rules::Incoming {
                     path,
                     hash: &content.hash,
                     executable: content.executable,
                     base: base.as_deref(),
+                    base_hash: base_hash.as_deref(),
                     edited_ms: content.edited_ms,
                 };
                 let decision =
@@ -850,6 +860,44 @@ impl Remote for MemoryRemote {
                 ..v.clone()
             })
             .collect())
+    }
+
+    fn versions_page(
+        &self,
+        id: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> RemoteResult<VersionList> {
+        let all = self.versions(id, path)?;
+        let from = match before {
+            None => 0,
+            Some(before) => {
+                let at = all.iter().position(|v| v.version == before);
+                at.ok_or(RemoteError::NotFound)? + 1
+            }
+        };
+        let versions: Vec<Version> = all[from..].iter().take(VERSION_PAGE).cloned().collect();
+        let more = from + versions.len() < all.len();
+        let next = versions.last().filter(|_| more).map(|v| v.version.clone());
+        Ok(VersionList { versions, next })
+    }
+
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary> {
+        if names::check_path(path).is_err() {
+            return Err(refuse(400, code::INVALID_PATH));
+        }
+        let state = lock(&self.state);
+        // The share of this server holds the registered folders only.
+        let found = state.folders.iter().find(|(_, f)| f.path == path);
+        Ok(found.map_or_else(ShareSummary::default, |(id, folder)| {
+            let info = folder.info(id);
+            ShareSummary {
+                exists: true,
+                files: info.files,
+                bytes: info.bytes,
+                folder: Some(info),
+            }
+        }))
     }
 
     fn restore(&self, id: &str, request: &RestoreRequest) -> RemoteResult<Entry> {

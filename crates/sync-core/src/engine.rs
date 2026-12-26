@@ -15,6 +15,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,43 @@ pub enum Direction {
     Share,
 }
 
+/// Asks a running cycle to end at the next file boundary, from another thread: to pause, to
+/// remove the folder or to end the app. While it is asked for, every cycle ends there.
+#[derive(Debug, Clone, Default)]
+pub struct Interrupt(Arc<AtomicUsize>);
+
+impl Interrupt {
+    pub fn request(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Takes one [`Interrupt::request`] back.
+    pub fn withdraw(&self) {
+        let mut now = self.0.load(Ordering::SeqCst);
+        while now > 0 {
+            match self
+                .0
+                .compare_exchange(now, now - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return,
+                Err(other) => now = other,
+            }
+        }
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// One path of a large change which waits for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffectedPath {
+    pub path: String,
+    /// The change removes it; otherwise it replaces its content.
+    pub deleted: bool,
+}
+
 /// A large change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MassChange {
@@ -99,6 +137,12 @@ pub struct MassChange {
     /// it is asked about.
     #[serde(default)]
     pub rolled_back: bool,
+    /// This device has not synchronised the folder yet (it was just added, or its state was
+    /// lost): the files differ, and neither side is a change of the other. "Apply" takes the
+    /// shared content, "undo" makes this device's content the shared one. Either way, what is
+    /// replaced is kept in a conflict or in the history.
+    #[serde(default)]
+    pub joining: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +157,8 @@ pub enum Status {
     UpToDate,
     /// Changes are left for the next cycle.
     Syncing,
+    /// The cycle ended early as asked for ([`Interrupt`]); the next one goes on.
+    Interrupted,
     Paused,
     NeedsConfirm(MassChange),
     /// The server cannot be reached, or its storage is away.
@@ -294,6 +340,7 @@ pub struct Engine {
     db: Db,
     observer: Option<Observer>,
     trash_cleaned: Option<Instant>,
+    interrupt: Interrupt,
 }
 
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
@@ -336,7 +383,13 @@ impl Engine {
             db,
             observer: None,
             trash_cleaned: None,
+            interrupt: Interrupt::default(),
         })
+    }
+
+    /// To end a cycle of this engine early, from another thread.
+    pub fn interrupt_handle(&self) -> Interrupt {
+        self.interrupt.clone()
     }
 
     pub fn config(&self) -> &EngineConfig {
@@ -364,6 +417,28 @@ impl Engine {
     /// The large change of this device which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
+    }
+
+    /// Whether an "undo" which was asked for is not finished: the cycles which follow carry it
+    /// out.
+    pub fn undo_waits(&self) -> Result<bool, EngineError> {
+        Ok(self.undo_left()?)
+    }
+
+    /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
+    /// ([`Direction::Share`]), of which the server tells only the numbers.
+    pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
+        let mut paths: Vec<AffectedPath> = self
+            .take_pending(token)?
+            .keys
+            .into_iter()
+            .map(|key| AffectedPath {
+                path: key.path,
+                deleted: key.deleted,
+            })
+            .collect();
+        paths.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(paths)
     }
 
     /// "Apply": the large change shown with `token` may happen. Call [`Engine::sync_once`] next.
@@ -462,6 +537,15 @@ impl Engine {
         }
     }
 
+    /// Where one file is done and the next is not started.
+    fn check_interrupt(&self) -> Result<(), Stop> {
+        if self.interrupt.is_requested() {
+            Err(Stop::Status(Status::Interrupted))
+        } else {
+            Ok(())
+        }
+    }
+
     fn check_folder(&self) -> Result<(), Stop> {
         match marker::check(&self.config.root, &self.config.folder_id) {
             MarkerState::Ok => Ok(()),
@@ -473,6 +557,7 @@ impl Engine {
         if self.db.meta("paused")?.is_some() {
             return Err(Stop::Status(Status::Paused));
         }
+        self.check_interrupt()?;
         self.check_folder()?;
         self.local().recover(&mut report.problems)?;
         let mut server = self.receive_server(&mut report.problems)?;
@@ -480,7 +565,7 @@ impl Engine {
         self.forget_excluded(&server.excludes)?;
         self.adopt_intents(&server.entries)?;
         let mut held = self.follow_renames(&server.entries, &mut report.problems)?;
-        if self.undo_waits()? {
+        if self.undo_left()? {
             held.extend(self.finish_undo(&server, report)?);
             // it changed the server
             server = self.receive_server(&mut Vec::new())?;
@@ -537,6 +622,7 @@ impl Engine {
                     counts: *counts,
                     token: token.clone(),
                     rolled_back: false,
+                    joining: false,
                 };
                 self.db.set_meta_json(
                     "pending",
@@ -711,8 +797,11 @@ impl Engine {
             quiet: self.config.quiet,
             preferred: &preferred,
             cache: &cache,
-        })
-        .map_err(|_| Stop::Status(Status::FolderMissing))?;
+            interrupt: &self.interrupt,
+        });
+        // a reading which was cut short says nothing about what is not there
+        self.check_interrupt()?;
+        let scan = scan.map_err(|_| Stop::Status(Status::FolderMissing))?;
         self.db.save_cache(&cache, &scan.cache)?;
         // A folder which was kept and is gone since is not kept any more.
         let mut kept = self.db.kept()?;
@@ -804,6 +893,7 @@ impl Engine {
         )?;
         puts.retain(|p| !failed.contains(p.2.as_str()));
 
+        self.check_interrupt()?;
         let mut ops = Vec::new();
         let mut folders = Vec::new();
         for action in &look.plan.actions {
@@ -885,7 +975,14 @@ impl Engine {
         if let Some(counts) = response.refused {
             // The server may count as deletions what is seen as moves here.
             let keys = destructive(Direction::Outgoing, look, &server.entries, joining).all;
-            return Err(self.wait_for_person(Direction::Outgoing, counts, false, keys)?);
+            let change = MassChange {
+                direction: Direction::Outgoing,
+                counts,
+                token: String::new(),
+                rolled_back: false,
+                joining: false,
+            };
+            return Err(self.wait_for_person(change, keys)?);
         }
         if response.results.len() != request.ops.len() {
             let message = "the server answered another number of operations".to_owned();
@@ -982,6 +1079,14 @@ impl Engine {
                 path: op.path().to_owned(),
                 kind: ProblemKind::Rejected(format!("{code}: {message}")),
             }),
+            // nothing happened there: shown with its reason, and tried again
+            (op, OpResult::Failed { reason, .. }) => {
+                report.problems.push(Problem {
+                    path: op.path().to_owned(),
+                    kind: ProblemKind::Server(reason),
+                });
+                report.pending += 1;
+            }
             // It changed on the server meanwhile: the next cycle sees how.
             _ => report.pending += 1,
         }
@@ -1008,6 +1113,7 @@ impl Engine {
             let Some(&(path, size)) = by_hash.get(&hash) else {
                 continue;
             };
+            self.check_interrupt()?;
             self.step(Step::Uploading(path));
             let opened = self
                 .local()
@@ -1061,6 +1167,7 @@ impl Engine {
         for action in &look.plan.actions {
             match action {
                 Action::DeleteLocalFile { path, hash } => {
+                    self.check_interrupt()?;
                     self.check_folder()?;
                     match self.local().remove_file(path, hash) {
                         Ok(Some(trashed)) => {
@@ -1092,6 +1199,7 @@ impl Engine {
         }
         remove_dirs.sort_by_key(|p| std::cmp::Reverse(names::depth(p)));
         for path in remove_dirs {
+            self.check_interrupt()?;
             self.check_folder()?;
             match self.local().remove_dir(path, excludes) {
                 Ok(removal) => {
@@ -1113,6 +1221,7 @@ impl Engine {
             }
         }
         for path in set_aside {
+            self.check_interrupt()?;
             self.check_folder()?;
             // first the records: without them the old paths are never taken as deleted
             self.db.remove_base_tree(path)?;
@@ -1123,6 +1232,7 @@ impl Engine {
         }
         make_dirs.sort_by_key(|(path, _)| names::depth(path));
         for (path, entry) in make_dirs {
+            self.check_interrupt()?;
             self.check_folder()?;
             match self.local().make_dir(path) {
                 Ok(true) => {
@@ -1135,6 +1245,7 @@ impl Engine {
             }
         }
         for file in wanted {
+            self.check_interrupt()?;
             self.receive(&file, &mut sources, report)?;
         }
         Ok(())
@@ -1269,6 +1380,11 @@ pub struct Preview {
     pub unsyncable: Vec<Problem>,
     /// Paths with different contents on both sides.
     pub different: u64,
+    /// Those paths, sorted.
+    pub different_paths: Vec<String>,
+    /// Files which only this device has, and files which only the share has.
+    pub local_only: u64,
+    pub remote_only: u64,
 }
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
@@ -1303,6 +1419,7 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         quiet: Duration::ZERO,
         preferred: &preferred,
         cache: &HashMap::new(),
+        interrupt: &Interrupt::default(),
     })?;
     let mut preview = Preview {
         unsyncable: scan.problems.clone(),
@@ -1312,13 +1429,24 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         if let Found::File { hash, size, .. } = found {
             preview.local_files += 1;
             preview.local_bytes += size;
-            let other = server.get(path).and_then(|e| e.content.as_ref());
-            preview.different += u64::from(other.is_some_and(|c| c.hash != *hash));
+            match server.get(path).and_then(|e| e.content.as_ref()) {
+                None => preview.local_only += 1,
+                Some(other) if other.hash != *hash => {
+                    preview.different += 1;
+                    preview.different_paths.push(path.clone());
+                }
+                Some(_) => {}
+            }
         }
     }
-    for content in server.values().filter_map(|e| e.content.as_ref()) {
+    for (path, entry) in &server {
+        let Some(content) = &entry.content else {
+            continue;
+        };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
+        let here = matches!(scan.files.get(path), Some(Found::File { .. }));
+        preview.remote_only += u64::from(!here);
     }
     Ok(preview)
 }

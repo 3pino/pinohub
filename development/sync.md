@@ -43,9 +43,10 @@
 | `POST /folders/{id}/commit` | `CommitRequest` → `CommitResponse` |
 | `GET /folders/{id}/conflicts` | → `ConflictList`（各競合の `current` は今のエントリー） |
 | `POST /folders/{id}/conflicts/{conflict}/resolve` | `ResolveRequest` → 204 |
-| `GET /folders/{id}/versions?path=` | → `VersionList`（新しい順） |
+| `GET /folders/{id}/versions?path=&before=` | → `VersionList`（新しい順） |
 | `POST /folders/{id}/restore` | `RestoreRequest` → `Entry` |
 | `POST /folders/{id}/pending` | `PendingRequest` → 204 |
+| `GET /share?path=` | → `ShareSummary`（登録せずに、共有のフォルダの件数） |
 
 エラーは `{ "code", "message" }`。デバイスは `code` で区別する（`api::code`）。
 
@@ -65,6 +66,8 @@
 
 `commit` の中の操作を拒否する場合は、HTTP のエラーではなく、その操作の結果を `rejected`（`code` は `invalid_path`・`name_taken`・`excluded`）にする。
 
+サーバーの内部の理由（容量、権限など）で反映できない操作は、`stale` ではなく `failed` にする。`reason` は `no_space`・`permission`・`other`、`message` はログ用。そのパスは何も変えない。`stale` は、索引か共有が操作の前提と違う場合のみ。
+
 ## サーバーの仕事
 
 ### 同期フォルダ
@@ -73,6 +76,14 @@
 - フォルダが共有に無ければ作る。あるファイルは、応答の前に索引へ入れる。作るのは登録の時だけで、登録後に無くなった場合は、作り直さず `folder_missing` を返す。
 - 解除は索引から外すだけで、ファイルは残す。
 - ID は再利用しない。解除の後も、DB を古いコピーに戻した後も、別のフォルダに同じ ID を付けない（乱数を含める）。
+
+### 共有のフォルダの件数
+
+`GET /share?path=` は、登録せず、何も作らず、何も変えない。`path` は `path::check_path` を通るものに限る（通らなければ 400 `invalid_path`）。
+
+- `exists`: フォルダが共有にあるか。無ければ `files`・`bytes` は 0。
+- `files`・`bytes`: 同期の対象になるファイル。除外の初期値、使えない名前、シンボリックリンク、特殊なファイルは数えない。
+- `folder`: 登録済みの場合は `FolderInfo`（設定を含む）。件数は索引の値でよい。
 
 ### 索引と変更の一覧
 
@@ -104,6 +115,15 @@
 | `archive` | 内容をパスの版に加える。今の版は変えない | `archived` |
 
 - 原本は、一時ファイルに書いてから移動する。更新時刻は `modifiedMs`、実行の権限は `executable` にする。
+- **競合の「最新を採用」**: `edited_ms` は、受け取った時刻から `editAgeMs` を引いたサーバーの時刻（無ければ「不明」）。共有への書き込みは `rules::edit_age(更新時刻, 前の版の at_ms, 今, 今)` で求める。不明な場合は、後から届いた方が今の版になる。
+- `.obsidian/` の中は、「手動で選ぶ」でも競合にしない（`decide_put` が扱う）。`base` がある `put` は今の版にする。`base` が無い `put` は、古いコピーの可能性があるので版に保管する（`superseded`）。
+
+### 実行の権限
+
+- `executable` は、**持ち主の実行のビット**（`mode & 0o100`）のみ。グループと他の利用者のビットは見ない（ACL があるファイルでは、グループのビットはマスクを表す）。
+- `true` を書く場合は、読める利用者に実行を付ける。
+- Windows は値を持たないので、元の版の値を引き継ぐ。
+- **権限のみの違いは、競合にしない。** サーバーは、`base` の版の内容のハッシュを `rules::Incoming::base_hash` に渡す（その版が無ければ `None`）。`decide_put` は、次の順で扱う。内容が今の版と同じで、`base` が今の版でない `put` は `KeepInHistory`。`base` の版と今の版の内容が同じ（今の版は権限のみ変わった）場合は `Write`。`base` の版の内容のまま権限のみ変えた `put` は `KeepInHistory`。
 
 ### 索引に入っていない内容を失わない
 
@@ -123,8 +143,6 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - 削除の場合: 削除 → 親フォルダを `fsync` → 索引に記録する。
 - 版に保管する内容も、索引が参照する前に `fsync` する。
 - 索引の DB は、応答の前に変更が確定する設定にする（SQLite の WAL では `synchronous=FULL`）。
-- **競合の「最新を採用」**: `edited_ms` は、受け取った時刻から `editAgeMs` を引いたサーバーの時刻（無ければ「不明」）。共有への書き込みは `rules::edit_age(更新時刻, 前の版の at_ms, 今, 今)` で求める。不明な場合は、後から届いた方が今の版になる。
-- `.obsidian/` の中は、「手動で選ぶ」でも競合にしない（`decide_put` が扱う）。`base` がある `put` は今の版にする。`base` が無い `put` は、古いコピーの可能性があるので版に保管する（`superseded`）。
 
 ### 大量の変化
 
@@ -140,6 +158,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 ### 版と競合
 
 - 版の一覧には、削除（`content` なし）と、今の版にならなかった内容（競合、`superseded`、`archive`）も入れる。
+- 版の一覧は、新しい順に分けて返す。1 回の件数はサーバーが決める。続きがあれば `next` を入れ、デバイスは `before=` にその値を付けて続きを取る。`next` は件数の位置ではなく版を指す値にする（版が増えても、抜けと重なりが無いように）。
 - `restore`: `currentVersion` が今の版でなければ `stale`。指定した版の内容を今の版にする。
 - `resolve`: `currentVersion`（見ていた今の版。削除されていれば無し）が違えば `stale`。`conflict` は競合の内容を今の版にする。`both` は `path::conflict_name(名前, 競合を送ったデバイス, "MM-DD HH.MM", n)` の空いている名前に置く。
 - `restore` と `resolve` も、大文字小文字（と Unicode の正規化）のみ違う名前を作らない。`restore` と `conflict` は、そのパスが今は無く、違う表記の名前がパスか親にあれば `name_taken`。`both` は、親の表記が違う場合は `name_taken`（競合は残す）。空いている名前を探す回数には上限を付ける。
@@ -166,6 +185,10 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 ### 1 回の流れ
 
 `Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → 大文字小文字のみの改名の反映 → 残っている「元に戻す」の続き → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 大量の変化の確認 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。どこで止まっても、次の回がディスクの状態から続ける。ローカルを変える操作の前には、毎回、印を確認する。
+
+サーバーが `failed` と答えたパスは、理由を `problems`（`ProblemKind::Server`）に入れ、次の回で送り直す。
+
+中断（`Interrupt`）を指示すると、次のファイルの区切りで回を終える（`Status::Interrupted`）。指示を取り下げるまで、次の回もすぐに終わる。1 つのファイルの送受信と、`commit` の 1 回の要求は、途中で切らない。
 
 同期フォルダの中の `.pino-sync/`:
 
@@ -195,26 +218,28 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - `reset` を受けたら、前回そろえた記録を捨てて両方を合わせ直し、**ローカルのファイルを置き換える変化は、1 件でも確認を出す**（`MassChange::rolled_back`）。合わせ直しが終わるまで続ける。
 - 前回そろえた記録が無いデバイス（初回、状態の DB を失った後）は、「最新を採用」で内容が違う場合、`put` ではなく `archive` を送り、今の版を受け取る。
 - 大量の変化には、記録が無いパスの置き換え（どちらかの内容が今の版ではなくなる）も数える。
+- 追加の直後（と状態の DB を失った後）の確認は、`MassChange::joining` が真。どちら側の変更でもないので、「反映」は共有の内容に、「元に戻す」はこのデバイスの内容にする操作として扱う。どちらも、置き換わる内容は競合か版に残る。
 
 ### 「元に戻す」
 
-対象を状態の DB に書いてから始める。終わっていないパスは、送りも受けもしない。接続が切れる・アプリが終了する場合は、次の回が続きを実行する。
+対象を状態の DB に書いてから始める。終わっていないパスは、送りも受けもしない。接続が切れる・アプリが終了する場合は、次の回が続きを実行する（終わっていない間は `undo_waits` が真）。
 
-- 自分の変化を戻す: 今の内容を `archive` で版に残し、前回そろえた内容を受け取る。
+- 自分の変化を戻す: 今の内容を `archive` で版に残し、前回そろえた内容を受け取る。**確認で表示した内容と今の内容が違うファイルは、戻さずに新しい変更として扱う。** 削除を戻す前に同じパスにファイルを作った場合も同じ。変更の後に削除した場合は、内容を残す側に倒してサーバーのファイルを受け取る。
 - 届いた変化を戻す: このデバイスの内容を `put` で今の版にする。確認を出した後に他のデバイスが変えたパスは、上書きしない（「手動で選ぶ」は競合、「最新を採用」は版に保管）。
 
 ### アプリから使う
 
 | 操作 | 関数 |
 | --- | --- |
-| 追加の確認 | `check_new_root`（入れ子など）、`preview`（件数、同期できないファイル） |
+| 追加の確認 | `check_new_root`（入れ子など）、`preview`（件数、内容が違うパス、片方のみの件数、同期できないファイル） |
 | 追加・再開 | `Engine::add`・`Engine::open`（`Remote` は `HttpRemote::new`） |
 | 一時停止・解除 | `set_paused`・`remove` |
-| 大量の変化 | `pending_confirmation`・`approve`（反映）・`revert`（元に戻す） |
+| 実行中の回の中断 | `interrupt_handle`。`Runner` は `interrupt_then`（中断してから実行）・`stop` |
+| 大量の変化 | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す）・`undo_waits`（「元に戻す」が終わっていない） |
 | 競合 | `conflicts`・`resolve_conflict` |
-| 版 | `Remote::versions`・`Remote::restore` |
+| 版 | `Remote::versions`（すべて）・`versions_page`（1 ページ）・`restore` |
 
-`SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`UpgradeRequired`（アプリかサーバーの更新が必要）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
+`SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Interrupted`（中断した）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`UpgradeRequired`（アプリかサーバーの更新が必要）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
 
 いつ同期するかは、エンジンの外で決める。`Runner` は別スレッドでエンジンを動かし、`Triggers`（定期の間隔、ファイルの監視）はいつでも変えられる。`sync_now` で 1 回実行し、`set_paused` は `run` から呼ぶ。`Triggers::default()` は、指示があるまで何もしない。監視は、除外の初期値に当たる変化を無視し、作れなかった場合は次の回の前に作り直す。監視がある場合、残りのある回の後は間隔を延ばしながら（最長 5 分）再試行する。接続できない回などは、次のきっかけまで待つので、アプリは定期の間隔も指定する。
 
@@ -233,7 +258,11 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | 失う場合 | 試験（`testing::scenarios`） |
 | --- | --- |
 | 大量の削除・書き換え | `half_deleted_stops_and_can_be_undone`、`half_deleted_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown` |
-| 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits` |
+| 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits`、`undo_leaves_later_edits` |
+| 実行中の回の中断 | `cycles_end_between_files` |
+| サーバーの内部のエラー | `server_failures_have_a_reason` |
+| 版の一覧の分割 | `versions_come_in_pages`、`tests/http.rs` |
+| 登録前の件数、追加の確認 | `share_is_counted_without_registering`、`preview_tells_the_differences`、`joining_is_told_apart` |
 | 共有の大量の書き換え | `share_changes_can_be_undone` |
 | 索引に入る前の共有の書き込み | `unread_share_writes_are_kept` |
 | 空のフォルダ、ディスクが無い | `folder_gone_or_emptied_stops` |
@@ -247,7 +276,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | サーバーの DB が戻る | `server_rollback_deletes_nothing` |
 | 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
 | 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
-| 権限 | `permissions_are_kept` |
+| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |

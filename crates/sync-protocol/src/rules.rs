@@ -91,6 +91,8 @@ pub struct Incoming<'a> {
     pub hash: &'a str,
     pub executable: bool,
     pub base: Option<&'a str>,
+    /// The hash of the content of the version `base`, if the server has that version.
+    pub base_hash: Option<&'a str>,
     pub edited_ms: Option<i64>,
 }
 
@@ -123,15 +125,25 @@ pub fn decide_put(
             executable,
             edited_ms,
         }) => {
+            let based = incoming.base == Some(version);
             if hash == incoming.hash {
                 return if executable == incoming.executable {
                     PutDecision::Unchanged
-                } else {
+                } else if based {
                     PutDecision::Write
+                } else {
+                    // the permission alone, from one who has not seen the current version
+                    PutDecision::KeepInHistory
                 };
             }
-            if incoming.base == Some(version) {
+            // Only the permission differs between what the change is based on and what is
+            // current: the content did not change there.
+            if based || incoming.base_hash == Some(hash) {
                 return PutDecision::Write;
+            }
+            // Only the permission is brought, to a content which changed meanwhile.
+            if incoming.base_hash == Some(incoming.hash) {
+                return PutDecision::KeepInHistory;
             }
             // Both sides changed.
             match policy {
@@ -214,6 +226,7 @@ mod tests {
             hash: "new",
             executable: false,
             base,
+            base_hash: None,
             edited_ms: edited,
         }
     }
@@ -238,6 +251,50 @@ mod tests {
                 PutDecision::Stale
             );
         }
+    }
+
+    #[test]
+    fn a_difference_of_the_permission_alone_is_no_conflict() {
+        let executable = |version, hash| Current::File {
+            version,
+            hash,
+            executable: true,
+            edited_ms: None,
+        };
+        for policy in [ConflictPolicy::Manual, ConflictPolicy::Latest] {
+            let decide = |hash, base_hash, current| {
+                let incoming = Incoming {
+                    hash,
+                    base_hash,
+                    ..put("a", Some("v1"), Some(1))
+                };
+                decide_put(policy, &incoming, Some(current))
+            };
+            // only the permission changed since `base`: the new content is written
+            assert_eq!(
+                decide("new", Some("old"), executable("v2", "old")),
+                PutDecision::Write
+            );
+            // only the permission is brought, to a content which changed since
+            assert_eq!(
+                decide("old", Some("old"), executable("v2", "newer")),
+                PutDecision::KeepInHistory
+            );
+            // the same content as the current one, the permission of which changed since
+            assert_eq!(
+                decide("new", Some("old"), executable("v2", "new")),
+                PutDecision::KeepInHistory
+            );
+        }
+        let both = decide_put(
+            ConflictPolicy::Manual,
+            &Incoming {
+                base_hash: Some("old"),
+                ..put("a", Some("v1"), None)
+            },
+            Some(executable("v2", "other")),
+        );
+        assert_eq!(both, PutDecision::KeepAsConflict);
     }
 
     #[test]

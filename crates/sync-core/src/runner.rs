@@ -7,11 +7,11 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
 
-use crate::{Engine, EngineError, Status, SyncReport};
+use crate::{Engine, EngineError, Interrupt, Status, SyncReport};
 
 /// When to synchronise by itself. The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -40,6 +40,8 @@ enum Command {
     SyncNow,
     Triggers(Triggers),
     Run(Task),
+    /// As `Run`, for which the running cycle was asked to end.
+    Urgent(Task),
     Changed,
     Stop,
 }
@@ -47,6 +49,7 @@ enum Command {
 pub struct Runner {
     commands: Sender<Command>,
     thread: Option<JoinHandle<Engine>>,
+    interrupt: Interrupt,
 }
 
 /// Whether a change at a path can matter: not the engine's own files, nor what is excluded
@@ -66,7 +69,7 @@ fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<Recommend
     let base = root.clone();
     let excludes =
         Excludes::new::<&str>(&[]).map_err(|e| notify::Error::generic(&e.to_string()))?;
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let handle = move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
             Ok(event) => {
@@ -80,7 +83,10 @@ fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<Recommend
         if changed {
             let _ = commands.send(Command::Changed);
         }
-    })?;
+    };
+    // Links are not followed, as the scan does not: what one leads to is not in the folder.
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handle, config)?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
     Ok(watcher)
 }
@@ -96,6 +102,8 @@ struct State {
     every: Option<Instant>,
     /// The cycles in a row which left something over.
     retries: u32,
+    /// The last cycle was ended early, and what it left has not been looked at since.
+    cut: bool,
 }
 
 impl State {
@@ -138,6 +146,12 @@ impl State {
                 Ok(Command::SyncNow) => self.due = Some(Instant::now()),
                 Ok(Command::Triggers(triggers)) => self.set(triggers),
                 Ok(Command::Run(task)) => task(&mut self.engine),
+                Ok(Command::Urgent(task)) => {
+                    task(&mut self.engine);
+                    if std::mem::take(&mut self.cut) {
+                        self.due = Some(Instant::now());
+                    }
+                }
                 Ok(Command::Changed) => self.changed(),
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return self.engine,
                 Err(RecvTimeoutError::Timeout) => {}
@@ -156,6 +170,7 @@ impl State {
                 if matches!(&result, Ok(r) if r.status == Status::FolderMissing) {
                     self.watching = None;
                 }
+                self.cut = matches!(&result, Ok(r) if r.status == Status::Interrupted);
                 // Changes left over are looked at again once they are still. What stopped the
                 // cycle (no connection, a full disk) waits for the next trigger instead.
                 if matches!(&result, Ok(r) if r.status == Status::Syncing) {
@@ -183,6 +198,7 @@ impl Runner {
     ) -> Self {
         let (commands, receive) = mpsc::channel();
         let sender = commands.clone();
+        let interrupt = engine.interrupt_handle();
         let thread = thread::spawn(move || {
             let mut state = State {
                 engine,
@@ -193,6 +209,7 @@ impl Runner {
                 changed_since: None,
                 every: None,
                 retries: 0,
+                cut: false,
             };
             state.set(triggers);
             state.run(receive, report)
@@ -200,6 +217,7 @@ impl Runner {
         Self {
             commands,
             thread: Some(thread),
+            interrupt,
         }
     }
 
@@ -211,24 +229,42 @@ impl Runner {
         let _ = self.commands.send(Command::Triggers(triggers));
     }
 
-    /// Runs `task` with the engine, between two cycles (approve, revert, pause and so on).
+    /// Runs `task` with the engine, between two cycles (approve, revert and so on).
     pub fn run(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         let _ = self.commands.send(Command::Run(Box::new(task)));
     }
 
-    /// Ends the thread after the cycle which is running, and returns the engine.
+    /// [`Runner::run`] without waiting for the whole cycle which is running: it ends at the next
+    /// file boundary, and after `task` another one goes on. For what cannot wait, such as
+    /// pausing.
+    pub fn interrupt_then(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
+        self.interrupt.request();
+        let interrupt = self.interrupt.clone();
+        let task = move |engine: &mut Engine| {
+            interrupt.withdraw();
+            task(engine);
+        };
+        let _ = self.commands.send(Command::Urgent(Box::new(task)));
+    }
+
+    /// Ends the thread, the running cycle at its next file boundary, and returns the engine.
     pub fn stop(mut self) -> Option<Engine> {
+        self.interrupt.request();
         let _ = self.commands.send(Command::Stop);
-        self.thread.take().and_then(|t| t.join().ok())
+        let engine = self.thread.take().and_then(|t| t.join().ok());
+        self.interrupt.withdraw();
+        engine
     }
 }
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        self.interrupt.request();
         let _ = self.commands.send(Command::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        let _ = thread.join();
     }
 }
 
@@ -252,6 +288,24 @@ mod tests {
         ] {
             assert!(!matters(path), "{path}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn what_a_link_leads_to_is_not_watched() {
+        let dir = std::env::temp_dir().join(format!("pino-sync-watch-{}", crate::fsutil::unique()));
+        let (root, outside) = (dir.join("root"), dir.join("outside"));
+        std::fs::create_dir_all(&root).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
+        let (send, changes) = mpsc::channel();
+        let _watching = watcher(root.clone(), send).unwrap();
+        std::fs::write(outside.join("a.md"), "a").unwrap();
+        let noticed = changes.recv_timeout(Duration::from_millis(500));
+        assert!(noticed.is_err(), "a change outside was noticed");
+        std::fs::write(root.join("b.md"), "b").unwrap();
+        assert!(changes.recv_timeout(Duration::from_secs(30)).is_ok());
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]
