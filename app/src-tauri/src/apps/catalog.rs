@@ -21,6 +21,10 @@ pub struct Entry {
     pub machine_wide: bool,
     /// What the app needs once it is installed or updated (`after_install`); none for most.
     pub after_install: Option<AfterInstall>,
+    /// Whether it stays in the tray with its window closed and starts that way with `--hidden`. A version without the
+    /// update mechanism that ran without a window is opened again with it.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    pub tray: bool,
 }
 
 /// A step an app needs after it was installed or updated, run from its installed program.

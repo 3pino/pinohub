@@ -1,5 +1,5 @@
 // The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
-import { invoke } from '@tauri-apps/api/core';
+import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
 import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
@@ -250,14 +250,45 @@ export type InstallResult =
   | { ok: false; code: string; message: string };
 
 export type BatchInstallResult =
-  | { id: string; ok: true; version: string; needsRestart?: boolean; notice?: InstallNotice }
+  | { id: string; ok: true; version: string; notice?: InstallNotice }
   | { id: string; ok: false; code: string; message: string };
+
+/** A PC: the work in progress of an app, which updating it would interrupt. */
+export interface AppWork {
+  id: string;
+  name: string;
+  work: string[];
+  /** Confirms interrupting this work, and nothing that starts later. */
+  mark: string;
+}
+
+/**
+ * A PC's install: `confirmed` is the work the user agreed to interrupt (app id -> mark); `ask` is called about work
+ * that starts later. Android needs neither.
+ */
+export interface InstallOptions {
+  confirmed: Record<string, string>;
+  ask: (apps: AppWork[]) => Promise<boolean>;
+}
+
+/** `restarting` (a PC): Pinohub is ending or restarting for its own update. */
+type Restarting = { restarting?: boolean };
 
 // Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
 // and update (`catalog`, `set_beta`, `install_app`, `open_catalog_app`), the server (`server_test`) and the clips
 // (`clips_list`, `clip_send_text`, ...), plus the PC's own below (`serverStatus`, `setServer`, ...).
 const call = <T>(cmd: string, args?: Record<string, unknown>) =>
   isAndroid ? invoke<T>(`plugin:hub|${cmd}`, args) : invoke<T>(cmd, args);
+
+/** An install command with what a PC's one needs on top of `args`. */
+function install<T>(cmd: string, args: Record<string, unknown>, options: InstallOptions): Promise<T> {
+  if (isAndroid) return call<T>(cmd, args);
+  const confirm = new Channel<{ request: number; apps: AppWork[] }>();
+  confirm.onmessage = ({ request, apps }) => {
+    void options.ask(apps).then((ok) => invoke('answer_update_confirm', { request, ok }));
+  };
+  return call<T>(cmd, { ...args, confirmed: options.confirmed, confirm });
+}
 
 export const native = {
   status: () => call<HubStatus>('status'),
@@ -297,10 +328,15 @@ export const native = {
   findServer: (port: number | null) => call<FoundServers>('find_server', { port: port ?? 0 }),
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
-  installApp: (id: string) => call<InstallResult>('install_app', { id }),
+  installApp: (id: string, options: InstallOptions) => install<InstallResult & Restarting>('install_app', { id }, options),
   /** Desktop: downloads and verifies all targets in parallel, installing Linux debs in one `pkexec dpkg -i` call. */
-  installApps: (ids: string[]) => call<{ results: BatchInstallResult[] }>('install_apps', { ids }),
-  /** What installs left before Pinohub started again for its own update, by app id; shown once (a PC). */
+  installApps: (ids: string[], options: InstallOptions) =>
+    install<{ results: BatchInstallResult[] } & Restarting>('install_apps', { ids }, options),
+  /** A PC: the work that updating the apps would interrupt; empty: nothing to ask about. */
+  updateWork: (ids: string[]) => call<AppWork[]>('update_work', { ids }),
+  /** A PC: how installs ended whose screen could not be told (Pinohub restarted, the window was closed); shown once. */
+  takeInstallResults: () => call<BatchInstallResult[]>('take_install_results'),
+  /** What installs left before an older Pinohub started again for its own update, by app id; shown once (a PC). */
   takeInstallNotices: () => call<Record<string, InstallNotice>>('take_install_notices'),
   /**
    * Active catalog installs and their phase (`downloading`, `waiting`, `installing`). `done` (a PC): how the apps of a

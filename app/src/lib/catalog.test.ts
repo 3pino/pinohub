@@ -1,16 +1,22 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
-import type { BatchInstallResult, CatalogApp, InstallNotice, InstallPhase, InstallResult } from './native';
+import type { AppWork, BatchInstallResult, CatalogApp, InstallNotice, InstallOptions, InstallPhase, InstallResult } from './native';
 
 // The native side answers when the test says so (a check of the latest versions takes seconds)
 type Reply = { apps: CatalogApp[]; beta: boolean };
 const pending: { checkLatest: boolean; resolve: (r: Reply) => void }[] = [];
-const pendingInstalls: { id: string; resolve: (r: InstallResult) => void }[] = [];
-const pendingBatches: { ids: string[]; resolve: (r: { results: BatchInstallResult[] }) => void }[] = [];
+type Batch = { results: BatchInstallResult[]; restarting?: boolean };
+const pendingInstalls: { id: string; options: InstallOptions; resolve: (r: InstallResult) => void }[] = [];
+const pendingBatches: { ids: string[]; options: InstallOptions; resolve: (r: Batch) => void }[] = [];
 const pendingStatuses: ((r: { states: Record<string, InstallPhase>; done?: BatchInstallResult[] }) => void)[] = [];
 const toasts: string[] = [];
 let savedBeta = true;
 /** What the native side kept from before the restart, given once. */
 let keptNotices: Record<string, InstallNotice> = {};
+let keptResults: BatchInstallResult[] = [];
+/** The work in progress on the PC, and the user's answers to the questions about it. */
+let work: AppWork[] = [];
+let answer_ = true;
+const confirms: { title: string; body: string; okLabel: string }[] = [];
 
 vi.mock('./native', () => ({
   isAndroid: false,
@@ -19,8 +25,16 @@ vi.mock('./native', () => ({
     setBeta: async (value: boolean) => {
       savedBeta = value;
     },
-    installApp: (id: string) => new Promise<InstallResult>((resolve) => pendingInstalls.push({ id, resolve })),
-    installApps: (ids: string[]) => new Promise<{ results: BatchInstallResult[] }>((resolve) => pendingBatches.push({ ids, resolve })),
+    installApp: (id: string, options: InstallOptions) =>
+      new Promise<InstallResult>((resolve) => pendingInstalls.push({ id, options, resolve })),
+    installApps: (ids: string[], options: InstallOptions) =>
+      new Promise<Batch>((resolve) => pendingBatches.push({ ids, options, resolve })),
+    updateWork: async (ids: string[]) => work.filter((a) => ids.includes(a.id)),
+    takeInstallResults: async () => {
+      const left = keptResults;
+      keptResults = [];
+      return left;
+    },
     installStatus: () =>
       new Promise<{ states: Record<string, InstallPhase>; done?: BatchInstallResult[] }>((resolve) => pendingStatuses.push(resolve)),
     takeInstallNotices: async () => {
@@ -34,6 +48,10 @@ vi.mock('./ui.svelte', () => ({
   ui: {
     toast: (msg: string) => {
       toasts.push(msg);
+    },
+    confirm: async (opts: { title: string; body: string; okLabel: string }) => {
+      confirms.push(opts);
+      return answer_;
     },
   },
 }));
@@ -70,6 +88,9 @@ describe('catalog', () => {
     pendingStatuses.length = 0;
     toasts.length = 0;
     savedBeta = true;
+    work = [];
+    answer_ = true;
+    confirms.length = 0;
     catalog.clearResults();
   });
 
@@ -117,6 +138,7 @@ describe('catalog', () => {
     const second = catalog.install(fixplor);
     // Pressing the same app again while running is ignored
     const duplicate = catalog.install(disnans);
+    await settle();
     expect(pendingInstalls.map((p) => p.id)).toEqual(['disnans', 'fixplor']);
     expect(catalog.installing).toBe(true);
     expect(catalog.jobs).toEqual({ disnans: 'downloading', fixplor: 'downloading' });
@@ -153,6 +175,7 @@ describe('catalog', () => {
   it('flags when pinohub itself is updating', async () => {
     const self = { ...app('0.3.0', '0.4.0'), id: 'pinohub' };
     const done = catalog.install(self);
+    await settle();
     expect(catalog.selfUpdating).toBe(true);
     pendingInstalls.shift()?.resolve({ ok: false, code: 'install_failed', message: 'cancelled' });
     await settle();
@@ -168,8 +191,10 @@ describe('catalog', () => {
     const kakiume = { ...app('1.0.0', '1.3.0'), id: 'kakiume' };
 
     const single = catalog.install(disnans);
+    await settle();
     // disnans is already running; fixplor duplicate should also be ignored
     const batch = catalog.updateAll([disnans, fixplor, fixplor, kakiume]);
+    await settle();
     expect(pendingBatches).toHaveLength(1);
     expect(pendingBatches[0].ids).toEqual(['fixplor', 'kakiume']);
     expect(catalog.jobs).toEqual({ disnans: 'downloading', fixplor: 'downloading', kakiume: 'downloading' });
@@ -206,6 +231,7 @@ describe('catalog', () => {
     const kakiume = { ...app('1.0.0', '1.3.0'), id: 'kakiume', name: 'Kakiume' };
     const installed = { ...kakiume, installed: '1.3.0' };
     const single = catalog.install(kakiume);
+    await settle();
     pendingInstalls.shift()?.resolve({ ok: true, version: '1.3.0', notice: 'restartFcitx5' });
     await settle();
     await answer([installed]);
@@ -217,6 +243,7 @@ describe('catalog', () => {
     toasts.length = 0;
     const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
     const batch = catalog.updateAll([kakiume, fixplor]);
+    await settle();
     pendingBatches.shift()?.resolve({
       results: [
         { id: 'kakiume', ok: true, version: '1.3.0', notice: 'restartFcitx5' },
@@ -234,11 +261,66 @@ describe('catalog', () => {
 
   it('shows once, after the restart, what was left before Pinohub updated itself', async () => {
     keptNotices = { kakiume: 'restartFcitx5' };
-    await catalog.showLeftNotices();
+    await catalog.showLeftResults();
     expect(catalog.results.kakiume).toEqual({ ok: true, warn: true, text: 'fcitx5 の再起動が必要' });
     expect(toasts).toEqual(['fcitx5 の再起動が必要']);
-    await catalog.showLeftNotices();
+    await catalog.showLeftResults();
     expect(toasts).toEqual(['fcitx5 の再起動が必要']);
+  });
+
+  it('shows once how the installs ended that no screen was told about', async () => {
+    keptResults = [
+      { id: 'fixplor', ok: false, code: 'install_failed', message: 'x' },
+      { id: 'kakiume', ok: true, version: '1.3.0', notice: 'restartFcitx5' },
+      { id: 'pinohub', ok: true, version: '0.4.0' },
+    ];
+    await catalog.showLeftResults();
+    expect(catalog.results.fixplor.text).toBe('インストールに失敗しました（x）');
+    expect(catalog.results.kakiume.text).toBe('fcitx5 の再起動が必要');
+    expect(catalog.results.pinohub).toBeUndefined();
+    expect(toasts).toEqual(['2 件成功、1 件失敗しました', 'fcitx5 の再起動が必要']);
+
+    toasts.length = 0;
+    keptResults = [{ id: 'pinohub', ok: true, version: '0.4.0' }];
+    await catalog.showLeftResults();
+    await catalog.showLeftResults();
+    expect(toasts).toEqual(['Pinohub v0.4.0 をインストールしました']);
+  });
+
+  it('asks once about the work an update would interrupt, and does nothing when cancelled', async () => {
+    const disnans = { ...app('1.0.0', '1.1.0'), id: 'disnans' };
+    const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
+    work = [
+      { id: 'disnans', name: 'Disnans', work: ['通話中', '送信中'], mark: 'd:1' },
+      { id: 'fixplor', name: 'Fixplor', work: ['転送中'], mark: 'f:1' },
+    ];
+    answer_ = false;
+    await catalog.updateAll([disnans, fixplor]);
+    await catalog.install(disnans);
+    expect(pendingBatches).toHaveLength(0);
+    expect(pendingInstalls).toHaveLength(0);
+    expect(catalog.jobs).toEqual({});
+    expect(confirms[0]).toEqual({ title: '中断して更新しますか？', body: 'Disnans: 通話中・送信中\nFixplor: 転送中', okLabel: '更新' });
+    expect(confirms[1].body).toBe('Disnans: 通話中・送信中');
+
+    // Confirmed: the install is told what may be interrupted
+    answer_ = true;
+    const batch = catalog.updateAll([disnans, fixplor]);
+    await settle();
+    expect(pendingBatches[0].options.confirmed).toEqual({ disnans: 'd:1', fixplor: 'f:1' });
+    pendingBatches.shift()?.resolve({
+      results: [
+        { id: 'disnans', ok: true, version: '1.1.0' },
+        { id: 'fixplor', ok: false, code: 'cancelled', message: '' },
+      ],
+    });
+    await settle();
+    await answer([disnans, fixplor]);
+    await answer([disnans, fixplor]);
+    await batch;
+    // Cancelled during the install: nothing is said about that app
+    expect(catalog.results).toEqual({});
+    expect(toasts).toEqual(['x v1.1.0 をインストールしました']);
   });
 
   it('does not turn an updated app back with a read that began before its install ended', async () => {
@@ -252,6 +334,7 @@ describe('catalog', () => {
     // Began while disnans was old, answered only after its update
     const stale = catalog.loadApps(false);
     const single = catalog.install(disnans);
+    await settle();
     pendingInstalls.shift()?.resolve({ ok: true, version: '1.1.0' });
     await settle();
     expect(catalog.apps[0].installed).toBe('1.1.0');
@@ -270,12 +353,14 @@ describe('catalog', () => {
     const fixplor = { ...app('1.0.0', '1.2.0'), id: 'fixplor' };
     const failed = { id: 'disnans', ok: false as const, code: 'download_failed', message: 'x' };
     const batch = catalog.updateAll([disnans, fixplor]);
+    await settle();
     // disnans fails while fixplor is still going in, and the user starts it again
     const poll = catalog.pollStatus();
     pendingStatuses.shift()?.({ states: { fixplor: 'installing' }, done: [failed] });
     await poll;
     expect(catalog.jobs).toEqual({ fixplor: 'installing' });
     const again = catalog.install(disnans);
+    await settle();
 
     pendingBatches.shift()?.resolve({ results: [failed, { id: 'fixplor', ok: true, version: '1.2.0' }] });
     await settle();
@@ -292,16 +377,18 @@ describe('catalog', () => {
     expect(catalog.jobs).toEqual({});
   });
 
-  it('keeps the restart notice when an update requires restarting Pinohub', async () => {
+  it('keeps Pinohub in progress only while it is restarting', async () => {
     const self = { ...app('0.3.0', '0.4.0'), id: 'pinohub' };
-    const batch = catalog.updateAll([self]);
-    pendingBatches.shift()?.resolve({
-      results: [{ id: 'pinohub', ok: true, version: '0.4.0', needsRestart: true }],
-    });
-    await settle();
-    await answer([{ ...self, installed: '0.4.0' }]);
-    await answer([{ ...self, installed: '0.4.0', latest: '0.4.0' }]);
-    await batch;
-    expect(catalog.results.pinohub).toEqual({ ok: true, text: '更新しました（再起動すると反映されます）' });
+    for (const restarting of [false, true]) {
+      const batch = catalog.updateAll([self]);
+      await settle();
+      pendingBatches.shift()?.resolve({ results: [{ id: 'pinohub', ok: true, version: '0.4.0' }], restarting });
+      await settle();
+      await answer([self]);
+      if (!restarting) await answer([self]);
+      await batch;
+      expect(catalog.results.pinohub).toBeUndefined();
+      expect(catalog.jobs).toEqual(restarting ? { pinohub: 'installing' } : {});
+    }
   });
 });

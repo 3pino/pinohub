@@ -55,7 +55,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 ## PC（Linux・Windows）
 
-デスクトップ版の「アプリ」の画面も、同じ 4 つの操作（一覧・ベータ版・インストール／更新・開く）を、Rust（`app/src-tauri/src/apps/`）で行う。Shizuku は要らない。Pinohub 自身は、設定の画面の更新（updater）で更新するので、一覧に出ない。
+デスクトップ版の「アプリ」の画面も、同じ 4 つの操作（一覧・ベータ版・インストール／更新・開く）を、Rust（`app/src-tauri/src/apps/`）で行う。Shizuku は要らない。Pinohub 自身は、この一覧と、設定の画面の更新（updater）から更新する。
 
 手順は Android と同じ形:
 
@@ -74,14 +74,11 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 - アプリごとの違い（インストーラーが付ける名前 `product`、全ユーザー向けか）は、apps.json に無いので `scripts/works-apps.mjs` の `PC_TRAITS` に書く。Kakiume は、deb のパッケージも実行ファイルも Windows の登録名も `kakiume-tool`（`productName`）。Windows のインストーラーは全ユーザー向け（`perMachine`）で管理者権限を求めるので、PowerShell の `Start-Process -Verb RunAs` で動かす（確認の画面が出る。取り消すと「管理者権限の認証が取り消されました」）。Kakiume の IME は、deb の依存（`fcitx5`）が入っていないと `dpkg -i` が止まる
 - ベータ版のスイッチは、Kakiume にも効く（`v0.11.11-beta.1` のようなタグが入る）
 - ベータ版の設定は、`settings.jsonc` の `beta`（[data.md](data.md)）
-- 動いているアプリを更新したとき、Linux は次の起動から新しい版になる。Windows は、インストーラーが閉じるよう求める
 - 試験: `cd app/src-tauri && cargo test`。GitHub や、この PC のインストール済みの一覧を読む試験は `--ignored`（`PINOHUB_SIGN_FIXTURE=<.deb と .sig のあるフォルダ>` で署名の試験も）
 
 ### 入れたあとの処理
 
 アプリごとの入れたあとの処理は、カタログの `after_install`（`scripts/works-apps.mjs` の `PC_TRAITS` の `afterInstall`）で指定する。Linux のみで、入ったアプリのプログラム（`/usr/bin/<product>`）を Pinohub の権限（利用者。`pkexec` は使わない）で実行する（Windows は何も実行せず、何も表示しない）。1 個の更新、「すべて更新」、初めてのインストールどれでも実行する。失敗してもインストールは成功とし、必要なときのみ画面で伝える。結果は診断ログの `app.log` に残る。
-
-「すべて更新」で Pinohub 自身も更新するときは、処理のあとに再起動する。再起動は画面に結果を返さないので、伝えることを状態ファイル（`local/state.json` の `installNotices`）に残し、再起動後の画面が 1 回だけ行とトーストに表示する（`take_install_notices`）。
 
 | アプリ | 処理 | 終了コード |
 | --- | --- | --- |
@@ -89,10 +86,27 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 
 60 秒で終わらなくても、処理は止めない（仮想キーボードを切った途中で止めると、切れたままになる）。
 
+### 動いているアプリ（`apps/running.rs`）
+
+動いているアプリは、Pinohub が終了させて、新しい版で開き直す。使うのは tauri-kit の `tauri-plugin-update-restart`（作業の確認、保存して終了・再起動、復元）。
+
+| | Windows | Linux |
+| --- | --- | --- |
+| 順番 | 保存して終了（`exit`）→ インストーラー → 開き直し | `pkexec dpkg -i` → 保存して再起動（`restart`） |
+| 仕組みの無い版 | インストーラーが終了させる → 開き直し | SIGTERM → 開き直し |
+| インストールの失敗・認証の取り消し | 旧版を開き直す | 旧版が動き続ける |
+
+- 確認は、途中の作業（通話・送信・ファイル操作など）があるときだけ出す。Pinohub を更新するときは、他のアプリの通話・送信・転送も含める（Pinohub の tailnet が切れるため）。インストールの前に始まった作業は、もう一度確認する（`apps/confirm.rs`）
+- 仕組みの無い版（と、応答の無いアプリ）は、入っているプログラムを動かしている、この利用者のプロセスで見分ける。開発中のもの（別の場所のプログラム）は終了させない
+- ウィンドウの無かったアプリは、ウィンドウなしで開き直す（仕組みの無い版の Linux は、ウィンドウを出す）
+- Pinohub は最後に更新する。Windows は保存してからインストーラー（`/R`）を動かし、インストーラーが失敗したら開き直す。Linux は保存して再起動する。pkexec の後に始まった作業があれば、終わってから自分で再起動する
+- Pinohub が終了の前にすること: 拡張画面を終わらせ、tailnet のコアを止める。再起動の後は、表示していた画面を戻す
+- 画面に返せなかった結果（Pinohub の再起動、ウィンドウを閉じた場合）は、状態ファイル（`local/state.json` の `installResults`）に残し、次の画面が 1 回だけ行とトーストに表示する（`take_install_results`）
+
 ## 並行更新と一括更新
 
 - ダウンロードと検証はアプリごとに並行する。インストール直前にファイルを再検証する。各行の状態は `install_status` で取得する。
 - 入ったアプリの行は、一覧の読み直しを待たずに、入った版にする。Android は Pinohub 自身の更新で画面が終わるので、読み直しまで待てない。PC の `install_apps` は最後にまとめて結果を返すので、先に終わったアプリは `install_status` の `done` で反映する。
-- 「すべて更新」は更新可能なアプリのうち実行中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行い、それまで Pinohub の行は「待機中」になる。
+- 「すべて更新」は更新可能なアプリのうち、インストール中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行い、それまで Pinohub の行は「待機中」になる。Linux の PC は、`dpkg` で入らなかったアプリがあっても Pinohub を再起動し、再起動後に失敗を表示する。
 - PC の一括更新は `install_apps` が処理する。Linux の `.deb` は `pkexec dpkg -i` 1 回でまとめて処理し、Windows の全ユーザー向けインストーラーでは個別に UAC の承認が必要になる。
 - 対応アプリは [Pinohub に自分の更新を依頼](link.md#更新を頼むandroid)できる。アプリ自身が Shizuku の許可を持つ必要はない。

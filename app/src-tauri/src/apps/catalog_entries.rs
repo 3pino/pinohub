@@ -12,6 +12,7 @@ pub const ENTRIES: [Entry; 5] = [
         product: "pinohub",
         machine_wide: false,
         after_install: None,
+        tray: true,
     },
     Entry {
         id: "disnans",
@@ -23,6 +24,7 @@ pub const ENTRIES: [Entry; 5] = [
         product: "disnans",
         machine_wide: false,
         after_install: None,
+        tray: true,
     },
     Entry {
         id: "fixplor",
@@ -34,6 +36,7 @@ pub const ENTRIES: [Entry; 5] = [
         product: "fixplor",
         machine_wide: false,
         after_install: None,
+        tray: true,
     },
     Entry {
         id: "kakiume",
@@ -45,6 +48,7 @@ pub const ENTRIES: [Entry; 5] = [
         product: "kakiume-tool",
         machine_wide: true,
         after_install: Some(AfterInstall::ReloadIme),
+        tray: false,
     },
     Entry {
         id: "offsave",
@@ -56,5 +60,6 @@ pub const ENTRIES: [Entry; 5] = [
         product: "offsave",
         machine_wide: false,
         after_install: None,
+        tray: false,
     },
 ];

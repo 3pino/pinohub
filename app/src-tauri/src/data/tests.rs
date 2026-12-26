@@ -180,10 +180,27 @@ fn what_an_install_left_is_shown_once_after_the_restart() {
         assert_eq!(store::take_install_notices_in(&layout), None);
         let left = json!({ "kakiume": "restartFcitx5" });
         store::set_install_notices_in(&layout, left.clone()).unwrap();
+        // The results, a later one of an app in place of its earlier one
+        assert!(store::take_install_results_in(&layout).is_empty());
+        let first = vec![
+            json!({ "id": "fixplor", "ok": false }),
+            json!({ "id": "pinohub", "ok": true }),
+        ];
+        store::add_install_results_in(&layout, first).unwrap();
+        let later = vec![json!({ "id": "fixplor", "ok": true })];
+        store::add_install_results_in(&layout, later).unwrap();
         // The new start
         let layout = pc.start();
         assert_eq!(store::take_install_notices_in(&layout), Some(left));
         assert_eq!(store::take_install_notices_in(&layout), None);
+        assert_eq!(
+            store::take_install_results_in(&layout),
+            [
+                json!({ "id": "fixplor", "ok": true }),
+                json!({ "id": "pinohub", "ok": true }),
+            ]
+        );
+        assert!(store::take_install_results_in(&layout).is_empty());
     }
 }
 

@@ -6,14 +6,34 @@
 
 use super::{
     catalog::{Entry, Package},
-    parse, Failure, Installed,
+    parse,
+    running::{same_program, Proc},
+    Failure, Installed,
 };
 use std::{
     os::windows::process::CommandExt,
     path::{Path, PathBuf},
     process::{Command, Stdio},
 };
-use tauri::{AppHandle, Manager};
+use tauri::AppHandle;
+use windows_sys::Win32::{
+    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT},
+    System::{
+        Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        },
+        RemoteDesktop::ProcessIdToSessionId,
+        Threading::{
+            GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
+            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+        },
+    },
+    UI::WindowsAndMessaging::{
+        EnumWindows, GetWindow, GetWindowLongW, GetWindowRect, GetWindowThreadProcessId,
+        IsWindowVisible, GWL_EXSTYLE, GW_OWNER, WS_EX_TOOLWINDOW,
+    },
+};
 
 /// What this OS downloads for an app.
 pub const PACKAGE: Package = Package::Setup;
@@ -65,9 +85,9 @@ const ELEVATED: &str = "try { $p = Start-Process -FilePath $env:PINOHUB_SETUP -A
 /// Windows' ERROR_CANCELLED.
 const CANCELLED: i32 = 1223;
 
-/// Runs the installer to its end; its exit code.
-fn run_setup(entry: &Entry, file: &Path, args: &[&str]) -> std::io::Result<i32> {
-    let status = if entry.machine_wide {
+/// Runs the installer to its end, with the administrator's rights when `elevate`; its exit code.
+fn run_setup(elevate: bool, file: &Path, args: &[&str]) -> std::io::Result<i32> {
+    let status = if elevate {
         Command::new("powershell.exe")
             .args([
                 "-NoProfile",
@@ -91,8 +111,18 @@ fn run_setup(entry: &Entry, file: &Path, args: &[&str]) -> std::io::Result<i32> 
     Ok(status.code().unwrap_or(-1))
 }
 
+/// Whether the app still runs as administrator while the user is one: its installer, to end it, needs the same
+/// rights. (A version with the update mechanism has quit before this; only an older one is still there.)
+fn runs_as_administrator(entry: &Entry) -> bool {
+    let Some(exe) = exe(entry) else {
+        return false;
+    };
+    crate::tunnel::administrator() && processes(&exe).iter().any(|p| !may_end(p.pid))
+}
+
 pub fn install(entry: &Entry, file: &Path) -> Result<(), Failure> {
-    let code = run_setup(entry, file, installer_args(installed(entry).is_some()))
+    let elevate = entry.machine_wide || runs_as_administrator(entry);
+    let code = run_setup(elevate, file, installer_args(installed(entry).is_some()))
         .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
     match code {
         0 => Ok(()),
@@ -105,10 +135,29 @@ pub fn install(entry: &Entry, file: &Path) -> Result<(), Failure> {
     }
 }
 
-/// Pinohub itself: the installer runs on its own (`/R`: it starts the new version when it is done) while this app
-/// ends, core included (its file is replaced). The installer ends what is still running, as the Tauri updater's does.
-pub fn install_self(_entry: &Entry, file: &Path, app: &AppHandle) -> Result<(), Failure> {
-    Command::new(file)
+/// Waits for Pinohub's installer, and starts Pinohub again when the installer ended without doing so (it failed).
+const WATCH: &str = "Wait-Process -Id $env:PINOHUB_SETUP_PID -ErrorAction SilentlyContinue; Start-Sleep -Seconds 5; $session = (Get-Process -Id $PID).SessionId; if (-not (Get-Process -Name $env:PINOHUB_NAME -ErrorAction SilentlyContinue | Where-Object { $_.SessionId -eq $session })) { Start-Process -FilePath $env:PINOHUB_EXE }";
+
+fn watch_setup(setup: u32) -> std::io::Result<()> {
+    let exe = std::env::current_exe()?;
+    let name = exe.file_stem().unwrap_or_default().to_owned();
+    Command::new("powershell.exe")
+        .args(["-NoProfile", "-NonInteractive", "-Command", WATCH])
+        .env("PINOHUB_SETUP_PID", setup.to_string())
+        .env("PINOHUB_NAME", name)
+        .env("PINOHUB_EXE", &exe)
+        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+        .stdin(Stdio::null())
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .map(drop)
+}
+
+/// Pinohub itself, once it has saved (`running::update_self`): the installer runs on its own (`/R`: it starts the new
+/// version when it is done) while this app ends (its files are replaced).
+pub fn install_self(file: &Path, app: &AppHandle) -> Result<(), Failure> {
+    let setup = Command::new(file)
         .args(["/P", "/UPDATE", "/R"])
         .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
@@ -116,15 +165,15 @@ pub fn install_self(_entry: &Entry, file: &Path, app: &AppHandle) -> Result<(), 
         .stderr(Stdio::null())
         .spawn()
         .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
-    // On a failed spawn, leave the running connection alone.
-    if let Some(tunnel) = app.try_state::<crate::tunnel::Tunnel>() {
-        tunnel.stop_now();
+    if let Err(e) = watch_setup(setup.id()) {
+        crate::diag::warn("apps", &format!("cannot watch the installer: {e}"));
     }
     app.exit(0);
     Ok(())
 }
 
-fn exe_path(entry: &Entry) -> Option<PathBuf> {
+/// The installed program of the app.
+pub fn exe(entry: &Entry) -> Option<PathBuf> {
     let out = registry(entry)?;
     let dir = parse::unquote(&parse::reg_value(&out, "InstallLocation")?).to_string();
     let exe = parse::reg_value(&out, "MainBinaryName")
@@ -138,10 +187,129 @@ pub fn after_install_command(_entry: &Entry) -> Option<Command> {
     None
 }
 
-/// Starts the app (not waiting for it).
-pub fn launch(entry: &Entry) -> Result<(), String> {
-    let exe = exe_path(entry).ok_or("not installed")?;
-    let mut child = Command::new(exe)
+/// The Windows session of a process: another user's processes are in other sessions.
+fn session(pid: u32) -> Option<u32> {
+    let mut session = 0;
+    // SAFETY: writes the one number it is given
+    (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
+}
+
+/// The program a process runs.
+fn program_of(pid: u32) -> Option<String> {
+    // SAFETY: the handle is closed; the buffer is as large as it is said to be
+    unsafe {
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+        if process.is_null() {
+            return None;
+        }
+        let mut buffer = [0u16; 1024];
+        let mut length = buffer.len() as u32;
+        let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+        CloseHandle(process);
+        (ok != 0).then(|| String::from_utf16_lossy(&buffer[..length as usize]))
+    }
+}
+
+/// Whether this process may end that one (not one that runs as administrator while this one does not).
+fn may_end(pid: u32) -> bool {
+    // SAFETY: the handle, if any, is closed at once
+    unsafe {
+        let process = OpenProcess(PROCESS_TERMINATE, 0, pid);
+        if process.is_null() {
+            return false;
+        }
+        CloseHandle(process);
+        true
+    }
+}
+
+/// The processes of the program in this user's session.
+pub fn processes(exe: &Path) -> Vec<Proc> {
+    let mut found = Vec::new();
+    let Some(name) = exe.file_name().and_then(|n| n.to_str()) else {
+        return found;
+    };
+    // SAFETY: takes nothing and cannot fail
+    let Some(mine) = session(unsafe { GetCurrentProcessId() }) else {
+        return found;
+    };
+    // SAFETY: the snapshot is closed; the entry says its own size
+    unsafe {
+        let snapshot = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snapshot == INVALID_HANDLE_VALUE {
+            return found;
+        }
+        let mut entry: PROCESSENTRY32W = std::mem::zeroed();
+        entry.dwSize = std::mem::size_of::<PROCESSENTRY32W>() as u32;
+        let mut more = Process32FirstW(snapshot, &mut entry);
+        while more != 0 {
+            let end = entry
+                .szExeFile
+                .iter()
+                .position(|c| *c == 0)
+                .unwrap_or(entry.szExeFile.len());
+            let pid = entry.th32ProcessID;
+            if String::from_utf16_lossy(&entry.szExeFile[..end]).eq_ignore_ascii_case(name)
+                && session(pid) == Some(mine)
+                && program_of(pid).is_some_and(|p| same_program(Path::new(&p), exe))
+            {
+                found.push(Proc { pid, file: (0, 0) });
+            }
+            more = Process32NextW(snapshot, &mut entry);
+        }
+        CloseHandle(snapshot);
+    }
+    found
+}
+
+/// Whether one of the processes shows a window (a minimized one counts; one closed to the tray does not).
+pub fn has_window(processes: &[Proc]) -> bool {
+    struct Search<'a> {
+        processes: &'a [Proc],
+        found: bool,
+    }
+
+    unsafe extern "system" fn look(window: HWND, search: LPARAM) -> windows_sys::core::BOOL {
+        // SAFETY: `search` is the Search that EnumWindows was given, and lives until it returns
+        let search = unsafe { &mut *(search as *mut Search) };
+        let mut pid = 0;
+        // SAFETY: `window` is the one being listed; the out pointers are to locals
+        let shown = unsafe {
+            GetWindowThreadProcessId(window, &mut pid);
+            let mut at: RECT = std::mem::zeroed();
+            IsWindowVisible(window) != 0
+                && GetWindow(window, GW_OWNER).is_null()
+                && GetWindowLongW(window, GWL_EXSTYLE) as u32 & WS_EX_TOOLWINDOW == 0
+                && GetWindowRect(window, &mut at) != 0
+                && at.right > at.left
+                && at.bottom > at.top
+        };
+        if shown && search.processes.iter().any(|p| p.pid == pid) {
+            search.found = true;
+            return 0;
+        }
+        1
+    }
+
+    let mut search = Search {
+        processes,
+        found: false,
+    };
+    // SAFETY: the callback reads and writes `search` only while this call runs
+    unsafe { EnumWindows(Some(look), &mut search as *mut Search as LPARAM) };
+    search.found
+}
+
+/// Starts the app (not waiting for it). `hidden`: in the tray, without the window.
+pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
+    let exe = exe(entry).ok_or("not installed")?;
+    let mut command = Command::new(exe);
+    if hidden {
+        command.arg(crate::tray::HIDDEN_ARG);
+    }
+    let mut child = command
+        // It outlives Pinohub and its console
+        .creation_flags(CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
         .stderr(Stdio::null())

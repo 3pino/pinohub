@@ -72,8 +72,9 @@
     }
   }
 
+  // Android ends Pinohub for its update. A PC asks only about work in progress (lib/catalog), and Pinohub comes back
   async function install(app: CatalogApp) {
-    if (app.id === 'pinohub') {
+    if (isAndroid && app.id === 'pinohub') {
       const ok = await ui.confirm({
         title: 'Pinohub を更新しますか？',
         body: installing ? 'アプリが一度閉じます。他のアプリの更新も中断されます。' : 'アプリが一度閉じます。',
@@ -97,7 +98,7 @@
   async function updateAll() {
     const targets = updatable;
     if (targets.length === 0) return;
-    if (targets.some((a) => a.id === 'pinohub')) {
+    if (isAndroid && targets.some((a) => a.id === 'pinohub')) {
       const ok = await ui.confirm({
         title: 'Pinohub を含めてすべて更新しますか？',
         body: installing

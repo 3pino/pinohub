@@ -5,8 +5,20 @@ import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
 import { appAction, INSTALL_NOTICE_TEXT, installErrorText, keepLatest, withInstalled, type AppUpdateResult } from './apps';
 import { errorText } from './errors';
-import { isAndroid, native, type BatchInstallResult, type CatalogApp, type InstallNotice, type InstallPhase, type ShizukuStatus } from './native';
+import {
+  isAndroid,
+  native,
+  type AppWork,
+  type BatchInstallResult,
+  type CatalogApp,
+  type InstallNotice,
+  type InstallOptions,
+  type InstallPhase,
+  type ShizukuStatus,
+} from './native';
 import { ui } from './ui.svelte';
+import { CONFIRM_TITLE, workLines } from './updateWork';
+import { WORKS_APPS } from './worksApps';
 
 /** When the latest versions were last read by the watch (localStorage). */
 export const CATALOG_CHECKED_AT_KEY = 'pinohub.catalogCheckedAt';
@@ -20,11 +32,31 @@ function toastNotices(notices: InstallNotice[]): void {
 
 const noticesOf = (results: BatchInstallResult[]) => results.flatMap((r) => (r.ok && r.notice ? [r.notice] : []));
 
-/** Pinohub's own update went in and the app is ending for it (a PC's installer): its row stays in progress. */
-const closesApp = (r: BatchInstallResult) => r.id === 'pinohub' && r.ok && !r.needsRestart;
+/** Pinohub's own update went in and the app is ending for it (a PC says so): its row stays in progress. */
+const closesApp = (r: BatchInstallResult, restarting?: boolean) => r.id === 'pinohub' && r.ok && (isAndroid || !!restarting);
 
 /** The row of an app that left something to the user. */
 const noticeResult = (notice: InstallNotice): AppUpdateResult => ({ ok: true, warn: true, text: INSTALL_NOTICE_TEXT[notice] });
+
+/** What stays on an app's row after an install; null: nothing (also when the user cancelled it). */
+function rowResult(r: BatchInstallResult): AppUpdateResult | null {
+  if (r.ok) return r.notice ? noticeResult(r.notice) : null;
+  return r.code === 'cancelled' ? null : { ok: false, text: installErrorText(r.code, r.message) };
+}
+
+/** Asks before an update interrupts work. */
+const askInterrupt = (apps: AppWork[]) => ui.confirm({ title: CONFIRM_TITLE, body: workLines(apps).join('\n'), okLabel: '更新' });
+
+/**
+ * A PC: asks about the work that updating the apps would interrupt, once for all of them; null when the user cancels.
+ * Android asks nothing.
+ */
+async function confirmWork(ids: string[]): Promise<InstallOptions | null> {
+  // Unknown: the install asks before it interrupts anything
+  const work = isAndroid ? [] : await native.updateWork(ids).catch(() => []);
+  if (work.length > 0 && !(await askInterrupt(work))) return null;
+  return { confirmed: Object.fromEntries(work.map((a) => [a.id, a.mark])), ask: askInterrupt };
+}
 
 class CatalogState {
   shizuku = $state<ShizukuStatus | null>(null);
@@ -55,6 +87,8 @@ class CatalogState {
   private jobSeq: Record<string, number> = {};
   /** The installs that ended well, in order: a read that began before one may answer with the version from before it. */
   private ended: { id: string; version: string }[] = [];
+  /** The apps whose work is being looked at or asked about: their button does nothing until then. */
+  private asking = new Set<string>();
 
   async loadShizuku(): Promise<void> {
     if (!isAndroid) return;
@@ -180,19 +214,30 @@ class CatalogState {
         this.ended.push({ id: r.id, version: r.version });
         this.apps = withInstalled(this.apps, r.id, r.version);
       }
-      if (r.notice) {
-        this.results[r.id] = noticeResult(r.notice);
-      } else if (r.needsRestart) {
-        this.results[r.id] = { ok: true, text: '更新しました（再起動すると反映されます）' };
-      } else {
-        delete this.results[r.id];
-      }
-      return;
     }
-    this.results[r.id] = { ok: false, text: installErrorText(r.code, r.message) };
+    this.showRow(r);
   }
 
-  private async runSingle(app: CatalogApp, opts: { quiet?: boolean; refresh?: boolean } = {}): Promise<BatchInstallResult> {
+  private showRow(r: BatchInstallResult): void {
+    const row = rowResult(r);
+    if (row) this.results[r.id] = row;
+    else delete this.results[r.id];
+  }
+
+  private async confirmFor(apps: CatalogApp[]): Promise<InstallOptions | null> {
+    for (const app of apps) this.asking.add(app.id);
+    try {
+      return await confirmWork(apps.map((a) => a.id));
+    } finally {
+      for (const app of apps) this.asking.delete(app.id);
+    }
+  }
+
+  private async runSingle(
+    app: CatalogApp,
+    options: InstallOptions,
+    opts: { quiet?: boolean; refresh?: boolean } = {},
+  ): Promise<BatchInstallResult> {
     delete this.results[app.id];
     this.jobSeq[app.id] = ++this.statusSeq;
     this.jobs[app.id] = 'downloading';
@@ -200,7 +245,7 @@ class CatalogState {
     let result: BatchInstallResult;
     let closing = false;
     try {
-      const r = await native.installApp(app.id);
+      const r = await native.installApp(app.id, options);
       if (r.ok) {
         result = { id: app.id, ok: true, version: r.version, notice: r.notice };
         if (!opts.quiet) {
@@ -209,10 +254,10 @@ class CatalogState {
         }
       } else {
         result = { id: app.id, ok: false, code: r.code, message: r.message };
-        if (!opts.quiet) ui.toast(installErrorText(r.code, r.message), 'error');
+        if (!opts.quiet && r.code !== 'cancelled') ui.toast(installErrorText(r.code, r.message), 'error');
       }
       this.recordResult(result);
-      closing = closesApp(result);
+      closing = closesApp(result, r.restarting);
     } catch (e) {
       const msg = errorText(e);
       result = { id: app.id, ok: false, code: 'install_failed', message: msg };
@@ -230,11 +275,21 @@ class CatalogState {
     return result;
   }
 
-  /** A PC: what installs left before Pinohub started again for its own update (the screen never got their answer). */
-  async showLeftNotices(): Promise<void> {
-    const left = await native.takeInstallNotices().catch(() => ({}));
-    for (const [id, notice] of Object.entries(left)) this.results[id] = noticeResult(notice as InstallNotice);
-    toastNotices(Object.values(left) as InstallNotice[]);
+  /**
+   * A PC: how installs ended whose answer no screen got (Pinohub restarted for its own update, or the window was
+   * closed). Each is shown once.
+   */
+  async showLeftResults(): Promise<void> {
+    const [results, notices] = await Promise.all([
+      native.takeInstallResults().catch((): BatchInstallResult[] => []),
+      native.takeInstallNotices().catch((): Record<string, InstallNotice> => ({})),
+    ]);
+    // What a job of this window is doing is newer
+    const left = results.filter((r) => !(r.id in this.jobs));
+    for (const r of left) this.showRow(r);
+    for (const [id, notice] of Object.entries(notices)) this.results[id] = noticeResult(notice);
+    this.toastBatchSummary([], left);
+    toastNotices([...noticesOf(left), ...Object.values(notices)]);
   }
 
   /** Clears the per-app result notices (called when the user presses 確認). */
@@ -244,24 +299,21 @@ class CatalogState {
 
   /** Installs or updates; runs on while the screen is closed (the result comes as a toast). */
   async install(app: CatalogApp): Promise<void> {
-    if (app.id in this.jobs) return;
-    await this.runSingle(app);
+    if (app.id in this.jobs || this.asking.has(app.id)) return;
+    const options = await this.confirmFor([app]);
+    if (options) await this.runSingle(app, options);
   }
 
-  private toastBatchSummary(targets: CatalogApp[], results: BatchInstallResult[]): void {
+  private toastBatchSummary(targets: CatalogApp[], all: BatchInstallResult[]): void {
+    const results = all.filter((r) => r.ok || r.code !== 'cancelled');
+    if (results.length === 0) return;
     const okList = results.filter((r) => r.ok);
     const failList = results.filter((r) => !r.ok);
     if (results.length === 1) {
       const only = results[0];
-      const app = targets.find((a) => a.id === only.id);
-      if (only.ok) {
-        const msg = only.needsRestart
-          ? `${app?.name ?? only.id} v${only.version} に更新しました（再起動すると反映されます）`
-          : `${app?.name ?? only.id} v${only.version} をインストールしました`;
-        ui.toast(msg);
-      } else {
-        ui.toast(installErrorText(only.code, only.message), 'error');
-      }
+      const name = targets.find((a) => a.id === only.id)?.name ?? WORKS_APPS[only.id]?.name ?? only.id;
+      if (only.ok) ui.toast(`${name} v${only.version} をインストールしました`);
+      else ui.toast(installErrorText(only.code, only.message), 'error');
       return;
     }
     if (failList.length === 0) {
@@ -279,11 +331,13 @@ class CatalogState {
   async updateAll(targets: CatalogApp[]): Promise<void> {
     const seen = new Set<string>();
     const filtered = targets.filter((a) => {
-      if (seen.has(a.id) || a.id in this.jobs) return false;
+      if (seen.has(a.id) || a.id in this.jobs || this.asking.has(a.id)) return false;
       seen.add(a.id);
       return true;
     });
     if (filtered.length === 0) return;
+    const options = await this.confirmFor(filtered);
+    if (!options) return;
 
     if (isAndroid) {
       const others = filtered.filter((a) => a.id !== 'pinohub');
@@ -295,14 +349,14 @@ class CatalogState {
         this.syncPolling();
       }
       const results: BatchInstallResult[] = await Promise.all(
-        others.map((a) => this.runSingle(a, { quiet: true, refresh: false })),
+        others.map((a) => this.runSingle(a, options, { quiet: true, refresh: false })),
       );
       let finalResults: BatchInstallResult[] = results;
       if (self) {
         const allOk = results.every((r): boolean => r.ok);
         let selfResult: BatchInstallResult;
         if (allOk) {
-          selfResult = await this.runSingle(self, { quiet: true, refresh: false });
+          selfResult = await this.runSingle(self, options, { quiet: true, refresh: false });
         } else {
           selfResult = {
             id: self.id,
@@ -333,11 +387,11 @@ class CatalogState {
     const ofThisBatch = (id: string) => id in started && this.jobSeq[id] === started[id];
     let closing = false;
     try {
-      const { results } = await native.installApps(filtered.map((a) => a.id));
+      const { results, restarting } = await native.installApps(filtered.map((a) => a.id), options);
       for (const r of results) {
         if (ofThisBatch(r.id)) this.recordResult(r);
       }
-      closing = results.some(closesApp);
+      closing = results.some((r) => closesApp(r, restarting));
       this.toastBatchSummary(filtered, results);
       toastNotices(noticesOf(results));
     } catch (e) {

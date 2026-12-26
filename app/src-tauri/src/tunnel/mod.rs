@@ -22,6 +22,9 @@ mod elevated;
 // The display's driver is installed the same way (the approval asks once)
 #[cfg(windows)]
 pub(crate) use elevated::run_elevated;
+// Whether an app's installer may need the rights to end it (`apps::windows`)
+#[cfg(windows)]
+pub(crate) use elevated::administrator;
 pub(crate) use elevated::PROTECT_FOLDER;
 
 use crate::data::{self, store};
