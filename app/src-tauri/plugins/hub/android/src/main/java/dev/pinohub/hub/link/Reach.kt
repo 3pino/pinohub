@@ -11,13 +11,17 @@ import java.util.concurrent.Executors
  */
 object Reach {
     /**
-     * An app may ask on its main thread (a broadcast receiver), and waits for the whole answer. The running core
-     * answers in a few milliseconds; longer than this, the answer goes without the tailnet.
+     * An app may ask on its main thread (a broadcast receiver), and waits for the whole answer: when the core takes
+     * longer than this, the answer goes without the tailnet.
      */
     private const val ASK_TIMEOUT_MS = 200L
 
+    /** A question the core has not answered in this long is left behind. */
+    private const val GIVE_UP_MS = 30_000L
+
     private val asker = BoundedAsk<Diagnostics.Tailscale>(
         ASK_TIMEOUT_MS,
+        GIVE_UP_MS,
         Executors.newCachedThreadPool { r -> Thread(r, "pinohub-link-tailnet").apply { isDaemon = true } },
     ) { Diagnostics.tailscale() }
 

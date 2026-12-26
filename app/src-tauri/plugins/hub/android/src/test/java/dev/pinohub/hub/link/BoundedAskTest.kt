@@ -13,7 +13,7 @@ class BoundedAskTest {
     @Test
     fun theAnswerIsAskedEachTime() {
         val times = AtomicInteger()
-        val ask = BoundedAsk(5_000, executor) { times.incrementAndGet() }
+        val ask = BoundedAsk(5_000, 60_000, executor) { times.incrementAndGet() }
         assertEquals(1, ask.ask())
         assertEquals(2, ask.ask())
     }
@@ -22,7 +22,7 @@ class BoundedAskTest {
     fun aQuestionThatHangsIsNotAskedAgainMeanwhile() {
         val answer = CountDownLatch(1)
         val times = AtomicInteger()
-        val ask = BoundedAsk(20, executor) {
+        val ask = BoundedAsk(20, 60_000, executor) {
             times.incrementAndGet()
             answer.await()
             "up"
@@ -40,8 +40,27 @@ class BoundedAskTest {
     }
 
     @Test
+    fun aQuestionNeverAnsweredIsAskedAnewLater() {
+        val never = CountDownLatch(1)
+        val times = AtomicInteger()
+        var clock = 0L
+        val ask = BoundedAsk(2_000, 30_000, executor, { clock }) {
+            if (times.incrementAndGet() == 1) never.await()
+            "up"
+        }
+        clock = 1_000
+        assertNull(ask.ask())
+        clock = 30_999
+        assertNull(ask.ask())
+        assertEquals(1, times.get())
+        clock = 31_000
+        assertEquals("up", ask.ask())
+        never.countDown()
+    }
+
+    @Test
     fun aQuestionThatFailsGivesNothing() {
-        val ask = BoundedAsk<String>(5_000, executor) { error("the core went away") }
+        val ask = BoundedAsk<String>(5_000, 60_000, executor) { error("the core went away") }
         assertNull(ask.ask())
     }
 }
