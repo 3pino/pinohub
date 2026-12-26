@@ -6,13 +6,14 @@
   import PcLoginDialog from './PcLoginDialog.svelte';
   import PcOtherApps from './PcOtherApps.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { onMount } from 'svelte';
   import TailnetDevices from './TailnetDevices.svelte';
   import { devices } from '../lib/devices';
-  import { pcTunnelLabel, serverLabel, tailnetLabel } from '../lib/checks';
+  import { pcTunnelLabel, serverLabel, tailnetLabel, tailnetStarting } from '../lib/checks';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type ServerStatus } from '../lib/native';
   import { onPcSettingsChanged } from '../lib/pcSettings';
@@ -51,6 +52,7 @@
       name={serverLabel(s, serviceRunning)}
       description={s.state === 'connected' ? undefined : s.error || undefined}
       icon={s.state === 'connected' ? CircleCheck : undefined}
+      busy={s.state === 'connecting' && !s.error}
       class={s.state === 'connected' ? 'check-ok' : ''}
       onclick={() => ui.openSettings('server')}
     />
@@ -61,7 +63,7 @@
   {#if !isAndroid}
     <Section title="サーバー">
       {#if !server}
-        <StatusLine busy>読み込み中</StatusLine>
+        <Loader />
       {:else}
         {@render serverRow(server, true)}
       {/if}
@@ -78,6 +80,7 @@
             name={pcTunnelLabel(t)}
             description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
             icon={t.state === 'running' ? CircleCheck : undefined}
+            busy={t.state === 'starting'}
             class={t.state === 'running' ? 'check-ok' : ''}
             onclick={t.state === 'login' && t.authUrl ? undefined : () => ui.openSettings('tunnel')}
           >
@@ -95,7 +98,7 @@
     {#if hub.error}
       <StatusLine kind="error">{hub.error}</StatusLine>
     {:else}
-      <StatusLine busy>読み込み中</StatusLine>
+      <Loader center />
     {/if}
   {:else}
     <Section title="常駐サービス">
@@ -110,7 +113,11 @@
       {@const list = ts?.state === 'Running' && !ts.error ? devices(ts.selfName, ts.selfIps[0] ?? '', ts.selfDns, ts.peers) : []}
       <Section title="tailnet">
         {#if list.length === 0}
-          <SettingRow name={tailnetLabel(ts)} description={ts && ts.selfIps.length ? `${ts.selfName}  ${ts.selfIps[0]}` : undefined}>
+          <SettingRow
+            name={tailnetLabel(ts)}
+            description={ts && ts.selfIps.length ? `${ts.selfName}  ${ts.selfIps[0]}` : undefined}
+            busy={tailnetStarting(ts)}
+          >
             {#snippet control()}
               {#if ts?.authUrl}
                 {@const url = ts.authUrl}

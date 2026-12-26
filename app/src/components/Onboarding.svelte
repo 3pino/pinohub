@@ -12,12 +12,13 @@
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { installErrorText, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
-  import { ADGUARD_ARRIVES, adguardWorking, parsePort, tailnetLabel } from '../lib/checks';
+  import { ADGUARD_ARRIVES, adguardWorking, parsePort, tailnetLabel, tailnetStarting } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { ANDROID_SETTINGS, hubSettings, native, type CheckItem, type CompanionApp, type ShizukuStatus } from '../lib/native';
@@ -498,7 +499,7 @@
             {/if}
           </Section>
         {:else}
-          <StatusLine busy>読み込み中</StatusLine>
+          <Loader center />
         {/if}
       {:else if current.id === 'shizuku'}
         {#if shizuku}
@@ -531,7 +532,7 @@
             </Section>
           {/if}
         {:else}
-          <StatusLine busy>確認中</StatusLine>
+          <Loader center label="確認中" />
         {/if}
       {:else if current.id === 'adguardVpn'}
         <Section title="手順">
@@ -618,15 +619,15 @@
             name={status?.state === 'running' ? tailnetLabel(status.tailscale) || '起動中' : loggedIn ? 'ログイン済み' : 'ログインしていません'}
             description={status?.tailscale?.selfIps.length ? `${status.tailscale.selfName}  ${status.tailscale.selfIps[0]}` : undefined}
             icon={done ? CircleCheck : undefined}
+            busy={!busy && status?.state === 'running' && tailnetStarting(status.tailscale)}
             class={done ? 'check-ok' : ''}
           >
             {#snippet control()}
               {#if !done}
-                <Button variant="primary" icon={LogIn} disabled={busy} onclick={login}>ログイン</Button>
+                <Button variant="primary" icon={LogIn} {busy} onclick={login}>ログイン</Button>
               {/if}
             {/snippet}
           </SettingRow>
-          {#if busy}<StatusLine busy>準備中</StatusLine>{/if}
         </Section>
       {:else if current.id === 'server' && status}
         {#if status.state !== 'running'}

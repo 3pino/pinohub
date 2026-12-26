@@ -106,6 +106,9 @@ export function searchNothing(result: FoundServers): string {
   return '使えるサーバーはありません';
 }
 
+/** The tailnet is still starting (its line says 起動中): the row then has the loader. */
+export const tailnetStarting = (ts: TailscaleStatus | null) => !ts || (!ts.error && !ts.state);
+
 /** The tailnet line under the service state. */
 export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts) return '';

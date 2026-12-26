@@ -51,13 +51,13 @@
     class={connection && !connection.ok ? 'connection-failed check-bad' : ''}
   >
     {#snippet control()}
-      <Button disabled={checking} onclick={testConnection}>{testing ? '確認中' : '確認'}</Button>
+      <Button busy={testing} disabled={checking} onclick={testConnection}>確認</Button>
     {/snippet}
   </SettingRow>
   {#if running}
     <SettingRow name="外部 IP アドレス" icon={Globe}>
       {#snippet control()}
-        <Button disabled={checking} onclick={testInternet}>{checkingIp ? '確認中' : '確認'}</Button>
+        <Button busy={checkingIp} disabled={checking} onclick={testInternet}>確認</Button>
       {/snippet}
     </SettingRow>
     {#if internet}

@@ -68,7 +68,8 @@ class CatalogTest {
 
     @Test
     fun betaOnlyEntriesAppearOnlyWhenBetaEnabled() {
-        assertTrue(Catalog.entries(false).none { it.id == "widfull" })
-        assertTrue(Catalog.entries(true).any { it.id == "widfull" })
+        assertTrue(Catalog.entries(false).none { it.betaOnly })
+        assertEquals(Catalog.ENTRIES, Catalog.entries(true))
+        assertTrue(Catalog.entries(false).any { it.id == "widfull" })
     }
 }

@@ -4,6 +4,7 @@
   import ExternalLink from '@lucide/svelte/icons/external-link';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
@@ -156,7 +157,7 @@
           {/each}
         {/if}
       {:else}
-        <StatusLine busy>確認中</StatusLine>
+        <Loader center label="確認中" />
       {/if}
       {#each hub.apps as app (app.id)}
         <div class="setting-row">
@@ -197,9 +198,7 @@
           すべて更新（{updatable.length}）
         </Button>
       {/if}
-      <Button icon={RefreshCw} disabled={checking || installing} onclick={checkAll}>
-        {checking ? '確認中' : '確認'}
-      </Button>
+      <Button icon={RefreshCw} busy={checking} disabled={installing} onclick={checkAll}>確認</Button>
     </div>
     {#each apps as app (app.id)}
       {@const action = appAction(app)}
