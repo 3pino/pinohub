@@ -1,0 +1,764 @@
+//! The server in memory. It decides with the protocol's rules, so it is also the reference for how
+//! the real server answers. "The share" is the current files of each folder.
+
+use std::any::Any;
+use std::collections::{BTreeMap, HashMap};
+use std::io::{Read, Write};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use pinohub_sync_protocol::api::{
+    code, ChangesQuery, ChangesResponse, Choice, CommitRequest, CommitResponse, CreateFolder,
+    NewContent, Op, OpResult, PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder,
+};
+use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::path as names;
+use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
+use pinohub_sync_protocol::{
+    hash, Author, Conflict, Content, Cursor, Entry, EntryKind, FolderInfo, FolderSettings,
+    FolderState, MassCounts, Version, Via,
+};
+
+use super::TestServer;
+use crate::fsutil::now_ms;
+use crate::remote::{Remote, RemoteError, RemoteResult};
+
+/// Small, so that the engine's reading of several pages is exercised.
+const PAGE: usize = 7;
+
+fn nonce() -> String {
+    static NEXT: AtomicU64 = AtomicU64::new(0);
+    format!("{:x}.{:x}", now_ms(), NEXT.fetch_add(1, Ordering::Relaxed))
+}
+
+fn refuse(status: u16, code: &str) -> RemoteError {
+    RemoteError::Api {
+        status,
+        code: code.to_owned(),
+        message: code.to_owned(),
+    }
+}
+
+fn author(device: &str, via: Via) -> Author {
+    Author {
+        device: device.to_owned(),
+        user: String::new(),
+        via,
+    }
+}
+
+#[derive(Clone)]
+struct Folder {
+    path: String,
+    settings: FolderSettings,
+    /// The newest state of each path.
+    entries: BTreeMap<String, Entry>,
+    /// The nonce of each position; the index is the `seq`.
+    nonces: Vec<String>,
+    history: Vec<(String, Version)>,
+    conflicts: Vec<Conflict>,
+}
+
+impl Folder {
+    fn head(&self) -> Cursor {
+        Cursor {
+            seq: self.nonces.len() as u64 - 1,
+            nonce: self.nonces[self.nonces.len() - 1].clone(),
+        }
+    }
+
+    fn live(&self, path: &str) -> Option<&Entry> {
+        self.entries.get(path).filter(|e| e.is_live())
+    }
+
+    fn current(&self, path: &str) -> Option<Current<'_>> {
+        let entry = self.live(path)?;
+        Some(match &entry.content {
+            Some(c) if entry.kind == EntryKind::File => Current::File {
+                version: &entry.version,
+                hash: &c.hash,
+                executable: c.executable,
+                edited_ms: c.edited_ms,
+            },
+            _ => Current::Dir {
+                version: &entry.version,
+            },
+        })
+    }
+
+    fn has_children(&self, path: &str) -> bool {
+        self.entries
+            .iter()
+            .any(|(p, e)| e.is_live() && names::is_under(p, path))
+    }
+
+    /// Whether a name differing only by case is there, at the path or above it.
+    fn clashes(&self, path: &str) -> bool {
+        names::ancestors(path).chain([path]).any(|wanted| {
+            let key = names::path_key(wanted);
+            self.entries
+                .iter()
+                .any(|(p, e)| e.is_live() && p != wanted && names::path_key(p) == key)
+        })
+    }
+
+    fn record(
+        &mut self,
+        path: &str,
+        kind: EntryKind,
+        content: Option<Content>,
+        by: Author,
+    ) -> Entry {
+        let seq = self.nonces.len() as u64;
+        let nonce = nonce();
+        let entry = Entry {
+            path: path.to_owned(),
+            kind,
+            content: content.clone(),
+            version: format!("{seq}-{nonce}"),
+            seq,
+            at_ms: now_ms(),
+            author: by.clone(),
+        };
+        self.nonces.push(nonce);
+        self.entries.insert(path.to_owned(), entry.clone());
+        self.history.push((
+            path.to_owned(),
+            Version {
+                version: entry.version.clone(),
+                content,
+                at_ms: entry.at_ms,
+                author: by,
+                current: false,
+            },
+        ));
+        entry
+    }
+
+    /// Records content in the history without making it current.
+    fn keep(&mut self, path: &str, content: Content, by: Author) {
+        let there = self
+            .history
+            .iter()
+            .any(|(p, v)| p == path && v.content.as_ref().is_some_and(|c| c.hash == content.hash));
+        if !there {
+            self.history.push((
+                path.to_owned(),
+                Version {
+                    version: format!("kept-{}", nonce()),
+                    content: Some(content),
+                    at_ms: now_ms(),
+                    author: by,
+                    current: false,
+                },
+            ));
+        }
+    }
+
+    fn is_dir(&self, path: &str) -> bool {
+        self.live(path).is_some_and(|e| e.kind == EntryKind::Dir)
+    }
+
+    /// Records the deletion of a path and of everything below it, the deepest first.
+    fn delete_tree(&mut self, path: &str, by: &Author) {
+        let mut gone: Vec<String> = self
+            .entries
+            .iter()
+            .filter(|(p, e)| e.is_live() && (*p == path || names::is_under(p, path)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        gone.reverse();
+        for path in gone {
+            self.record(&path, EntryKind::Deleted, None, by.clone());
+        }
+    }
+
+    /// Records the folders above a path. False: a file is in the way.
+    fn make_parents(&mut self, path: &str, by: &Author) -> bool {
+        for dir in names::ancestors(path) {
+            match self.live(dir) {
+                Some(e) if e.kind == EntryKind::Dir => {}
+                Some(_) => return false,
+                None => {
+                    self.record(dir, EntryKind::Dir, None, by.clone());
+                }
+            }
+        }
+        true
+    }
+
+    fn info(&self, id: &str) -> FolderInfo {
+        let files: Vec<&Content> = self
+            .entries
+            .values()
+            .filter(|e| e.kind == EntryKind::File)
+            .filter_map(|e| e.content.as_ref())
+            .collect();
+        FolderInfo {
+            id: id.to_owned(),
+            path: self.path.clone(),
+            settings: self.settings.clone(),
+            status: FolderState::Ok,
+            files: files.len() as u64,
+            bytes: files.iter().map(|c| c.size).sum(),
+            conflicts: self.conflicts.len() as u64,
+        }
+    }
+
+    /// Makes content current at a path where no folder is. False: it cannot be.
+    fn put_file(&mut self, path: &str, content: Content, by: Author) -> bool {
+        let possible = !self.is_dir(path) && self.make_parents(path, &by);
+        if possible {
+            self.record(path, EntryKind::File, Some(content), by);
+        }
+        possible
+    }
+
+    /// The numbers of the change these operations make, if it is large.
+    fn mass_change(&self, ops: &[Op]) -> Option<MassCounts> {
+        let total = self
+            .entries
+            .values()
+            .filter(|e| e.kind == EntryKind::File)
+            .count() as u64;
+        let (mut deleted, mut added, mut changed) = (Vec::new(), Vec::new(), 0);
+        for op in ops {
+            let live = self.live(op.path()).filter(|e| e.kind == EntryKind::File);
+            match (op, live) {
+                (Op::Delete { base, .. }, Some(e)) if e.version == *base => {
+                    deleted.extend(e.content.as_ref().map(|c| c.hash.as_str()));
+                }
+                (Op::Put { content, base, .. }, Some(e)) => {
+                    let differs = e.content.as_ref().is_some_and(|c| c.hash != content.hash);
+                    changed += u64::from(differs && base.as_deref() == Some(e.version.as_str()));
+                }
+                (Op::Put { content, .. }, None) => added.push(content.hash.as_str()),
+                _ => {}
+            }
+        }
+        let empties = !deleted.is_empty() && total + added.len() as u64 <= deleted.len() as u64;
+        let moved = rules::moved(deleted.iter().copied(), added);
+        let counts = MassCounts {
+            deleted: moved.iter().filter(|m| !**m).count() as u64,
+            changed,
+            total,
+        };
+        rules::is_mass_change(&counts, empties).then_some(counts)
+    }
+}
+
+#[derive(Clone, Default)]
+struct State {
+    folders: BTreeMap<String, Folder>,
+    objects: HashMap<String, Arc<Vec<u8>>>,
+    away: bool,
+    next_id: u64,
+}
+
+impl State {
+    fn folder(&mut self, id: &str) -> RemoteResult<&mut Folder> {
+        if self.away {
+            return Err(RemoteError::Unavailable("away".into()));
+        }
+        self.folders.get_mut(id).ok_or(RemoteError::FolderNotFound)
+    }
+
+    /// The content of an operation, if it was uploaded.
+    fn content(&self, new: &NewContent) -> Option<Content> {
+        let stored = self.objects.get(&new.hash)?;
+        (stored.len() as u64 == new.size).then(|| Content {
+            hash: new.hash.clone(),
+            size: new.size,
+            executable: new.executable,
+            modified_ms: new.modified_ms,
+            edited_ms: new.edit_age_ms.map(|age| now_ms() - age as i64),
+        })
+    }
+
+    fn apply(&mut self, id: &str, device: &str, op: &Op) -> RemoteResult<OpResult> {
+        let content = match op {
+            Op::Put { content, .. } | Op::Archive { content, .. } => self.content(content),
+            _ => None,
+        };
+        let folder = self.folder(id)?;
+        let path = op.path();
+        let rejected = |code: &str| OpResult::Rejected {
+            code: code.to_owned(),
+            message: code.to_owned(),
+        };
+        if names::check_path(path).is_err() {
+            return Ok(rejected(code::INVALID_PATH));
+        }
+        let excludes =
+            Excludes::new(&folder.settings.excludes).map_err(|_| refuse(400, code::BAD_REQUEST))?;
+        if excludes.is_excluded(path, matches!(op, Op::Mkdir { .. })) {
+            return Ok(rejected(code::EXCLUDED));
+        }
+        if matches!(op, Op::Put { .. } | Op::Mkdir { .. })
+            && folder.live(path).is_none()
+            && folder.clashes(path)
+        {
+            return Ok(rejected(code::NAME_TAKEN));
+        }
+        let by = author(device, Via::Device);
+        let entry = folder.entries.get(path).cloned();
+        let stale = || OpResult::Stale {
+            current: entry.clone().filter(Entry::is_live),
+        };
+        Ok(match op {
+            Op::Put { base, .. } => {
+                let Some(content) = content else {
+                    return Ok(OpResult::MissingContent);
+                };
+                let incoming = rules::Incoming {
+                    path,
+                    hash: &content.hash,
+                    executable: content.executable,
+                    base: base.as_deref(),
+                    edited_ms: content.edited_ms,
+                };
+                let decision =
+                    rules::decide_put(folder.settings.conflict, &incoming, folder.current(path));
+                let current = || entry.clone().ok_or(refuse(500, "internal"));
+                match decision {
+                    PutDecision::Unchanged => OpResult::Applied { entry: current()? },
+                    PutDecision::Write => {
+                        if folder.make_parents(path, &by) {
+                            OpResult::Applied {
+                                entry: folder.record(path, EntryKind::File, Some(content), by),
+                            }
+                        } else {
+                            stale()
+                        }
+                    }
+                    PutDecision::KeepAsConflict => {
+                        let known = folder
+                            .conflicts
+                            .iter()
+                            .find(|c| c.path == path && c.content.hash == content.hash);
+                        let conflict_id = match known {
+                            Some(conflict) => conflict.id.clone(),
+                            None => {
+                                // also in the history, so that choosing the other loses nothing
+                                folder.keep(path, content.clone(), by.clone());
+                                let id = format!("c{}", nonce().replace('.', "-"));
+                                folder.conflicts.push(Conflict {
+                                    id: id.clone(),
+                                    path: path.to_owned(),
+                                    content,
+                                    author: by,
+                                    at_ms: now_ms(),
+                                    current: None,
+                                });
+                                id
+                            }
+                        };
+                        OpResult::Conflict {
+                            current: current()?,
+                            conflict_id,
+                        }
+                    }
+                    PutDecision::KeepInHistory => {
+                        folder.keep(path, content, by);
+                        OpResult::Superseded {
+                            current: current()?,
+                        }
+                    }
+                    PutDecision::Stale => stale(),
+                }
+            }
+            Op::Mkdir { .. } => match rules::decide_mkdir(folder.current(path)) {
+                MkdirDecision::Unchanged => OpResult::Applied {
+                    entry: entry.ok_or(refuse(500, "internal"))?,
+                },
+                MkdirDecision::Create if folder.make_parents(path, &by) => OpResult::Applied {
+                    entry: folder.record(path, EntryKind::Dir, None, by),
+                },
+                MkdirDecision::Create | MkdirDecision::Stale => stale(),
+            },
+            Op::Delete { base, .. } => {
+                let has_children = folder.has_children(path);
+                match rules::decide_delete(base, folder.current(path), has_children) {
+                    DeleteDecision::Unchanged => OpResult::Applied {
+                        entry: entry.unwrap_or_else(|| Entry {
+                            path: path.to_owned(),
+                            kind: EntryKind::Deleted,
+                            content: None,
+                            version: String::new(),
+                            seq: 0,
+                            at_ms: now_ms(),
+                            author: by,
+                        }),
+                    },
+                    DeleteDecision::Delete => OpResult::Applied {
+                        entry: folder.record(path, EntryKind::Deleted, None, by),
+                    },
+                    DeleteDecision::Stale => stale(),
+                }
+            }
+            Op::Archive { .. } => {
+                let Some(content) = content else {
+                    return Ok(OpResult::MissingContent);
+                };
+                folder.keep(path, content, by);
+                OpResult::Archived
+            }
+        })
+    }
+}
+
+fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+    // a scenario which stops a process by a panic must not take the server with it
+    state.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+#[derive(Clone)]
+pub struct MemoryServer {
+    state: Arc<Mutex<State>>,
+}
+
+impl MemoryServer {
+    pub fn new() -> Self {
+        Self {
+            state: Arc::default(),
+        }
+    }
+
+    pub fn start() -> Arc<dyn TestServer> {
+        Arc::new(Self::new())
+    }
+
+    /// The server as one device reaches it, in this process.
+    pub fn connect(&self, device: &str) -> MemoryRemote {
+        MemoryRemote {
+            state: self.state.clone(),
+            device: device.to_owned(),
+        }
+    }
+}
+
+impl Default for MemoryServer {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl TestServer for MemoryServer {
+    fn remote(&self, device: &str) -> Arc<dyn Remote> {
+        Arc::new(self.connect(device))
+    }
+
+    fn url(&self) -> Option<String> {
+        None
+    }
+
+    fn share_write(&self, folder: &str, path: &str, bytes: &[u8]) {
+        let mut state = lock(&self.state);
+        let content = Content {
+            hash: hash::hash_bytes(bytes),
+            size: bytes.len() as u64,
+            executable: false,
+            modified_ms: now_ms(),
+            edited_ms: Some(now_ms()),
+        };
+        state
+            .objects
+            .insert(content.hash.clone(), Arc::new(bytes.to_vec()));
+        let folder = state.folder(folder).expect("folder");
+        let by = author("", Via::Share);
+        // as over SMB: what is in the way is removed first
+        for dir in names::ancestors(path) {
+            if folder.live(dir).is_some_and(|e| e.kind == EntryKind::File) {
+                folder.delete_tree(dir, &by);
+            }
+        }
+        if folder.is_dir(path) {
+            folder.delete_tree(path, &by);
+        }
+        assert!(folder.put_file(path, content, by), "cannot write {path}");
+    }
+
+    fn share_delete(&self, folder: &str, path: &str) {
+        let mut state = lock(&self.state);
+        let folder = state.folder(folder).expect("folder");
+        folder.delete_tree(path, &author("", Via::Share));
+    }
+
+    fn snapshot(&self) -> Box<dyn Any> {
+        Box::new(lock(&self.state).clone())
+    }
+
+    fn restore(&self, snapshot: Box<dyn Any>) {
+        let old = snapshot.downcast::<State>().expect("a snapshot");
+        let mut state = lock(&self.state);
+        // the files on the share are not part of the database
+        let mut objects = std::mem::take(&mut state.objects);
+        *state = *old;
+        objects.extend(std::mem::take(&mut state.objects));
+        state.objects = objects;
+    }
+
+    fn set_storage(&self, available: bool) {
+        lock(&self.state).away = !available;
+    }
+}
+
+pub struct MemoryRemote {
+    state: Arc<Mutex<State>>,
+    device: String,
+}
+
+impl Remote for MemoryRemote {
+    fn folders(&self) -> RemoteResult<Vec<FolderInfo>> {
+        let state = lock(&self.state);
+        Ok(state.folders.iter().map(|(id, f)| f.info(id)).collect())
+    }
+
+    fn create_folder(&self, request: &CreateFolder) -> RemoteResult<FolderInfo> {
+        if names::check_path(&request.path).is_err() {
+            return Err(refuse(400, code::INVALID_PATH));
+        }
+        let mut state = lock(&self.state);
+        if let Some((id, f)) = state.folders.iter().find(|(_, f)| f.path == request.path) {
+            return Ok(f.info(id));
+        }
+        let overlaps = state.folders.values().any(|f| {
+            names::is_under(&f.path, &request.path) || names::is_under(&request.path, &f.path)
+        });
+        if overlaps {
+            return Err(refuse(409, code::FOLDER_OVERLAP));
+        }
+        state.next_id += 1;
+        let id = format!("f{}", state.next_id);
+        let folder = Folder {
+            path: request.path.clone(),
+            settings: request.settings.clone(),
+            entries: BTreeMap::new(),
+            nonces: vec![nonce()],
+            history: Vec::new(),
+            conflicts: Vec::new(),
+        };
+        let info = folder.info(&id);
+        state.folders.insert(id, folder);
+        Ok(info)
+    }
+
+    fn update_folder(&self, id: &str, request: &UpdateFolder) -> RemoteResult<FolderInfo> {
+        Excludes::new(&request.settings.excludes).map_err(|_| refuse(400, code::BAD_REQUEST))?;
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        folder.settings = request.settings.clone();
+        Ok(folder.info(id))
+    }
+
+    fn delete_folder(&self, id: &str) -> RemoteResult<()> {
+        let mut state = lock(&self.state);
+        state
+            .folders
+            .remove(id)
+            .map(drop)
+            .ok_or(RemoteError::FolderNotFound)
+    }
+
+    fn changes(&self, id: &str, query: &ChangesQuery) -> RemoteResult<ChangesResponse> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let head = folder.head();
+        let info = folder.info(id);
+        let known = match (query.head_seq, &query.head_nonce) {
+            (Some(seq), Some(nonce)) => folder.nonces.get(seq as usize) == Some(nonce),
+            _ => true,
+        };
+        if !known {
+            return Ok(ChangesResponse {
+                folder: info,
+                reset: true,
+                changes: Vec::new(),
+                next: 0,
+                more: false,
+                head,
+            });
+        }
+        let mut changes: Vec<Entry> = folder
+            .entries
+            .values()
+            .filter(|e| e.seq > query.since)
+            .cloned()
+            .collect();
+        changes.sort_by_key(|e| e.seq);
+        let more = changes.len() > PAGE;
+        changes.truncate(PAGE);
+        let next = match changes.last() {
+            Some(last) if more => last.seq,
+            _ => head.seq,
+        };
+        Ok(ChangesResponse {
+            folder: info,
+            reset: false,
+            changes,
+            next,
+            more,
+            head,
+        })
+    }
+
+    fn missing_content(&self, id: &str, hashes: &[String]) -> RemoteResult<Vec<String>> {
+        let mut state = lock(&self.state);
+        state.folder(id)?;
+        Ok(hashes
+            .iter()
+            .filter(|h| !state.objects.contains_key(*h))
+            .cloned()
+            .collect())
+    }
+
+    fn upload(
+        &self,
+        id: &str,
+        expected: &str,
+        size: u64,
+        mut content: Box<dyn Read + Send>,
+    ) -> RemoteResult<()> {
+        let mut bytes = Vec::new();
+        content
+            .read_to_end(&mut bytes)
+            .map_err(|e| RemoteError::Offline(e.to_string()))?;
+        if bytes.len() as u64 != size || hash::hash_bytes(&bytes) != expected {
+            return Err(RemoteError::HashMismatch);
+        }
+        let mut state = lock(&self.state);
+        state.folder(id)?;
+        state.objects.insert(expected.to_owned(), Arc::new(bytes));
+        Ok(())
+    }
+
+    fn download(&self, id: &str, hash: &str, into: &mut dyn Write) -> RemoteResult<()> {
+        let bytes = {
+            let mut state = lock(&self.state);
+            state.folder(id)?;
+            let stored = state.objects.get(hash).cloned();
+            stored.ok_or(RemoteError::NotFound)?
+        };
+        into.write_all(&bytes)
+            .map_err(|e| RemoteError::Offline(e.to_string()))
+    }
+
+    fn commit(&self, id: &str, request: &CommitRequest) -> RemoteResult<CommitResponse> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        if !request.allow_mass_change {
+            if let Some(counts) = folder.mass_change(&request.ops) {
+                return Ok(CommitResponse {
+                    results: Vec::new(),
+                    refused: Some(counts),
+                    head: folder.head(),
+                });
+            }
+        }
+        let results = request
+            .ops
+            .iter()
+            .map(|op| state.apply(id, &request.device, op))
+            .collect::<RemoteResult<Vec<_>>>()?;
+        Ok(CommitResponse {
+            results,
+            refused: None,
+            head: state.folder(id)?.head(),
+        })
+    }
+
+    fn conflicts(&self, id: &str) -> RemoteResult<Vec<Conflict>> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        Ok(folder
+            .conflicts
+            .iter()
+            .map(|c| Conflict {
+                current: folder.live(&c.path).cloned(),
+                ..c.clone()
+            })
+            .collect())
+    }
+
+    fn resolve(&self, id: &str, conflict: &str, request: &ResolveRequest) -> RemoteResult<()> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let at = folder
+            .conflicts
+            .iter()
+            .position(|c| c.id == conflict)
+            .ok_or(RemoteError::NotFound)?;
+        let chosen = folder.conflicts[at].clone();
+        let current = folder.live(&chosen.path).map(|e| e.version.clone());
+        if current != request.current_version {
+            return Err(RemoteError::Stale);
+        }
+        let by = author(&self.device, Via::Device);
+        match request.choice {
+            Choice::Current => {}
+            Choice::Conflict => {
+                if !folder.put_file(&chosen.path, chosen.content, by) {
+                    return Err(RemoteError::Stale);
+                }
+            }
+            Choice::Both => {
+                let parent = names::parent(&chosen.path);
+                let name = names::file_name(&chosen.path);
+                let copy = (1..)
+                    .map(|n| {
+                        let copy = names::conflict_name(name, &chosen.author.device, "kept", n);
+                        names::join(parent, &copy)
+                    })
+                    .find(|p| folder.live(p).is_none() && !folder.clashes(p))
+                    .ok_or(RemoteError::Stale)?;
+                if !folder.put_file(&copy, chosen.content, by) {
+                    return Err(RemoteError::Stale);
+                }
+            }
+        }
+        folder.conflicts.remove(at);
+        Ok(())
+    }
+
+    fn versions(&self, id: &str, path: &str) -> RemoteResult<Vec<Version>> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let current = folder.entries.get(path).map(|e| e.version.clone());
+        Ok(folder
+            .history
+            .iter()
+            .rev()
+            .filter(|(p, _)| p == path)
+            .map(|(_, v)| Version {
+                current: Some(&v.version) == current.as_ref(),
+                ..v.clone()
+            })
+            .collect())
+    }
+
+    fn restore(&self, id: &str, request: &RestoreRequest) -> RemoteResult<Entry> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        if folder.live(&request.path).map(|e| &e.version) != request.current_version.as_ref() {
+            return Err(RemoteError::Stale);
+        }
+        let content = folder
+            .history
+            .iter()
+            .find(|(p, v)| *p == request.path && v.version == request.version)
+            .and_then(|(_, v)| v.content.clone())
+            .ok_or(RemoteError::NotFound)?;
+        let by = author(&self.device, Via::Device);
+        if !folder.put_file(&request.path, content, by) {
+            return Err(RemoteError::Stale);
+        }
+        folder
+            .live(&request.path)
+            .cloned()
+            .ok_or(RemoteError::Stale)
+    }
+
+    fn pending(&self, id: &str, _request: &PendingRequest) -> RemoteResult<()> {
+        lock(&self.state).folder(id).map(drop)
+    }
+}
