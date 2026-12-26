@@ -19,7 +19,6 @@ use pinohub_sync_protocol::{
     FolderState, MassCounts, Version, Via,
 };
 
-use super::TestServer;
 use crate::fsutil::now_ms;
 use crate::remote::{Remote, RemoteError, RemoteResult};
 
@@ -424,10 +423,6 @@ impl MemoryServer {
         }
     }
 
-    pub fn start() -> Arc<dyn TestServer> {
-        Arc::new(Self::new())
-    }
-
     /// The server as one device reaches it, in this process.
     pub fn connect(&self, device: &str) -> MemoryRemote {
         MemoryRemote {
@@ -435,24 +430,8 @@ impl MemoryServer {
             device: device.to_owned(),
         }
     }
-}
 
-impl Default for MemoryServer {
-    fn default() -> Self {
-        Self::new()
-    }
-}
-
-impl TestServer for MemoryServer {
-    fn remote(&self, device: &str) -> Arc<dyn Remote> {
-        Arc::new(self.connect(device))
-    }
-
-    fn url(&self) -> Option<String> {
-        None
-    }
-
-    fn share_write(&self, folder: &str, path: &str, bytes: &[u8]) {
+    pub fn share_write(&self, folder: &str, path: &str, bytes: &[u8]) {
         let mut state = lock(&self.state);
         let content = Content {
             hash: hash::hash_bytes(bytes),
@@ -478,17 +457,17 @@ impl TestServer for MemoryServer {
         assert!(folder.put_file(path, content, by), "cannot write {path}");
     }
 
-    fn share_delete(&self, folder: &str, path: &str) {
+    pub fn share_delete(&self, folder: &str, path: &str) {
         let mut state = lock(&self.state);
         let folder = state.folder(folder).expect("folder");
         folder.delete_tree(path, &author("", Via::Share));
     }
 
-    fn snapshot(&self) -> Box<dyn Any> {
+    pub fn snapshot(&self) -> Box<dyn Any> {
         Box::new(lock(&self.state).clone())
     }
 
-    fn restore(&self, snapshot: Box<dyn Any>) {
+    pub fn restore(&self, snapshot: Box<dyn Any>) {
         let old = snapshot.downcast::<State>().expect("a snapshot");
         let mut state = lock(&self.state);
         // the files on the share are not part of the database
@@ -498,7 +477,7 @@ impl TestServer for MemoryServer {
         state.objects = objects;
     }
 
-    fn set_storage(&self, available: bool) {
+    pub fn set_storage(&self, available: bool) {
         lock(&self.state).away = !available;
     }
 }

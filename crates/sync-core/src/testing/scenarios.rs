@@ -3,9 +3,8 @@
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
-use std::panic::{catch_unwind, resume_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc;
 use std::sync::Arc;
 use std::thread;
@@ -451,40 +450,10 @@ fn check_busy(rig: &Rig, a: &Device, b: &Device) {
     }
 }
 
-/// 6: the engine stops at each step in turn; the next run completes without loss.
-pub fn stopped_at_every_step(server: Server) {
-    for stop_at in 1.. {
-        let rig = Rig::new(server.clone());
-        let (mut a, mut b) = busy(&rig);
-        let count = AtomicUsize::new(0);
-        a.observe(move |_| {
-            if count.fetch_add(1, Ordering::SeqCst) + 1 == stop_at {
-                // unwinds without the panic message
-                resume_unwind(Box::new(STOPPED));
-            }
-        });
-        let stopped = match catch_unwind(AssertUnwindSafe(|| a.sync())) {
-            Ok(_) => false,
-            Err(payload) if payload.downcast_ref() == Some(&STOPPED) => true,
-            // a real failure
-            Err(payload) => resume_unwind(payload),
-        };
-        a.reopen();
-        converge(&rig, &mut [&mut a, &mut b]);
-        check_busy(&rig, &a, &b);
-        if !stopped {
-            assert!(stop_at > 30, "only {stop_at} steps were passed");
-            return;
-        }
-    }
-}
-
-/// 6: the same with the process ending at each step, without any clean-up. Needs the server over
-/// HTTP; `child` is the name of the test which runs [`super::crash_child`].
+/// 6: the process ends at each step in turn, without any clean-up; the next run completes without
+/// loss. `child` is the name of the test which runs [`super::crash_child`].
 pub fn killed_at_every_step(server: Server, child: &str) {
-    let Some(url) = server.url() else {
-        return;
-    };
+    let url = server.url();
     for stop_at in 1.. {
         let rig = Rig::new(server.clone());
         let (mut a, mut b) = busy(&rig);
@@ -1066,7 +1035,12 @@ pub fn conflicts_can_be_resolved(server: Server) {
         .resolve_conflict(&found.id, Choice::Both, current)
         .expect("keep both");
     converge(&rig, &mut [&mut a, &mut b]);
-    assert_eq!(a.files(), map(&[("n.md", "a3"), ("n (b kept).md", "b3")]));
+    let files = a.files();
+    assert_eq!(files.len(), 2, "{files:?}");
+    assert_eq!(files.get("n.md").map(String::as_str), Some("a3"));
+    // the server chooses what else is in the name of the copy
+    let copy = files.iter().find(|(path, _)| path.starts_with("n (b "));
+    assert_eq!(copy.map(|(_, c)| c.as_str()), Some("b3"), "{files:?}");
 
     let found = conflict(&mut a, &mut b, "a4", "b4");
     let current = found.current.map(|e| e.version);

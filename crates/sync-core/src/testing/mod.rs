@@ -1,6 +1,6 @@
 //! The scenario tests of the engine, and what they run against. They run here against
-//! [`MemoryServer`]; the real server runs the same ones by implementing [`TestServer`] and using
-//! [`crate::sync_scenarios!`].
+//! [`HttpMemoryServer`]; the real server runs the same ones by implementing [`TestServer`] and
+//! using [`crate::sync_scenarios!`].
 
 mod http_server;
 mod memory;
@@ -27,7 +27,6 @@ use pinohub_sync_protocol::{
 };
 
 pub use http_server::HttpMemoryServer;
-pub use memory::MemoryServer;
 
 use crate::remote::{Remote, RemoteResult};
 use crate::{Engine, EngineConfig, HttpRemote, Status, Step, SyncReport};
@@ -37,7 +36,7 @@ pub trait TestServer: Send + Sync {
     /// The server as a device reaches it.
     fn remote(&self, device: &str) -> Arc<dyn Remote>;
     /// The address of its HTTP API, for a scenario which needs another process.
-    fn url(&self) -> Option<String>;
+    fn url(&self) -> String;
     /// Writes a file into the share itself, as over SMB, and has the server notice it.
     fn share_write(&self, folder: &str, path: &str, content: &[u8]);
     fn share_delete(&self, folder: &str, path: &str);
@@ -515,7 +514,6 @@ macro_rules! sync_scenarios {
             offline_edits_keep_both,
             offline_edits_latest_wins,
             edits_during_a_cycle_are_kept,
-            stopped_at_every_step,
             lost_state_deletes_nothing,
             server_rollback_deletes_nothing,
             unusable_names_are_listed,

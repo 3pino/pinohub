@@ -240,10 +240,6 @@ impl HttpMemoryServer {
     pub fn start() -> Arc<dyn TestServer> {
         Arc::new(Self::new())
     }
-
-    fn base_url(&self) -> String {
-        format!("http://{}", self.address)
-    }
 }
 
 impl Default for HttpMemoryServer {
@@ -270,11 +266,11 @@ impl TestServer for HttpMemoryServer {
             .no_proxy()
             .build()
             .expect("client");
-        Arc::new(HttpRemote::new(&self.base_url(), device, client))
+        Arc::new(HttpRemote::new(&self.url(), device, client))
     }
 
-    fn url(&self) -> Option<String> {
-        Some(self.base_url())
+    fn url(&self) -> String {
+        format!("http://{}", self.address)
     }
 
     fn share_write(&self, folder: &str, path: &str, content: &[u8]) {
