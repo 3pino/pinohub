@@ -186,6 +186,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 `Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → 大文字小文字のみの改名の反映 → 残っている「元に戻す」の続き → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 大量の変化の確認 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。どこで止まっても、次の回がディスクの状態から続ける。ローカルを変える操作の前には、毎回、印を確認する。
 
+サーバーが `failed` と答えたパスは、理由を `problems`（`ProblemKind::Server`）に入れ、次の回で送り直す。
+
 中断（`Interrupt`）を指示すると、次のファイルの区切りで回を終える（`Status::Interrupted`）。指示を取り下げるまで、次の回もすぐに終わる。1 つのファイルの送受信と、`commit` の 1 回の要求は、途中で切らない。
 
 同期フォルダの中の `.pino-sync/`:
@@ -220,9 +222,9 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 ### 「元に戻す」
 
-対象を状態の DB に書いてから始める。終わっていないパスは、送りも受けもしない。接続が切れる・アプリが終了する場合は、次の回が続きを実行する。
+対象を状態の DB に書いてから始める。終わっていないパスは、送りも受けもしない。接続が切れる・アプリが終了する場合は、次の回が続きを実行する（終わっていない間は `undo_waits` が真）。
 
-- 自分の変化を戻す: 今の内容を `archive` で版に残し、前回そろえた内容を受け取る。
+- 自分の変化を戻す: 今の内容を `archive` で版に残し、前回そろえた内容を受け取る。**確認で表示した内容と今の内容が違うファイルは、戻さずに新しい変更として扱う。** 削除を戻す前に同じパスにファイルを作った場合も同じ。変更の後に削除した場合は、内容を残す側に倒してサーバーのファイルを受け取る。
 - 届いた変化を戻す: このデバイスの内容を `put` で今の版にする。確認を出した後に他のデバイスが変えたパスは、上書きしない（「手動で選ぶ」は競合、「最新を採用」は版に保管）。
 
 ### アプリから使う
@@ -234,9 +236,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | 一時停止・解除 | `set_paused`・`remove` |
 | 実行中の回の中断 | `interrupt_handle`。`Runner` は `interrupt_then`（中断してから実行）・`stop` |
 | 大量の変化 | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す）・`undo_waits`（「元に戻す」が終わっていない） |
-| 追加の前の、共有の件数 | `Remote::share_summary` |
 | 競合 | `conflicts`・`resolve_conflict` |
-| 版 | `Remote::versions`・`Remote::restore` |
+| 版 | `Remote::versions`（すべて）・`versions_page`（1 ページ）・`restore` |
 
 `SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Interrupted`（中断した）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`UpgradeRequired`（アプリかサーバーの更新が必要）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
 
@@ -257,7 +258,11 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | 失う場合 | 試験（`testing::scenarios`） |
 | --- | --- |
 | 大量の削除・書き換え | `half_deleted_stops_and_can_be_undone`、`half_deleted_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown` |
-| 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits` |
+| 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits`、`undo_leaves_later_edits` |
+| 実行中の回の中断 | `cycles_end_between_files` |
+| サーバーの内部のエラー | `server_failures_have_a_reason` |
+| 版の一覧の分割 | `versions_come_in_pages`、`tests/http.rs` |
+| 登録前の件数、追加の確認 | `share_is_counted_without_registering`、`preview_tells_the_differences`、`joining_is_told_apart` |
 | 共有の大量の書き換え | `share_changes_can_be_undone` |
 | 索引に入る前の共有の書き込み | `unread_share_writes_are_kept` |
 | 空のフォルダ、ディスクが無い | `folder_gone_or_emptied_stops` |
@@ -271,7 +276,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | サーバーの DB が戻る | `server_rollback_deletes_nothing` |
 | 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
 | 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
-| 権限 | `permissions_are_kept` |
+| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |
