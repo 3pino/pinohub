@@ -26,6 +26,10 @@ object RunningApps {
     fun prepare(ctx: Context, pkg: String, confirmed: String?): UpdateRestartClient.Answer =
         UpdateRestartClient.prepare(ctx, pkg, confirmed) { running(pkg) }
 
+    /** Whether [pkg] says its window is on screen; false when it cannot be told. */
+    fun windowVisible(ctx: Context, pkg: String): Boolean =
+        (status(ctx, pkg) as? UpdateRestartClient.Answer.Running)?.status?.windowVisible == true
+
     /** Opens [pkg] as its icon does, with the shell's rights: Android keeps apps in the background from doing it. */
     fun open(ctx: Context, pkg: String) {
         val component = ctx.packageManager.getLaunchIntentForPackage(pkg)?.component?.flattenToString()

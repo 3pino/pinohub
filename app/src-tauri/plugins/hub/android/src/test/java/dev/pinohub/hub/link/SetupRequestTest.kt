@@ -22,9 +22,15 @@ class SetupRequestTest {
 
     @Test
     fun theColumnsAreTheDocumentedOnes() {
-        assertEquals(listOf("v", "url", "login", "state", "error"), Link.SERVER_COLUMNS.toList())
-        val row = Link.Server("http://s:8100", "a@github", "connected", "").row()
+        assertEquals(
+            listOf("v", "url", "login", "state", "error", "tailnet", "server_peer", "problem"),
+            Link.SERVER_COLUMNS.toList(),
+        )
+        val row = Link.Server("http://s:8100", "a@github", "connected", "", "running", "online").row()
         assertEquals(Link.SERVER_COLUMNS.size, row.size)
         assertEquals(Link.VERSION, row[0])
+        assertEquals("online", row[Link.SERVER_COLUMNS.indexOf("server_peer")])
+        // Added columns do not raise the version: older readers go by name
+        assertEquals(1, Link.VERSION)
     }
 }

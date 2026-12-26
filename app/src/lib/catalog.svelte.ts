@@ -54,21 +54,28 @@ function rowResult(r: BatchInstallResult): AppUpdateResult | null {
 let question: Promise<unknown> = Promise.resolve();
 
 /**
- * Asks before an update interrupts work. One question at a time: the installs of 「すべて更新」 run side by side on
- * Android, and a new dialog closes the one before it.
+ * One question at a time: the installs of 「すべて更新」 run side by side on Android, and a new dialog closes the one
+ * before it.
  */
-function askInterrupt(apps: AppWork[]): Promise<boolean> {
-  const answer = question.then(() => ui.confirm({ title: CONFIRM_TITLE, body: workLines(apps).join('\n'), okLabel: '更新' }));
+function askInTurn(title: string, body: string): Promise<boolean> {
+  const answer = question.then(() => ui.confirm({ title, body, okLabel: '更新' }));
   question = answer.catch(() => {});
   return answer;
 }
+
+/** Asks before an update interrupts work. */
+const askInterrupt = (apps: AppWork[]) => askInTurn(CONFIRM_TITLE, workLines(apps).join('\n'));
+
+/** Android: asks before an app that cannot save is updated all the same. */
+const askUnsaved = (name: string) =>
+  askInTurn('保存せずに更新しますか？', `${name} の入力中の内容を保存できません。更新すると、未送信の内容が失われることがあります。`);
 
 /** Asks about the work that updating the apps would interrupt, once for all of them; null when the user cancels. */
 async function confirmWork(ids: string[]): Promise<InstallOptions | null> {
   // Unknown: the install asks before it interrupts anything
   const work = await native.updateWork(ids).catch(() => []);
   if (work.length > 0 && !(await askInterrupt(work))) return null;
-  return { confirmed: Object.fromEntries(work.map((a) => [a.id, a.mark])), ask: askInterrupt };
+  return { confirmed: Object.fromEntries(work.map((a) => [a.id, a.mark])), ask: askInterrupt, askUnsaved };
 }
 
 class CatalogState {
