@@ -1,0 +1,306 @@
+//! Requests and responses of `/pinohub/api/sync` (JSON, except the content itself). The endpoints
+//! and the server's duties are in `development/sync.md`.
+
+use serde::{Deserialize, Serialize};
+
+use crate::{Conflict, Cursor, Entry, FolderInfo, FolderSettings, MassCounts, Version};
+
+pub const BASE: &str = "/pinohub/api/sync";
+/// The sending device's pinohub id.
+pub const DEVICE_HEADER: &str = "x-pino-device";
+/// The largest commit request the server has to accept.
+pub const MAX_COMMIT_BYTES: usize = 32 * 1024 * 1024;
+
+/// The `code` of an error body (`{ code, message }`).
+pub mod code {
+    /// 404: the sync folder is not registered.
+    pub const FOLDER_NOT_FOUND: &str = "folder_not_found";
+    /// 409: the folder is not on the share where it was.
+    pub const FOLDER_MISSING: &str = "folder_missing";
+    /// 409: registering a folder which holds, or is inside, a sync folder.
+    pub const FOLDER_OVERLAP: &str = "folder_overlap";
+    /// 409: what the request is based on is no longer current.
+    pub const STALE: &str = "stale";
+    /// 404: no such content, conflict or version.
+    pub const NOT_FOUND: &str = "not_found";
+    /// 422: the uploaded bytes do not have the hash.
+    pub const HASH_MISMATCH: &str = "hash_mismatch";
+    /// 503: the shared storage is not there (its marker is missing or differs).
+    pub const STORAGE_UNAVAILABLE: &str = "storage_unavailable";
+    /// 507: less free space than the server keeps.
+    pub const INSUFFICIENT_STORAGE: &str = "insufficient_storage";
+    /// 400.
+    pub const BAD_REQUEST: &str = "bad_request";
+    /// In a rejected operation: the path cannot be used.
+    pub const INVALID_PATH: &str = "invalid_path";
+    /// In a rejected operation: a name differing only by case is there.
+    pub const NAME_TAKEN: &str = "name_taken";
+    /// In a rejected operation: the folder's settings exclude the path.
+    pub const EXCLUDED: &str = "excluded";
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ErrorBody {
+    pub code: String,
+    pub message: String,
+}
+
+/// `GET /folders`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct FolderList {
+    pub folders: Vec<FolderInfo>,
+}
+
+/// `POST /folders` → [`FolderInfo`]. The folder is made on the share if it is not there, and what
+/// is in it is indexed. A folder which is already registered is returned as it is.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CreateFolder {
+    pub path: String,
+    #[serde(default)]
+    pub settings: FolderSettings,
+}
+
+/// `PATCH /folders/{id}` → [`FolderInfo`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct UpdateFolder {
+    pub settings: FolderSettings,
+}
+
+/// `GET /folders/{id}/changes`: the entries after `since`, oldest first.
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesQuery {
+    pub since: u64,
+    /// The newest position the device has seen, to check that the server still has it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_seq: Option<u64>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub head_nonce: Option<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ChangesResponse {
+    pub folder: FolderInfo,
+    /// The server does not have the device's position: the device forgets what it had in common
+    /// with the server and starts again from 0. Nothing else is in such a response.
+    pub reset: bool,
+    pub changes: Vec<Entry>,
+    /// The `since` of the next request.
+    pub next: u64,
+    /// More changes follow.
+    pub more: bool,
+    /// The server's newest position.
+    pub head: Cursor,
+}
+
+/// `POST /folders/{id}/content/missing`: which of these the server does not have.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingRequest {
+    pub hashes: Vec<String>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct MissingResponse {
+    pub missing: Vec<String>,
+}
+
+/// The content an operation brings, uploaded before.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct NewContent {
+    pub hash: String,
+    pub size: u64,
+    pub executable: bool,
+    pub modified_ms: i64,
+    /// How long before this request it was edited ([`crate::rules::edit_age`]). The server takes
+    /// it from its own clock, so the devices' clocks do not matter.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub edit_age_ms: Option<u64>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "op", rename_all = "snake_case", rename_all_fields = "camelCase")]
+pub enum Op {
+    /// A new or changed file. `base`: the version it replaces; None: no file is expected there.
+    Put {
+        path: String,
+        content: NewContent,
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        base: Option<String>,
+    },
+    Mkdir {
+        path: String,
+    },
+    /// Removes a file, or a folder with nothing left in it.
+    Delete {
+        path: String,
+        base: String,
+    },
+    /// Records content in the history of a path without making it current.
+    Archive {
+        path: String,
+        content: NewContent,
+    },
+}
+
+impl Op {
+    pub fn path(&self) -> &str {
+        match self {
+            Op::Put { path, .. }
+            | Op::Mkdir { path }
+            | Op::Delete { path, .. }
+            | Op::Archive { path, .. } => path,
+        }
+    }
+}
+
+/// `POST /folders/{id}/commit`. The operations are applied in their order, each by itself.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitRequest {
+    /// The device's name, for the history.
+    pub device: String,
+    pub ops: Vec<Op>,
+    /// A person confirmed the large change these operations make.
+    #[serde(default)]
+    pub allow_mass_change: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(
+    tag = "result",
+    rename_all = "snake_case",
+    rename_all_fields = "camelCase"
+)]
+pub enum OpResult {
+    /// The path is now as the operation says (also when it was already).
+    Applied {
+        entry: Entry,
+    },
+    /// The content is kept as a conflict; `current` stays.
+    Conflict {
+        current: Entry,
+        conflict_id: String,
+    },
+    /// The content is kept in the history; `current` is newer (`latest` policy).
+    Superseded {
+        current: Entry,
+    },
+    /// Not applied: the path is no longer as the operation expects.
+    Stale {
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        current: Option<Entry>,
+    },
+    /// Recorded in the history ([`Op::Archive`]).
+    Archived,
+    /// The content was not uploaded.
+    MissingContent,
+    Rejected {
+        code: String,
+        message: String,
+    },
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct CommitResponse {
+    /// One per operation, in order. Empty when `refused`.
+    pub results: Vec<OpResult>,
+    /// Nothing was applied: the operations make a large change and `allowMassChange` was not set.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub refused: Option<MassCounts>,
+    /// The server's newest position after the operations.
+    pub head: Cursor,
+}
+
+/// `GET /folders/{id}/conflicts`
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ConflictList {
+    pub conflicts: Vec<Conflict>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Choice {
+    /// Keep the current content; the other stays in the history.
+    Current,
+    /// Make the conflict's content current.
+    Conflict,
+    /// Keep the current content and save the other beside it.
+    Both,
+}
+
+/// `POST /folders/{id}/conflicts/{conflict}/resolve` (204).
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct ResolveRequest {
+    pub choice: Choice,
+    /// The version of the current content the person saw; None: they saw it deleted. 409 `stale`
+    /// if it changed since.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+}
+
+/// `GET /folders/{id}/versions?path=`, the newest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VersionList {
+    pub versions: Vec<Version>,
+}
+
+/// `POST /folders/{id}/restore` → [`Entry`]: makes an earlier version current.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RestoreRequest {
+    pub path: String,
+    pub version: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub current_version: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PendingAction {
+    /// Record the large change of the share.
+    Apply,
+    /// Put the share back as the index says.
+    Restore,
+}
+
+/// `POST /folders/{id}/pending` (204): answers [`crate::FolderState::NeedsConfirm`].
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct PendingRequest {
+    pub action: PendingAction,
+    pub token: String,
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_json_of_an_operation() {
+        let op = Op::Put {
+            path: "a.md".into(),
+            content: NewContent {
+                hash: "h".into(),
+                size: 1,
+                executable: false,
+                modified_ms: 2,
+                edit_age_ms: Some(3),
+            },
+            base: None,
+        };
+        assert_eq!(
+            serde_json::to_value(&op).unwrap(),
+            serde_json::json!({ "op": "put", "path": "a.md", "content": {
+                "hash": "h", "size": 1, "executable": false, "modifiedMs": 2, "editAgeMs": 3 } })
+        );
+        assert_eq!(
+            serde_json::to_value(OpResult::MissingContent).unwrap(),
+            serde_json::json!({ "result": "missing_content" })
+        );
+    }
+}
