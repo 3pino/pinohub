@@ -88,6 +88,7 @@ mod tests {
                 excludes: Vec::new(),
                 last_synced_ms: None,
                 stale: false,
+                watch_failed: false,
             }],
         }
     }

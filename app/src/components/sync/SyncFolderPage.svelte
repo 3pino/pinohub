@@ -66,6 +66,9 @@
     {#if trouble}
       <SettingRow name={trouble} icon={CircleAlert} class="check-warn" />
     {/if}
+    {#if folder.watchFailed}
+      <SettingRow name="変化を監視できません" description="10 分ごとに同期します" icon={CircleAlert} class="check-warn" />
+    {/if}
     {#if folder.conflicts > 0}
       <SettingRow
         name="競合 {folder.conflicts} 件"

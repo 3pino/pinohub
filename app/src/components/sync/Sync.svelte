@@ -75,7 +75,8 @@
   const ICONS = { alert: CircleAlert, ok: CircleCheck, busy: FolderSync, folder: Folder };
   const ROW_CLASS: Record<RowIcon, string> = { alert: 'check-warn', ok: 'check-ok', busy: '', folder: '' };
 
-  const description = (f: SyncFolder) => (f.problems > 0 ? `同期できないファイル ${f.problems} 件` : f.root);
+  const description = (f: SyncFolder) =>
+    f.watchFailed ? '変化を監視できません' : f.problems > 0 ? `同期できないファイル ${f.problems} 件` : f.root;
 
   let adding = $state(false);
 </script>

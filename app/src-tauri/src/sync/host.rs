@@ -422,14 +422,22 @@ impl Inner {
             crate::diag::warn("sync", line);
         }
         if came_through {
+            // Outside the record's lock: it asks the connection
+            let server = self.options.server.url();
             let due = {
                 let mut record = lock(&folder.record);
                 let now = now_ms();
-                let due = record
-                    .last_synced_ms
-                    .is_none_or(|at| !(0..60_000).contains(&(now - at)));
+                // The same server under another address: it has the folder
+                let moved = !server.is_empty() && record.server != server;
+                let due = moved
+                    || record
+                        .last_synced_ms
+                        .is_none_or(|at| !(0..60_000).contains(&(now - at)));
                 if due {
                     record.last_synced_ms = Some(now);
+                }
+                if moved {
+                    record.server = server;
                 }
                 due
             };
@@ -548,6 +556,10 @@ impl SyncHost {
             .all()
             .iter()
             .map(|folder| {
+                // Before the others: a runner is started while its lock is held
+                let watch_failed = lock(&folder.runner)
+                    .as_ref()
+                    .is_some_and(Runner::watch_failed);
                 let record = lock(&folder.record);
                 let live = lock(&folder.live);
                 let heard = lock(&folder.remote.heard);
@@ -557,6 +569,7 @@ impl SyncHost {
                         live: &live,
                         heard: heard.folder.as_ref(),
                         unsupported: heard.unsupported,
+                        watch_failed,
                     },
                     &url,
                     self.inner.options.home.as_deref(),

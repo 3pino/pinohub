@@ -48,6 +48,8 @@ export interface SyncFolder {
   excludes: string[];
   lastSyncedMs: number | null;
   stale: boolean;
+  /** Local changes are not watched (they are synchronised at the interval). */
+  watchFailed: boolean;
 }
 
 export interface SyncView {

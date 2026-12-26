@@ -111,6 +111,8 @@ pub(crate) struct FolderView {
     pub last_synced_ms: Option<i64>,
     /// No cycle has come through for a day.
     pub stale: bool,
+    /// Local changes are not watched (they wait for the interval).
+    pub watch_failed: bool,
 }
 
 impl FolderView {
@@ -185,6 +187,7 @@ pub(crate) struct Parts<'a> {
     pub live: &'a Live,
     pub heard: Option<&'a FolderInfo>,
     pub unsupported: bool,
+    pub watch_failed: bool,
 }
 
 pub(crate) fn folder_view(
@@ -199,6 +202,7 @@ pub(crate) fn folder_view(
         live,
         heard,
         unsupported,
+        watch_failed,
     } = parts;
     let state = state_of(record, live, unsupported, server_url);
     let confirm = match &live.status {
@@ -225,6 +229,8 @@ pub(crate) fn folder_view(
         excludes: heard.map_or_else(Vec::new, |f| f.settings.excludes.clone()),
         last_synced_ms: record.last_synced_ms,
         stale: is_stale(record, now_ms, started_ms),
+        // A folder which is stopped or paused says that instead
+        watch_failed: watch_failed && matches!(state, State::UpToDate | State::Syncing),
     }
 }
 
@@ -331,6 +337,7 @@ mod tests {
                 live: &waiting,
                 heard: None,
                 unsupported: false,
+                watch_failed: true,
             },
             "http://s",
             Some(Path::new("/home/u")),
@@ -338,6 +345,8 @@ mod tests {
             0,
         );
         assert_eq!(view.attention(), 2);
+        // Only a folder which is otherwise well says that its changes are not watched
+        assert!(!view.watch_failed);
         assert_eq!(view.confirm.as_ref().map(|c| c.source), Some("server"));
         assert_eq!(view.name, "notes");
         if !cfg!(windows) {
@@ -349,6 +358,7 @@ mod tests {
                 live: &live(Status::Offline("x".into())),
                 heard: None,
                 unsupported: false,
+                watch_failed: true,
             },
             "http://s",
             None,

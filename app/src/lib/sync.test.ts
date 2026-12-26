@@ -16,6 +16,7 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   excludes: [],
   lastSyncedMs: 0,
   stale: false,
+  watchFailed: false,
   ...over,
 });
 
