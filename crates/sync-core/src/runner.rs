@@ -7,7 +7,7 @@ use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
-use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
 
@@ -67,7 +67,7 @@ fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<Recommend
     let base = root.clone();
     let excludes =
         Excludes::new::<&str>(&[]).map_err(|e| notify::Error::generic(&e.to_string()))?;
-    let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+    let handle = move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
             Ok(event) => {
@@ -81,7 +81,10 @@ fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<Recommend
         if changed {
             let _ = commands.send(Command::Changed);
         }
-    })?;
+    };
+    // Links are not followed, as the scan does not: what one leads to is not in the folder.
+    let config = Config::default().with_follow_symlinks(false);
+    let mut watcher = RecommendedWatcher::new(handle, config)?;
     watcher.watch(&root, RecursiveMode::Recursive)?;
     Ok(watcher)
 }
