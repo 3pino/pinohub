@@ -1,6 +1,6 @@
 # アプリとの連携（link）
 
-最終更新: v0.3.15-beta.2
+最終更新: v0.3.16
 
 対応する 3pino Works のアプリは、サーバーのアドレスと接続状態を Pinohub に尋ねられる。アプリごとの設定と利用範囲は [サーバー連携](server-link.md) を参照。Pinohub は、サーバーとの接続（[development/push.md](push.md)）と、アプリへの通知の受け渡しを引き受ける。全体の分担と決めたことは [development/server-link.md](server-link.md)。
 
@@ -27,8 +27,25 @@ Pinohub が答える相手と、渡す相手は、インストール済みで、
 | `login` | サーバーでの自分のログイン名。接続するまで空 |
 | `state` | `connected`・`connecting`・`off`（サービスの停止中・サーバー未設定） |
 | `error` | 最後に接続できなかった理由 |
+| `tailnet` | [tailnet の状態](#tailnet-の状態) |
+| `server_peer` | サーバーのデバイス |
+| `problem` | 経路の問題（Android は常に空） |
 
 アプリは、`url` に自分のパス（`/disnans`・`/offsave`）を足して使う。カタログのアプリでなければ、`SecurityException`。
+
+### tailnet の状態
+
+Android の列と PC の受け渡しで同じ項目。他のデバイスの名前とアドレスは渡さない。v0.3.16 以前の Pinohub にはこの 3 項目が無く、読み手は空・`unknown`・空とする（版 `v` は 1 のまま）。
+
+| 項目 | 値 |
+| --- | --- |
+| `tailnet` | `off`（停止）・`starting`（起動中。PC は、コアが終わって起動し直しを待つ間も）・`login`（ログイン待ち）・`approval`（承認待ち）・`running`（動作中）・`os`（PC: OS の Tailscale に任せている、またはコアを含まないビルド）。空: コアが答えない |
+| `server_peer` | `url` のホストのデバイス: `online`・`offline`・`unknown`（tailnet が `running` でない、または見つからない）。デバイスは、tailnet のアドレス・完全な名前・短い名前で探す |
+| `problem` | 他のアプリが tailnet を使えない理由の文（アプリはそのまま画面に出す）。無ければ空。PC の管理者権限が無い場合は「Pinohub に管理者権限が必要」、その他の理由で tun を使えない場合は「Pinohub の tailnet に接続できません」 |
+
+`tailnet` の変化は、Android は知らせない（表示中のアプリが読み直す）。
+
+Android は、アプリがメインスレッドから尋ねることがあるので、コアの答えを 200 ミリ秒まで待つ。間に合わなければ `tailnet` は空・`server_peer` は `unknown`。コアが答えない間は重ねて尋ねず、30 秒で諦めて尋ね直す。
 
 ## 変更の知らせ（Android）
 
@@ -126,19 +143,21 @@ Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` �
 
 起動しているアプリは、Pinohub につないで、サーバーからのメッセージを受け、自分のメッセージ（`up`）を送れる（`app/src-tauri/src/server/handoff.rs`）。アプリ側は、tauri-kit の `tauri-plugin-pinohub`。
 
-- Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人のみアクセス可（0700）、ソケットは 0600
-- Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者と SYSTEM のみ。他の PC からは開けない
+- Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人のみアクセス可（0700）、ソケットは 0600。アプリの側に `$XDG_RUNTIME_DIR` が無い場合（cron・systemd のシステムサービス・`sudo -u`）があるので、アプリは `/run/user/<uid>` も試す
+- Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者と SYSTEM のみ。他の PC からは開けない。名前は PC のどのアカウントにも分かり、先に作ったものが応答するので、アプリは、開いたパイプの所有者が自分（または Administrators。管理者として実行した Pinohub）であることを確かめ、サーバー側には識別のみを許す（`SECURITY_IDENTIFICATION`）
 - 形式: 1 行に 1 つの JSON（UTF-8、256 KiB まで）。最初の行で、アプリの名前（サーバーでの名前。`a-z`・`0-9`・`-`）を言う
 
 ```text
 アプリ  -> {"type":"hello","app":"offsave"}
-pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234"}
+pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234",
+            "tailnet":"running","server_peer":"online","problem":""}
 pinohub -> {"type":"push","v":1,"app":"offsave","seq":12,"at":1765400000000,"data":{…}}
-pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…,"proxy":…}   （サーバーか接続の状態が変わったとき）
+pinohub -> {"type":"server",…ready と同じ項目}   （サーバー・接続の状態・tailnet の状態が変わったとき）
 アプリ  -> {"type":"up","id":1,"data":{…}}
 pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 ```
 
+- `tailnet`・`server_peer`・`problem`: [tailnet の状態](#tailnet-の状態)
 - `proxy`: Pinohub のコアが tailnet を引き受けているときの SOCKS5 プロキシ（[development/tunnel.md](tunnel.md#pc)）。tailnet のアドレス（`url` など）には、これを通ってつなぐ（名前もプロキシに解かせる `socks5h`）。ポートは、Pinohub が起動するたびに変わる。`null`: この PC のネットワーク（OS の Tailscale）でつなぐ。`proxy` を知らない古い読み手は、直接つなぐ（OS の Tailscale があれば通る）
 - メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
 - `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）

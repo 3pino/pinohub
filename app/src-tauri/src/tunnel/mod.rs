@@ -183,6 +183,8 @@ struct Inner {
     approval_needed: watch::Sender<bool>,
     options: watch::Sender<Options>,
     route: watch::Sender<Route>,
+    /// Marked whenever the status was written.
+    changes: watch::Sender<()>,
     /// The running core's process ID, to end it when pinohub exits.
     pid: Mutex<Option<u32>>,
     /// The core runs as the elevated task (Windows), not as a child.
@@ -235,6 +237,7 @@ impl Tunnel {
                 approval_needed: watch::channel(false).0,
                 options: options_tx,
                 route: watch::channel(route).0,
+                changes: watch::channel(()).0,
                 pid: Mutex::new(None),
                 elevated: AtomicBool::new(false),
                 tun_failed: Mutex::new(None),
@@ -261,6 +264,11 @@ impl Tunnel {
     /// How the server is reached now, and when that changes.
     pub fn route(&self) -> watch::Receiver<Route> {
         self.inner.route.subscribe()
+    }
+
+    /// When [`Tunnel::status`] may have changed.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.inner.changes.subscribe()
     }
 
     pub fn options(&self) -> Options {
@@ -347,6 +355,8 @@ impl Tunnel {
                 *needed != before
             });
         }
+        // After the lock is let go: a listener reads the status
+        self.inner.changes.send_modify(|_| {});
     }
 
     fn set_route(&self, route: Route) {

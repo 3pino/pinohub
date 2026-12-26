@@ -8,10 +8,12 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.installer.ApkCheck
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.tunnel.CoreState
+import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
 
 /**
- * What the 3pino Works apps ask pinohub: which server, as whom, and whether it is connected
+ * What the 3pino Works apps ask pinohub: which server, as whom, whether it is connected, and how the tailnet is
  * (development/link.md). Read through [LinkProvider]; a change is announced with [announce].
  *
  * Every question and every message is tied to the catalog (installer/Catalog.kt): an app counts
@@ -25,16 +27,41 @@ object Link {
     const val OWN_PACKAGE = "dev.pinohub.app"
 
     /** The columns of `content://dev.pinohub.app.link/server` (one row). */
-    val SERVER_COLUMNS = arrayOf("v", "url", "login", "state", "error")
+    val SERVER_COLUMNS = arrayOf("v", "url", "login", "state", "error", "tailnet", "server_peer", "problem")
 
-    data class Server(val url: String, val login: String, val state: String, val error: String) {
-        fun row(): Array<Any> = arrayOf(VERSION, url, login, state, error)
+    data class Server(
+        val url: String,
+        val login: String,
+        val state: String,
+        val error: String,
+        /** [Reach.tailnet]; empty when not said. */
+        val tailnet: String = "",
+        /** [Reach.serverPeer]. */
+        val serverPeer: String = "unknown",
+        /** What is wrong with the route from this device (a PC's administrator rights): nothing on Android. */
+        val problem: String = "",
+    ) {
+        fun row(): Array<Any> = arrayOf(VERSION, url, login, state, error, tailnet, serverPeer, problem)
     }
 
     fun server(ctx: Context): Server {
         val url = TunnelSettings(ctx).serverUrl
         if (url.isEmpty()) return Server("", "", "off", "")
         return Server(url, PushClient.login, PushClient.state.name.lowercase(), PushClient.error)
+    }
+
+    /** [server] with the tailnet, for an app's question (it asks the running core). */
+    fun answer(ctx: Context): Server {
+        val s = server(ctx)
+        val core = TunnelService.state
+        val ts = if (core == CoreState.Running) Reach.ask() else null
+        val tailnet = Reach.tailnet(core, ts?.state)
+        val peer = if (tailnet == "running" && ts != null) {
+            Reach.serverPeer(s.url, ts.selfIps + ts.selfDns, ts.peers)
+        } else {
+            "unknown"
+        }
+        return s.copy(tailnet = tailnet, serverPeer = peer)
     }
 
     /** The catalog entry of an installed app signed with the catalog's certificate; null for anything else. */
