@@ -1,23 +1,50 @@
 //! What the server and the devices say about folders, files, conflicts and versions.
+//!
+//! Each enum which a response holds has `Unknown`, for a value of a later version: the response is
+//! still read, and what is not understood is left alone.
 
 use serde::{Deserialize, Serialize};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "String")]
 pub enum EntryKind {
     File,
     Dir,
     Deleted,
+    /// The path is not synchronised.
+    Unknown,
+}
+
+impl From<String> for EntryKind {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "file" => Self::File,
+            "dir" => Self::Dir,
+            "deleted" => Self::Deleted,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// Where a change came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "String")]
 pub enum Via {
     /// The sync API, from a device.
     Device,
     /// A write to the share (SMB, or another app of the server).
     Share,
+    Unknown,
+}
+
+impl From<String> for Via {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "device" => Self::Device,
+            "share" => Self::Share,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -80,13 +107,25 @@ pub struct Cursor {
 
 /// What happens when two sides changed one file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[serde(rename_all = "snake_case", from = "String")]
 pub enum ConflictPolicy {
     /// Keep the later one aside, for a person to choose.
     #[default]
     Manual,
     /// The one edited later becomes current; the other stays in the history.
     Latest,
+    /// Decided as [`ConflictPolicy::Manual`]. The server refuses it in a request.
+    Unknown,
+}
+
+impl From<String> for ConflictPolicy {
+    fn from(name: String) -> Self {
+        match name.as_str() {
+            "manual" => Self::Manual,
+            "latest" => Self::Latest,
+            _ => Self::Unknown,
+        }
+    }
 }
 
 /// A sync folder's settings, the same for every device.
@@ -119,6 +158,9 @@ pub enum FolderState {
     Missing,
     /// The server saw a large change on the share and waits before recording it.
     NeedsConfirm { counts: MassCounts, token: String },
+    /// Nothing of the folder is synchronised.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

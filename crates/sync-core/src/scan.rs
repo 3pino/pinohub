@@ -33,6 +33,9 @@ pub enum ProblemKind {
     Link,
     /// Neither a file nor a folder.
     Special,
+    /// Another file system is mounted here. While it is away the folder is empty, which must not
+    /// be taken as deletions: so nothing in it is synchronised.
+    OtherFileSystem,
     Unreadable,
     /// Something at or above the path keeps it from being written.
     Blocked,
@@ -115,12 +118,19 @@ pub(crate) fn scan(options: &Options<'_>) -> io::Result<Scan> {
         started_ms: fsutil::now_ms(),
         ..Scan::default()
     };
-    walk(options, options.root, None, &mut scan)?;
+    let file_system = fsutil::file_system(&fs::metadata(options.root)?);
+    walk(options, file_system, options.root, None, &mut scan)?;
     drop_clashes(options.preferred, &mut scan);
     Ok(scan)
 }
 
-fn walk(options: &Options<'_>, dir: &Path, rel: Option<&str>, scan: &mut Scan) -> io::Result<()> {
+fn walk(
+    options: &Options<'_>,
+    file_system: Option<u64>,
+    dir: &Path,
+    rel: Option<&str>,
+    scan: &mut Scan,
+) -> io::Result<()> {
     let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
@@ -156,9 +166,11 @@ fn walk(options: &Options<'_>, dir: &Path, rel: Option<&str>, scan: &mut Scan) -
             scan.problem(&path, ProblemKind::Link);
         } else if names::check_name(&name).is_err() {
             scan.problem(&path, ProblemKind::InvalidName);
+        } else if meta.is_dir() && fsutil::file_system(&meta) != file_system {
+            scan.problem(&path, ProblemKind::OtherFileSystem);
         } else if meta.is_dir() {
             scan.files.insert(path.clone(), Found::Dir);
-            if walk(options, &full, Some(&path), scan).is_err() {
+            if walk(options, file_system, &full, Some(&path), scan).is_err() {
                 scan.problem(&path, ProblemKind::Unreadable);
             }
         } else if meta.is_file() {

@@ -5,6 +5,10 @@
 //! still has the content which is known to be kept elsewhere; otherwise it goes back. New content
 //! is moved into place only where nothing is. A process which stops anywhere leaves the file in
 //! `aside`, from where [`Local::recover`] puts it back.
+//!
+//! A change of case only, where the file system takes both names as one, goes by way of
+//! `.pino-sync/renaming/<depth of the path>/<path>`: what is there goes back whole, a folder with
+//! everything in it.
 
 use std::ffi::OsStr;
 use std::fs::{self, File};
@@ -108,6 +112,28 @@ fn only_excluded(dir: &Path, rel: &str, excludes: &Excludes) -> io::Result<bool>
     Ok(true)
 }
 
+/// The files and folders which are `depth` levels below `dir`.
+fn items_at(
+    dir: &Path,
+    rel: Option<&str>,
+    depth: usize,
+    found: &mut Vec<(PathBuf, String)>,
+) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let Ok(name) = entry.file_name().into_string() else {
+            continue;
+        };
+        let path = names::join(rel, &name);
+        if depth <= 1 {
+            found.push((entry.path(), path));
+        } else if entry.file_type()?.is_dir() {
+            items_at(&entry.path(), Some(&path), depth - 1, found)?;
+        }
+    }
+    Ok(())
+}
+
 /// Removes the folders which are empty, `dir` included.
 fn remove_empty_dirs(dir: &Path) {
     if let Ok(entries) = fs::read_dir(dir) {
@@ -206,10 +232,23 @@ impl Local<'_> {
         Ok((path, file))
     }
 
-    /// Moves `file` beside `rel` under the name of a copy, so that it is synchronised as a new file.
+    /// The deepest folder above `rel` which can hold a file: where a file or a link is in the way,
+    /// the one which holds that.
+    fn folder_for<'r>(&self, rel: &'r str) -> Option<&'r str> {
+        names::ancestors(rel)
+            .take_while(|dir| {
+                !fs::symlink_metadata(join_rel(self.root, dir)).is_ok_and(|meta| !meta.is_dir())
+            })
+            .last()
+    }
+
+    /// Moves `file` beside `rel` under the name of a copy, so that it is synchronised as a new
+    /// file. When a file has taken the place of a folder above it, the copy goes beside that.
     fn keep_copy(&self, file: &Path, rel: &str) -> Result<(), Refused> {
-        self.create_parents(rel)?;
-        let parent = names::parent(rel);
+        let parent = self.folder_for(rel);
+        if let Some(parent) = parent {
+            fs::create_dir_all(join_rel(self.root, parent))?;
+        }
         let stamp = stamp();
         for n in 1..1000 {
             let name = names::conflict_name(names::file_name(rel), self.device, &stamp, n);
@@ -293,6 +332,7 @@ impl Local<'_> {
             return Ok(false);
         };
         self.step(Step::MovedAside(rel));
+        fsutil::keep_permissions(&aside, from);
         if let Err(e) = fsutil::rename_no_replace(from, &target) {
             self.put_back(&aside, &target, rel)?;
             return match e.kind() {
@@ -368,6 +408,57 @@ impl Local<'_> {
         }
     }
 
+    /// The names in the folder of `rel` which are `rel`'s name but for the case, each with whether
+    /// it is a folder.
+    pub fn spellings(&self, rel: &str) -> Result<Vec<(String, bool)>, Refused> {
+        let dir = match names::parent(rel) {
+            Some(parent) => self.target(parent)?,
+            None => self.root.to_path_buf(),
+        };
+        let key = names::name_key(names::file_name(rel));
+        let mut found = Vec::new();
+        let entries = match fs::read_dir(dir) {
+            Ok(entries) => entries,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(found),
+            Err(e) => return Err(e.into()),
+        };
+        for entry in entries {
+            let entry = entry?;
+            if let Ok(name) = entry.file_name().into_string() {
+                if names::name_key(&name) == key {
+                    found.push((name, entry.file_type()?.is_dir()));
+                }
+            }
+        }
+        Ok(found)
+    }
+
+    /// Renames a file or folder to a name of its own folder which differs only by case. Nothing is
+    /// replaced.
+    pub fn respell(&self, from: &str, to: &str) -> Result<(), Refused> {
+        let source = join_rel(self.root, from);
+        let target = join_rel(self.root, to);
+        self.step(Step::Renaming(from));
+        match fsutil::rename_no_replace(&source, &target) {
+            // A file system which takes the two names as one: by way of another place, from which
+            // [`Local::recover`] brings it back.
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => {
+                let depth = from.split('/').count().to_string();
+                let aside = join_rel(&self.holder("renaming").join(depth), from);
+                if let Some(parent) = aside.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fsutil::rename_no_replace(&source, &aside)?;
+                if let Err(e) = fsutil::rename_no_replace(&aside, &target) {
+                    fsutil::rename_no_replace(&aside, &source)?;
+                    return Err(e.into());
+                }
+                Ok(())
+            }
+            other => Ok(other?),
+        }
+    }
+
     /// Renames a file or folder to the name of a copy, to make room for the server's one of the
     /// same name. It is then synchronised as something new.
     pub fn set_aside(&self, rel: &str) -> Result<(), Refused> {
@@ -379,14 +470,78 @@ impl Local<'_> {
         Ok(())
     }
 
-    /// Deals with what a stopped process left: files moved aside go back, or, when something else
-    /// is at their path now, to the trash if their content is kept elsewhere and beside it if not.
+    /// Puts one file which was left aside back, or, when something else is at its path or above it
+    /// now, moves it to the trash if its content is kept elsewhere and beside that if not.
+    fn recover_file(&self, file: &Path, rel: &str, expected: &str) -> Result<(), Refused> {
+        let target = join_rel(self.root, rel);
+        let there = match fsutil::exists(&target) {
+            Ok(there) => there,
+            // something above it is a file now
+            Err(e) if e.kind() == io::ErrorKind::NotADirectory => true,
+            Err(e) => return Err(e.into()),
+        };
+        if !there {
+            match self
+                .create_parents(rel)
+                .and_then(|()| self.put_back(file, &target, rel))
+            {
+                // something above it is not a folder
+                Err(Refused::Blocked(_)) => {}
+                done => return done,
+            }
+        }
+        if fsutil::hash_file(file).is_ok_and(|(hash, _)| hash == expected) {
+            self.discard(file, rel)?;
+            self.step(Step::Removed {
+                path: rel,
+                hash: expected,
+            });
+            Ok(())
+        } else {
+            self.keep_copy(file, rel)
+        }
+    }
+
+    /// Brings back what a change of case left on its way.
+    fn recover_renames(&self, problems: &mut Vec<Problem>) {
+        let holder = self.holder("renaming");
+        let Ok(dirs) = fs::read_dir(&holder) else {
+            return;
+        };
+        for dir in dirs.flatten() {
+            let depth = dir.file_name().to_string_lossy().parse().unwrap_or(0);
+            let mut items = Vec::new();
+            if items_at(&dir.path(), None, depth, &mut items).is_err() {
+                problems.push(Problem {
+                    path: String::new(),
+                    kind: ProblemKind::Unreadable,
+                });
+            }
+            for (item, rel) in items {
+                let done = self
+                    .create_parents(&rel)
+                    .and_then(|()| self.put_back(&item, &join_rel(self.root, &rel), &rel));
+                if done.is_err() {
+                    problems.push(Problem {
+                        path: rel,
+                        kind: ProblemKind::Blocked,
+                    });
+                }
+            }
+        }
+        // only what is empty goes
+        remove_empty_dirs(&holder);
+    }
+
+    /// Deals with what a stopped process left aside. What cannot be dealt with stays there and is
+    /// listed: it never keeps the rest of the folder from being synchronised.
     pub fn recover(&self, problems: &mut Vec<Problem>) -> io::Result<()> {
         if let Ok(files) = fs::read_dir(self.holder("tmp")) {
             for file in files.flatten() {
                 let _ = fs::remove_file(file.path());
             }
         }
+        self.recover_renames(problems);
         let aside = self.holder("aside");
         let dirs = match fs::read_dir(&aside) {
             Ok(dirs) => dirs,
@@ -397,24 +552,14 @@ impl Local<'_> {
             let dir = dir?;
             let expected = dir.file_name().to_string_lossy().into_owned();
             let mut files = Vec::new();
-            files_below(&dir.path(), None, &mut files)?;
+            if files_below(&dir.path(), None, &mut files).is_err() {
+                problems.push(Problem {
+                    path: expected.clone(),
+                    kind: ProblemKind::Unreadable,
+                });
+            }
             for (file, rel) in files {
-                let target = join_rel(self.root, &rel);
-                let done = match fsutil::exists(&target)? {
-                    false => self
-                        .create_parents(&rel)
-                        .and_then(|()| self.put_back(&file, &target, &rel)),
-                    true if fsutil::hash_file(&file).is_ok_and(|(h, _)| h == expected) => {
-                        self.discard(&file, &rel).map(|_| {
-                            self.step(Step::Removed {
-                                path: &rel,
-                                hash: &expected,
-                            });
-                        })
-                    }
-                    true => self.keep_copy(&file, &rel),
-                };
-                if done.is_err() {
+                if self.recover_file(&file, &rel, &expected).is_err() {
                     // it stays in `aside`, for the next cycle
                     problems.push(Problem {
                         path: rel,

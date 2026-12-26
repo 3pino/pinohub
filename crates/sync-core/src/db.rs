@@ -35,6 +35,16 @@ pub(crate) struct Cached {
     pub racy: bool,
 }
 
+/// A content sent to the server whose result is not recorded yet.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct Intent {
+    pub path: String,
+    pub hash: String,
+    /// The server's version of the path when it was sent, if it had one. Only what came after
+    /// it can be what was sent.
+    pub seen: Option<String>,
+}
+
 #[derive(Debug)]
 pub(crate) struct DbError(pub String);
 
@@ -52,8 +62,15 @@ CREATE TABLE IF NOT EXISTS base (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS remote (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
 CREATE TABLE IF NOT EXISTS cache (path TEXT PRIMARY KEY, size INTEGER NOT NULL, mtime_ns INTEGER NOT NULL,
     ctime_ns INTEGER NOT NULL, file_id INTEGER NOT NULL, hash TEXT NOT NULL, racy INTEGER NOT NULL);
-CREATE TABLE IF NOT EXISTS intent (path TEXT PRIMARY KEY, hash TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS intent (path TEXT PRIMARY KEY, hash TEXT NOT NULL, seen TEXT);
 CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY);
+CREATE TABLE IF NOT EXISTS undo (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
+";
+
+/// Everything which says what was in common with the server, and what was decided on that ground.
+const FORGET: &str = "
+    DELETE FROM base; DELETE FROM remote; DELETE FROM intent; DELETE FROM kept; DELETE FROM undo;
+    DELETE FROM meta WHERE key IN ('cursor', 'head', 'pending', 'approved', 'joined', 'rolled_back');
 ";
 
 pub(crate) struct Db {
@@ -299,20 +316,24 @@ impl Db {
         Ok(())
     }
 
-    /// The contents sent to the server whose results are not recorded yet.
-    pub fn intents(&self) -> Result<BTreeMap<String, String>> {
-        let mut statement = self.conn.prepare("SELECT path, hash FROM intent")?;
-        let rows =
-            statement.query_map([], |r| Ok((r.get::<_, String>(0)?, r.get::<_, String>(1)?)))?;
+    pub fn intents(&self) -> Result<Vec<Intent>> {
+        let mut statement = self.conn.prepare("SELECT path, hash, seen FROM intent")?;
+        let rows = statement.query_map([], |r| {
+            Ok(Intent {
+                path: r.get(0)?,
+                hash: r.get(1)?,
+                seen: r.get(2)?,
+            })
+        })?;
         Ok(rows.collect::<rusqlite::Result<_>>()?)
     }
 
-    pub fn set_intents<'a>(&self, sent: impl Iterator<Item = (&'a str, &'a str)>) -> Result<()> {
+    pub fn set_intents(&self, sent: &[Intent]) -> Result<()> {
         self.batch(|db| {
-            for (path, hash) in sent {
+            for intent in sent {
                 db.conn.execute(
-                    "INSERT OR REPLACE INTO intent (path, hash) VALUES (?1, ?2)",
-                    [path, hash],
+                    "INSERT OR REPLACE INTO intent (path, hash, seen) VALUES (?1, ?2, ?3)",
+                    params![intent.path, intent.hash, intent.seen],
                 )?;
             }
             Ok(())
@@ -343,14 +364,49 @@ impl Db {
         Ok(())
     }
 
+    /// What "undo" still has to do, by path.
+    pub fn undo<T: serde::de::DeserializeOwned>(&self) -> Result<BTreeMap<String, T>> {
+        self.entries("undo")
+    }
+
+    /// Writes down an "undo" in the place of the confirmation which it answers.
+    pub fn start_undo<'a, T: Serialize + 'a>(
+        &self,
+        items: impl Iterator<Item = (&'a str, &'a T)>,
+    ) -> Result<()> {
+        self.batch(|db| {
+            for (path, item) in items {
+                db.conn.execute(
+                    "INSERT OR REPLACE INTO undo (path, entry) VALUES (?1, ?2)",
+                    [path, &to_json(item)?],
+                )?;
+            }
+            db.conn
+                .execute("DELETE FROM meta WHERE key IN ('pending', 'approved')", [])?;
+            Ok(())
+        })
+    }
+
+    pub fn remove_undo(&self, path: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM undo WHERE path = ?1", [path])?;
+        Ok(())
+    }
+
     /// Forgets everything which was in common with the server.
     pub fn reset_sync_state(&self) -> Result<()> {
         self.batch(|db| {
-            db.conn.execute_batch(
-                "DELETE FROM base; DELETE FROM remote; DELETE FROM intent; DELETE FROM kept;
-                 DELETE FROM meta WHERE key IN ('cursor', 'head', 'pending', 'approved');",
-            )?;
+            db.conn.execute_batch(FORGET)?;
             Ok(())
+        })
+    }
+
+    /// [`Db::reset_sync_state`] because the server's history is not the one seen before. That is
+    /// remembered in the same transaction.
+    pub fn forget_server(&self) -> Result<()> {
+        self.batch(|db| {
+            db.conn.execute_batch(FORGET)?;
+            db.set_meta("rolled_back", "1")
         })
     }
 }

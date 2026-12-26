@@ -144,6 +144,27 @@ fn below<'a, V>(
         .take_while(move |(path, _)| names::is_under(path, dir))
 }
 
+/// Whether the server has, at a path or below it, a file or folder which is not the one both sides
+/// had.
+pub(crate) fn changed_at_or_below(
+    path: &str,
+    base: &BTreeMap<String, BaseEntry>,
+    remote: &BTreeMap<String, Entry>,
+) -> bool {
+    let changed = |(path, entry): (&String, &Entry)| {
+        entry.is_live()
+            && base.get(path).is_none_or(|b| {
+                let now = base_of(entry);
+                now.dir != b.dir || now.hash != b.hash || now.executable != b.executable
+            })
+    };
+    remote
+        .get_key_value(path)
+        .into_iter()
+        .chain(below(remote, path))
+        .any(changed)
+}
+
 impl<'a> Sides<'a> {
     fn here(&self, path: &str) -> Here<'a> {
         match self.scan.files.get(path) {

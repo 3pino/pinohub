@@ -331,11 +331,25 @@ fn leftovers(dir: &Path) -> usize {
         .sum()
 }
 
+/// The seeds of an ordinary run besides [`SEED`]: each found a fault once.
+const MORE_SEEDS: [u64; 4] = [48, 64, 165, 1551];
+
+/// With `PINOHUB_SYNC_SEED` set, that seed only.
 pub fn random_operations(server: Arc<dyn TestServer>) {
-    let seed = std::env::var("PINOHUB_SYNC_SEED")
+    let told = std::env::var("PINOHUB_SYNC_SEED")
         .ok()
-        .and_then(|s| s.parse().ok())
-        .unwrap_or(SEED);
+        .and_then(|s| s.parse().ok());
+    match told {
+        Some(seed) => run(server, seed),
+        None => {
+            for seed in [SEED].into_iter().chain(MORE_SEEDS) {
+                run(server.clone(), seed);
+            }
+        }
+    }
+}
+
+fn run(server: Arc<dyn TestServer>, seed: u64) {
     let _told = Seed(seed);
     let mut random = Random(seed);
     let rig = Rig::new(server);
@@ -424,7 +438,7 @@ pub fn random_operations(server: Arc<dyn TestServer>) {
         "contents the server no longer has: {gone:?}"
     );
     for device in &devices {
-        for holder in ["aside", "tmp"] {
+        for holder in ["aside", "renaming", "tmp"] {
             let left = leftovers(&device.root.join(MARKER_DIR).join(holder));
             assert_eq!(left, 0, "{}: files left in {holder}", device.name);
         }

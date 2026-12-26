@@ -17,6 +17,9 @@ use crate::remote::{Remote, RemoteError, RemoteResult};
 
 /// For a request without content.
 const TIMEOUT: Duration = Duration::from_secs(120);
+/// Added to a commit's time for each of its operations: the first one of a large folder has tens
+/// of thousands.
+const TIME_PER_OPERATION: Duration = Duration::from_millis(50);
 /// The slowest transfer of content which is waited for.
 const SLOWEST_BYTES_PER_SECOND: u64 = 64 * 1024;
 /// For a download, whose size is not known here.
@@ -47,6 +50,7 @@ fn refused(status: StatusCode, body: &[u8]) -> RemoteError {
         code::HASH_MISMATCH => RemoteError::HashMismatch,
         code::NOT_FOUND => RemoteError::NotFound,
         code::STALE => RemoteError::Stale,
+        code::UPGRADE_REQUIRED => RemoteError::UpgradeRequired,
         _ => RemoteError::Api {
             status: status.as_u16(),
             code: body.code,
@@ -87,6 +91,7 @@ impl HttpRemote {
         self.client
             .request(method, format!("{}{path}", self.base))
             .header(api::DEVICE_HEADER, &self.device)
+            .header(api::PROTOCOL_HEADER, api::PROTOCOL_VERSION.to_string())
             .timeout(TIMEOUT)
     }
 
@@ -152,7 +157,12 @@ impl Remote for HttpRemote {
     }
 
     fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse> {
-        json(self.folder(Method::POST, folder, "/commit").json(request))
+        let operations = u32::try_from(request.ops.len()).unwrap_or(u32::MAX);
+        json(
+            self.folder(Method::POST, folder, "/commit")
+                .timeout(TIMEOUT.saturating_add(TIME_PER_OPERATION.saturating_mul(operations)))
+                .json(request),
+        )
     }
 
     fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>> {

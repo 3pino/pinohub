@@ -27,6 +27,8 @@ pub enum RemoteError {
     NotFound,
     /// What the request is based on is no longer current.
     Stale,
+    /// The server speaks another version of the protocol.
+    UpgradeRequired,
     Api {
         status: u16,
         code: String,
@@ -45,6 +47,9 @@ impl fmt::Display for RemoteError {
             RemoteError::HashMismatch => f.write_str("the content changed while it was sent"),
             RemoteError::NotFound => f.write_str("not found on the server"),
             RemoteError::Stale => f.write_str("changed on the server"),
+            RemoteError::UpgradeRequired => {
+                f.write_str("the server speaks another version of the protocol")
+            }
             RemoteError::Api {
                 status,
                 code,

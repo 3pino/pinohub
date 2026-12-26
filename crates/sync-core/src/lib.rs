@@ -51,6 +51,8 @@ pub enum Step<'a> {
     Removing(&'a str),
     SettingAside(&'a str),
     MadeDir(&'a str),
+    /// A name is about to change its case.
+    Renaming(&'a str),
     Recording(&'a str),
     /// Content was taken away from a path (it went to the trash).
     Removed {

@@ -16,8 +16,8 @@ use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
 use pinohub_sync_protocol::{
-    hash, Author, Conflict, Content, Cursor, Entry, EntryKind, FolderInfo, FolderSettings,
-    FolderState, MassCounts, Version, Via,
+    hash, Author, Conflict, ConflictPolicy, Content, Cursor, Entry, EntryKind, FolderInfo,
+    FolderSettings, FolderState, MassCounts, Version, Via,
 };
 
 use crate::fsutil::now_ms;
@@ -44,6 +44,15 @@ fn author(device: &str, via: Via) -> Author {
         device: device.to_owned(),
         user: String::new(),
         via,
+    }
+}
+
+fn check_settings(settings: &FolderSettings) -> RemoteResult<()> {
+    let known = settings.conflict != ConflictPolicy::Unknown;
+    if known && Excludes::new(&settings.excludes).is_ok() {
+        Ok(())
+    } else {
+        Err(refuse(400, code::BAD_REQUEST))
     }
 }
 
@@ -125,8 +134,6 @@ impl Folder {
             author: by.clone(),
         };
         self.nonces.push(nonce);
-        // what was at the path on the share is replaced
-        self.unread.remove(path);
         self.entries.insert(path.to_owned(), entry.clone());
         self.history.push((
             path.to_owned(),
@@ -163,6 +170,38 @@ impl Folder {
 
     fn is_dir(&self, path: &str) -> bool {
         self.live(path).is_some_and(|e| e.kind == EntryKind::Dir)
+    }
+
+    /// Whether the share has, at a path, above it or below it, a write which is not read yet.
+    /// Nothing there is overwritten, removed or made until it is read.
+    fn unread_at(&self, path: &str) -> bool {
+        self.unread
+            .keys()
+            .any(|p| p == path || names::is_under(p, path) || names::is_under(path, p))
+    }
+
+    /// The same for a name which differs from one of the path only by case.
+    fn unread_clashes(&self, path: &str) -> bool {
+        names::ancestors(path).chain([path]).any(|wanted| {
+            let key = names::path_key(wanted);
+            self.unread.keys().any(|unread| {
+                names::ancestors(unread)
+                    .chain([unread.as_str()])
+                    .any(|p| p != wanted && names::path_key(p) == key)
+            })
+        })
+    }
+
+    /// Refuses a change asked for by a person at a path which the share holds otherwise, or
+    /// which would give the folder two names differing only by case.
+    fn check_name(&self, path: &str) -> RemoteResult<()> {
+        if self.unread_at(path) || self.unread_clashes(path) {
+            return Err(RemoteError::Stale);
+        }
+        if self.live(path).is_none() && self.clashes(path) {
+            return Err(refuse(409, code::NAME_TAKEN));
+        }
+        Ok(())
     }
 
     /// Records the deletion of a path and of everything below it, the deepest first.
@@ -368,6 +407,12 @@ impl State {
         let stale = || OpResult::Stale {
             current: entry.clone().filter(Entry::is_live),
         };
+        // what is only kept in the history does not touch the share
+        if !matches!(op, Op::Archive { .. })
+            && (folder.unread_at(path) || folder.unread_clashes(path))
+        {
+            return Ok(stale());
+        }
         Ok(match op {
             Op::Put { base, .. } => {
                 let Some(content) = content else {
@@ -516,6 +561,10 @@ impl MemoryServer {
         let content = state.written(bytes);
         let folder = state.folder(folder).expect("folder");
         let by = author("", Via::Share);
+        // over SMB, this write replaces whatever was written there before
+        folder
+            .unread
+            .retain(|p, _| p != path && !names::is_under(p, path) && !names::is_under(path, p));
         // as over SMB: what is in the way is removed first
         for dir in names::ancestors(path) {
             if folder.live(dir).is_some_and(|e| e.kind == EntryKind::File) {
@@ -531,6 +580,9 @@ impl MemoryServer {
     pub fn share_delete(&self, folder: &str, path: &str) {
         let mut state = lock(&self.state);
         let folder = state.folder(folder).expect("folder");
+        folder
+            .unread
+            .retain(|p, _| p != path && !names::is_under(p, path));
         folder.delete_tree(path, &author("", Via::Share));
     }
 
@@ -568,6 +620,7 @@ impl Remote for MemoryRemote {
         if names::check_path(&request.path).is_err() {
             return Err(refuse(400, code::INVALID_PATH));
         }
+        check_settings(&request.settings)?;
         let mut state = lock(&self.state);
         if let Some((id, f)) = state.folders.iter().find(|(_, f)| f.path == request.path) {
             return Ok(f.info(id));
@@ -596,7 +649,7 @@ impl Remote for MemoryRemote {
     }
 
     fn update_folder(&self, id: &str, request: &UpdateFolder) -> RemoteResult<FolderInfo> {
-        Excludes::new(&request.settings.excludes).map_err(|_| refuse(400, code::BAD_REQUEST))?;
+        check_settings(&request.settings)?;
         let mut state = lock(&self.state);
         let folder = state.folder(id)?;
         folder.settings = request.settings.clone();
@@ -749,19 +802,30 @@ impl Remote for MemoryRemote {
         match request.choice {
             Choice::Current => {}
             Choice::Conflict => {
+                folder.check_name(&chosen.path)?;
                 if !folder.put_file(&chosen.path, chosen.content, by) {
                     return Err(RemoteError::Stale);
                 }
             }
             Choice::Both => {
                 let parent = names::parent(&chosen.path);
+                // Checked first: no name in a folder which is spelled otherwise is free, so
+                // the search below would find none.
+                if parent.is_some_and(|parent| folder.clashes(parent)) {
+                    return Err(refuse(409, code::NAME_TAKEN));
+                }
                 let name = names::file_name(&chosen.path);
-                let copy = (1..)
+                let copy = (1..1000)
                     .map(|n| {
                         let copy = names::conflict_name(name, &chosen.author.device, "kept", n);
                         names::join(parent, &copy)
                     })
-                    .find(|p| folder.live(p).is_none() && !folder.clashes(p))
+                    .find(|p| {
+                        folder.live(p).is_none()
+                            && !folder.clashes(p)
+                            && !folder.unread_at(p)
+                            && !folder.unread_clashes(p)
+                    })
                     .ok_or(RemoteError::Stale)?;
                 if !folder.put_file(&copy, chosen.content, by) {
                     return Err(RemoteError::Stale);
@@ -800,6 +864,7 @@ impl Remote for MemoryRemote {
             .find(|(p, v)| *p == request.path && v.version == request.version)
             .and_then(|(_, v)| v.content.clone())
             .ok_or(RemoteError::NotFound)?;
+        folder.check_name(&request.path)?;
         let by = author(&self.device, Via::Device);
         if !folder.put_file(&request.path, content, by) {
             return Err(RemoteError::Stale);
@@ -822,8 +887,13 @@ impl Remote for MemoryRemote {
         }
         match request.action {
             PendingAction::Apply => folder.read_share(),
-            // the share becomes as the index says
-            PendingAction::Restore => folder.unread.clear(),
+            // The share becomes as the index says. What was written there goes into the
+            // history first.
+            PendingAction::Restore => {
+                for (path, content) in std::mem::take(&mut folder.unread) {
+                    folder.keep(&path, content, author("", Via::Share));
+                }
+            }
         }
         folder.waiting = None;
         Ok(())

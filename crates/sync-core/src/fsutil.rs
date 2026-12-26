@@ -95,6 +95,20 @@ pub(crate) fn executable(meta: &Metadata) -> Option<bool> {
     }
 }
 
+/// The file system a folder is on. None where a mounted one shows as a link (Windows).
+pub(crate) fn file_system(meta: &Metadata) -> Option<u64> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        Some(meta.dev())
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = meta;
+        None
+    }
+}
+
 /// Sets a new file's time and permission, and makes its content durable.
 pub(crate) fn finish_file(file: &File, executable: bool, modified_ms: i64) -> io::Result<()> {
     let offset = Duration::from_millis(modified_ms.unsigned_abs());
@@ -116,6 +130,26 @@ pub(crate) fn finish_file(file: &File, executable: bool, modified_ms: i64) -> io
     #[cfg(not(unix))]
     let _ = executable;
     file.sync_all()
+}
+
+/// Gives a new content the permissions of the file it replaces, so that who can read it stays the
+/// same. The execute permission follows the new content.
+pub(crate) fn keep_permissions(old: &Path, new: &Path) {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        let (Ok(before), Ok(now)) = (fs::metadata(old), fs::metadata(new)) else {
+            return;
+        };
+        let mut mode = before.permissions().mode() & 0o666;
+        if now.permissions().mode() & 0o111 != 0 {
+            mode |= (mode & 0o444) >> 2;
+        }
+        // Not every file system takes every permission; the content matters.
+        let _ = fs::set_permissions(new, fs::Permissions::from_mode(mode));
+    }
+    #[cfg(not(unix))]
+    let _ = (old, new);
 }
 
 /// Makes a rename or a new file in a folder durable.
@@ -152,7 +186,9 @@ mod imp {
     use std::os::windows::ffi::OsStrExt;
     use std::path::Path;
 
-    use windows_sys::Win32::Storage::FileSystem::{GetDiskFreeSpaceExW, MoveFileExW};
+    use windows_sys::Win32::Storage::FileSystem::{
+        GetDiskFreeSpaceExW, MoveFileExW, MOVEFILE_WRITE_THROUGH,
+    };
 
     /// A NUL-terminated name, in the form which allows more than 260 characters.
     fn wide(path: &Path) -> io::Result<Vec<u16>> {
@@ -170,8 +206,9 @@ mod imp {
     pub(super) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
         let (from, to) = (wide(from)?, wide(to)?);
         // SAFETY: both are NUL-terminated and live through the call. Without the replace flag it
-        // fails when the target is there.
-        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), 0) } != 0 {
+        // fails when the target is there. Written through, so that the move is on the disk before
+        // it is recorded.
+        if unsafe { MoveFileExW(from.as_ptr(), to.as_ptr(), MOVEFILE_WRITE_THROUGH) } != 0 {
             Ok(())
         } else {
             Err(io::Error::last_os_error())

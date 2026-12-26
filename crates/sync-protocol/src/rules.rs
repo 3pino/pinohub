@@ -135,15 +135,18 @@ pub fn decide_put(
             }
             // Both sides changed.
             match policy {
-                ConflictPolicy::Manual if path::is_obsidian_setting(incoming.path) => {
-                    PutDecision::Write
-                }
-                ConflictPolicy::Manual => PutDecision::KeepAsConflict,
                 ConflictPolicy::Latest => match (incoming.edited_ms, edited_ms) {
                     (Some(new), Some(old)) if old > new => PutDecision::KeepInHistory,
                     // When a time is not known, the one which arrives later wins.
                     _ => PutDecision::Write,
                 },
+                // Obsidian's settings are not worth a person's choice. Content which is based on
+                // no version may be an old copy: the current one stays.
+                _ if path::is_obsidian_setting(incoming.path) => match incoming.base {
+                    Some(_) => PutDecision::Write,
+                    None => PutDecision::KeepInHistory,
+                },
+                _ => PutDecision::KeepAsConflict,
             }
         }
     }
@@ -255,6 +258,16 @@ mod tests {
             d(Manual, ".obsidian/app.json", None, None),
             PutDecision::Write
         );
+        for policy in [Manual, ConflictPolicy::Unknown] {
+            assert_eq!(
+                decide_put(
+                    policy,
+                    &put(".obsidian/app.json", None, None),
+                    Some(file("v2", "old", None))
+                ),
+                PutDecision::KeepInHistory
+            );
+        }
         assert_eq!(d(Latest, "a", Some(9), Some(1)), PutDecision::Write);
         assert_eq!(d(Latest, "a", Some(1), Some(9)), PutDecision::KeepInHistory);
         assert_eq!(

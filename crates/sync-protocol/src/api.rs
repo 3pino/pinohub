@@ -8,6 +8,11 @@ use crate::{Conflict, Cursor, Entry, FolderInfo, FolderSettings, MassCounts, Ver
 pub const BASE: &str = "/pinohub/api/sync";
 /// The sending device's pinohub id.
 pub const DEVICE_HEADER: &str = "x-pino-device";
+/// The version of this protocol which the sender speaks: [`PROTOCOL_VERSION`].
+pub const PROTOCOL_HEADER: &str = "x-pino-sync-protocol";
+/// Raised when a change of the protocol would make an older side act wrongly. A new value of an
+/// enum in a response is not such a change: it is read as `Unknown`.
+pub const PROTOCOL_VERSION: u32 = 1;
 /// The largest commit request the server has to accept.
 pub const MAX_COMMIT_BYTES: usize = 32 * 1024 * 1024;
 /// The push which tells devices that a sync folder changed: this `app`, [`Notice`] as `data`.
@@ -19,7 +24,12 @@ pub const PUSH_TTL_SECONDS: u64 = 60;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "type", rename_all = "snake_case")]
 pub enum Notice {
-    Sync { folder: String },
+    Sync {
+        folder: String,
+    },
+    /// A kind which this version does not know: nothing to do.
+    #[serde(other)]
+    Unknown,
 }
 
 /// The `code` of an error body (`{ code, message }`).
@@ -42,6 +52,9 @@ pub mod code {
     pub const INSUFFICIENT_STORAGE: &str = "insufficient_storage";
     /// 400.
     pub const BAD_REQUEST: &str = "bad_request";
+    /// 426: the sender's [`super::PROTOCOL_HEADER`] is missing or is another version. Nothing is
+    /// done.
+    pub const UPGRADE_REQUIRED: &str = "upgrade_required";
     /// In a rejected operation: the path cannot be used.
     pub const INVALID_PATH: &str = "invalid_path";
     /// In a rejected operation: a name differing only by case is there.
@@ -216,6 +229,9 @@ pub enum OpResult {
         code: String,
         message: String,
     },
+    /// A result which this version does not know: the path is compared again.
+    #[serde(other)]
+    Unknown,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -293,6 +309,7 @@ pub struct PendingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::{ConflictPolicy, EntryKind, FolderState, Via};
 
     #[test]
     fn the_json_of_an_operation() {
@@ -323,5 +340,36 @@ mod tests {
             .unwrap(),
             serde_json::json!({ "type": "sync", "folder": "f1" })
         );
+    }
+
+    #[test]
+    fn a_response_with_unknown_values_is_still_read() {
+        let response: ChangesResponse = serde_json::from_value(serde_json::json!({
+            "folder": {
+                "id": "f1", "path": "notes", "files": 1, "bytes": 1, "conflicts": 0,
+                "settings": { "conflict": "ask_later", "excludes": [], "added": true },
+                "status": { "state": "archived", "since": 1 },
+            },
+            "reset": false,
+            "changes": [{
+                "path": "a", "kind": "symlink", "version": "1", "seq": 1, "atMs": 0,
+                "author": { "device": "", "user": "", "via": "restore_job" },
+            }],
+            "next": 1,
+            "more": false,
+            "head": { "seq": 1, "nonce": "n" },
+        }))
+        .unwrap();
+        assert_eq!(response.folder.settings.conflict, ConflictPolicy::Unknown);
+        assert_eq!(response.folder.status, FolderState::Unknown);
+        assert_eq!(response.changes[0].kind, EntryKind::Unknown);
+        assert_eq!(response.changes[0].author.via, Via::Unknown);
+
+        let result: OpResult =
+            serde_json::from_value(serde_json::json!({ "result": "later", "at": 1 })).unwrap();
+        assert_eq!(result, OpResult::Unknown);
+        let notice: Notice =
+            serde_json::from_value(serde_json::json!({ "type": "other" })).unwrap();
+        assert_eq!(notice, Notice::Unknown);
     }
 }

@@ -1,9 +1,14 @@
 //! One sync folder of one device.
 //!
-//! A cycle: check the folder and its marker, receive the server's changes, read the local folder,
+//! A cycle: check the folder and its marker, receive the server's changes, let names which differ
+//! by case only follow the server's, finish an "undo" which was asked for, read the local folder,
 //! compare the three states, stop if a large change waits for a person, send, then change local
 //! files, and record each path only after its files are done. A cycle can stop anywhere; the next
 //! one starts from what is on disk and comes to the same result.
+
+mod mass;
+mod renames;
+mod undo;
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fmt;
@@ -20,12 +25,14 @@ use pinohub_sync_protocol::api::{
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::{
-    hash, rules, Conflict, Entry, EntryKind, FolderInfo, FolderState, MassCounts,
+    hash, rules, Author, Conflict, ConflictPolicy, Content, Entry, EntryKind, FolderInfo,
+    FolderState, MassCounts, Version, Via,
 };
 use serde::{Deserialize, Serialize};
 
+use self::mass::{destructive, Key};
 use crate::apply::{DirRemoval, Local, Refused};
-use crate::db::{BaseEntry, Db, DbError};
+use crate::db::{BaseEntry, Db, DbError, Intent};
 use crate::fsutil::{self, join_rel};
 use crate::marker::{self, MarkerState};
 use crate::plan::{self, base_of, Action, Plan};
@@ -88,10 +95,11 @@ pub struct MassChange {
     pub counts: MassCounts,
     /// Names exactly this change.
     pub token: String,
+    /// The server is in an earlier state than this device has seen: however small the change is,
+    /// it is asked about.
+    #[serde(default)]
+    pub rolled_back: bool,
 }
-
-/// (direction, whether a deletion, path)
-type Key = (Direction, bool, String);
 
 #[derive(Serialize, Deserialize)]
 struct Pending {
@@ -115,6 +123,9 @@ pub enum Status {
     RemoteFolderMissing,
     /// Not enough space, here or on the server.
     DiskFull,
+    /// The server speaks another version of the protocol, or is in a state which this version does
+    /// not know. Nothing is synchronised until one of the two is updated.
+    UpgradeRequired,
     Failed(String),
 }
 
@@ -125,6 +136,8 @@ pub struct SyncReport {
     pub downloaded: u32,
     pub deleted_local: u32,
     pub deleted_remote: u32,
+    /// Folders made or removed, here or on the server.
+    pub folders: u32,
     pub new_conflicts: u32,
     /// Open conflicts of the folder when the cycle began.
     pub conflicts: u64,
@@ -140,6 +153,7 @@ impl SyncReport {
             + self.downloaded
             + self.deleted_local
             + self.deleted_remote
+            + self.folders
             + self.new_conflicts
             > 0
     }
@@ -199,6 +213,7 @@ impl From<RemoteError> for Stop {
             RemoteError::Offline(e) | RemoteError::Unavailable(e) => Status::Offline(e),
             RemoteError::FolderNotFound | RemoteError::FolderMissing => Status::RemoteFolderMissing,
             RemoteError::InsufficientStorage => Status::DiskFull,
+            RemoteError::UpgradeRequired => Status::UpgradeRequired,
             other => Status::Failed(other.to_string()),
         })
     }
@@ -216,7 +231,12 @@ impl From<io::Error> for Stop {
 
 impl From<DbError> for Stop {
     fn from(e: DbError) -> Self {
-        Stop::Error(e.into())
+        // SQLite's message for a full disk
+        if e.0.contains("disk is full") {
+            Stop::Status(Status::DiskFull)
+        } else {
+            Stop::Error(e.into())
+        }
     }
 }
 
@@ -247,10 +267,25 @@ impl Write for Recording<'_> {
     }
 }
 
+/// The server's side of a cycle.
+struct ServerSide {
+    folder: FolderInfo,
+    excludes: Excludes,
+    /// The entries which can be used here.
+    entries: BTreeMap<String, Entry>,
+    /// The paths whose entries cannot be used: nothing is done with them.
+    unusable: BTreeSet<String>,
+}
+
 struct Look {
     base: BTreeMap<String, BaseEntry>,
     scan: Scan,
     plan: Plan,
+}
+
+/// Whether a path, or a folder above it, is in a set.
+fn within(path: &str, set: &BTreeSet<String>) -> bool {
+    set.contains(path) || names::ancestors(path).any(|dir| set.contains(dir))
 }
 
 pub struct Engine {
@@ -440,16 +475,68 @@ impl Engine {
         }
         self.check_folder()?;
         self.local().recover(&mut report.problems)?;
+        let mut server = self.receive_server(&mut report.problems)?;
+        report.conflicts = server.folder.conflicts;
+        self.forget_excluded(&server.excludes)?;
+        self.adopt_intents(&server.entries)?;
+        let mut held = self.follow_renames(&server.entries, &mut report.problems)?;
+        if self.undo_waits()? {
+            held.extend(self.finish_undo(&server, report)?);
+            // it changed the server
+            server = self.receive_server(&mut Vec::new())?;
+        }
+        // Until one cycle is complete, nothing says what this device's files are based on.
+        let joining = self.db.meta("joined")?.is_none();
+        let mut look = self.look(&server.excludes, &server.entries)?;
+        if look
+            .plan
+            .actions
+            .iter()
+            .any(|a| matches!(a, Action::DeleteRemote { .. }))
+        {
+            // A second reading, so that a move which happened during the first one is not sent as
+            // a deletion.
+            look = self.look(&server.excludes, &server.entries)?;
+        }
+        self.step(Step::Scanned);
+        self.check_folder()?;
+        look.plan
+            .actions
+            .retain(|a| !within(a.path(), &held) && !within(a.path(), &server.unusable));
+        report.pending += look.scan.pending + held.len() as u32;
+        report.problems.append(&mut look.scan.problems.clone());
+        report.problems.append(&mut look.plan.problems);
+        let allow_mass = self.check_mass(&look, &server, joining)?;
+        self.db.remove_meta("pending")?;
+        self.execute(look, &server, joining, allow_mass, report)?;
+        self.db.remove_meta("approved")?;
+        if report.pending == 0 {
+            self.db.set_meta("joined", "1")?;
+            self.db.remove_meta("rolled_back")?;
+        }
+        if self
+            .trash_cleaned
+            .is_none_or(|at| at.elapsed() > Duration::from_secs(3600))
+        {
+            self.local().clean_trash(self.config.trash_keep);
+            self.trash_cleaned = Some(Instant::now());
+        }
+        Ok(())
+    }
+
+    /// Receives the server's changes and returns its side of the comparison.
+    fn receive_server(&mut self, problems: &mut Vec<Problem>) -> Result<ServerSide, Stop> {
         let folder = self.pull()?;
-        report.conflicts = folder.conflicts;
-        match folder.status {
+        match &folder.status {
             FolderState::Ok => {}
             FolderState::Missing => return Err(Stop::Status(Status::RemoteFolderMissing)),
+            FolderState::Unknown => return Err(Stop::Status(Status::UpgradeRequired)),
             FolderState::NeedsConfirm { counts, token } => {
                 let change = MassChange {
                     direction: Direction::Share,
-                    counts,
-                    token,
+                    counts: *counts,
+                    token: token.clone(),
+                    rolled_back: false,
                 };
                 self.db.set_meta_json(
                     "pending",
@@ -463,37 +550,13 @@ impl Engine {
         }
         let excludes = Excludes::new(&folder.settings.excludes)
             .map_err(|e| Stop::Status(Status::Failed(e.to_string())))?;
-        let server = self.server_view(&excludes, &mut report.problems)?;
-        self.forget_excluded(&excludes)?;
-        self.adopt_intents(&server)?;
-        let mut look = self.look(&excludes, &server)?;
-        if look
-            .plan
-            .actions
-            .iter()
-            .any(|a| matches!(a, Action::DeleteRemote { .. }))
-        {
-            // A second reading, so that a move which happened during the first one is not sent as
-            // a deletion.
-            look = self.look(&excludes, &server)?;
-        }
-        self.step(Step::Scanned);
-        self.check_folder()?;
-        report.pending += look.scan.pending;
-        report.problems.append(&mut look.scan.problems.clone());
-        report.problems.append(&mut look.plan.problems);
-        let allow_mass = self.check_mass(&look)?;
-        self.db.remove_meta("pending")?;
-        self.execute(look, &server, &excludes, allow_mass, report)?;
-        self.db.remove_meta("approved")?;
-        if self
-            .trash_cleaned
-            .is_none_or(|at| at.elapsed() > Duration::from_secs(3600))
-        {
-            self.local().clean_trash(self.config.trash_keep);
-            self.trash_cleaned = Some(Instant::now());
-        }
-        Ok(())
+        let (entries, unusable) = self.server_view(&excludes, problems)?;
+        Ok(ServerSide {
+            folder,
+            excludes,
+            entries,
+            unusable,
+        })
     }
 
     /// Receives the server's changes.
@@ -514,8 +577,9 @@ impl Engine {
                     return Err(Stop::Status(Status::Failed(message)));
                 }
                 restarted = true;
-                // The server's history is not the one seen before: join both sides anew.
-                self.db.reset_sync_state()?;
+                // The server's history is not the one seen before: join both sides anew, and
+                // replace nothing here unasked.
+                self.db.forget_server()?;
                 continue;
             }
             if response.more && response.next <= since {
@@ -531,13 +595,14 @@ impl Engine {
         }
     }
 
-    /// The server's entries which can be used here.
+    /// The server's entries which can be used here, and the paths of those which cannot.
     fn server_view(
         &self,
         excludes: &Excludes,
         problems: &mut Vec<Problem>,
-    ) -> Result<BTreeMap<String, Entry>, Stop> {
+    ) -> Result<(BTreeMap<String, Entry>, BTreeSet<String>), Stop> {
         let mut entries = self.db.remote_all()?;
+        let mut unusable = BTreeSet::new();
         entries.retain(|path, entry| {
             let usable = names::check_path(path).is_ok()
                 && match entry.kind {
@@ -546,16 +611,18 @@ impl Engine {
                         .as_ref()
                         .is_some_and(|c| hash::is_hash(&c.hash)),
                     EntryKind::Dir | EntryKind::Deleted => true,
+                    EntryKind::Unknown => false,
                 };
             if !usable {
                 problems.push(Problem {
                     path: path.clone(),
                     kind: ProblemKind::BadServerEntry,
                 });
+                unusable.insert(path.clone());
             }
             usable && !excludes.is_excluded(path, entry.kind == EntryKind::Dir)
         });
-        Ok(entries)
+        Ok((entries, unusable))
     }
 
     /// An excluded path is no longer followed; that is not a deletion.
@@ -568,24 +635,60 @@ impl Engine {
         Ok(())
     }
 
-    /// A content sent in a cycle which did not learn the result, and now current, was accepted:
-    /// later edits of the file build on it.
-    fn adopt_intents(&self, server: &BTreeMap<String, Entry>) -> Result<(), DbError> {
+    /// A content sent in a cycle which did not learn the result, and which the server has from
+    /// this device, is what both sides last had: later edits of the file build on it.
+    fn adopt_intents(&self, server: &BTreeMap<String, Entry>) -> Result<(), Stop> {
         let intents = self.db.intents()?;
         if intents.is_empty() {
             return Ok(());
         }
         let base = self.db.base_all()?;
-        for (path, sent) in intents {
-            let Some(entry) = server.get(&path) else {
+        for Intent { path, hash, seen } in intents {
+            // as it was when it was sent: it never arrived
+            let Some(entry) = server
+                .get(&path)
+                .filter(|e| seen.as_ref() != Some(&e.version))
+            else {
                 continue;
             };
-            let accepted = entry.content.as_ref().is_some_and(|c| c.hash == sent);
-            if accepted && base.get(&path).is_none_or(|b| b.version != entry.version) {
-                self.record(&path, base_of(entry))?;
+            let known = base.get(&path);
+            // Another device may have made the same content: only what this one wrote counts.
+            let ours = |author: &Author, content: &Option<Content>| {
+                author.via == Via::Device
+                    && author.device == self.config.device
+                    && content.as_ref().is_some_and(|c| c.hash == hash)
+            };
+            if ours(&entry.author, &entry.content) {
+                if known.is_none_or(|b| b.version != entry.version) {
+                    self.record(&path, base_of(entry))?;
+                }
+                continue;
+            }
+            // Something else came after it: then it is in the history, unless it never arrived.
+            let earlier = self
+                .remote
+                .versions(&self.config.folder_id, &path)?
+                .into_iter()
+                .take_while(|v| seen.as_ref() != Some(&v.version))
+                .find(|v| ours(&v.author, &v.content));
+            if let Some(Version {
+                version,
+                content: Some(content),
+                ..
+            }) = earlier
+            {
+                let base = BaseEntry {
+                    dir: false,
+                    hash: content.hash,
+                    executable: content.executable,
+                    version,
+                    synced_ms: 0,
+                };
+                self.record(&path, base)?;
             }
         }
-        self.db.clear_intents()
+        self.db.clear_intents()?;
+        Ok(())
     }
 
     fn record(&self, path: &str, mut base: BaseEntry) -> Result<(), DbError> {
@@ -611,56 +714,23 @@ impl Engine {
         })
         .map_err(|_| Stop::Status(Status::FolderMissing))?;
         self.db.save_cache(&cache, &scan.cache)?;
-        let plan = plan::plan(&base, &scan, server, &self.db.kept()?);
-        Ok(Look { base, scan, plan })
-    }
-
-    /// Stops on a large change which is not approved. Returns whether this device's own large
-    /// change is approved.
-    fn check_mass(&self, look: &Look) -> Result<bool, Stop> {
-        let approved = self.approved()?;
-        let mut allow = false;
-        for direction in [Direction::Outgoing, Direction::Incoming] {
-            let found = destructive(direction, look);
-            let approves = |keys: &BTreeSet<Key>| !keys.is_empty() && keys.is_subset(&approved);
-            let covered = approves(&found.keys);
-            if direction == Direction::Outgoing {
-                allow = covered || approves(&found.all);
-            }
-            if rules::is_mass_change(&found.counts, found.empties) && !covered {
-                return Err(self.wait_for_person(direction, found.counts, found.keys)?);
+        // A folder which was kept and is gone since is not kept any more.
+        let mut kept = self.db.kept()?;
+        for path in kept.clone() {
+            if !scan.files.contains_key(&path) && !scan.is_unknown(&path) {
+                self.db.remove_kept(&path)?;
+                kept.remove(&path);
             }
         }
-        Ok(allow)
-    }
-
-    fn wait_for_person(
-        &self,
-        direction: Direction,
-        counts: MassCounts,
-        keys: BTreeSet<Key>,
-    ) -> Result<Stop, DbError> {
-        let text = serde_json::to_vec(&keys).map_err(|e| DbError(e.to_string()))?;
-        let change = MassChange {
-            direction,
-            counts,
-            token: hash::hash_bytes(&text),
-        };
-        self.db.set_meta_json(
-            "pending",
-            &Pending {
-                change: change.clone(),
-                keys,
-            },
-        )?;
-        Ok(Stop::Status(Status::NeedsConfirm(change)))
+        let plan = plan::plan(&base, &scan, server, &kept);
+        Ok(Look { base, scan, plan })
     }
 
     fn execute(
         &mut self,
         look: Look,
-        server: &BTreeMap<String, Entry>,
-        excludes: &Excludes,
+        server: &ServerSide,
+        joining: bool,
         allow_mass: bool,
         report: &mut SyncReport,
     ) -> Result<(), Stop> {
@@ -680,15 +750,16 @@ impl Engine {
             Ok(())
         })?;
         let mut wanted = Vec::new();
-        self.send(&look, server, allow_mass, report, &mut wanted)?;
-        self.change_local(&look, excludes, wanted, report)
+        self.send(&look, server, joining, allow_mass, report, &mut wanted)?;
+        self.change_local(&look, &server.excludes, wanted, report)
     }
 
     /// Uploads the new contents and commits this device's changes.
     fn send(
         &mut self,
         look: &Look,
-        server: &BTreeMap<String, Entry>,
+        server: &ServerSide,
+        joining: bool,
         allow_mass: bool,
         report: &mut SyncReport,
         wanted: &mut Vec<Wanted>,
@@ -712,6 +783,7 @@ impl Engine {
             let executable = executable.unwrap_or_else(|| match known {
                 Some(b) => b.executable,
                 None => server
+                    .entries
                     .get(path)
                     .and_then(|e| e.content.as_ref())
                     .is_some_and(|c| c.executable),
@@ -762,29 +834,46 @@ impl Engine {
             path: path.to_owned(),
         }));
         let now = fsutil::now_ms();
+        let latest = server.folder.settings.conflict == ConflictPolicy::Latest;
         for (path, base, hash, size, executable, modified_ms, synced_ms) in &puts {
-            ops.push(Op::Put {
-                path: (*path).clone(),
-                base: (*base).clone(),
-                content: NewContent {
-                    hash: (*hash).clone(),
-                    size: *size,
-                    executable: *executable,
-                    modified_ms: *modified_ms,
-                    edit_age_ms: rules::edit_age(
-                        *modified_ms,
-                        *synced_ms,
-                        look.scan.started_ms,
-                        now,
-                    ),
-                },
+            let content = NewContent {
+                hash: (*hash).clone(),
+                size: *size,
+                executable: *executable,
+                modified_ms: *modified_ms,
+                edit_age_ms: rules::edit_age(*modified_ms, *synced_ms, look.scan.started_ms, now),
+            };
+            let path = (*path).clone();
+            let differs = server
+                .entries
+                .get(&path)
+                .and_then(|e| e.content.as_ref())
+                .is_some_and(|c| c.hash != content.hash);
+            // A joining device does not know what its content is based on, and an old copy may
+            // have a new time: under "latest" the current content stays, and this one goes into
+            // the history.
+            ops.push(if joining && latest && base.is_none() && differs {
+                Op::Archive { path, content }
+            } else {
+                Op::Put {
+                    path,
+                    base: (*base).clone(),
+                    content,
+                }
             });
         }
         if ops.is_empty() {
             return Ok(());
         }
-        self.db
-            .set_intents(puts.iter().map(|p| (p.0.as_str(), p.2.as_str())))?;
+        let intents: Vec<Intent> = puts
+            .iter()
+            .map(|p| Intent {
+                path: p.0.clone(),
+                hash: p.2.clone(),
+                seen: server.entries.get(p.0).map(|e| e.version.clone()),
+            })
+            .collect();
+        self.db.set_intents(&intents)?;
         self.step(Step::Committing);
         let request = CommitRequest {
             device: self.config.device.clone(),
@@ -795,8 +884,8 @@ impl Engine {
         self.step(Step::Committed);
         if let Some(counts) = response.refused {
             // The server may count as deletions what is seen as moves here.
-            let keys = destructive(Direction::Outgoing, look).all;
-            return Err(self.wait_for_person(Direction::Outgoing, counts, keys)?);
+            let keys = destructive(Direction::Outgoing, look, &server.entries, joining).all;
+            return Err(self.wait_for_person(Direction::Outgoing, counts, false, keys)?);
         }
         if response.results.len() != request.ops.len() {
             let message = "the server answered another number of operations".to_owned();
@@ -806,7 +895,7 @@ impl Engine {
         self.db.batch(|db| {
             for (op, result) in request.ops.iter().zip(response.results) {
                 self.step(Step::Recording(op.path()));
-                self.sent(op, result, look, report, wanted)?;
+                self.sent(op, result, look, server, report, wanted)?;
             }
             db.set_head(&response.head)?;
             db.clear_intents()
@@ -820,6 +909,7 @@ impl Engine {
         op: &Op,
         result: OpResult,
         look: &Look,
+        server: &ServerSide,
         report: &mut SyncReport,
         wanted: &mut Vec<Wanted>,
     ) -> Result<(), DbError> {
@@ -865,13 +955,26 @@ impl Engine {
                     report.pending += 1;
                 }
             }
+            // The current content stays (see `send`): this device takes it.
+            (Op::Archive { path, content }, OpResult::Archived) => {
+                if let Some(current) = server.entries.get(path) {
+                    wanted.push(Wanted {
+                        path: path.clone(),
+                        entry: current.clone(),
+                        expected: Some(content.hash.clone()),
+                    });
+                }
+            }
             (Op::Mkdir { path }, OpResult::Applied { entry }) if entry.kind == EntryKind::Dir => {
                 self.record(path, base_of(&entry))?;
                 self.db.remove_kept(path)?;
+                report.folders += 1;
             }
             (Op::Delete { path, .. }, OpResult::Applied { .. }) => {
-                if look.base.get(path).is_some_and(|b| !b.dir) {
-                    report.deleted_remote += 1;
+                match look.base.get(path) {
+                    Some(base) if base.dir => report.folders += 1,
+                    Some(_) => report.deleted_remote += 1,
+                    None => {}
                 }
                 self.db.remove_base(path)?;
             }
@@ -933,7 +1036,8 @@ impl Engine {
         Ok(failed)
     }
 
-    /// Changes the local folder: deletions first, then renames, folders and files.
+    /// Changes the local folder: deletions first, then renames, folders and files. The marker is
+    /// checked before each change, so that nothing is made where the folder was.
     fn change_local(
         &mut self,
         look: &Look,
@@ -957,6 +1061,7 @@ impl Engine {
         for action in &look.plan.actions {
             match action {
                 Action::DeleteLocalFile { path, hash } => {
+                    self.check_folder()?;
                     match self.local().remove_file(path, hash) {
                         Ok(Some(trashed)) => {
                             self.db.remove_base(path)?;
@@ -987,6 +1092,7 @@ impl Engine {
         }
         remove_dirs.sort_by_key(|p| std::cmp::Reverse(names::depth(p)));
         for path in remove_dirs {
+            self.check_folder()?;
             match self.local().remove_dir(path, excludes) {
                 Ok(removal) => {
                     self.db.remove_base(path)?;
@@ -994,6 +1100,9 @@ impl Engine {
                         self.db.add_kept(path)?;
                     } else {
                         self.db.remove_kept(path)?;
+                    }
+                    if removal == DirRemoval::Removed {
+                        report.folders += 1;
                     }
                     // With other content left, it is made again on the server next time.
                     if removal == DirRemoval::KeptContent {
@@ -1004,6 +1113,7 @@ impl Engine {
             }
         }
         for path in set_aside {
+            self.check_folder()?;
             // first the records: without them the old paths are never taken as deleted
             self.db.remove_base_tree(path)?;
             match self.local().set_aside(path) {
@@ -1013,10 +1123,12 @@ impl Engine {
         }
         make_dirs.sort_by_key(|(path, _)| names::depth(path));
         for (path, entry) in make_dirs {
+            self.check_folder()?;
             match self.local().make_dir(path) {
                 Ok(true) => {
                     self.record(path, base_of(entry))?;
                     self.db.remove_kept(path)?;
+                    report.folders += 1;
                 }
                 Ok(false) => report.pending += 1,
                 Err(e) => self.refused(path, e, report)?,
@@ -1047,28 +1159,29 @@ impl Engine {
         Ok(())
     }
 
-    /// Receives one file into a temporary file and moves it into place.
+    /// Receives one file into a temporary file and moves it into place. False: it was not.
     fn receive(
         &self,
         wanted: &Wanted,
         sources: &mut HashMap<String, PathBuf>,
         report: &mut SyncReport,
-    ) -> Result<(), Stop> {
+    ) -> Result<bool, Stop> {
         let Some(content) = wanted.entry.content.as_ref() else {
-            return Ok(());
+            return Ok(false);
         };
         let path = wanted.path.as_str();
         let target = match self.local().target(path) {
             Ok(target) => target,
-            Err(e) => return self.refused(path, e, report),
+            Err(e) => return self.refused(path, e, report).map(|()| false),
         };
+        self.check_folder()?;
         let needed = content.size.saturating_add(self.config.reserve_bytes);
         if fsutil::free_space(&self.config.root)? < needed {
             return Err(Stop::Status(Status::DiskFull));
         }
         let (temporary, mut file) = match self.local().temporary() {
             Ok(temporary) => temporary,
-            Err(e) => return self.refused(path, e.into(), report),
+            Err(e) => return self.refused(path, e.into(), report).map(|()| false),
         };
         self.step(Step::Downloading(path));
         let fetched = self.fetch(&content.hash, sources.get(&content.hash), &mut file);
@@ -1086,15 +1199,20 @@ impl Engine {
             drop(file);
             discard_temporary();
             report.pending += 1;
-            return Ok(());
+            return Ok(false);
         }
         if let Err(e) = fsutil::finish_file(&file, content.executable, content.modified_ms) {
             drop(file);
             discard_temporary();
-            return self.refused(path, e.into(), report);
+            return self.refused(path, e.into(), report).map(|()| false);
         }
         drop(file);
         self.step(Step::Downloaded(path));
+        // the folder may have gone while the content was received
+        if let Err(stop) = self.check_folder() {
+            discard_temporary();
+            return Err(stop);
+        }
         let installed = match &wanted.expected {
             None => self.local().install_new(&temporary, path),
             Some(expected) => self.local().replace(&temporary, path, expected),
@@ -1104,6 +1222,7 @@ impl Engine {
                 self.record(path, base_of(&wanted.entry))?;
                 sources.insert(content.hash.clone(), target);
                 report.downloaded += 1;
+                return Ok(true);
             }
             // Something else is there now: the next cycle compares again.
             Ok(false) => {
@@ -1116,7 +1235,7 @@ impl Engine {
                 self.refused(path, e, report)?;
             }
         }
-        Ok(())
+        Ok(false)
     }
 
     fn fetch(&self, hash: &str, source: Option<&PathBuf>, file: &mut File) -> Result<(), Stop> {
@@ -1136,235 +1255,6 @@ impl Engine {
             return Err(Stop::Status(Status::DiskFull));
         }
         Ok(received?)
-    }
-
-    /// "Undo": brings back what the large change shown with `token` would remove or replace. The
-    /// contents it replaces are kept in the server's history.
-    pub fn revert(&mut self, token: &str) -> Result<SyncReport, EngineError> {
-        let pending = self.take_pending(token)?;
-        match pending.change.direction {
-            Direction::Share => self.remote.pending(
-                &self.config.folder_id,
-                &PendingRequest {
-                    action: PendingAction::Restore,
-                    token: token.to_owned(),
-                },
-            )?,
-            direction => match self.undo(direction, &pending.keys) {
-                Ok(()) => {}
-                Err(Stop::Status(status)) => {
-                    return Ok(SyncReport {
-                        status,
-                        ..SyncReport::default()
-                    })
-                }
-                Err(Stop::Error(e)) => return Err(e),
-            },
-        }
-        self.db.remove_meta("pending")?;
-        self.sync_once()
-    }
-
-    fn undo(&mut self, direction: Direction, keys: &BTreeSet<Key>) -> Result<(), Stop> {
-        self.check_folder()?;
-        let mut report = SyncReport::default();
-        self.local().recover(&mut report.problems)?;
-        let folder = self.pull()?;
-        let excludes = Excludes::new(&folder.settings.excludes)
-            .map_err(|e| Stop::Status(Status::Failed(e.to_string())))?;
-        let server = self.server_view(&excludes, &mut report.problems)?;
-        let look = self.look(&excludes, &server)?;
-        // Without a record, the next cycle takes each side's own as new, and deletes nothing.
-        let deletes = keys.iter().any(|k| k.1);
-        for (_, deleted, path) in keys {
-            if *deleted {
-                self.db.remove_base(path)?;
-            }
-        }
-        if deletes {
-            // and the folders which went with the files
-            for (path, base) in &look.base {
-                let gone = match direction {
-                    Direction::Outgoing => !look.scan.files.contains_key(path),
-                    _ => server.get(path).is_none_or(|e| !e.is_live()),
-                };
-                if base.dir && gone {
-                    self.db.remove_base(path)?;
-                }
-            }
-        }
-        for (_, deleted, path) in keys {
-            if *deleted {
-                continue;
-            }
-            let Some(Found::File {
-                hash,
-                size,
-                executable,
-                modified_ms,
-            }) = look.scan.files.get(path)
-            else {
-                continue;
-            };
-            let Some(known) = look.base.get(path).filter(|b| !b.dir) else {
-                continue;
-            };
-            let content = NewContent {
-                hash: hash.clone(),
-                size: *size,
-                executable: executable.unwrap_or(known.executable),
-                modified_ms: *modified_ms,
-                edit_age_ms: None,
-            };
-            let failed = self.upload(
-                [(path.as_str(), hash.as_str(), *size)].into_iter(),
-                &mut report,
-            )?;
-            if !failed.is_empty() {
-                continue;
-            }
-            let current = server.get(path);
-            let op = match direction {
-                // keep the unwanted content in the history, then bring the old one back
-                Direction::Outgoing => Op::Archive {
-                    path: path.clone(),
-                    content,
-                },
-                // make this device's content current again
-                _ => Op::Put {
-                    path: path.clone(),
-                    content,
-                    base: current.filter(|e| e.is_live()).map(|e| e.version.clone()),
-                },
-            };
-            let request = CommitRequest {
-                device: self.config.device.clone(),
-                ops: vec![op],
-                allow_mass_change: true,
-            };
-            let response = self.remote.commit(&self.config.folder_id, &request)?;
-            match response.results.into_iter().next() {
-                Some(OpResult::Archived) => {
-                    let Some(entry) = current
-                        .filter(|e| e.content.as_ref().is_some_and(|c| c.hash == known.hash))
-                    else {
-                        // the server moved on: the next cycle compares again
-                        continue;
-                    };
-                    let wanted = Wanted {
-                        path: path.clone(),
-                        entry: entry.clone(),
-                        expected: Some(hash.clone()),
-                    };
-                    self.receive(&wanted, &mut HashMap::new(), &mut report)?;
-                }
-                Some(OpResult::Applied { entry }) => {
-                    self.record(path, base_of(&entry))?;
-                }
-                _ => {}
-            }
-        }
-        Ok(())
-    }
-}
-
-/// What a plan removes or replaces.
-struct Destructive {
-    /// Without moves: what is shown, and what "undo" brings back.
-    keys: BTreeSet<Key>,
-    /// With the old paths of moves.
-    all: BTreeSet<Key>,
-    counts: MassCounts,
-    /// Whether no file is left.
-    empties: bool,
-}
-
-fn destructive(direction: Direction, look: &Look) -> Destructive {
-    let mut deleted: Vec<(&str, &str)> = Vec::new();
-    let mut added: Vec<&str> = Vec::new();
-    let mut changed: Vec<&str> = Vec::new();
-    let mut new_files = 0u64;
-    let files = |path: &str| look.base.get(path).filter(|b| !b.dir);
-    for action in &look.plan.actions {
-        match (direction, action) {
-            (
-                Direction::Outgoing,
-                Action::DeleteRemote {
-                    path, dir: false, ..
-                },
-            ) => {
-                if let Some(base) = files(path) {
-                    deleted.push((path, &base.hash));
-                }
-            }
-            (Direction::Outgoing, Action::Put { path, .. }) => {
-                let Some(Found::File { hash, .. }) = look.scan.files.get(path) else {
-                    continue;
-                };
-                match files(path) {
-                    None => added.push(hash),
-                    Some(base) if base.hash != *hash => changed.push(path),
-                    Some(_) => {}
-                }
-            }
-            (Direction::Incoming, Action::DeleteLocalFile { path, hash }) => {
-                deleted.push((path, hash));
-            }
-            (
-                Direction::Incoming,
-                Action::Download {
-                    path,
-                    entry,
-                    expected,
-                },
-            ) => {
-                let Some(content) = &entry.content else {
-                    continue;
-                };
-                match expected {
-                    None => {
-                        added.push(&content.hash);
-                        new_files += 1;
-                    }
-                    Some(old) if *old != content.hash => changed.push(path),
-                    Some(_) => {}
-                }
-            }
-            _ => {}
-        }
-    }
-    let empties = !deleted.is_empty()
-        && match direction {
-            Direction::Outgoing => look.scan.file_count() == 0 && look.scan.pending == 0,
-            _ => look.scan.file_count() + new_files <= deleted.len() as u64,
-        };
-    let moved = rules::moved(deleted.iter().map(|d| d.1), added);
-    let mut keys = BTreeSet::new();
-    let mut all = BTreeSet::new();
-    for ((path, _), moved) in deleted.iter().zip(moved) {
-        let key = (direction, true, (*path).to_owned());
-        // In a folder which would be left without a file, moves count too.
-        if !moved || empties {
-            keys.insert(key.clone());
-        }
-        all.insert(key);
-    }
-    let removed = keys.len() as u64;
-    for path in &changed {
-        let key = (direction, false, (*path).to_owned());
-        keys.insert(key.clone());
-        all.insert(key);
-    }
-    let counts = MassCounts {
-        deleted: removed,
-        changed: changed.len() as u64,
-        total: look.base.values().filter(|b| !b.dir).count() as u64,
-    };
-    Destructive {
-        keys,
-        all,
-        counts,
-        empties,
     }
 }
 
@@ -1401,7 +1291,11 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
     };
     let excludes =
         Excludes::new(&folder.settings.excludes).map_err(|e| EngineError::Config(e.to_string()))?;
-    server.retain(|path, e| e.is_live() && !excludes.is_excluded(path, e.kind == EntryKind::Dir));
+    server.retain(|path, e| {
+        e.is_live()
+            && e.kind != EntryKind::Unknown
+            && !excludes.is_excluded(path, e.kind == EntryKind::Dir)
+    });
     let preferred: BTreeSet<String> = server.keys().cloned().collect();
     let scan = scan::scan(&scan::Options {
         root: &config.root,

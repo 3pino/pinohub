@@ -8,6 +8,7 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
 use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
+use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
 
 use crate::{Engine, EngineError, Status, SyncReport};
@@ -48,20 +49,30 @@ pub struct Runner {
     thread: Option<JoinHandle<Engine>>,
 }
 
-fn in_marker_dir(root: &Path, path: &Path) -> bool {
-    path.strip_prefix(root)
-        .is_ok_and(|rel| rel.starts_with(MARKER_DIR))
+/// Whether a change at a path can matter: not the engine's own files, nor what is excluded
+/// everywhere.
+fn matters(root: &Path, excludes: &Excludes, path: &Path) -> bool {
+    let Ok(rel) = path.strip_prefix(root) else {
+        return true;
+    };
+    if rel.starts_with(MARKER_DIR) {
+        return false;
+    }
+    let parts: Option<Vec<&str>> = rel.iter().map(|part| part.to_str()).collect();
+    parts.is_none_or(|parts| parts.is_empty() || !excludes.is_excluded(&parts.join("/"), false))
 }
 
 fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<RecommendedWatcher> {
     let base = root.clone();
+    let excludes =
+        Excludes::new::<&str>(&[]).map_err(|e| notify::Error::generic(&e.to_string()))?;
     let mut watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
             Ok(event) => {
                 !matches!(event.kind, EventKind::Access(_))
                     && (event.paths.is_empty()
-                        || event.paths.iter().any(|p| !in_marker_dir(&base, p)))
+                        || event.paths.iter().any(|p| matters(&base, &excludes, p)))
             }
             // events were lost: look at everything
             Err(_) => true,
@@ -92,8 +103,13 @@ impl State {
         self.triggers = triggers;
         self.every = triggers.interval.map(|i| Instant::now() + i);
         self.watching = None;
-        if triggers.watch.is_some() {
-            // Without a watcher (too many folders, the folder away) the interval remains.
+        self.watch();
+    }
+
+    /// Watches the folder if asked to and not watching. Without a watcher (too many folders, the
+    /// folder away) the interval remains, and it is tried again before each cycle.
+    fn watch(&mut self) {
+        if self.triggers.watch.is_some() && self.watching.is_none() {
             self.watching = watcher(self.engine.config().root.clone(), self.commands.clone()).ok();
         }
     }
@@ -134,7 +150,12 @@ impl State {
             {
                 self.due = None;
                 self.changed_since = None;
+                self.watch();
                 let result = self.engine.sync_once();
+                // A watcher of a folder which went away is made anew once it is back.
+                if matches!(&result, Ok(r) if r.status == Status::FolderMissing) {
+                    self.watching = None;
+                }
                 // Changes left over are looked at again once they are still. What stopped the
                 // cycle (no connection, a full disk) waits for the next trigger instead.
                 if matches!(&result, Ok(r) if r.status == Status::Syncing) {
@@ -214,6 +235,24 @@ impl Drop for Runner {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn changes_of_excluded_files_do_not_count() {
+        let root = Path::new("folder");
+        let excludes = Excludes::new::<&str>(&[]).unwrap();
+        let matters = |rel: &str| matters(root, &excludes, &root.join(rel));
+        for path in ["a.md", ".obsidian/app.json", "d/e.md"] {
+            assert!(matters(path), "{path}");
+        }
+        for path in [
+            ".pino-sync/tmp/x",
+            ".git/index",
+            ".obsidian/workspace.json",
+            "a.tmp",
+        ] {
+            assert!(!matters(path), "{path}");
+        }
+    }
 
     #[test]
     fn what_stays_left_over_is_tried_less_often() {

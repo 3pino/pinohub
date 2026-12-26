@@ -57,6 +57,7 @@ fn error(e: RemoteError) -> (u16, Vec<u8>) {
         RemoteError::HashMismatch => (422, code::HASH_MISMATCH, String::new()),
         RemoteError::NotFound => (404, code::NOT_FOUND, String::new()),
         RemoteError::Stale => (409, code::STALE, String::new()),
+        RemoteError::UpgradeRequired => (426, code::UPGRADE_REQUIRED, String::new()),
         RemoteError::Offline(m) => (500, "internal", m),
         RemoteError::Api {
             status,
@@ -146,6 +147,7 @@ struct Request {
     method: String,
     target: String,
     device: String,
+    protocol: String,
     body: Vec<u8>,
 }
 
@@ -163,6 +165,7 @@ fn read_request(from: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> 
         method: method.to_owned(),
         target: target.to_owned(),
         device: String::new(),
+        protocol: String::new(),
         body: Vec::new(),
     };
     let mut length = 0u64;
@@ -181,6 +184,8 @@ fn read_request(from: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> 
             length = value.trim().parse().unwrap_or(0);
         } else if name.eq_ignore_ascii_case(api::DEVICE_HEADER) {
             request.device = value.trim().to_owned();
+        } else if name.eq_ignore_ascii_case(api::PROTOCOL_HEADER) {
+            request.protocol = value.trim().to_owned();
         }
     }
     from.take(length).read_to_end(&mut request.body)?;
@@ -193,8 +198,11 @@ fn serve(memory: &MemoryServer, stream: TcpStream) -> io::Result<()> {
     let mut reader = BufReader::new(stream);
     while let Some(request) = read_request(&mut reader)? {
         let remote = memory.connect(&request.device);
-        let (status, body) =
-            route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error);
+        let (status, body) = if request.protocol == api::PROTOCOL_VERSION.to_string() {
+            route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error)
+        } else {
+            error(RemoteError::UpgradeRequired)
+        };
         let head = format!(
             "HTTP/1.1 {status} -\r\ncontent-length: {}\r\n\r\n",
             body.len()
