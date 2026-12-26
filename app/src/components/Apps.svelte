@@ -79,18 +79,8 @@
     }
   }
 
-  // Android ends Pinohub for its update. A PC asks only about work in progress (lib/catalog), and Pinohub comes back
-  async function install(app: CatalogApp) {
-    if (isAndroid && app.id === 'pinohub') {
-      const ok = await ui.confirm({
-        title: 'Pinohub を更新しますか？',
-        body: installing ? 'アプリが一度閉じます。他のアプリの更新も中断されます。' : 'アプリが一度閉じます。',
-        okLabel: '更新する',
-      });
-      if (!ok) return;
-    }
-    await catalog.install(app);
-  }
+  // Asks only about work in progress (lib/catalog); Pinohub comes back after its own update
+  const install = (app: CatalogApp) => catalog.install(app);
 
   async function openApp(app: CatalogApp) {
     try {
@@ -103,19 +93,7 @@
   const openUrl = (url: string) => openExternal(url);
 
   async function updateAll() {
-    const targets = updatable;
-    if (targets.length === 0) return;
-    if (isAndroid && targets.some((a) => a.id === 'pinohub')) {
-      const ok = await ui.confirm({
-        title: 'Pinohub を含めてすべて更新しますか？',
-        body: installing
-          ? '最後に Pinohub を更新して再起動します。実行中の他の更新も中断されます。'
-          : 'すべての更新が終わると Pinohub が再起動します。',
-        okLabel: 'すべて更新',
-      });
-      if (!ok) return;
-    }
-    await catalog.updateAll(targets);
+    if (updatable.length > 0) await catalog.updateAll(updatable);
   }
 
   /** The 確認 button: the catalog's latest versions. */

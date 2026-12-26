@@ -105,24 +105,6 @@ object Installer {
         fun installing() {}
     }
 
-    /** The apps screen's install. */
-    fun install(
-        ctx: Context,
-        entry: Catalog.Entry,
-        beta: Boolean,
-        progress: Progress = object : Progress {},
-    ): Latest {
-        requireShizuku(ctx)
-        val latest = latest(entry, beta) ?: throw Failure("no_release", "no release in ${entry.repo}")
-        val apk = fetch(ctx, entry, latest, progress, subdir = entry.id)
-        try {
-            installFetched(ctx, entry, latest, apk, progress)
-        } finally {
-            apk.delete()
-        }
-        return latest
-    }
-
     /** Throws [Failure] `shizuku_<state>` while Shizuku is not ready. */
     fun requireShizuku(ctx: Context) {
         val state = ShizukuShell.state(ctx)

@@ -18,6 +18,8 @@ import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.InstallJobs
 import dev.pinohub.hub.installer.Installer
+import dev.pinohub.hub.installer.ScreenInstall
+import dev.pinohub.hub.installer.SelfUpdate
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.ServerFinder
 import dev.pinohub.hub.link.SetupRequest
@@ -138,7 +140,11 @@ object CoreApi {
         "adguard_save_fixed" -> adguardSaveFixed(ctx, Uri.parse(a.getString("uri")))
         "automation" -> automation(ctx, a.getString("action"))
         "catalog" -> catalog(ctx, a.optBoolean("checkLatest"))
-        "install_app" -> installApp(ctx, a.getString("id"))
+        "update_work" -> JSONObject().put("apps", ScreenInstall.json(ScreenInstall.work(ctx, a.strings("ids"))))
+        "install_app" -> ScreenInstall.install(ctx, a)
+        "discard_install" -> JSONObject().also { ScreenInstall.discard(a.getString("id")) }
+        "take_install_results" -> JSONObject().put("results", SelfUpdate.takeResults(ctx.filesDir, Hub.versionName()))
+        "prepare_own_update" -> JSONObject().also { ScreenInstall.prepareOwn(ctx) }
         "install_status" -> installStatus()
         "install_companion" -> installCompanion(ctx, a.getString("id"))
         "shizuku_status" -> JSONObject().put("state", ShizukuShell.state(ctx).code)
@@ -398,45 +404,13 @@ object CoreApi {
         return JSONObject().put("states", states)
     }
 
-    /**
-     * Installs or updates a catalog app through Shizuku. `{ ok: true, version }` or
-     * `{ ok: false, code, message }`. Updating pinohub itself ends both processes when Android replaces it.
-     */
-    private fun installApp(ctx: Context, id: String): JSONObject {
-        val entry = Catalog.byId(id) ?: throw IllegalArgumentException("unknown app")
-        if (!InstallJobs.begin(entry.id)) {
-            return JSONObject().put("ok", false).put("code", "busy").put("message", "このアプリのインストールを実行中です")
-        }
-        return try {
-            val latest = Installer.install(
-                ctx,
-                entry,
-                TunnelSettings(ctx).beta,
-                object : Installer.Progress {
-                    override fun downloading(downloaded: Long, total: Long) {
-                        InstallJobs.setPhase(entry.id, InstallJobs.DOWNLOADING)
-                    }
-
-                    override fun waiting() {
-                        InstallJobs.setPhase(entry.id, InstallJobs.WAITING)
-                    }
-
-                    override fun installing() {
-                        InstallJobs.setPhase(entry.id, InstallJobs.INSTALLING)
-                    }
-                },
-            )
-            JSONObject().put("ok", true).put("version", latest.version)
-        } catch (f: Installer.Failure) {
-            AppLog.w(TAG, "install ${entry.id} failed: ${f.code}: ${f.message}")
-            JSONObject().put("ok", false).put("code", f.code).put("message", f.message)
-        } finally {
-            InstallJobs.end(entry.id)
-        }
-    }
-
     private fun installCompanion(ctx: Context, id: String): JSONObject {
         val app = Companions.byId(id) ?: throw IllegalArgumentException("unknown app")
+        // Listed with the installs under way: pinohub's own update waits for it
+        val job = "companion-${app.id}"
+        if (!InstallJobs.begin(job)) {
+            return JSONObject().put("ok", false).put("code", "busy").put("message", "このアプリのインストールを実行中です")
+        }
         return try {
             val version = Installer.installCompanion(ctx, app)
             Checks.forgetExit()
@@ -444,6 +418,8 @@ object CoreApi {
         } catch (f: Installer.Failure) {
             AppLog.w(TAG, "install ${app.id} failed: ${f.code}: ${f.message}")
             JSONObject().put("ok", false).put("code", f.code).put("message", f.message)
+        } finally {
+            InstallJobs.end(job)
         }
     }
 

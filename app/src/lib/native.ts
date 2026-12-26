@@ -3,6 +3,7 @@ import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
 import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
+import { installOnAndroid, type InstallStep } from './androidInstall';
 
 export const isAndroid = detectAndroid();
 
@@ -255,7 +256,7 @@ export type BatchInstallResult =
   | { id: string; ok: true; version: string; notice?: InstallNotice }
   | { id: string; ok: false; code: string; message: string };
 
-/** A PC: the work in progress of an app, which updating it would interrupt. */
+/** The work in progress of an app, which updating it would interrupt. */
 export interface AppWork {
   id: string;
   name: string;
@@ -265,12 +266,16 @@ export interface AppWork {
 }
 
 /**
- * A PC's install: `confirmed` is the work the user agreed to interrupt (app id -> mark); `ask` is called about work
- * that starts later. Android needs neither.
+ * An install: `confirmed` is the work the user agreed to interrupt (app id -> mark); `ask` is called about work that
+ * starts later.
  */
 export interface InstallOptions {
   confirmed: Record<string, string>;
   ask: (apps: AppWork[]) => Promise<boolean>;
+  /** Android, Pinohub's own: saves what the screen shows before the new version replaces it. */
+  save?: () => Promise<void>;
+  /** Android, Pinohub's own: how the other installs ended, shown after it. */
+  results?: BatchInstallResult[];
 }
 
 /** `restarting` (a PC): Pinohub is ending or restarting for its own update. */
@@ -284,7 +289,6 @@ const call = <T>(cmd: string, args?: Record<string, unknown>) =>
 
 /** An install command with what a PC's one needs on top of `args`. */
 function install<T>(cmd: string, args: Record<string, unknown>, options: InstallOptions): Promise<T> {
-  if (isAndroid) return call<T>(cmd, args);
   const confirm = new Channel<{ request: number; apps: AppWork[] }>();
   confirm.onmessage = ({ request, apps }) => {
     void options.ask(apps).then((ok) => invoke('answer_update_confirm', { request, ok }));
@@ -330,18 +334,34 @@ export const native = {
   findServer: (port: number | null) => call<FoundServers>('find_server', { port: port ?? 0 }),
   /** The address an app handed over with `pinohub://setup` (once); null if none. */
   pendingSetup: async () => (await call<{ server: string | null }>('pending_setup')).server,
-  installApp: (id: string, options: InstallOptions) => install<InstallResult & Restarting>('install_app', { id }, options),
+  installApp: (id: string, options: InstallOptions): Promise<InstallResult & Restarting> =>
+    isAndroid
+      ? installOnAndroid(
+          {
+            install: (args) => call<InstallStep>('install_app', { id, ...args }),
+            discard: () => call<void>('discard_install', { id }),
+          },
+          options,
+        )
+      : install<InstallResult & Restarting>('install_app', { id }, options),
   /** Desktop: downloads and verifies all targets in parallel, installing Linux debs in one `pkexec dpkg -i` call. */
   installApps: (ids: string[], options: InstallOptions) =>
     install<{ results: BatchInstallResult[] } & Restarting>('install_apps', { ids }, options),
-  /** A PC: the work that updating the apps would interrupt; empty: nothing to ask about. */
-  updateWork: (ids: string[]) => call<AppWork[]>('update_work', { ids }),
+  /** The work that updating the apps would interrupt; empty: nothing to ask about. */
+  updateWork: async (ids: string[]) =>
+    isAndroid ? (await call<{ apps: AppWork[] }>('update_work', { ids })).apps : call<AppWork[]>('update_work', { ids }),
+  /** Android: Pinohub's screen has saved, and the system's installer updates it (the settings screen). */
+  prepareOwnUpdate: () => call<void>('prepare_own_update'),
   /** A PC: Pinohub restarts into its installed version once that interrupts nothing but what `confirmed` names. */
   restartWhenClear: (confirmed: Record<string, string>) => call<void>('restart_when_clear', { confirmed }),
-  /** A PC: how installs ended whose screen could not be told (Pinohub restarted, the window was closed); shown once. */
-  takeInstallResults: () => call<BatchInstallResult[]>('take_install_results'),
+  /** How installs ended whose screen could not be told (Pinohub restarted, a PC's window was closed); shown once. */
+  takeInstallResults: async () =>
+    isAndroid
+      ? (await call<{ results: BatchInstallResult[] }>('take_install_results')).results
+      : call<BatchInstallResult[]>('take_install_results'),
   /** What installs left before an older Pinohub started again for its own update, by app id; shown once (a PC). */
-  takeInstallNotices: () => call<Record<string, InstallNotice>>('take_install_notices'),
+  takeInstallNotices: async (): Promise<Record<string, InstallNotice>> =>
+    isAndroid ? {} : call<Record<string, InstallNotice>>('take_install_notices'),
   /**
    * Active catalog installs and their phase (`downloading`, `waiting`, `installing`). `done` (a PC): how the apps of a
    * batch that have ended already went, as the batch will answer at its end.

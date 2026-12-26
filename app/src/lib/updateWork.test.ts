@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { RestartPlugin, Updater } from '@3pino/app-kit-web/updater';
 import type { AppWork } from './native';
-import { holdWhileWaiting, INSTALL_WAIT_STEP_MS, withOthersWork, type Others } from './updateWork';
+import { holdWhileWaiting, INSTALL_WAIT_STEP_MS, saveScreen, withOthersWork, type Others } from './updateWork';
 
 const disnans: AppWork = { id: 'disnans', name: 'Disnans', work: ['通話中', '送信中'], mark: 'd:1' };
 
@@ -52,6 +52,18 @@ describe("Pinohub's own update button", () => {
     expect((await wrapped.prepare('p:1')).result).toBe('confirm');
   });
 
+  it("names the work of Pinohub's service by itself, and tells it once the screen has saved (Android)", async () => {
+    const service: AppWork = { id: 'pinohub', name: 'Pinohub', work: ['拡張画面の接続中'], mark: 's:1' };
+    const prepared = vi.fn(async () => {});
+    const inner = plugin([]);
+    const wrapped = withOthersWork(inner, others(async () => [service, disnans], { prepared }));
+    const status = await wrapped.status();
+    expect(labels(status!.work)).toEqual(['拡張画面の接続中', 'Disnans: 通話中・送信中']);
+    expect(prepared).not.toHaveBeenCalled();
+    expect(await wrapped.prepare('p:1')).toEqual({ result: 'ready' });
+    expect(prepared).toHaveBeenCalledOnce();
+  });
+
   it('goes on when the other apps cannot be asked', async () => {
     const wrapped = withOthersWork(
       plugin([]),
@@ -82,6 +94,20 @@ describe("Pinohub's own update while the apps screen installs", () => {
     await vi.advanceTimersByTimeAsync(INSTALL_WAIT_STEP_MS);
     await ran;
     expect(inner[name]).toHaveBeenCalledOnce();
+  });
+});
+
+describe("saving the screen before the apps screen replaces Pinohub (Android)", () => {
+  it('saves what the screen shows with what it has in progress', async () => {
+    const inner = plugin(['送信中']);
+    await saveScreen(inner);
+    expect(inner.prepare).toHaveBeenCalledWith('p:1');
+  });
+
+  it('fails when it cannot, and does nothing without the plugin', async () => {
+    const busy = { ...plugin([]), prepare: async () => ({ result: 'busy' as const }) };
+    await expect(saveScreen(busy)).rejects.toThrow('busy');
+    await saveScreen({ ...plugin([]), status: async () => null });
   });
 });
 

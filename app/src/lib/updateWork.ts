@@ -1,5 +1,5 @@
-// Pinohub's own update on a PC: the work that an update would interrupt, as the confirmation before it says it, and
-// what its update button does around the plugin.
+// Pinohub's own update: the work that an update would interrupt, as the confirmation before it says it, and what its
+// update button does around the plugin.
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import type { RestartPlugin, Updater } from '@3pino/app-kit-web/updater';
 import type { AppWork } from './native';
@@ -12,21 +12,33 @@ export const INSTALL_WAIT_STEP_MS = 1000;
 /** One line for each app. */
 export const workLines = (apps: AppWork[]) => apps.map((a) => `${a.name}: ${a.work.join('・')}`);
 
-/** What Pinohub's update button needs to know of the rest of the PC. */
+/** What Pinohub's update button needs to know of the rest of the device. */
 export interface Others {
-  /** The work of the other apps that goes over Pinohub's tailnet. */
+  /**
+   * The work of the other apps that goes over Pinohub's tailnet. Android: also Pinohub's own work in its service, as
+   * `pinohub` (its screen's plugin does not know it).
+   */
   work: () => Promise<AppWork[]>;
   /** Whether the apps screen is installing something. */
   installing: () => Promise<boolean>;
-  /** Restarts Pinohub once that interrupts nothing but what `confirmed` names. */
+  /** Linux: restarts Pinohub once that interrupts nothing but what `confirmed` names. */
   restartWhenClear: (confirmed: Record<string, string>) => Promise<void>;
+  /** Android: the screen has saved, and the install follows. */
+  prepared?: () => Promise<void>;
 }
 
+/** The lines of the question in Pinohub's own button: its own work by itself, the others' under their names. */
+const buttonLines = (apps: AppWork[]) =>
+  apps.flatMap((a) =>
+    a.id === 'pinohub' ? a.work.map((label) => ({ id: a.id, label })) : workLines([a]).map((label) => ({ id: a.id, label })),
+  );
+
 /**
- * For Pinohub's own update button. Its installer ends Pinohub (Windows), and its `dpkg` would meet another one (Linux):
- * the installs of the apps screen go first. Its restart cuts its tailnet, so the other apps' calls, sends and transfers
- * over it are asked about with Pinohub's own work, under the app's name. Those that start during the download are asked
- * about before the install, as Pinohub's own are; those that start later are waited for.
+ * For Pinohub's own update button. Its installer ends Pinohub (Windows), its `dpkg` would meet another one (Linux), and
+ * Android ends what it installs when it replaces Pinohub: the installs of the apps screen go first. Its restart cuts its
+ * tailnet, so the other apps' calls, sends and transfers over it are asked about with Pinohub's own work, under the
+ * app's name. Those that start during the download are asked about before the install, as Pinohub's own are; those that
+ * start later are waited for (a PC).
  */
 export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPlugin {
   /** The mark of each app's work that was asked about. */
@@ -36,7 +48,7 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
   async function fresh(): Promise<{ kind: string; label: string }[]> {
     const found = (await others.work().catch(() => [])).filter((a) => asked.get(a.id) !== a.mark);
     for (const a of found) asked.set(a.id, a.mark);
-    return workLines(found).map((label, i) => ({ kind: found[i].id, label }));
+    return buttonLines(found).map(({ id, label }) => ({ kind: id, label }));
   }
 
   const installing = () => others.installing().catch(() => false);
@@ -56,7 +68,10 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
     async prepare(confirmed) {
       await installsOver();
       const work = await fresh();
-      return work.length > 0 ? { result: 'confirm', status: { work, mark: confirmed } } : plugin.prepare(confirmed);
+      if (work.length > 0) return { result: 'confirm', status: { work, mark: confirmed } };
+      const outcome = await plugin.prepare(confirmed);
+      if (outcome.result === 'ready') await others.prepared?.();
+      return outcome;
     },
     async installDeb(rid, confirmed) {
       await installsOver();
@@ -84,6 +99,15 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
       }
     },
   };
+}
+
+/** Android: the screen saves what it shows before the apps screen's install replaces Pinohub. */
+export async function saveScreen(plugin: RestartPlugin): Promise<void> {
+  const status = await plugin.status();
+  if (!status) return;
+  // Its work is asked about by the core, which has Pinohub's work; the screen registers none
+  const outcome = await plugin.prepare(status.mark);
+  if (outcome.result !== 'ready') throw new Error(`prepare: ${outcome.result}`);
 }
 
 /**

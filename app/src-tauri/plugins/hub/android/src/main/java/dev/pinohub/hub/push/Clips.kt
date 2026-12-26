@@ -7,7 +7,9 @@ import android.net.Uri
 import android.provider.OpenableColumns
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.R
+import dev.pinohub.hub.core.OwnWork
 import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.updaterestart.WorkKind
 import okhttp3.MediaType
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
 import okhttp3.Request
@@ -33,9 +35,9 @@ object Clips {
     fun get(ctx: Context, id: String): Clip =
         Clip.of(JSONObject(getText(ctx, ClipRequests.clipPath(id)))) ?: error(ctx.getString(R.string.pinohub_clip_gone))
 
-    fun sendText(ctx: Context, text: String, to: List<String>): JSONObject {
+    fun sendText(ctx: Context, text: String, to: List<String>): JSONObject = OwnWork.during(WorkKind.SEND) {
         val path = ClipRequests.createPath("text", to, "", "text/plain", TunnelSettings(ctx).deviceId)
-        return post(ctx, path, text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaTypeOrNull()))
+        post(ctx, path, text.toByteArray(Charsets.UTF_8).toRequestBody("text/plain; charset=utf-8".toMediaTypeOrNull()))
     }
 
     /** Sends a file the user picked, streamed: there is no size limit. */
@@ -50,11 +52,13 @@ object Clips {
                 c.getColumnIndex(OpenableColumns.SIZE).takeIf { it >= 0 && !c.isNull(it) }?.let { size = c.getLong(it) }
             }
         }
-        return sendStream(ctx, name.ifEmpty { "file" }, mime, size, to) { resolver.openInputStream(uri) ?: error("ファイルを開けません") }
+        return OwnWork.during(WorkKind.SEND) {
+            sendStream(ctx, name.ifEmpty { "file" }, mime, size, to) { resolver.openInputStream(uri) ?: error("ファイルを開けません") }
+        }
     }
 
     /** Sends what another app shared (ShareRequest), then forgets it. Returns the clips made. */
-    fun sendShared(ctx: Context, pending: ShareRequest.Pending, to: List<String>): JSONArray {
+    fun sendShared(ctx: Context, pending: ShareRequest.Pending, to: List<String>): JSONArray = OwnWork.during(WorkKind.SEND) {
         val made = JSONArray()
         pending.text?.let { made.put(sendText(ctx, it, to)) }
         for (f in pending.files) {
@@ -62,7 +66,7 @@ object Clips {
             made.put(sendStream(ctx, f.name, f.mime, file.length(), to) { file.inputStream() })
         }
         ShareRequest.clear(ctx)
-        return made
+        made
     }
 
     private fun sendStream(ctx: Context, name: String, mime: String, size: Long, to: List<String>, open: () -> java.io.InputStream): JSONObject {
@@ -134,10 +138,14 @@ object Clips {
         val (client, server) = http(ctx)
         val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(clip.id, data = true))).build()
         val name = clip.name.ifEmpty { if (clip.kind == "text") "${clip.id}.txt" else clip.id }
-        return client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
-            val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
-            Downloads.save(ctx, name, clip.mime) { out -> body.byteStream().copyTo(out) }.path
+        val call = client.newCall(request)
+        // An update of pinohub cancels it, and nothing of the file stays (Downloads.save)
+        return OwnWork.during(WorkKind.DOWNLOAD, { call.cancel() }) {
+            call.execute().use { res ->
+                if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
+                val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
+                Downloads.save(ctx, name, clip.mime) { out -> body.byteStream().copyTo(out) }.path
+            }
         }
     }
 

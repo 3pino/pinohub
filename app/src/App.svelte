@@ -50,12 +50,13 @@
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
 
-  // A PC: how installs ended that no screen was told about (before Pinohub started again for its own update, or with
-  // the window closed meanwhile)
+  // How installs ended that no screen was told about (before Pinohub started again for its own update, or with a PC's
+  // window closed meanwhile)
   onMount(() => {
-    if (isAndroid || !isTauri()) return;
+    if (!isTauri()) return;
     const show = () => void catalog.showLeftResults();
     show();
+    if (isAndroid) return;
     let stopped = false;
     let unlisten: (() => void) | undefined;
     void import('@tauri-apps/api/event')

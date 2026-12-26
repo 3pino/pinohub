@@ -67,7 +67,7 @@ class CoreProvider : ContentProvider() {
         val MESSAGE_LOGGED = setOf(
             "status", "server_test", "find_server", "catalog", "install_app", "install_companion", "test_internet",
             "connection_test", "shizuku_status", "shizuku_request", "grant_with_shizuku", "settings_check",
-            "settings_fix",
+            "settings_fix", "update_work", "discard_install", "take_install_results", "prepare_own_update",
         )
     }
 }
