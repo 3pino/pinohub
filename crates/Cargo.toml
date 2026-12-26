@@ -1,0 +1,5 @@
+# Pinohub Sync. crates/cli and app/src-tauri are workspaces of their own.
+[workspace]
+resolver = "2"
+members = ["sync-protocol", "sync-core"]
+exclude = ["cli"]
