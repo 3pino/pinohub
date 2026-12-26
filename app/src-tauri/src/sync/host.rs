@@ -18,8 +18,8 @@ use pinohub_sync_core::protocol::{
     path as names, Author, ConflictPolicy, Content, EntryKind, FolderInfo, FolderSettings, Via,
 };
 use pinohub_sync_core::{
-    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Observer, Remote,
-    RemoteError, Runner, Status, Step, SyncReport, Triggers,
+    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Interrupt, Observer,
+    Remote, RemoteError, Runner, Status, Step, SyncReport, Triggers,
 };
 use serde::Serialize;
 
@@ -70,6 +70,10 @@ struct Folder {
     live: Arc<Mutex<Live>>,
     /// None while the engine cannot be opened, or once it is being removed.
     runner: Mutex<Option<Runner>>,
+    /// Of the engine on that thread.
+    interrupt: Mutex<Interrupt>,
+    /// Its cycles were asked to end, until [`SyncHost::resume`].
+    quiesced: AtomicBool,
 }
 
 struct Inner {
@@ -430,6 +434,8 @@ impl Inner {
             remote: Arc::new(LinkRemote::new(self.options.server.clone())),
             live: Arc::default(),
             runner: Mutex::new(None),
+            interrupt: Mutex::default(),
+            quiesced: AtomicBool::new(false),
         })
     }
 
@@ -467,6 +473,7 @@ impl Inner {
             lock(&folder.live).status = Some(Status::NeedsConfirm(change));
         }
         engine.set_observer(self.observer(folder));
+        *lock(&folder.interrupt) = engine.interrupt_handle();
         let (weak, id) = (Arc::downgrade(self), folder.id.clone());
         let runner = Runner::start(
             engine,
@@ -1343,17 +1350,20 @@ impl SyncHost {
         Ok(())
     }
 
-    /// Stops the automatic cycles and waits, up to `wait`, for the running ones to end: before Pinohub ends. The
-    /// engines are safe to kill at any point; this only lets a file which is being replaced be put in place.
+    /// Stops the cycles and waits, up to `wait`, for the running ones to end at their next file: before Pinohub ends.
+    /// The engines are safe to kill at any point; this only lets a file which is being replaced be put in place.
     pub fn quiesce(&self, wait: Duration) {
         let (done, finished) = mpsc::channel();
         let mut waiting = 0;
         for folder in self.inner.all() {
             if let Some(runner) = &*lock(&folder.runner) {
                 runner.set_triggers(Triggers::default());
+                // Asked until `resume`: `interrupt_then` would start another cycle right after
+                if !folder.quiesced.swap(true, Ordering::SeqCst) {
+                    lock(&folder.interrupt).request();
+                }
                 let done = done.clone();
-                // A running cycle ends at the next file; the next start goes on
-                runner.interrupt_then(move |_| {
+                runner.run(move |_| {
                     let _ = done.send(());
                 });
                 waiting += 1;
@@ -1371,6 +1381,9 @@ impl SyncHost {
     /// After [`SyncHost::quiesce`], when Pinohub did not end after all.
     pub fn resume(&self) {
         for folder in self.inner.all() {
+            if folder.quiesced.swap(false, Ordering::SeqCst) {
+                lock(&folder.interrupt).withdraw();
+            }
             let paused = lock(&folder.record).paused;
             if let Some(runner) = &*lock(&folder.runner) {
                 runner.set_triggers(triggers_of(self.inner.options.triggers, paused));

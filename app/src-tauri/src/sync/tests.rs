@@ -392,8 +392,74 @@ fn pause_and_a_restart_keep_the_folder() {
     // Quiet before Pinohub ends, and on again when it did not
     pc.until("idle", |f| f.state == State::UpToDate);
     pc.host().quiesce(Duration::from_secs(5));
+    fs::write(root.join("d.md"), "four").unwrap();
+    pc.host().sync_now(None);
+    pc.host().quiesce(Duration::from_secs(5));
+    assert_eq!(on_server(&server, &id).len(), 3);
     pc.host().resume();
-    pc.until("resumed", |f| f.state == State::UpToDate);
+    eventually("resumed", || on_server(&server, &id).len() == 4);
+}
+
+#[test]
+fn right_after_adding_one_of_the_two_contents_is_chosen() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::new("NucBox", &server.url());
+    let theirs = first.root("work");
+    for n in 0..40 {
+        fs::write(theirs.join(format!("{n}.txt")), "shared").unwrap();
+    }
+    let id = first.add(&theirs, "work");
+
+    let second = Pc::new("MINI-S", &server.url());
+    let ours = second.root("work");
+    for n in 0..40 {
+        fs::write(ours.join(format!("{n}.txt")), "an old copy").unwrap();
+    }
+    let check = second.host().check(text(&ours), "work").unwrap();
+    assert_eq!((check.different, check.different_paths.len()), (40, 40));
+    assert!(second.host().add(text(&ours), "work", false).unwrap());
+    let asked = second.until("asked", |f| f.state == State::Confirm);
+    let confirm = asked.confirm.unwrap();
+    assert_eq!(
+        (confirm.source, confirm.changed, confirm.joining),
+        ("server", 40, true)
+    );
+    // Nothing is replaced before the choice
+    assert!(holds(&ours.join("0.txt"), "an old copy"));
+    let files = second.host().affected(&id, &confirm.token).unwrap();
+    assert_eq!(files.len(), 40);
+
+    // 「このデバイスの内容にする」
+    assert!(second.host().revert(&id, &confirm.token).unwrap());
+    second.until("chosen", |f| f.state == State::UpToDate);
+    let shared = on_server(&server, &id);
+    assert!(shared.iter().all(|(_, content)| content == "an old copy"));
+    assert!(holds(&ours.join("0.txt"), "an old copy"));
+}
+
+#[test]
+fn older_versions_are_read_in_pages() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "x").unwrap();
+    let id = pc.add(&root, "notes");
+    for n in 2..=12 {
+        let content = "x".repeat(n);
+        fs::write(root.join("a.md"), &content).unwrap();
+        pc.host().sync_now(None);
+        eventually("sent", || {
+            on_server(&server, &id) == [("a.md".to_owned(), content.clone())]
+        });
+    }
+    let newest = pc.host().versions(&id, "a.md", None).unwrap();
+    assert_eq!(newest.versions.len(), 10);
+    assert!(newest.versions[0].current);
+    let older = pc
+        .host()
+        .versions(&id, "a.md", newest.next.as_deref())
+        .unwrap();
+    assert_eq!((older.versions.len(), older.next), (2, None));
 }
 
 #[test]
