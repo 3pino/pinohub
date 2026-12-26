@@ -1,0 +1,248 @@
+//! The server as a sync folder reaches it. The address and the route are read for each request, so that a change of
+//! the server or of the tailnet's proxy needs no restart of the engines. It also keeps what the screen needs and the
+//! engine's report does not say: the folder's settings, and whether the server has sync at all.
+
+use std::io::{Read, Write};
+use std::sync::{Arc, Mutex, MutexGuard};
+
+use pinohub_sync_core::protocol::api::{
+    code, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder,
+    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder,
+};
+use pinohub_sync_core::protocol::{Conflict, Cursor, Entry, FolderInfo, FolderSettings, Version};
+use pinohub_sync_core::{HttpRemote, Remote, RemoteError};
+use reqwest::blocking::Client;
+
+pub(crate) trait Server: Send + Sync + 'static {
+    /// The saved address; empty: none is set.
+    fn url(&self) -> String;
+    /// A blocking client for the way the server is reached now; `Err`: it cannot be reached yet (why).
+    fn client(&self) -> Result<Client, String>;
+    /// This device's Pinohub id.
+    fn device_id(&self) -> String;
+}
+
+/// What was last heard from the server.
+#[derive(Default)]
+pub(crate) struct Heard {
+    pub folder: Option<FolderInfo>,
+    /// The server has no sync API: an older version, or sync is not on there.
+    pub unsupported: bool,
+}
+
+pub(crate) fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
+    mutex.lock().unwrap_or_else(|e| e.into_inner())
+}
+
+/// A server without the sync API answers 404 with no body of its own.
+pub(crate) fn is_unsupported(e: &RemoteError) -> bool {
+    matches!(e, RemoteError::Api { status: 404, code, .. } if code.is_empty())
+}
+
+/// What the screen says when a request fails.
+pub(crate) fn error_text(e: &RemoteError) -> String {
+    match e {
+        RemoteError::Offline(_) => "サーバーに接続できません".into(),
+        RemoteError::Unavailable(_) => "サーバーの保存先を使えません".into(),
+        RemoteError::FolderNotFound | RemoteError::FolderMissing => {
+            "フォルダが見つかりません".into()
+        }
+        RemoteError::InsufficientStorage => "サーバーの空き容量が不足しています".into(),
+        RemoteError::HashMismatch | RemoteError::Stale => {
+            "内容が変わりました。もう一度確認してください".into()
+        }
+        RemoteError::NotFound => "サーバーにありません".into(),
+        RemoteError::UpgradeRequired => "Pinohub かサーバーの更新が必要です".into(),
+        _ if is_unsupported(e) => "サーバーが未対応です".into(),
+        RemoteError::Api { code: c, .. } if c == code::FOLDER_OVERLAP => {
+            "他の同期フォルダと重なっています".into()
+        }
+        RemoteError::Api { code: c, .. } if c == code::NAME_TAKEN => {
+            "大文字と小文字のみ違う名前があります".into()
+        }
+        // The server's own words, which it writes in Japanese for a person
+        RemoteError::Api {
+            status: 400,
+            message,
+            ..
+        } if !message.is_empty() => message.clone(),
+        RemoteError::Api { status, .. } => format!("サーバーのエラー: HTTP {status}"),
+    }
+}
+
+/// A cheap handle: one for each folder, so that what it hears is that folder's.
+pub(crate) struct LinkRemote {
+    server: Arc<dyn Server>,
+    pub heard: Mutex<Heard>,
+}
+
+impl LinkRemote {
+    pub fn new(server: Arc<dyn Server>) -> Self {
+        Self {
+            server,
+            heard: Mutex::default(),
+        }
+    }
+
+    fn call<T>(
+        &self,
+        request: impl FnOnce(&HttpRemote) -> Result<T, RemoteError>,
+    ) -> Result<T, RemoteError> {
+        let url = self.server.url();
+        if url.is_empty() {
+            return Err(RemoteError::Offline("no server is set".into()));
+        }
+        let client = self.server.client().map_err(RemoteError::Offline)?;
+        let result = request(&HttpRemote::new(&url, self.server.device_id(), client));
+        match &result {
+            Ok(_) => lock(&self.heard).unsupported = false,
+            Err(e) if is_unsupported(e) => lock(&self.heard).unsupported = true,
+            Err(_) => {}
+        }
+        result
+    }
+}
+
+impl Remote for LinkRemote {
+    fn folders(&self) -> Result<Vec<FolderInfo>, RemoteError> {
+        self.call(|r| r.folders())
+    }
+
+    fn create_folder(&self, request: &CreateFolder) -> Result<FolderInfo, RemoteError> {
+        self.call(|r| r.create_folder(request))
+    }
+
+    fn update_folder(
+        &self,
+        folder: &str,
+        request: &UpdateFolder,
+    ) -> Result<FolderInfo, RemoteError> {
+        let info = self.call(|r| r.update_folder(folder, request))?;
+        lock(&self.heard).folder = Some(info.clone());
+        Ok(info)
+    }
+
+    fn delete_folder(&self, folder: &str) -> Result<(), RemoteError> {
+        self.call(|r| r.delete_folder(folder))
+    }
+
+    fn changes(&self, folder: &str, query: &ChangesQuery) -> Result<ChangesResponse, RemoteError> {
+        let response = self.call(|r| r.changes(folder, query))?;
+        lock(&self.heard).folder = Some(response.folder.clone());
+        Ok(response)
+    }
+
+    fn missing_content(&self, folder: &str, hashes: &[String]) -> Result<Vec<String>, RemoteError> {
+        self.call(|r| r.missing_content(folder, hashes))
+    }
+
+    fn upload(
+        &self,
+        folder: &str,
+        hash: &str,
+        size: u64,
+        content: Box<dyn Read + Send>,
+    ) -> Result<(), RemoteError> {
+        self.call(|r| r.upload(folder, hash, size, content))
+    }
+
+    fn download(&self, folder: &str, hash: &str, into: &mut dyn Write) -> Result<(), RemoteError> {
+        self.call(|r| r.download(folder, hash, into))
+    }
+
+    fn commit(&self, folder: &str, request: &CommitRequest) -> Result<CommitResponse, RemoteError> {
+        self.call(|r| r.commit(folder, request))
+    }
+
+    fn conflicts(&self, folder: &str) -> Result<Vec<Conflict>, RemoteError> {
+        self.call(|r| r.conflicts(folder))
+    }
+
+    fn resolve(
+        &self,
+        folder: &str,
+        conflict: &str,
+        request: &ResolveRequest,
+    ) -> Result<(), RemoteError> {
+        self.call(|r| r.resolve(folder, conflict, request))
+    }
+
+    fn versions(&self, folder: &str, path: &str) -> Result<Vec<Version>, RemoteError> {
+        self.call(|r| r.versions(folder, path))
+    }
+
+    fn restore(&self, folder: &str, request: &RestoreRequest) -> Result<Entry, RemoteError> {
+        self.call(|r| r.restore(folder, request))
+    }
+
+    fn pending(&self, folder: &str, request: &PendingRequest) -> Result<(), RemoteError> {
+        self.call(|r| r.pending(folder, request))
+    }
+}
+
+/// A sync folder which is not registered yet, for the counts before it is added: the server's side is empty.
+pub(crate) struct NewFolder;
+
+impl Remote for NewFolder {
+    fn changes(&self, _: &str, _: &ChangesQuery) -> Result<ChangesResponse, RemoteError> {
+        Ok(ChangesResponse {
+            folder: FolderInfo {
+                id: String::new(),
+                path: String::new(),
+                settings: FolderSettings::default(),
+                status: Default::default(),
+                files: 0,
+                bytes: 0,
+                conflicts: 0,
+            },
+            reset: false,
+            changes: Vec::new(),
+            next: 0,
+            more: false,
+            head: Cursor {
+                seq: 0,
+                nonce: String::new(),
+            },
+        })
+    }
+
+    fn folders(&self) -> Result<Vec<FolderInfo>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn create_folder(&self, _: &CreateFolder) -> Result<FolderInfo, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn update_folder(&self, _: &str, _: &UpdateFolder) -> Result<FolderInfo, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn delete_folder(&self, _: &str) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn missing_content(&self, _: &str, _: &[String]) -> Result<Vec<String>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn upload(&self, _: &str, _: &str, _: u64, _: Box<dyn Read + Send>) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn download(&self, _: &str, _: &str, _: &mut dyn Write) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn commit(&self, _: &str, _: &CommitRequest) -> Result<CommitResponse, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn conflicts(&self, _: &str) -> Result<Vec<Conflict>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn resolve(&self, _: &str, _: &str, _: &ResolveRequest) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn versions(&self, _: &str, _: &str) -> Result<Vec<Version>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn restore(&self, _: &str, _: &RestoreRequest) -> Result<Entry, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn pending(&self, _: &str, _: &PendingRequest) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+}

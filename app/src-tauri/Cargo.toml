@@ -40,10 +40,12 @@ tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.15.0" }
 tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.15.0" }
 # 更新のときに保存して終了し、元の状態に戻る（Pinohub 自身）。他のアプリには client で依頼する（src/apps/running.rs）
 tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.15.0" }
+# Pinohub Sync のデバイスのエンジン（src/sync、development/sync.md）
+pinohub-sync-core = { path = "../../crates/sync-core" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
-# 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls。socks: コアのプロキシ（tailnet）経由でサーバーにつなぐ
-reqwest = { version = "0.12", default-features = false, features = ["rustls-tls", "stream", "socks"] }
+# 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls。socks: コアのプロキシ（tailnet）経由でサーバーにつなぐ。blocking: 同期のエンジン（別スレッド）
+reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "stream", "socks"] }
 minisign-verify = "0.2"
 base64 = "0.22"
 dirs = "6"
@@ -64,6 +66,11 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
+
+# Pinohub Sync の試験: メモリー上のサーバーと一時フォルダ
+[target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
+pinohub-sync-core = { path = "../../crates/sync-core", features = ["test-support"] }
+tempfile = "3"
 
 # Linux: 仕組みの無い版のアプリを SIGTERM で終了し、自分のプロセスを見分ける（src/apps/linux.rs）
 [target.'cfg(target_os = "linux")'.dependencies]
