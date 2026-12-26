@@ -129,9 +129,18 @@ fn text(path: &Path) -> &str {
 /// The files of a folder of the server.
 fn on_server(server: &Arc<dyn TestServer>, id: &str) -> Vec<(String, String)> {
     let remote = server.remote("observer");
-    let changes = remote.changes(id, &ChangesQuery::default()).unwrap();
+    // The test server answers in small pages
+    let mut changes = Vec::new();
+    let mut query = ChangesQuery::default();
+    loop {
+        let response = remote.changes(id, &query).unwrap();
+        changes.extend(response.changes);
+        if !response.more {
+            break;
+        }
+        query.since = response.next;
+    }
     let mut files: Vec<_> = changes
-        .changes
         .into_iter()
         .filter(|e| e.kind == EntryKind::File)
         .map(|e| {
@@ -338,6 +347,9 @@ fn a_large_change_waits_and_can_be_undone() {
         .approve(&id, &view.confirm.unwrap().token)
         .unwrap();
     eventually("applied", || on_server(&server, &id).len() == 5);
+    // The history has the deletions too, so that a deleted file can be brought back
+    let changes = pc.host().history(&id).unwrap();
+    assert_eq!(changes.iter().filter(|c| c.deleted).count(), 35);
 }
 
 #[test]

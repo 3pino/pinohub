@@ -2,6 +2,7 @@
 //! runs and nothing is asked of the server by itself while there is no folder. Every call here may block; Tauri is not
 //! used here (mod.rs).
 
+use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -1046,13 +1047,23 @@ impl SyncHost {
                 response
                     .changes
                     .into_iter()
-                    .filter(|e| e.kind == EntryKind::File),
+                    .filter(|e| matches!(e.kind, EntryKind::File | EntryKind::Deleted)),
             );
             if !response.more || response.next <= since {
                 break;
             }
             since = response.next;
         }
+        // A deleted folder is not a file: leave out the deletions which others are under
+        let parents: HashSet<String> = files
+            .iter()
+            .flat_map(|e| {
+                e.path
+                    .match_indices('/')
+                    .map(|(at, _)| e.path[..at].to_owned())
+            })
+            .collect();
+        files.retain(|e| e.is_live() || !parents.contains(&e.path));
         files.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
         files.truncate(HISTORY_LIMIT);
         Ok(files

@@ -168,7 +168,10 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         .into_iter()
         .flatten()
         .map(PathBuf::from)
-        .chain(home.as_ref().map(|home| home.join(app_paths::ROOT_DIR_NAME)))
+        .chain(
+            home.as_ref()
+                .map(|home| home.join(app_paths::ROOT_DIR_NAME)),
+        )
         .chain(std::env::var_os(app_paths::HOME_ENV).map(PathBuf::from))
         .collect();
     let handle = app.clone();

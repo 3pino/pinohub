@@ -140,7 +140,7 @@ mod tests {
             last_synced_ms: None,
         };
         store.save(std::slice::from_ref(&record)).unwrap();
-        assert_eq!(store.load(), [record.clone()]);
+        assert_eq!(store.load(), std::slice::from_ref(&record));
 
         // An id which would name a file elsewhere is not used
         let outside = Record {
