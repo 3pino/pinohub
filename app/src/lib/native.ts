@@ -1,6 +1,19 @@
 // The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
+import type {
+  ConflictChoice,
+  ConflictDetail,
+  ConflictPolicy,
+  ConflictSummary,
+  ServerFolder,
+  ServerSyncState,
+  SyncChange,
+  SyncCheck,
+  SyncProblem,
+  SyncVersion,
+  SyncView,
+} from './sync';
 import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 import { installOnAndroid, type InstallStep } from './androidInstall';
@@ -436,6 +449,40 @@ export const native = {
   setUpdateBadge: (count: number) => call<void>('set_update_badge', { count }),
   /** Sends files dropped on the window. */
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
+  // Pinohub Sync (a PC): folders kept the same as folders of the share (src-tauri/src/sync).
+  syncStatus: () => call<SyncView>('sync_status'),
+  /** Whether the server can synchronise (asks it). */
+  syncServerState: () => call<ServerSyncState>('sync_server_state'),
+  /** The sync folders of other devices which this one can add. */
+  syncServerFolders: () => call<ServerFolder[]>('sync_server_folders'),
+  /** The folder picker; null when cancelled. */
+  syncPickFolder: () => call<string | null>('sync_pick_folder'),
+  /** What adding `root` as `path` of the share would do; changes nothing. */
+  syncCheck: (root: string, path: string) => call<SyncCheck>('sync_check', { root, path }),
+  /** false: the folder of the share has files which the counts did not show; nothing was added. */
+  syncAdd: (root: string, path: string, seenNew: boolean) => call<boolean>('sync_add', { root, path, seenNew }),
+  syncCancelAdd: () => call<void>('sync_cancel_add'),
+  syncOpen: (id: string) => call<void>('sync_open', { id }),
+  /** null: every folder. */
+  syncNow: (id: string | null) => call<void>('sync_now', { id }),
+  syncSetPaused: (id: string, paused: boolean) => call<void>('sync_set_paused', { id, paused }),
+  /** The folder's setting, the same for every device. */
+  syncSetPolicy: (id: string, policy: ConflictPolicy) => call<void>('sync_set_policy', { id, policy }),
+  /** 「反映」 the large change named by `token`. */
+  syncApprove: (id: string, token: string) => call<void>('sync_approve', { id, token }),
+  /** 「元に戻す」. */
+  syncRevert: (id: string, token: string) => call<void>('sync_revert', { id, token }),
+  /** Stops synchronising the folder; the files stay. */
+  syncRemove: (id: string) => call<void>('sync_remove', { id }),
+  syncProblems: (id: string) => call<SyncProblem[]>('sync_problems', { id }),
+  syncConflicts: (id: string) => call<ConflictSummary[]>('sync_conflicts', { id }),
+  syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),
+  syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
+    call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
+  syncHistory: (id: string) => call<SyncChange[]>('sync_history', { id }),
+  syncVersions: (id: string, path: string) => call<SyncVersion[]>('sync_versions', { id, path }),
+  syncRestore: (id: string, path: string, version: string, currentVersion: string | null) =>
+    call<void>('sync_restore', { id, path, version, currentVersion }),
 };
 
 /** The Android settings the setup needs (on the setup's Android step and in the settings). */

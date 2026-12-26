@@ -1,0 +1,77 @@
+import { describe, expect, it } from 'vitest';
+import { baseName, confirmText, dateTime, diffLines, rowIcon, rowStatus, type SyncFolder } from './sync';
+
+const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
+  id: 'f',
+  name: 'notes',
+  path: 'notes',
+  root: '~/notes',
+  state: 'up_to_date',
+  paused: false,
+  conflicts: 0,
+  problems: 0,
+  transferred: 0,
+  confirm: null,
+  policy: 'manual',
+  excludes: [],
+  lastSyncedMs: 0,
+  stale: false,
+  ...over,
+});
+
+describe('a folder row', () => {
+  it('says what wants the user first', () => {
+    const confirm = { token: 't', source: 'this' as const, deleted: 1, changed: 0, rolledBack: false };
+    expect(rowStatus(folder()).text).toBe('最新');
+    expect(rowStatus(folder({ conflicts: 2 })).text).toBe('競合 2 件');
+    expect(rowStatus(folder({ state: 'confirm', confirm, conflicts: 2 })).text).toBe('確認が必要');
+    expect(rowStatus(folder({ state: 'local_missing', conflicts: 2 })).text).toBe('フォルダが見つかりません');
+    expect(rowStatus(folder({ state: 'syncing', transferred: 128 })).text).toBe('同期中 128 件');
+    expect(rowStatus(folder({ state: 'offline' }))).toEqual({ text: '接続できません', tone: 'muted' });
+    expect(rowStatus(folder({ state: 'offline', stale: true })).tone).toBe('warn');
+  });
+
+  it('marks files which cannot be synchronised while the folder is up to date', () => {
+    expect(rowIcon(folder())).toBe('ok');
+    expect(rowIcon(folder({ problems: 2 }))).toBe('alert');
+    expect(rowStatus(folder({ problems: 2 })).text).toBe('最新');
+    expect(rowIcon(folder({ state: 'paused', paused: true }))).toBe('folder');
+  });
+});
+
+it('words a large change', () => {
+  expect(confirmText({ token: 't', source: 'this', deleted: 240, changed: 0, rolledBack: false })).toBe('このデバイス　削除 240 件');
+  expect(confirmText({ token: 't', source: 'share', deleted: 3, changed: 40, rolledBack: false })).toBe('共有　削除 3 件・変更 40 件');
+});
+
+it('writes a date with the year only when it is another one', () => {
+  const at = new Date(2026, 11, 26, 9, 5).getTime();
+  expect(dateTime(at, at)).toBe('12/26 09:05');
+  expect(dateTime(at, new Date(2027, 0, 1).getTime())).toBe('2026/12/26 09:05');
+});
+
+it('names a share folder after the local one', () => {
+  expect(baseName('/home/u/obsidian-vault/')).toBe('obsidian-vault');
+  expect(baseName('C:\\Users\\u\\notes')).toBe('notes');
+});
+
+describe('diffLines', () => {
+  const marked = (side: { text: string; diff: boolean }[]) => side.filter((l) => l.diff).map((l) => l.text);
+
+  it('marks the lines the other version does not have', () => {
+    const { a, b } = diffLines('# t\n- 10:00\n- room B\n- bring\n- booked\n', '# t\r\n- 10:00\r\n- online\r\n- bring\r\n');
+    expect(marked(a)).toEqual(['- room B', '- booked']);
+    expect(marked(b)).toEqual(['- online']);
+    expect(a).toHaveLength(5);
+  });
+
+  it('keeps lines which only moved apart from added ones', () => {
+    const { a, b } = diffLines('a\nb\nc', 'x\na\nb\ny\nc');
+    expect(marked(a)).toEqual([]);
+    expect(marked(b)).toEqual(['x', 'y']);
+  });
+
+  it('marks nothing for the same text', () => {
+    expect(marked(diffLines('same\n', 'same').a)).toEqual([]);
+  });
+});
