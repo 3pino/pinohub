@@ -111,10 +111,8 @@ impl Pc {
 
     fn add(&self, root: &Path, path: &str) -> String {
         let check = self.host().check(text(root), path).expect("check");
-        assert!(self
-            .host()
-            .add(text(root), path, !check.exists)
-            .expect("add"));
+        let if_empty = !check.exists && check.local_files > 0;
+        assert!(self.host().add(text(root), path, if_empty).expect("add"));
         self.until("added", |f| f.state == State::UpToDate).id
     }
 }
@@ -293,7 +291,9 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     // The history names both, and an earlier version comes back
     let changes = second.host().history(&id).unwrap();
     assert_eq!(changes[0].path, "a.md");
-    let versions = second.host().versions(&id, "a.md").unwrap();
+    let page = second.host().versions(&id, "a.md", None).unwrap();
+    assert_eq!(page.next, None);
+    let versions = page.versions;
     assert!(versions[0].current);
     let current = versions[0].version.clone();
     let first_version = versions.last().unwrap().version.clone();
@@ -327,9 +327,17 @@ fn a_large_change_waits_and_can_be_undone() {
     pc.host().sync_now(None);
     let view = pc.until("asked", |f| f.state == State::Confirm);
     let confirm = view.confirm.clone().unwrap();
-    assert_eq!((confirm.source, confirm.deleted), ("this", 35));
+    assert_eq!(
+        (confirm.source, confirm.deleted, confirm.joining),
+        ("this", 35, false)
+    );
     assert_eq!(view.attention(), 1);
     assert_eq!(on_server(&server, &id).len(), 40);
+    // What waits is listed by name
+    let files = pc.host().affected(&id, &confirm.token).unwrap();
+    assert_eq!(files.len(), 35);
+    assert!(files.iter().all(|f| f.deleted));
+    assert!(pc.host().affected(&id, "not the one shown").is_err());
 
     assert!(pc.host().approve(&id, "not the one shown").is_err());
     pc.until("still asked", |f| f.state == State::Confirm);
@@ -504,10 +512,13 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
     assert!(!root.join(".pino-sync").exists());
     let check = pc.host().check(text(&root), "shared").unwrap();
     assert!(check.exists);
+    assert!(check.remote_known);
     assert_eq!(
         (check.local_files, check.remote_files, check.different),
         (1, 1, 1)
     );
+    assert_eq!(check.different_paths, ["a.md"]);
+    assert_eq!((check.local_only, check.remote_only), (0, 0));
     assert_eq!(check.policy, Some(ConflictPolicy::Manual));
     // The dialog is closed: what another PC registered stays
     pc.host().cancel_add();

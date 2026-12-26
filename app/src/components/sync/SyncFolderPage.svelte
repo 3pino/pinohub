@@ -11,7 +11,7 @@
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
-  import { lastSyncText, stateText, stopped, type SyncFolder } from '../../lib/sync';
+  import { lastSyncText, stateText, stopped, working, type SyncFolder } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncConfirm from './SyncConfirm.svelte';
@@ -20,11 +20,7 @@
 
   const removing = $derived(folder.removing);
   /** What runs now and is to be waited for. */
-  const working = $derived(
-    folder.state === 'pausing' || folder.state === 'reverting' || folder.state === 'removing'
-      ? stateText(folder.state)
-      : null,
-  );
+  const running = $derived(working(folder.state) || folder.state === 'removing' ? stateText(folder.state) : null);
   /** What keeps the folder from being as it should be. */
   const trouble = $derived(
     stopped(folder.state) || folder.state === 'offline' || folder.state === 'no_server'
@@ -103,7 +99,7 @@
         />
       {/snippet}
     </SettingRow>
-    <SettingRow name={working ?? lastSyncText(folder.lastSyncedMs)}>
+    <SettingRow name={running ?? lastSyncText(folder.lastSyncedMs)}>
       {#snippet control()}
         <Button
           busy={folder.state === 'syncing'}

@@ -11,6 +11,7 @@
   import { baseName, type ServerFolder, type SyncCheck } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
+  import SyncFiles from './SyncFiles.svelte';
 
   let { onclose }: { onclose: () => void } = $props();
 
@@ -93,12 +94,13 @@
     if (!root || !check || adding) return;
     adding = true;
     try {
-      if (await native.syncAdd(root, path, !check.exists)) {
+      // Not compared yet with this device's files: the share's must be none, or they are compared first
+      if (await native.syncAdd(root, path, !check.exists && check.localFiles > 0)) {
         ui.toast('同期を開始しました');
         await sync.refresh();
         onclose();
       } else {
-        // The folder of the share turned out to hold files: their counts are shown first
+        // The folder of the share turned out to hold files: what would be replaced is shown first
         await count();
         ui.toast('共有のファイルを確認してください');
       }
@@ -164,10 +166,18 @@
     <dl class="counts">
       <dt>このデバイス</dt>
       <dd>{check.localFiles} 件　{formatSize(check.localBytes)}</dd>
-      <!-- A folder of the share which is not synchronised yet may hold files: they are not counted -->
-      {#if check.exists}
+      <!-- A server which cannot count a folder before it is registered: no number rather than 0 -->
+      {#if check.remoteKnown}
         <dt>共有</dt>
         <dd>{check.remoteFiles} 件{check.remoteFiles > 0 ? `　${formatSize(check.remoteBytes)}` : ''}</dd>
+      {/if}
+      {#if check.exists && check.localOnly > 0}
+        <dt>共有に追加</dt>
+        <dd>{check.localOnly} 件</dd>
+      {/if}
+      {#if check.exists && check.remoteOnly > 0}
+        <dt>このデバイスに追加</dt>
+        <dd>{check.remoteOnly} 件</dd>
       {/if}
       {#if check.different > 0}
         <dt>共有の内容に置き換え</dt>
@@ -180,6 +190,12 @@
         <dd>{POLICY_TEXT[check.policy]}</dd>
       {/if}
     </dl>
+    {#if check.different > 0}
+      {@const paths = check.differentPaths}
+      {#key check}
+        <SyncFiles load={async () => paths.map((path) => ({ path }))} />
+      {/key}
+    {/if}
     {#if check.tools.length > 0}
       <StatusLine kind="warn" icon={TriangleAlert}>{check.tools.join('、')} が同期しているフォルダです</StatusLine>
     {/if}

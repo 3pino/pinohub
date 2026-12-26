@@ -23,7 +23,7 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
 
 describe('a folder row', () => {
   it('says what wants the user first', () => {
-    const confirm = { token: 't', source: 'this' as const, deleted: 1, changed: 0, rolledBack: false };
+    const confirm = { token: 't', source: 'this' as const, deleted: 1, changed: 0, rolledBack: false, joining: false };
     expect(rowStatus(folder()).text).toBe('最新');
     expect(rowStatus(folder({ conflicts: 2 })).text).toBe('競合 2 件');
     expect(rowStatus(folder({ state: 'confirm', confirm, conflicts: 2 })).text).toBe('確認が必要');
@@ -45,14 +45,13 @@ describe('a folder row', () => {
 });
 
 it('words a large change', () => {
-  expect(confirmText({ token: 't', source: 'this', deleted: 240, changed: 0, rolledBack: false })).toBe(
-    'このデバイス → 共有　削除 240 件',
-  );
+  const confirm = { token: 't', deleted: 0, changed: 0, rolledBack: false, joining: false };
+  expect(confirmText({ ...confirm, source: 'this', deleted: 240 })).toBe('このデバイス → 共有　削除 240 件');
   // The same changes, asked about again as they arrive here, are not taken for the share's own
-  expect(confirmText({ token: 't', source: 'server', deleted: 3, changed: 0, rolledBack: false })).toBe(
-    '共有 → このデバイス　削除 3 件',
-  );
-  expect(confirmText({ token: 't', source: 'share', deleted: 3, changed: 40, rolledBack: false })).toBe('共有　削除 3 件・変更 40 件');
+  expect(confirmText({ ...confirm, source: 'server', deleted: 3 })).toBe('共有 → このデバイス　削除 3 件');
+  expect(confirmText({ ...confirm, source: 'share', deleted: 3, changed: 40 })).toBe('共有　削除 3 件・変更 40 件');
+  // Right after adding, nothing was changed by anyone
+  expect(confirmText({ ...confirm, source: 'server', changed: 40, joining: true })).toBe('内容が違うファイル 40 件');
 });
 
 it('writes a date with the year only when it is another one', () => {

@@ -24,9 +24,12 @@ pub(crate) struct Record {
     /// It was asked to be removed; finished at the next start if Pinohub ended first.
     #[serde(default)]
     pub removing: bool,
-    /// An 「元に戻す」 was asked and no cycle has completed since.
+    /// An 「元に戻す」 was asked and is not complete.
     #[serde(default)]
     pub reverting: bool,
+    /// It was asked right after the folder was added: 「このデバイスの内容にする」.
+    #[serde(default)]
+    pub keeping: bool,
     pub added_ms: i64,
     /// When a cycle last came through.
     #[serde(default)]
@@ -142,6 +145,7 @@ mod tests {
             paused: true,
             removing: false,
             reverting: true,
+            keeping: true,
             added_ms: 1,
             last_synced_ms: None,
         };

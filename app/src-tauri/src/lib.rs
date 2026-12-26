@@ -191,6 +191,7 @@ pub fn run() {
             sync::sync_resolve,
             sync::sync_history,
             sync::sync_versions,
+            sync::sync_affected,
             sync::sync_restore,
         ]);
     #[cfg(not(any(windows, target_os = "linux")))]

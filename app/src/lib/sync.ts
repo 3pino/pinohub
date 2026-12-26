@@ -6,6 +6,7 @@ export type SyncState =
   | 'pausing'
   | 'paused'
   | 'reverting'
+  | 'keeping'
   | 'confirm'
   | 'offline'
   | 'no_server'
@@ -28,6 +29,8 @@ export interface Confirm {
   changed: number;
   /** The server is in an earlier state than this device has seen. */
   rolledBack: boolean;
+  /** The folder has just been added: the files differ, and neither side is a change of the other. */
+  joining: boolean;
 }
 
 export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
@@ -67,9 +70,15 @@ export interface SyncCheck {
   exists: boolean;
   localFiles: number;
   localBytes: number;
+  /** Whether the share's side is counted. */
+  remoteKnown: boolean;
   remoteFiles: number;
   remoteBytes: number;
+  /** Compared only when `exists`: other contents on both sides, and the files one side only has. */
   different: number;
+  differentPaths: string[];
+  localOnly: number;
+  remoteOnly: number;
   unsyncable: number;
   tools: string[];
   /** How the folder of the share settles conflicts, when it is one already. */
@@ -125,6 +134,18 @@ export interface ConflictDetail {
   currentVersion: string | null;
 }
 
+export interface SyncVersions {
+  versions: SyncVersion[];
+  /** What to ask the older ones with; null: there are no more. */
+  next: string | null;
+}
+
+/** One file of a large change which waits, or which adding a folder would replace. */
+export interface AffectedFile {
+  path: string;
+  deleted?: boolean;
+}
+
 export interface SyncProblem {
   path: string;
   kind: string;
@@ -138,6 +159,7 @@ const STATE_TEXT: Record<SyncState, string> = {
   pausing: '停止処理中',
   paused: '一時停止中',
   reverting: '元に戻す処理中',
+  keeping: 'このデバイスの内容を反映中',
   confirm: '確認が必要',
   offline: '接続できません',
   no_server: 'サーバー未設定',
@@ -161,8 +183,13 @@ const STOPPED: readonly SyncState[] = [
   'failed',
 ];
 
+const WORKING: readonly SyncState[] = ['pausing', 'reverting', 'keeping'];
+
 /** Nothing is synchronised until a person does something. */
 export const stopped = (state: SyncState) => STOPPED.includes(state);
+
+/** What runs now and is to be waited for. */
+export const working = (state: SyncState) => WORKING.includes(state);
 
 export const stateText = (state: SyncState) => STATE_TEXT[state] ?? state;
 
@@ -171,9 +198,7 @@ export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
 /** The word at the right of a folder's row. */
 export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.state === 'removing') return { text: stateText('removing'), tone: 'muted' };
-  if (folder.state === 'pausing' || folder.state === 'reverting') {
-    return { text: stateText(folder.state), tone: 'busy' };
-  }
+  if (WORKING.includes(folder.state)) return { text: stateText(folder.state), tone: 'busy' };
   if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
   if (stopped(folder.state)) return { text: stateText(folder.state), tone: 'warn' };
   if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
@@ -203,6 +228,8 @@ const SOURCE_TEXT: Record<Confirm['source'], string> = {
 
 /** 「このデバイス → 共有　削除 240 件」 */
 export function confirmText(confirm: Confirm): string {
+  // Right after a folder was added nothing was changed by anyone: the two sides differ
+  if (confirm.joining) return `内容が違うファイル ${confirm.changed} 件`;
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
     confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',
@@ -224,6 +251,9 @@ const PROBLEM_TEXT: Record<string, string> = {
   blocked: '書き込めません',
   bad_server_entry: 'サーバーの内容が不正',
   rejected: 'サーバーが拒否',
+  server_no_space: 'サーバーの空き容量不足',
+  server_permission: 'サーバーで書き込めません',
+  server_failed: 'サーバーで失敗',
   failed: '読み書きに失敗',
 };
 

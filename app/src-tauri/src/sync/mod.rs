@@ -25,7 +25,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
 use self::host::{
-    Change, Check, ConflictDetail, ConflictSummary, Options, ServerFolder, SyncHost, VersionView,
+    Affected, Change, Check, ConflictDetail, ConflictSummary, Options, ServerFolder, SyncHost,
+    Versions,
 };
 use self::news::Told;
 use self::remote::{lock, Server};
@@ -356,10 +357,10 @@ pub async fn sync_add(
     sync: State<'_, SyncApp>,
     root: String,
     path: String,
-    seen_new: bool,
+    if_empty: bool,
 ) -> Result<bool, String> {
     sync.picked.check(&root)?;
-    blocking(sync, move |host| host.add(&root, &path, seen_new)).await
+    blocking(sync, move |host| host.add(&root, &path, if_empty)).await
 }
 
 #[tauri::command]
@@ -483,8 +484,22 @@ pub async fn sync_versions(
     sync: State<'_, SyncApp>,
     id: String,
     path: String,
-) -> Result<Vec<VersionView>, String> {
-    blocking(sync, move |host| host.versions(&id, &path)).await
+    before: Option<String>,
+) -> Result<Versions, String> {
+    blocking(sync, move |host| {
+        host.versions(&id, &path, before.as_deref())
+    })
+    .await
+}
+
+/// The files of the large change which waits.
+#[tauri::command]
+pub async fn sync_affected(
+    sync: State<'_, SyncApp>,
+    id: String,
+    token: String,
+) -> Result<Vec<Affected>, String> {
+    blocking(sync, move |host| host.affected(&id, &token)).await
 }
 
 #[tauri::command]

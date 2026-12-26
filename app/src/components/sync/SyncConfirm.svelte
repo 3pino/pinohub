@@ -1,4 +1,7 @@
-<!-- A large change which waits: 「反映」 lets it happen, 「元に戻す」 brings back what it would remove or replace. -->
+<!--
+  A large change which waits: 「反映」 lets it happen, 「元に戻す」 brings back what it would remove or replace. Right after a
+  folder was added the two sides only differ, and one of the two contents is chosen.
+-->
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Button from '@3pino/ui-kit-web/Button.svelte';
@@ -7,6 +10,7 @@
   import { confirmText, type Confirm, type SyncFolder } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
+  import SyncFiles from './SyncFiles.svelte';
 
   let { folder }: { folder: SyncFolder } = $props();
 
@@ -39,22 +43,33 @@
     await run('apply', () => native.syncApprove(folder.id, token));
   }
 
+  /** What is asked before 「元に戻す」 replaces files. Bringing back deleted ones takes nothing away: not asked. */
+  function question(confirm: Confirm) {
+    if (confirm.joining) {
+      return {
+        title: 'このデバイスの内容にしますか？',
+        body: `内容が違うファイル ${confirm.changed} 件が、他のデバイスにも反映されます。`,
+        okLabel: 'このデバイスの内容にする',
+      };
+    }
+    if (confirm.changed === 0) return null;
+    return {
+      title: `変更 ${confirm.changed} 件を元に戻しますか？`,
+      body: REPLACED[confirm.source],
+      okLabel: '元に戻す',
+    };
+  }
+
   async function revert() {
     const confirm = folder.confirm;
     if (!confirm || busy) return;
-    // Bringing back what was deleted takes nothing away; replacing changed files does
-    if (confirm.changed > 0) {
-      const ok = await ui.confirm({
-        title: `変更 ${confirm.changed} 件を元に戻しますか？`,
-        body: REPLACED[confirm.source],
-        okLabel: '元に戻す',
-        danger: true,
-      });
-      if (!ok || busy) return;
-    }
+    const ask = question(confirm);
+    if (ask && (!(await ui.confirm({ ...ask, danger: true })) || busy)) return;
     await run('revert', async () => {
       // Not complete: the folder's state says so until it is
-      if (await native.syncRevert(folder.id, confirm.token)) ui.toast('元に戻しました');
+      if (await native.syncRevert(folder.id, confirm.token)) {
+        ui.toast(confirm.joining ? 'このデバイスの内容にしました' : '元に戻しました');
+      }
     });
   }
 </script>
@@ -68,11 +83,26 @@
         <div class="detail">{confirmText(folder.confirm)}</div>
         {#if folder.confirm.rolledBack}<div class="detail">サーバーが以前の状態に戻っています</div>{/if}
       </div>
-      <div class="row actions">
-        <Button variant="ghost" class="apply" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>反映</Button>
-        <Button variant="primary" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}>元に戻す</Button>
+      <!-- The one on the right loses nothing on other devices -->
+      <div class="row row-wrap actions">
+        {#if folder.confirm.joining}
+          <Button variant="ghost" class="replace" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}
+            >このデバイスの内容にする</Button
+          >
+          <Button variant="primary" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>共有の内容にする</Button>
+        {:else}
+          <Button variant="ghost" class="replace" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>反映</Button>
+          <Button variant="primary" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}>元に戻す</Button>
+        {/if}
       </div>
     </div>
+    <!-- Of a change of the share itself the server tells the numbers only -->
+    {#if folder.confirm.source !== 'share'}
+      {@const token = folder.confirm.token}
+      {#key token}
+        <SyncFiles load={() => native.syncAffected(folder.id, token)} />
+      {/key}
+    {/if}
   </div>
 {/if}
 
@@ -91,9 +121,10 @@
     font-size: var(--fs-sm);
   }
   .actions {
+    justify-content: flex-end;
     margin-left: auto;
   }
-  .actions :global(.btn.apply) {
+  .actions :global(.btn.replace) {
     color: var(--danger);
   }
 </style>

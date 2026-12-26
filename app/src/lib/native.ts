@@ -11,7 +11,8 @@ import type {
   SyncChange,
   SyncCheck,
   SyncProblem,
-  SyncVersion,
+  SyncVersions,
+  AffectedFile,
   SyncView,
 } from './sync';
 import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
@@ -460,7 +461,8 @@ export const native = {
   /** What adding `root` as `path` of the share would do; changes nothing. */
   syncCheck: (root: string, path: string) => call<SyncCheck>('sync_check', { root, path }),
   /** false: the folder of the share has files which the counts did not show; nothing was added. */
-  syncAdd: (root: string, path: string, seenNew: boolean) => call<boolean>('sync_add', { root, path, seenNew }),
+  /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
+  syncAdd: (root: string, path: string, ifEmpty: boolean) => call<boolean>('sync_add', { root, path, ifEmpty }),
   syncCancelAdd: () => call<void>('sync_cancel_add'),
   syncOpen: (id: string) => call<void>('sync_open', { id }),
   /** null: every folder. */
@@ -481,7 +483,10 @@ export const native = {
   syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
     call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
   syncHistory: (id: string) => call<SyncChange[]>('sync_history', { id }),
-  syncVersions: (id: string, path: string) => call<SyncVersion[]>('sync_versions', { id, path }),
+  /** `before`: the `next` of the page of the newer ones. */
+  syncVersions: (id: string, path: string, before: string | null) =>
+    call<SyncVersions>('sync_versions', { id, path, before }),
+  syncAffected: (id: string, token: string) => call<AffectedFile[]>('sync_affected', { id, token }),
   syncRestore: (id: string, path: string, version: string, currentVersion: string | null) =>
     call<void>('sync_restore', { id, path, version, currentVersion }),
 };

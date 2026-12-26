@@ -18,13 +18,13 @@ use pinohub_sync_core::protocol::{
     path as names, Author, ConflictPolicy, Content, EntryKind, FolderInfo, FolderSettings, Via,
 };
 use pinohub_sync_core::{
-    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Observer, Remote, Runner,
-    Status, Step, SyncReport, Triggers,
+    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Observer, Remote,
+    RemoteError, Runner, Status, Step, SyncReport, Triggers,
 };
 use serde::Serialize;
 
 use super::detect;
-use super::remote::{error_text, lock, LinkRemote, NewFolder, Server};
+use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
 use super::view::{folder_view, Live, Parts, ProblemView, SyncView};
 
@@ -100,10 +100,16 @@ pub(crate) struct Check {
     pub exists: bool,
     pub local_files: u64,
     pub local_bytes: u64,
+    /// Whether the share's side is counted; a server may not be able to without registering.
+    pub remote_known: bool,
     pub remote_files: u64,
     pub remote_bytes: u64,
-    /// Paths with other contents on both sides.
+    /// Compared only with a folder of the share which is registered (`exists`): paths with other contents on both
+    /// sides, and the files which one side only has.
     pub different: u64,
+    pub different_paths: Vec<String>,
+    pub local_only: u64,
+    pub remote_only: u64,
     pub unsyncable: u64,
     /// Other synchronisation tools which keep the folder.
     pub tools: Vec<&'static str>,
@@ -148,6 +154,23 @@ pub(crate) struct VersionView {
     /// None: the deletion.
     pub size: Option<u64>,
     pub current: bool,
+}
+
+/// A page of the versions of a file, the newest first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Versions {
+    pub versions: Vec<VersionView>,
+    /// What to ask the older ones with; None: there are no more.
+    pub next: Option<String>,
+}
+
+/// One file of a large change which waits.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Affected {
+    pub path: String,
+    pub deleted: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -258,15 +281,14 @@ fn note_cycle(record: &mut Record, complete: bool, server: &str, now: i64) -> bo
     if !complete {
         return moved;
     }
-    let reverted = std::mem::take(&mut record.reverting);
     // not written again and again while files keep changing
     let synced = record
         .last_synced_ms
-        .is_none_or(|at| moved || reverted || !(0..60_000).contains(&(now - at)));
+        .is_none_or(|at| moved || !(0..60_000).contains(&(now - at)));
     if synced {
         record.last_synced_ms = Some(now);
     }
-    moved || reverted || synced
+    moved || synced
 }
 
 /// The PC slept between two ticks: the wall clock, which goes on while it sleeps, ran much further than the tick
@@ -502,7 +524,7 @@ impl Inner {
     }
 
     /// A cycle of a folder ended.
-    fn reported(&self, id: &str, result: Result<SyncReport, EngineError>) {
+    fn reported(self: &Arc<Self>, id: &str, result: Result<SyncReport, EngineError>) {
         let Some(folder) = self.find(id) else {
             return;
         };
@@ -526,7 +548,36 @@ impl Inner {
                 }
             }
         }
+        self.check_undo(&folder);
         self.changed();
+    }
+
+    /// Notes that an 「元に戻す」 is complete, once the engine says that nothing of it is left.
+    fn check_undo(self: &Arc<Self>, folder: &Arc<Folder>) {
+        if !lock(&folder.record).reverting {
+            return;
+        }
+        // The engine is asked on its thread, which this may be: not waited for
+        let (inner, held) = (Arc::downgrade(self), folder.clone());
+        if let Some(runner) = &*lock(&folder.runner) {
+            runner.run(move |engine| {
+                if let (Ok(false), Some(inner)) = (engine.undo_waits(), inner.upgrade()) {
+                    inner.note_undo(&held, false);
+                    inner.changed();
+                }
+            });
+        }
+    }
+
+    fn note_undo(&self, folder: &Folder, reverting: bool) {
+        {
+            let mut record = lock(&folder.record);
+            record.reverting = reverting;
+            record.keeping &= reverting;
+        }
+        if let Err(e) = self.save() {
+            crate::diag::warn("sync", &e);
+        }
     }
 
     fn finish_removal(&self, folder: &Arc<Folder>) {
@@ -535,7 +586,8 @@ impl Inner {
             // No further cycle starts while the running one is waited for
             runner.set_triggers(Triggers::default());
             let (live, changed) = (folder.live.clone(), self.options.changed.clone());
-            runner.run(move |engine| {
+            // The running cycle ends at the next file
+            runner.interrupt_then(move |engine| {
                 let _ = engine.set_paused(true);
                 lock(&live).pausing = false;
                 changed();
@@ -729,9 +781,8 @@ impl SyncHost {
                     live.fresh_ms = now_ms();
                 }
             }
-            // Runs once the running cycle, if any, has ended
             let (live, changed) = (folder.live.clone(), self.inner.options.changed.clone());
-            runner.run(move |engine| {
+            let task = move |engine: &mut Engine| {
                 if let Err(e) = engine.set_paused(paused) {
                     crate::diag::warn("sync", &format!("cannot pause: {}", engine_kind(&e)));
                 }
@@ -739,7 +790,13 @@ impl SyncHost {
                     lock(&live).pausing = false;
                     changed();
                 }
-            });
+            };
+            // Switching off ends the running cycle at the next file
+            if paused {
+                runner.interrupt_then(task);
+            } else {
+                runner.run(task);
+            }
             runner.set_triggers(triggers_of(self.inner.options.triggers, paused));
             if !paused {
                 runner.sync_now();
@@ -807,30 +864,25 @@ impl SyncHost {
         let folder = self.folder(id)?;
         let token = token.to_owned();
         let (inner, held) = (Arc::downgrade(&self.inner), folder.clone());
-        // On the engine's thread, so that no other cycle ends between these
+        // On the engine's thread, so that no cycle ends between these
         let reverted = self.ask(&folder, move |engine| {
-            let note = |reverting: bool| {
-                lock(&held.record).reverting = reverting;
-                if let Some(Err(e)) = inner.upgrade().map(|inner| inner.save()) {
-                    crate::diag::warn("sync", &e);
-                }
+            let Some(inner) = inner.upgrade() else {
+                return engine.revert(&token).map(|_| false);
             };
+            let keeping = matches!(engine.pending_confirmation(), Ok(Some(c)) if c.joining);
+            lock(&held.record).keeping = keeping;
             // Written down first: it is said also after Pinohub ended half way
-            note(true);
-            let result = engine.revert(&token);
-            match result {
+            inner.note_undo(&held, true);
+            match engine.revert(&token) {
                 Ok(report) => {
-                    let done = report.status == Status::UpToDate;
-                    if let Some(inner) = inner.upgrade() {
-                        inner.reported(&held.id, Ok(report));
-                    }
-                    Ok(done)
+                    let waits = engine.undo_waits().unwrap_or(true);
+                    inner.note_undo(&held, waits);
+                    inner.reported(&held.id, Ok(report));
+                    Ok(!waits)
                 }
                 Err(e) => {
-                    // These leave nothing to be finished
-                    if matches!(e, EngineError::Stale | EngineError::Remote(_)) {
-                        note(false);
-                    }
+                    let waits = engine.undo_waits().unwrap_or(true);
+                    inner.note_undo(&held, waits);
                     Err(e)
                 }
             }
@@ -989,22 +1041,37 @@ impl SyncHost {
             None => preview(&config, &NewFolder),
         }
         .map_err(|e| engine_text(&e))?;
+        // A folder of the share which is not registered is counted without registering it
+        let (remote_known, remote_files, remote_bytes) = match &existing {
+            Some(_) => (true, found.remote_files, found.remote_bytes),
+            None => match remote.share_summary(path) {
+                Ok(share) => (true, share.files, share.bytes),
+                // A server which cannot count so
+                Err(e) if is_unsupported(&e) || e == RemoteError::NotFound => (false, 0, 0),
+                Err(e) => return Err(error_text(&e)),
+            },
+        };
         Ok(Check {
             exists: existing.is_some(),
             local_files: found.local_files,
             local_bytes: found.local_bytes,
-            remote_files: found.remote_files,
-            remote_bytes: found.remote_bytes,
+            remote_known,
+            remote_files,
+            remote_bytes,
             different: found.different,
+            different_paths: found.different_paths,
+            local_only: found.local_only,
+            remote_only: found.remote_only,
             unsyncable: found.unsyncable.len() as u64,
             tools: detect::other_tools(&root, &detect::onedrive_folders()),
             policy: existing.map(|f| f.settings.conflict),
         })
     }
 
-    /// Adds a folder and starts synchronising it. `seen_new`: the user was told that the server folder is new. When it
-    /// turns out to hold files, nothing is added (false), so that the user sees their counts first.
-    pub fn add(&self, root: &str, path: &str, seen_new: bool) -> Result<bool, String> {
+    /// Adds a folder and starts synchronising it. `if_empty`: the folder of the share was not compared with this
+    /// device's, which holds files. When the share's turns out to hold files too, nothing is added (false), so that
+    /// the user sees first what would be replaced.
+    pub fn add(&self, root: &str, path: &str, if_empty: bool) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {
             return Err(UNREADABLE.into());
@@ -1027,7 +1094,7 @@ impl SyncHost {
                 info
             }
         };
-        if seen_new && info.files > 0 {
+        if if_empty && info.files > 0 {
             return Ok(false);
         }
         if !usable_id(&info.id) {
@@ -1042,6 +1109,7 @@ impl SyncHost {
             paused: false,
             removing: false,
             reverting: false,
+            keeping: false,
             added_ms: now_ms(),
             last_synced_ms: None,
         });
@@ -1212,12 +1280,15 @@ impl SyncHost {
             .collect())
     }
 
-    pub fn versions(&self, id: &str, path: &str) -> Result<Vec<VersionView>, String> {
+    /// A page of the versions of a file. `before`: the `next` of the page of the newer ones.
+    pub fn versions(&self, id: &str, path: &str, before: Option<&str>) -> Result<Versions, String> {
         let folder = self.folder(id)?;
-        Ok(folder
+        let page = folder
             .remote
-            .versions(id, path)
-            .map_err(|e| error_text(&e))?
+            .versions_page(id, path, before)
+            .map_err(|e| error_text(&e))?;
+        let versions = page
+            .versions
             .into_iter()
             .map(|v| VersionView {
                 who: who(&v.author, &self.inner.options.device),
@@ -1225,6 +1296,27 @@ impl SyncHost {
                 version: v.version,
                 at_ms: v.at_ms,
                 current: v.current,
+            })
+            .collect();
+        Ok(Versions {
+            versions,
+            next: page.next,
+        })
+    }
+
+    /// The files of the large change shown with `token`; none for a change of the share itself, of which the server
+    /// tells the numbers only.
+    pub fn affected(&self, id: &str, token: &str) -> Result<Vec<Affected>, String> {
+        let folder = self.folder(id)?;
+        let token = token.to_owned();
+        let paths = self
+            .ask(&folder, move |engine| engine.pending_paths(&token))?
+            .map_err(|e| engine_text(&e))?;
+        Ok(paths
+            .into_iter()
+            .map(|p| Affected {
+                path: p.path,
+                deleted: p.deleted,
             })
             .collect())
     }
@@ -1251,8 +1343,8 @@ impl SyncHost {
         Ok(())
     }
 
-    /// Stops the automatic cycles and waits, up to `wait`, for the running ones: before Pinohub ends. The engines are
-    /// safe to kill at any point; this only lets a file which is being replaced be put in place.
+    /// Stops the automatic cycles and waits, up to `wait`, for the running ones to end: before Pinohub ends. The
+    /// engines are safe to kill at any point; this only lets a file which is being replaced be put in place.
     pub fn quiesce(&self, wait: Duration) {
         let (done, finished) = mpsc::channel();
         let mut waiting = 0;
@@ -1260,7 +1352,8 @@ impl SyncHost {
             if let Some(runner) = &*lock(&folder.runner) {
                 runner.set_triggers(Triggers::default());
                 let done = done.clone();
-                runner.run(move |_| {
+                // A running cycle ends at the next file; the next start goes on
+                runner.interrupt_then(move |_| {
                     let _ = done.send(());
                 });
                 waiting += 1;
@@ -1322,18 +1415,16 @@ mod tests {
             server: "http://s".into(),
             paused: false,
             removing: false,
-            reverting: true,
+            reverting: false,
+            keeping: false,
             added_ms: 0,
             last_synced_ms: None,
         };
         // A cycle which left something: what fails every time does not look synchronised
         assert!(!note_cycle(&mut record, false, "http://s", 1_000_000));
-        assert_eq!((record.last_synced_ms, record.reverting), (None, true));
+        assert_eq!(record.last_synced_ms, None);
         assert!(note_cycle(&mut record, true, "http://s", 2_000_000));
-        assert_eq!(
-            (record.last_synced_ms, record.reverting),
-            (Some(2_000_000), false)
-        );
+        assert_eq!(record.last_synced_ms, Some(2_000_000));
         // Not saved again within a minute, but for another address of the server
         assert!(!note_cycle(&mut record, true, "http://s", 2_030_000));
         assert!(note_cycle(&mut record, false, "http://t", 2_040_000));

@@ -42,6 +42,7 @@ fn state_text(state: &str) -> &str {
         "paused" => "一時停止中",
         "pausing" => "停止処理中",
         "reverting" => "元に戻す処理中",
+        "keeping" => "このデバイスの内容を反映中",
         "confirm" => "確認が必要",
         "offline" => "接続できません",
         "no_server" => "サーバー未設定",

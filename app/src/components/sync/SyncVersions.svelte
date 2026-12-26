@@ -14,19 +14,38 @@
   let { folder, path }: { folder: SyncFolder; path: string } = $props();
 
   let versions = $state<SyncVersion[] | null>(null);
+  /** What to ask the older ones with. */
+  let next = $state<string | null>(null);
+  let older = $state(false);
   let error = $state<string | null>(null);
   /** The version which is being made current. */
   let busy = $state<string | null>(null);
 
   async function load() {
     try {
-      versions = await native.syncVersions(folder.id, path);
+      const page = await native.syncVersions(folder.id, path, null);
+      versions = page.versions;
+      next = page.next;
       error = null;
     } catch (e) {
       error = errorText(e);
     }
   }
   onMount(() => void load());
+
+  async function more() {
+    if (!next || older || busy) return;
+    older = true;
+    try {
+      const page = await native.syncVersions(folder.id, path, next);
+      versions = [...(versions ?? []), ...page.versions];
+      next = page.next;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      older = false;
+    }
+  }
 
   async function restore(version: SyncVersion) {
     busy = version.version;
@@ -56,11 +75,14 @@
           {#if v.current}
             <span class="current">現在</span>
           {:else if v.size !== null}
-            <Button busy={busy === v.version} disabled={busy !== null} onclick={() => restore(v)}>戻す</Button>
+            <Button busy={busy === v.version} disabled={busy !== null || older} onclick={() => restore(v)}>戻す</Button>
           {/if}
         {/snippet}
       </SettingRow>
     {/each}
+    {#if next}
+      <div><Button busy={older} disabled={busy !== null} onclick={more}>続きを表示</Button></div>
+    {/if}
   {/if}
 </Page>
 

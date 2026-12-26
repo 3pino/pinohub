@@ -7,9 +7,11 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pinohub_sync_core::protocol::api::{
     code, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder,
-    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder,
+    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
 };
-use pinohub_sync_core::protocol::{Conflict, Cursor, Entry, FolderInfo, FolderSettings, Version};
+use pinohub_sync_core::protocol::{
+    Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareSummary, Version,
+};
 use pinohub_sync_core::{HttpRemote, Remote, RemoteError};
 use reqwest::blocking::Client;
 
@@ -169,6 +171,19 @@ impl Remote for LinkRemote {
         self.call(|r| r.versions(folder, path))
     }
 
+    fn versions_page(
+        &self,
+        folder: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> Result<VersionList, RemoteError> {
+        self.call(|r| r.versions_page(folder, path, before))
+    }
+
+    fn share_summary(&self, path: &str) -> Result<ShareSummary, RemoteError> {
+        self.call(|r| r.share_summary(path))
+    }
+
     fn restore(&self, folder: &str, request: &RestoreRequest) -> Result<Entry, RemoteError> {
         self.call(|r| r.restore(folder, request))
     }
@@ -235,6 +250,9 @@ impl Remote for NewFolder {
         Err(RemoteError::NotFound)
     }
     fn versions(&self, _: &str, _: &str) -> Result<Vec<Version>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn share_summary(&self, _: &str) -> Result<ShareSummary, RemoteError> {
         Err(RemoteError::NotFound)
     }
     fn restore(&self, _: &str, _: &RestoreRequest) -> Result<Entry, RemoteError> {
