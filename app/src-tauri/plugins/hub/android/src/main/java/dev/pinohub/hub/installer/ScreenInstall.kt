@@ -13,9 +13,10 @@ import java.util.concurrent.ConcurrentHashMap
 
 /**
  * The apps screen's installs (development/installer.md), in the core's process. A running app saves and interrupts
- * right before its `pm install`. One install can take several calls: it stops to ask about work that started since the
- * screen's question and, for pinohub itself, for the screen to save; the checked APK is held for the next call
- * (`resume`) until [discard].
+ * right before its `pm install`; one that does not save from the background is brought to the front and asked again
+ * ([FrontSave]). One install can take several calls: it stops to ask about work that started since the screen's
+ * question, about updating an app that cannot save and, for pinohub itself, for the screen to save; the checked APK is
+ * held for the next call (`resume`) until [discard].
  */
 object ScreenInstall {
     private const val TAG = "ScreenInstall"
@@ -41,6 +42,7 @@ object ScreenInstall {
 
     /**
      * Installs or updates a catalog app. `{ ok: true, version }`, `{ ok: false, code: "confirm", apps }`,
+     * `{ ok: false, code: "unsaved", name }` (it did not save: with `discard`, it is updated all the same),
      * `{ ok: false, code: "save" }` (pinohub's own: the screen saves, and calls again) or `{ ok: false, code, message }`.
      * Updating pinohub itself ends both processes when Android replaces it.
      */
@@ -64,7 +66,7 @@ object ScreenInstall {
             val answer = if (entry.id == UpdateRules.SELF) {
                 installSelf(ctx, entry, got, confirmed, a, progress)
             } else {
-                replace(ctx, entry, got, confirmed, progress)
+                replace(ctx, entry, got, confirmed, progress, discard = a.optBoolean("discard"))
             }
             keep = answer.optString("code") in KEPT
             return answer
@@ -98,32 +100,65 @@ object ScreenInstall {
         SelfUpdate.askReopen(ctx.filesDir, Hub.versionName())
     }
 
-    /** Has the app save and interrupt, and installs. [beforeInstall] runs once it has, right before `pm install`. */
+    /**
+     * Has the app save and interrupt, and installs; with [discard], also when it could not save. [beforeInstall] runs
+     * once it may be installed, right before `pm install`.
+     */
     private fun replace(
         ctx: Context,
         entry: Catalog.Entry,
         ready: Held,
         confirmed: Map<String, String>,
         progress: Installer.Progress,
+        discard: Boolean = false,
         beforeInstall: () -> Unit = {},
     ): JSONObject {
+        /** Set once the app was brought to the front: whether pinohub's screen was on screen until then. */
+        var cameFromScreen: Boolean? = null
+        var installed = false
         try {
             Installer.installFetched(ctx, entry, ready.latest, ready.apk, progress) {
-                val gate = Survey.gate(entry, RunningApps.prepare(ctx, entry.pkg, confirmed[entry.id]))
-                if (gate != Survey.Gate.Go) throw Stopped(gate)
+                val gate = FrontSave.save(
+                    FrontSave.App(
+                        prepare = { prepare(ctx, entry, confirmed[entry.id]) },
+                        visible = { RunningApps.windowVisible(ctx, entry.pkg) },
+                        open = {
+                            AppLog.i(TAG, "${entry.id}: brought to the front to save")
+                            cameFromScreen = RunningApps.screenVisible(ctx)
+                            RunningApps.open(ctx, entry.pkg)
+                        },
+                    ),
+                )
+                if (discard && FrontSave.notSaved(gate)) {
+                    AppLog.w(TAG, "${entry.id}: updated without saving, as the user said")
+                } else if (gate != Survey.Gate.Go) {
+                    throw Stopped(gate)
+                }
                 beforeInstall()
             }
+            installed = true
         } catch (s: Stopped) {
             return when (val gate = s.gate) {
                 is Survey.Gate.Ask -> confirm(listOf(gate.work))
                 is Survey.Gate.Stop -> {
-                    AppLog.w(TAG, "${entry.id} is not installed: ${gate.code}")
-                    failure(gate.code, gate.message)
+                    AppLog.w(TAG, "${entry.id} is not installed: ${gate.code} (${gate.detail})")
+                    // The screen asks whether to update without saving
+                    val code = if (FrontSave.notSaved(gate)) UNSAVED else gate.code
+                    failure(code, gate.message).put("name", entry.name)
                 }
                 Survey.Gate.Go -> throw s
             }
+        } finally {
+            // Back to pinohub's screen. After an install, only if the user was there: else what was on screen returns
+            if (cameFromScreen == true || (cameFromScreen == false && !installed)) RunningApps.open(ctx, ctx.packageName)
         }
         return JSONObject().put("ok", true).put("version", ready.latest.version)
+    }
+
+    private fun prepare(ctx: Context, entry: Catalog.Entry, confirmed: String?): Survey.Gate {
+        val gate = Survey.gate(entry, RunningApps.prepare(ctx, entry.pkg, confirmed))
+        if (gate is Survey.Gate.Stop) AppLog.w(TAG, "${entry.id} did not prepare: ${gate.code} (${gate.detail})")
+        return gate
     }
 
     private fun installSelf(
@@ -180,6 +215,8 @@ object ScreenInstall {
     private fun failure(code: String, message: String) =
         JSONObject().put("ok", false).put("code", code).put("message", message)
 
+    private const val UNSAVED = "unsaved"
+
     /** The answers after which the screen calls again. */
-    private val KEPT = setOf("confirm", "save")
+    private val KEPT = setOf("confirm", "save", UNSAVED)
 }
