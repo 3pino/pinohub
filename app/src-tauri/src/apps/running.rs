@@ -45,7 +45,7 @@ const OVER_PINOHUB: [&str; 3] = ["call", "send", "transfer"];
 
 /// How often the work that holds Pinohub's restart back is looked at (Linux).
 #[cfg(any(target_os = "linux", test))]
-const LOOK: Duration = Duration::from_secs(5);
+pub const LOOK: Duration = Duration::from_secs(5);
 /// How long after what must not be lost could not be saved before the next try, as the plugin waits by itself.
 #[cfg(any(target_os = "linux", test))]
 const SAVE_AGAIN: Duration = Duration::from_secs(5 * 60);
@@ -351,13 +351,35 @@ fn restart_or_wait(os: &impl LinuxOs, confirmed: &Confirmed) -> bool {
     false
 }
 
+/// Linux: whether restarting Pinohub now would cut what the user did not agree to, or an install that goes on.
+#[cfg(any(target_os = "linux", test))]
+fn would_cut(os: &impl LinuxOs, confirmed: &Confirmed) -> bool {
+    os.installing() || !unconfirmed(os, &[SELF_ID], confirmed).is_empty()
+}
+
+/// Linux: the plugin restarts Pinohub by itself into a program that replaced it when no screen asks for that (the window
+/// was closed during the update, or the package was installed by hand), and knows only Pinohub's own work. One look at
+/// it: `hold`, taken with `take`, keeps that restart back while it would cut more.
+#[cfg(any(target_os = "linux", test))]
+pub fn hold_own_restart<H>(os: &impl LinuxOs, hold: &mut Option<H>, take: impl FnOnce() -> H) {
+    if !os.own_status().is_some_and(|own| own.replaced) {
+        *hold = None;
+        return;
+    }
+    // Held while the others are asked: one that does not answer takes longer than the plugin waits
+    hold.get_or_insert_with(take);
+    if !would_cut(os, &Confirmed::new()) {
+        *hold = None;
+    }
+}
+
 /// Linux: restarts Pinohub once nothing it would cut is left and no install goes on.
 #[cfg(any(target_os = "linux", test))]
 pub fn restart_when_clear(os: &impl LinuxOs, confirmed: &Confirmed) {
     let mut wait = LOOK;
     loop {
         os.pause(std::mem::replace(&mut wait, LOOK));
-        if os.installing() || !unconfirmed(os, &[SELF_ID], confirmed).is_empty() {
+        if would_cut(os, confirmed) {
             continue;
         }
         match os.restart_self(confirmed.get(SELF_ID).map(String::as_str)) {
@@ -1207,6 +1229,43 @@ mod tests {
             ..Default::default()
         };
         assert!(restart_or_wait(&os, &Confirmed::new()));
+    }
+
+    #[test]
+    fn linux_holds_back_a_restart_that_no_screen_asks_for() {
+        let call = || running(&[("disnans", status("disnans", &[("call", "通話中")], "d:1"))]);
+        let mut own = status(SELF_ID, &[], "p:0");
+        let mut hold = None;
+        // Its program is the one installed: the plugin does not restart it
+        let os = Script {
+            apps: call(),
+            own: Some(own.clone()),
+            tailnet: true,
+            ..Default::default()
+        };
+        hold_own_restart(&os, &mut hold, || ());
+        assert!(hold.is_none());
+
+        // Replaced, with nothing asking for the restart: not during the call over its tailnet
+        own.replaced = true;
+        let os = Script {
+            apps: call(),
+            own: Some(own),
+            tailnet: true,
+            ..Default::default()
+        };
+        hold_own_restart(&os, &mut hold, || ());
+        hold_own_restart(&os, &mut hold, || ());
+        assert!(hold.is_some());
+        os.apps.borrow_mut().remove("disnans");
+        hold_own_restart(&os, &mut hold, || ());
+        assert!(hold.is_none());
+        // Nor while an app is installed
+        os.installs.borrow_mut().push_back(true);
+        hold_own_restart(&os, &mut hold, || ());
+        assert!(hold.is_some());
+        // Nothing is asked and nothing restarted from here
+        assert!(os.calls().is_empty());
     }
 
     #[test]
