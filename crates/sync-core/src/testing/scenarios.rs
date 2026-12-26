@@ -1568,17 +1568,23 @@ pub fn files_added_while_a_share_change_waits_are_kept(server: Server) {
     assert_eq!(a.read("new-work.md").as_deref(), Some("a day of work"));
     assert_eq!(a.read("ransom.txt"), None);
     // listed among the changes, so that a person reaches the content which was taken away
-    let changes = rig
-        .remote()
-        .changes(&rig.folder, &ChangesQuery::default())
-        .expect("changes")
-        .changes;
-    let gone = changes.iter().find(|e| e.path == "ransom.txt");
-    assert_eq!(
-        gone.map(|e| e.kind),
-        Some(EntryKind::Deleted),
-        "{changes:?}"
-    );
+    let mut since = 0;
+    let gone = loop {
+        let query = ChangesQuery {
+            since,
+            ..ChangesQuery::default()
+        };
+        let page = rig
+            .remote()
+            .changes(&rig.folder, &query)
+            .expect("changes");
+        let found = page.changes.into_iter().find(|e| e.path == "ransom.txt");
+        if found.is_some() || !page.more {
+            break found;
+        }
+        since = page.next;
+    };
+    assert_eq!(gone.map(|e| e.kind), Some(EntryKind::Deleted));
     assert!(in_history(&rig, "ransom.txt", "pay"));
 }
 
