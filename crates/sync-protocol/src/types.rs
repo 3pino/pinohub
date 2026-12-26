@@ -184,6 +184,10 @@ pub struct MassCounts {
     pub changed: u64,
     /// The synchronised files before the change.
     pub total: u64,
+    /// Of a change of the share: the new files which are part of it, and which "undo" takes off
+    /// the share again. Not counted elsewhere: a device's "undo" takes no new file away.
+    #[serde(default)]
+    pub added: u64,
 }
 
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]

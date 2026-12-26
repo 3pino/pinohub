@@ -21,6 +21,7 @@ Windows では、インストーラーが PATH に追加する `3pino-works.exe`
 3pino-works dev <アプリ> mobile [on|off]
 3pino-works dev <アプリ> dom <SELECTOR> [--all] [--text | --inner | --attr <NAME> | --css <PROP> | --count]
 3pino-works dev <アプリ> eval <CODE>
+3pino-works dev pinohub sync
 ```
 
 各コマンドで `--json` を指定できます。Pinohub のウィンドウを閉じてトレイに常駐している間は、ウィンドウを開かずエラーを返します。
@@ -71,6 +72,15 @@ echo 'document.title' | 3pino-works dev pinohub eval -
 ```
 
 式はその値が結果になります。複数の文は `return` で値を返します。Promise は完了を待ちます。待つ時間は `--timeout-ms`（100〜30000、既定 5000）で、時間切れのあともコードは動き続けることがあります。結果と例外は伏せ字にしません。
+
+### sync
+
+```sh
+3pino-works dev pinohub sync
+3pino-works dev pinohub sync --json
+```
+
+Pinohub Sync の同期フォルダごとに、状態、競合と確認待ちの件数、最後の同期、フォルダを表示します。ウィンドウを閉じていても使えます。アプリが書く `local/sync/status.json` を読みます。
 
 ## 終了コード
 

@@ -1,6 +1,7 @@
 mod args;
 mod dev;
 mod output;
+mod sync;
 #[cfg(any(windows, test))]
 mod user_path;
 

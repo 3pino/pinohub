@@ -57,6 +57,8 @@ struct Inner {
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
     /// The connected server takes `up`.
     takes_up: AtomicBool,
+    /// Told when the address, the state or the login changes (the sync).
+    changes: watch::Sender<()>,
 }
 
 impl ServerLink {
@@ -90,6 +92,7 @@ impl ServerLink {
                 told: Mutex::default(),
                 outbox: Mutex::new(None),
                 takes_up: AtomicBool::new(false),
+                changes: watch::channel(()).0,
             }),
         };
         super::handoff::listen(link.clone());
@@ -135,7 +138,18 @@ impl ServerLink {
         // The running apps hear of it (outside the lock)
         if changed {
             self.tell();
+            self.inner.changes.send_replace(());
         }
+    }
+
+    /// Changes of the connection from now on.
+    pub fn changes(&self) -> watch::Receiver<()> {
+        self.inner.changes.subscribe()
+    }
+
+    /// How the server is reached now.
+    pub fn route(&self) -> Route {
+        self.inner.route.borrow().clone()
     }
 
     /// A new address: the connection starts over with it at once (empty: none).
@@ -505,6 +519,9 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
         return;
     }
     let kind = data.get("type").and_then(|v| v.as_str()).unwrap_or("");
+    if kind == "sync" {
+        crate::sync::pushed(app, data);
+    }
     if kind == "clip" || kind == "clip_deleted" {
         let _ = app.emit(CLIPS_EVENT, data);
     }

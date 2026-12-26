@@ -352,6 +352,7 @@ mod tests {
             deleted,
             changed,
             total,
+            added: 0,
         };
         assert!(!is_mass_change(&c(29, 0, 29), false));
         assert!(is_mass_change(&c(20, 10, 120), false));

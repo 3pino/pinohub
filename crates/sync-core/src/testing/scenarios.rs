@@ -12,11 +12,12 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::api::{
-    Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, UpdateFolder,
+    ChangesQuery, Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest,
+    UpdateFolder,
 };
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::path::MARKER_DIR;
-use pinohub_sync_protocol::{ConflictPolicy, Failure, FolderSettings, ShareSummary};
+use pinohub_sync_protocol::{ConflictPolicy, EntryKind, Failure, FolderSettings, ShareSummary};
 use serde::{Deserialize, Serialize};
 
 pub use super::random::random_operations;
@@ -1530,6 +1531,58 @@ pub fn share_changes_can_be_undone(server: Server) {
     assert_eq!(a.read("f000.md").as_deref(), Some("encrypted 0"));
     assert_eq!(a.read("ransom.txt").as_deref(), Some("pay"));
     converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// 1: what is added after a large change of the share began to wait is not part of it, and "undo"
+/// keeps it. What the change itself added is taken off the share; its history has it.
+pub fn files_added_while_a_share_change_waits_are_kept(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    numbered(&a, 40, "content");
+    a.sync_ok();
+    b.sync_ok();
+    for i in 0..40 {
+        let path = format!("f{i:03}.md");
+        let content = format!("encrypted {i}");
+        rig.server
+            .share_write_unnoticed(&rig.folder, &path, content.as_bytes());
+    }
+    rig.server
+        .share_write_unnoticed(&rig.folder, "ransom.txt", b"pay");
+    rig.server.share_notice(&rig.folder);
+    let shown = needs_confirm(&a.sync());
+    assert_eq!((shown.counts.changed, shown.counts.added), (40, 1));
+
+    // saved while it waits: what is shown stays as it is
+    rig.server
+        .share_write_unnoticed(&rig.folder, "new-work.md", b"a day of work");
+    rig.server.share_notice(&rig.folder);
+    let change = needs_confirm(&a.sync());
+    assert_eq!(change.token, shown.token);
+    assert_eq!(change.counts, shown.counts);
+
+    let report = a.engine().revert(&change.token).expect("undo");
+    assert_eq!(report.status, Status::UpToDate, "{report:?}");
+    converge(&rig, &mut [&mut a, &mut b]);
+    assert_eq!(a.read("f000.md").as_deref(), Some("content 0"));
+    assert_eq!(a.read("new-work.md").as_deref(), Some("a day of work"));
+    assert_eq!(a.read("ransom.txt"), None);
+    // listed among the changes, so that a person reaches the content which was taken away
+    let mut since = 0;
+    let gone = loop {
+        let query = ChangesQuery {
+            since,
+            ..ChangesQuery::default()
+        };
+        let page = rig.remote().changes(&rig.folder, &query).expect("changes");
+        let found = page.changes.into_iter().find(|e| e.path == "ransom.txt");
+        if found.is_some() || !page.more {
+            break found;
+        }
+        since = page.next;
+    };
+    assert_eq!(gone.map(|e| e.kind), Some(EntryKind::Deleted));
+    assert!(in_history(&rig, "ransom.txt", "pay"));
 }
 
 /// 1, 6: an "undo" which is stopped half way is finished; the rest is not sent or applied.

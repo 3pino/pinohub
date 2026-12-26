@@ -8,6 +8,9 @@
 //! The 3pino Works apps' updates (the screen counts them, `set_update_badge`) mark the tray icon with a dot and,
 //! on Windows, the taskbar button. On Linux, the taskbar and dock icons show the number (tauri-kit's
 //! `launcher_badge`; the plugin takes it away when pinohub exits). The count stays here while the window is closed.
+//!
+//! While Pinohub Sync wants the user (a conflict, a change to confirm, a folder which stopped), the tray icon's dot
+//! takes a warning color, also with the window closed.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::{App, AppHandle, Manager, WebviewWindowBuilder};
@@ -32,8 +35,12 @@ static WINDOWS: AtomicU32 = AtomicU32::new(0);
 /// How many 3pino Works apps have an update (the last count the screen sent).
 static UPDATES: AtomicU32 = AtomicU32::new(0);
 
+/// How many things of Pinohub Sync want the user.
+static SYNC_ATTENTION: AtomicU32 = AtomicU32::new(0);
+
 const TOOLTIP: &str = "Pinohub";
 const TOOLTIP_UPDATES: &str = "Pinohub: 更新があります";
+const TOOLTIP_SYNC: &str = "Pinohub: 同期の確認が必要です";
 
 /// The screen's count of the apps with an update: the tray icon and the taskbar button show a mark while it is not 0,
 /// and Linux's taskbar shows the number.
@@ -49,28 +56,59 @@ pub fn set_update_badge(app: AppHandle, count: u32) {
     refresh_approval_badge(&app);
 }
 
+/// Sent by the sync whenever something of it changed.
+pub fn set_sync_attention(app: &AppHandle, count: u64) {
+    let count = u32::try_from(count).unwrap_or(u32::MAX);
+    if SYNC_ATTENTION.swap(count, Ordering::SeqCst) == count {
+        return;
+    }
+    refresh_tray(app);
+    #[cfg(windows)]
+    refresh_approval_badge(app);
+}
+
 fn refresh_tray(app: &AppHandle) {
     let handle = app.clone();
     let _ = app.run_on_main_thread(move || {
         let Some(tray) = handle.tray_by_id("main") else {
             return;
         };
-        let updates = UPDATES.load(Ordering::SeqCst) > 0;
+        let (dot, tooltip) = tray_mark(
+            SYNC_ATTENTION.load(Ordering::SeqCst),
+            UPDATES.load(Ordering::SeqCst),
+        );
         if let Some(icon) = handle.default_window_icon() {
-            let icon = if updates { with_dot(icon) } else { icon.clone() };
+            let icon = match dot {
+                Some(color) => with_dot(icon, color),
+                None => icon.clone(),
+            };
             if let Err(e) = tray.set_icon(Some(icon)) {
                 eprintln!("pinohub: cannot update the tray icon: {e}");
             }
         }
-        let _ = tray.set_tooltip(Some(if updates { TOOLTIP_UPDATES } else { TOOLTIP }));
+        let _ = tray.set_tooltip(Some(tooltip));
     });
+}
+
+/// The dot and the words of the tray icon: the sync first, then the apps' updates.
+fn tray_mark(sync: u32, updates: u32) -> (Option<[u8; 4]>, &'static str) {
+    if sync > 0 {
+        (Some(WARNING), TOOLTIP_SYNC)
+    } else if updates > 0 {
+        (Some(ACCENT), TOOLTIP_UPDATES)
+    } else {
+        (None, TOOLTIP)
+    }
 }
 
 /// The accent of Pinohub (design-system's `--accent` at hue 170), the color of the screen's badge.
 const ACCENT: [u8; 4] = [0, 118, 102, 255];
 
-/// The icon with a dot of the accent at its upper right, ringed in white.
-fn with_dot(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
+/// Amber: what the sync asks the user to look at.
+const WARNING: [u8; 4] = [217, 119, 6, 255];
+
+/// The icon with a dot at its upper right, ringed in white.
+fn with_dot(icon: &tauri::image::Image<'_>, color: [u8; 4]) -> tauri::image::Image<'static> {
     let (w, h) = (icon.width(), icon.height());
     let mut rgba = icon.rgba().to_vec();
     let size = w.min(h) as f32;
@@ -81,7 +119,7 @@ fn with_dot(icon: &tauri::image::Image<'_>) -> tauri::image::Image<'static> {
         for x in 0..w {
             let d = ((x as f32 + 0.5 - cx).powi(2) + (y as f32 + 0.5 - cy).powi(2)).sqrt();
             let pixel = if d <= radius {
-                ACCENT
+                color
             } else if d <= radius + ring {
                 [255, 255, 255, 255]
             } else {
@@ -168,8 +206,10 @@ fn refresh_approval_badge(app: &AppHandle) {
             // The administrator's approval comes first: without it there is no tailnet
             let icon = if *need.borrow() {
                 Some(approval_badge())
+            } else if SYNC_ATTENTION.load(Ordering::SeqCst) > 0 {
+                Some(dot_badge(WARNING))
             } else if UPDATES.load(Ordering::SeqCst) > 0 {
-                Some(update_badge())
+                Some(dot_badge(ACCENT))
             } else {
                 None
             };
@@ -201,16 +241,16 @@ fn approval_badge() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, 16, 16)
 }
 
-/// The taskbar's mark for the apps' updates: a dot of the accent, ringed in white.
+/// The taskbar's mark for the apps' updates (the accent) or the sync (amber): a dot, ringed in white.
 #[cfg(windows)]
-fn update_badge() -> tauri::image::Image<'static> {
+fn dot_badge(color: [u8; 4]) -> tauri::image::Image<'static> {
     let mut rgba = Vec::with_capacity(16 * 16 * 4);
     for y in 0..16 {
         for x in 0..16 {
             let dx = 2 * x - 15;
             let dy = 2 * y - 15;
             let pixel = match dx * dx + dy * dy {
-                0..=144 => ACCENT,
+                0..=144 => color,
                 145..=240 => [255, 255, 255, 255],
                 _ => [0, 0, 0, 0],
             };
@@ -296,7 +336,15 @@ pub fn open_window(app: &AppHandle) {
 
 #[cfg(test)]
 mod tests {
-    use super::{window_at_start, RestoredWindow, DESKTOP_FILES};
+    use super::{tray_mark, window_at_start, RestoredWindow, DESKTOP_FILES};
+
+    #[test]
+    fn the_tray_marks_the_sync_before_the_updates() {
+        assert_eq!(tray_mark(0, 0).0, None);
+        assert_eq!(tray_mark(0, 2).1, super::TOOLTIP_UPDATES);
+        assert_eq!(tray_mark(1, 2).1, super::TOOLTIP_SYNC);
+        assert_ne!(tray_mark(1, 0).0, tray_mark(0, 1).0);
+    }
 
     #[test]
     fn an_update_brings_back_the_window_only_when_there_was_one() {

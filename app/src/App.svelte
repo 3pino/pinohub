@@ -3,6 +3,7 @@
   import House from '@lucide/svelte/icons/house';
   import ClipboardList from '@lucide/svelte/icons/clipboard-list';
   import LayoutGrid from '@lucide/svelte/icons/layout-grid';
+  import FolderSync from '@lucide/svelte/icons/folder-sync';
   import Settings from '@lucide/svelte/icons/settings';
   import NavBar, { type NavBarItem } from '@3pino/ui-kit-web/NavBar.svelte';
   import { watchTabSlide } from '@3pino/ui-kit-web/slide.svelte';
@@ -18,12 +19,14 @@
   import Onboarding from './components/Onboarding.svelte';
   import PcOnboarding from './components/PcOnboarding.svelte';
   import Settings_ from './components/Settings.svelte';
+  import Sync from './components/sync/Sync.svelte';
   import { catalog, startCatalogWatch } from './lib/catalog.svelte';
   import { checkSummary, pcTunProblem } from './lib/checks';
   import { hub } from './lib/hub.svelte';
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
   import { onPcSettingsChanged } from './lib/pcSettings';
+  import { sync } from './lib/syncState.svelte';
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
 
@@ -46,6 +49,9 @@
       stop?.();
     };
   });
+
+  // A PC: the sync folders (the Sync tab and its number)
+  onMount(() => (isAndroid || !isTauri() ? undefined : sync.start()));
 
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
@@ -198,6 +204,8 @@
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
+    // A PC only. The number: conflicts, changes to confirm and folders which stopped
+    ...(isAndroid ? [] : [{ id: 'sync', label: 'Sync', icon: FolderSync, badge: sync.view?.attention ?? null }]),
     { id: 'apps', label: 'Apps', icon: LayoutGrid, badge: catalog.checked ? catalog.updates : null },
     { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },
   ]);
@@ -228,6 +236,8 @@
         <Home />
       {:else if ui.tab === 'clips'}
         <Clips />
+      {:else if ui.tab === 'sync'}
+        <Sync />
       {:else if ui.tab === 'apps'}
         <Apps />
       {:else}
