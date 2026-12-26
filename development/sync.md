@@ -229,11 +229,11 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 | 操作 | 関数 |
 | --- | --- |
-| 追加の確認 | `check_new_root`（入れ子など）、`preview`（件数、同期できないファイル） |
+| 追加の確認 | `check_new_root`（入れ子など）、`preview`（件数、内容が違うパス、片方のみの件数、同期できないファイル） |
 | 追加・再開 | `Engine::add`・`Engine::open`（`Remote` は `HttpRemote::new`） |
 | 一時停止・解除 | `set_paused`・`remove` |
 | 実行中の回の中断 | `interrupt_handle`。`Runner` は `interrupt_then`（中断してから実行）・`stop` |
-| 大量の変化 | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す） |
+| 大量の変化 | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す）・`undo_waits`（「元に戻す」が終わっていない） |
 | 追加の前の、共有の件数 | `Remote::share_summary` |
 | 競合 | `conflicts`・`resolve_conflict` |
 | 版 | `Remote::versions`・`Remote::restore` |

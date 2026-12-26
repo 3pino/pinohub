@@ -419,6 +419,12 @@ impl Engine {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
     }
 
+    /// Whether an "undo" which was asked for is not finished: the cycles which follow carry it
+    /// out.
+    pub fn undo_waits(&self) -> Result<bool, EngineError> {
+        Ok(self.undo_left()?)
+    }
+
     /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
     /// ([`Direction::Share`]), of which the server tells only the numbers.
     pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
@@ -549,7 +555,7 @@ impl Engine {
         self.forget_excluded(&server.excludes)?;
         self.adopt_intents(&server.entries)?;
         let mut held = self.follow_renames(&server.entries, &mut report.problems)?;
-        if self.undo_waits()? {
+        if self.undo_left()? {
             held.extend(self.finish_undo(&server, report)?);
             // it changed the server
             server = self.receive_server(&mut Vec::new())?;
@@ -1339,6 +1345,11 @@ pub struct Preview {
     pub unsyncable: Vec<Problem>,
     /// Paths with different contents on both sides.
     pub different: u64,
+    /// Those paths, sorted.
+    pub different_paths: Vec<String>,
+    /// Files which only this device has, and files which only the share has.
+    pub local_only: u64,
+    pub remote_only: u64,
 }
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
@@ -1382,13 +1393,24 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         if let Found::File { hash, size, .. } = found {
             preview.local_files += 1;
             preview.local_bytes += size;
-            let other = server.get(path).and_then(|e| e.content.as_ref());
-            preview.different += u64::from(other.is_some_and(|c| c.hash != *hash));
+            match server.get(path).and_then(|e| e.content.as_ref()) {
+                None => preview.local_only += 1,
+                Some(other) if other.hash != *hash => {
+                    preview.different += 1;
+                    preview.different_paths.push(path.clone());
+                }
+                Some(_) => {}
+            }
         }
     }
-    for content in server.values().filter_map(|e| e.content.as_ref()) {
+    for (path, entry) in &server {
+        let Some(content) = &entry.content else {
+            continue;
+        };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
+        let here = matches!(scan.files.get(path), Some(Found::File { .. }));
+        preview.remote_only += u64::from(!here);
     }
     Ok(preview)
 }
