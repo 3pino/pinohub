@@ -40,6 +40,8 @@ fn state_text(state: &str) -> &str {
         "up_to_date" => "最新",
         "syncing" => "同期中",
         "paused" => "一時停止中",
+        "pausing" => "停止処理中",
+        "reverting" => "元に戻す処理中",
         "confirm" => "確認が必要",
         "offline" => "接続できません",
         "no_server" => "サーバー未設定",
@@ -68,6 +70,9 @@ fn time_text(ms: i64) -> String {
 
 /// The lines for a person.
 pub fn lines(status: &Value) -> Vec<String> {
+    if status["unreadable"].as_bool() == Some(true) {
+        return vec!["同期の設定を読み込めません".to_owned()];
+    }
     let folders = status["folders"].as_array().map_or(&[][..], Vec::as_slice);
     if folders.is_empty() {
         return vec!["同期フォルダはありません".to_owned()];

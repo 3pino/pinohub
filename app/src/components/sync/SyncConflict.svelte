@@ -55,7 +55,7 @@
     const plain = (text: string | null) => (text === null ? null : diffLines(text, text).a);
     const sameName = current !== null && whoText(current) === whoText(kept);
     const named = (side: ConflictSide, otherwise: string) =>
-      sameName ? otherwise : `${side.device || '共有'} の版`;
+      sameName ? otherwise : side.device ? `${side.device} の版` : '共有の版';
     const list: Version[] = [
       {
         choice: 'current',
@@ -121,7 +121,7 @@
             variant="primary"
             busy={busy === v.choice}
             disabled={busy !== null}
-            onclick={() => choose(v.choice, `${v.button}にしました`)}>{v.button}</Button
+            onclick={() => choose(v.choice, v.side ? `${v.button}にしました` : `${v.button}しました`)}>{v.button}</Button
           >
         </article>
       {/each}

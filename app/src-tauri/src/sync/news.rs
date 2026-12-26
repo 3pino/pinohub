@@ -35,7 +35,7 @@ impl Told {
             // tried again passes through other states
             if matches!(
                 folder.state,
-                State::UpToDate | State::Paused | State::Removing
+                State::UpToDate | State::Pausing | State::Paused | State::Removing
             ) {
                 self.keys
                     .retain(|(id, what)| id != &folder.id || what == "stale");
@@ -73,6 +73,7 @@ mod tests {
     fn folder(state: State, conflicts: u64) -> SyncView {
         SyncView {
             attention: 0,
+            unreadable: false,
             folders: vec![FolderView {
                 id: "f".into(),
                 name: "notes".into(),
@@ -80,6 +81,7 @@ mod tests {
                 root: "~/notes".into(),
                 state,
                 paused: state == State::Paused,
+                removing: false,
                 conflicts,
                 problems: 0,
                 transferred: 0,

@@ -3,7 +3,9 @@
 export type SyncState =
   | 'up_to_date'
   | 'syncing'
+  | 'pausing'
   | 'paused'
+  | 'reverting'
   | 'confirm'
   | 'offline'
   | 'no_server'
@@ -39,6 +41,8 @@ export interface SyncFolder {
   root: string;
   state: SyncState;
   paused: boolean;
+  /** It was asked to be removed. */
+  removing: boolean;
   conflicts: number;
   problems: number;
   /** The files sent or received by the running cycle. */
@@ -55,6 +59,8 @@ export interface SyncFolder {
 export interface SyncView {
   folders: SyncFolder[];
   attention: number;
+  /** The list of this device's folders cannot be read. */
+  unreadable: boolean;
 }
 
 export interface SyncCheck {
@@ -66,6 +72,8 @@ export interface SyncCheck {
   different: number;
   unsyncable: number;
   tools: string[];
+  /** How the folder of the share settles conflicts, when it is one already. */
+  policy: ConflictPolicy | null;
 }
 
 export interface ServerFolder {
@@ -127,7 +135,9 @@ export type ConflictChoice = 'current' | 'conflict' | 'both';
 const STATE_TEXT: Record<SyncState, string> = {
   up_to_date: '最新',
   syncing: '同期中',
+  pausing: '停止処理中',
   paused: '一時停止中',
+  reverting: '元に戻す処理中',
   confirm: '確認が必要',
   offline: '接続できません',
   no_server: 'サーバー未設定',
@@ -161,6 +171,9 @@ export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
 /** The word at the right of a folder's row. */
 export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.state === 'removing') return { text: stateText('removing'), tone: 'muted' };
+  if (folder.state === 'pausing' || folder.state === 'reverting') {
+    return { text: stateText(folder.state), tone: 'busy' };
+  }
   if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
   if (stopped(folder.state)) return { text: stateText(folder.state), tone: 'warn' };
   if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
@@ -181,9 +194,14 @@ export function rowIcon(folder: SyncFolder): RowIcon {
   return tone === 'busy' ? 'busy' : 'folder';
 }
 
-const SOURCE_TEXT: Record<Confirm['source'], string> = { this: 'このデバイス', server: '他のデバイス', share: '共有' };
+/** Where the changes come from, and for those between this device and the share, where 「反映」 takes them. */
+const SOURCE_TEXT: Record<Confirm['source'], string> = {
+  this: 'このデバイス → 共有',
+  server: '共有 → このデバイス',
+  share: '共有',
+};
 
-/** 「このデバイス　削除 240 件」 */
+/** 「このデバイス → 共有　削除 240 件」 */
 export function confirmText(confirm: Confirm): string {
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',

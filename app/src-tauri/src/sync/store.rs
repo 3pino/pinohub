@@ -24,6 +24,9 @@ pub(crate) struct Record {
     /// It was asked to be removed; finished at the next start if Pinohub ended first.
     #[serde(default)]
     pub removing: bool,
+    /// An 「元に戻す」 was asked and no cycle has completed since.
+    #[serde(default)]
+    pub reverting: bool,
     pub added_ms: i64,
     /// When a cycle last came through.
     #[serde(default)]
@@ -53,27 +56,25 @@ impl Store {
         self.dir.join("folders.json")
     }
 
-    /// A file which cannot be read is kept aside: the folders are added again by the user, and nothing is lost,
-    /// since a folder keeps its marker.
-    pub fn load(&self) -> Vec<Record> {
+    /// `Err`: the file is there and cannot be read (not permitted, locked by another program); it must not be written
+    /// over. A broken one is kept aside: the folders are added again by the user, and nothing is lost, since a folder
+    /// keeps its marker.
+    pub fn load(&self) -> Result<Vec<Record>, io::ErrorKind> {
         let bytes = match fs::read(self.file()) {
             Ok(bytes) => bytes,
-            Err(e) => {
-                if e.kind() != io::ErrorKind::NotFound {
-                    crate::diag::warn("sync", &format!("cannot read the folders: {}", e.kind()));
-                }
-                return Vec::new();
-            }
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+            Err(e) => return Err(e.kind()),
         };
         match serde_json::from_slice::<Folders>(&bytes) {
             Ok(mut saved) => {
                 saved.folders.retain(|r| usable_id(&r.id));
-                saved.folders
+                Ok(saved.folders)
             }
             Err(_) => {
                 crate::diag::warn("sync", "the list of folders is broken; it is kept aside");
-                let _ = fs::rename(self.file(), self.dir.join("folders.broken.json"));
-                Vec::new()
+                fs::rename(self.file(), self.dir.join("folders.broken.json"))
+                    .map_err(|e| e.kind())?;
+                Ok(Vec::new())
             }
         }
     }
@@ -85,7 +86,10 @@ impl Store {
         serde_json::to_vec_pretty(&saved)
             .map_err(io::Error::from)
             .and_then(|bytes| app_paths::fs::atomic_write(&self.file(), &bytes))
-            .map_err(|e| format!("設定を保存できません: {e}"))
+            .map_err(|e| {
+                crate::diag::warn("sync", &format!("cannot save the folders: {}", e.kind()));
+                "設定を保存できません".to_owned()
+            })
     }
 
     pub fn state_db(&self, id: &str) -> PathBuf {
@@ -101,7 +105,8 @@ impl Store {
             name.push(suffix);
             match fs::remove_file(name) {
                 Err(e) if e.kind() != io::ErrorKind::NotFound => {
-                    return Err(format!("以前の状態を削除できません: {e}"))
+                    crate::diag::warn("sync", &format!("cannot remove a state: {}", e.kind()));
+                    return Err("以前の状態を削除できません".into());
                 }
                 _ => {}
             }
@@ -128,7 +133,7 @@ mod tests {
         let store = Store {
             dir: dir.path().join("sync"),
         };
-        assert!(store.load().is_empty());
+        assert!(store.load().unwrap().is_empty());
         let record = Record {
             id: "f1".into(),
             path: "notes".into(),
@@ -136,11 +141,12 @@ mod tests {
             server: "http://s:8100".into(),
             paused: true,
             removing: false,
+            reverting: true,
             added_ms: 1,
             last_synced_ms: None,
         };
         store.save(std::slice::from_ref(&record)).unwrap();
-        assert_eq!(store.load(), std::slice::from_ref(&record));
+        assert_eq!(store.load().unwrap(), std::slice::from_ref(&record));
 
         // An id which would name a file elsewhere is not used
         let outside = Record {
@@ -148,10 +154,14 @@ mod tests {
             ..record
         };
         store.save(&[outside]).unwrap();
-        assert!(store.load().is_empty());
+        assert!(store.load().unwrap().is_empty());
 
         fs::write(store.file(), "{").unwrap();
-        assert!(store.load().is_empty());
+        assert!(store.load().unwrap().is_empty());
         assert!(store.dir.join("folders.broken.json").exists());
+
+        // One which cannot be read is not taken for an empty list
+        fs::create_dir(store.file()).unwrap();
+        assert!(store.load().is_err());
     }
 }

@@ -2,6 +2,7 @@
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';
+  import Button from '@3pino/ui-kit-web/Button.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -14,6 +15,9 @@
 
   let changes = $state<SyncChange[] | null>(null);
   let error = $state<string | null>(null);
+  /** How many are listed; every file can be reached. */
+  const STEP = 200;
+  let shown = $state(STEP);
 
   onMount(() => {
     void native
@@ -29,7 +33,7 @@
   {:else if !changes}
     <Loader center />
   {:else}
-    {#each changes as c (c.path)}
+    {#each changes.slice(0, shown) as c (c.path)}
       <SettingRow
         name={c.path}
         description={[dateTime(c.atMs), whoText(c), c.deleted ? '削除' : ''].filter(Boolean).join('　')}
@@ -39,5 +43,8 @@
     {:else}
       <p class="empty">変更はありません</p>
     {/each}
+    {#if changes.length > shown}
+      <div><Button onclick={() => (shown += STEP)}>続きを表示</Button></div>
+    {/if}
   {/if}
 </Page>

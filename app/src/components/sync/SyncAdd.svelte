@@ -23,7 +23,10 @@
   /** The folders of other devices, once 「選択」 of the share was pressed. */
   let others = $state<ServerFolder[] | null>(null);
   let asked = 0;
-  let added = false;
+  /** The name of the share was typed or picked: another folder of this device does not change it. */
+  let named = false;
+
+  const POLICY_TEXT = { manual: '手動で選択', latest: '最新を採用', unknown: '' };
 
   async function count() {
     const mine = ++asked;
@@ -50,6 +53,7 @@
 
   /** The name typed differs from the one counted. */
   function typed() {
+    named = true;
     asked++;
     check = null;
     checking = false;
@@ -60,7 +64,10 @@
       const picked = await native.syncPickFolder();
       if (!picked) return;
       root = picked;
-      if (!path.trim()) path = baseName(picked);
+      if (!named || !path.trim()) {
+        path = baseName(picked);
+        named = false;
+      }
       await count();
     } catch (e) {
       error = errorText(e);
@@ -77,6 +84,7 @@
 
   async function pickShare(folder: ServerFolder) {
     path = folder.path;
+    named = true;
     others = null;
     await count();
   }
@@ -86,7 +94,6 @@
     adding = true;
     try {
       if (await native.syncAdd(root, path, !check.exists)) {
-        added = true;
         ui.toast('同期を開始しました');
         await sync.refresh();
         onclose();
@@ -107,12 +114,12 @@
     onclose();
   }
 
-  // Also when the screen is left: what was registered and not added is unregistered
+  // Also when the screen is left, and after a folder was added: what was registered and not added is unregistered
   onMount(() => {
     const remove = ui.pushLayer(close);
     return () => {
       remove();
-      if (!added) void native.syncCancelAdd().catch(() => {});
+      void native.syncCancelAdd().catch(() => {});
     };
   });
 </script>
@@ -157,14 +164,21 @@
     <dl class="counts">
       <dt>このデバイス</dt>
       <dd>{check.localFiles} 件　{formatSize(check.localBytes)}</dd>
-      <dt>共有</dt>
-      <dd>{check.remoteFiles} 件{check.remoteFiles > 0 ? `　${formatSize(check.remoteBytes)}` : ''}</dd>
+      <!-- A folder of the share which is not synchronised yet may hold files: they are not counted -->
+      {#if check.exists}
+        <dt>共有</dt>
+        <dd>{check.remoteFiles} 件{check.remoteFiles > 0 ? `　${formatSize(check.remoteBytes)}` : ''}</dd>
+      {/if}
       {#if check.different > 0}
-        <dt>内容が違うファイル</dt>
+        <dt>共有の内容に置き換え</dt>
         <dd>{check.different} 件</dd>
       {/if}
       <dt>同期できないファイル</dt>
       <dd>{check.unsyncable} 件</dd>
+      {#if check.policy}
+        <dt>競合したとき</dt>
+        <dd>{POLICY_TEXT[check.policy]}</dd>
+      {/if}
     </dl>
     {#if check.tools.length > 0}
       <StatusLine kind="warn" icon={TriangleAlert}>{check.tools.join('、')} が同期しているフォルダです</StatusLine>

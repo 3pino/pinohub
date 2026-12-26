@@ -14,7 +14,9 @@ fn mark(dir: &Path, name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
         ".stfolder" => Some("Syncthing"),
-        ".dropbox" | ".dropbox.cache" => Some("Dropbox"),
+        // A file in the synced folder. A folder of this name in the home folder is the app's own settings (Linux).
+        ".dropbox" if dir.join(name).is_file() => Some("Dropbox"),
+        ".dropbox.cache" => Some("Dropbox"),
         ".nextcloudsync.log" | ".owncloudsync.log" => Some("Nextcloud"),
         ".sync" if dir.join(name).join("ID").is_file() => Some("Resilio Sync"),
         _ if lower.ends_with(".db")
@@ -99,6 +101,13 @@ mod tests {
         fs::create_dir(root.join("a").join("b").join(".stfolder")).unwrap();
         assert_eq!(other_tools(&root, &[]), ["Syncthing"]);
         fs::remove_dir(root.join("a").join("b").join(".stfolder")).unwrap();
+
+        // Dropbox's settings above the folder are not its mark; the file in a synced folder is
+        fs::create_dir(dir.path().join(".dropbox")).unwrap();
+        assert!(other_tools(&root, &[]).is_empty());
+        fs::write(dir.path().join("outer").join(".dropbox"), "").unwrap();
+        assert_eq!(other_tools(&root, &[]), ["Dropbox"]);
+        fs::remove_file(dir.path().join("outer").join(".dropbox")).unwrap();
 
         fs::create_dir(dir.path().join("outer").join(".stfolder")).unwrap();
         fs::write(root.join("._sync_0123.db"), "").unwrap();

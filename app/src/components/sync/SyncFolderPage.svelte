@@ -18,7 +18,13 @@
 
   let { folder }: { folder: SyncFolder } = $props();
 
-  const removing = $derived(folder.state === 'removing');
+  const removing = $derived(folder.removing);
+  /** What runs now and is to be waited for. */
+  const working = $derived(
+    folder.state === 'pausing' || folder.state === 'reverting' || folder.state === 'removing'
+      ? stateText(folder.state)
+      : null,
+  );
   /** What keeps the folder from being as it should be. */
   const trouble = $derived(
     stopped(folder.state) || folder.state === 'offline' || folder.state === 'no_server'
@@ -67,7 +73,7 @@
       <SettingRow name={trouble} icon={CircleAlert} class="check-warn" />
     {/if}
     {#if folder.watchFailed}
-      <SettingRow name="変化を監視できません" description="10 分ごとに同期します" icon={CircleAlert} class="check-warn" />
+      <SettingRow name="変更の送信に最大 10 分" icon={CircleAlert} class="check-warn" />
     {/if}
     {#if folder.conflicts > 0}
       <SettingRow
@@ -97,7 +103,7 @@
         />
       {/snippet}
     </SettingRow>
-    <SettingRow name={removing ? stateText('removing') : lastSyncText(folder.lastSyncedMs)}>
+    <SettingRow name={working ?? lastSyncText(folder.lastSyncedMs)}>
       {#snippet control()}
         <Button
           busy={folder.state === 'syncing'}
@@ -106,7 +112,7 @@
         >
       {/snippet}
     </SettingRow>
-    <SettingRow name="競合したとき">
+    <SettingRow name="競合したとき" description="全デバイス共通">
       {#snippet control()}
         {#if folder.policy === null}
           <span class="muted">確認中</span>

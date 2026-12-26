@@ -8,6 +8,7 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   root: '~/notes',
   state: 'up_to_date',
   paused: false,
+  removing: false,
   conflicts: 0,
   problems: 0,
   transferred: 0,
@@ -30,6 +31,9 @@ describe('a folder row', () => {
     expect(rowStatus(folder({ state: 'syncing', transferred: 128 })).text).toBe('同期中 128 件');
     expect(rowStatus(folder({ state: 'offline' }))).toEqual({ text: '接続できません', tone: 'muted' });
     expect(rowStatus(folder({ state: 'offline', stale: true })).tone).toBe('warn');
+    // What runs and is to be waited for comes before the rest
+    expect(rowStatus(folder({ state: 'pausing', conflicts: 2 })).text).toBe('停止処理中');
+    expect(rowStatus(folder({ state: 'reverting', stale: true }))).toEqual({ text: '元に戻す処理中', tone: 'busy' });
   });
 
   it('marks files which cannot be synchronised while the folder is up to date', () => {
@@ -41,7 +45,13 @@ describe('a folder row', () => {
 });
 
 it('words a large change', () => {
-  expect(confirmText({ token: 't', source: 'this', deleted: 240, changed: 0, rolledBack: false })).toBe('このデバイス　削除 240 件');
+  expect(confirmText({ token: 't', source: 'this', deleted: 240, changed: 0, rolledBack: false })).toBe(
+    'このデバイス → 共有　削除 240 件',
+  );
+  // The same changes, asked about again as they arrive here, are not taken for the share's own
+  expect(confirmText({ token: 't', source: 'server', deleted: 3, changed: 0, rolledBack: false })).toBe(
+    '共有 → このデバイス　削除 3 件',
+  );
   expect(confirmText({ token: 't', source: 'share', deleted: 3, changed: 40, rolledBack: false })).toBe('共有　削除 3 件・変更 40 件');
 });
 

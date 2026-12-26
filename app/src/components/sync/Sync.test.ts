@@ -18,7 +18,8 @@ vi.mock('../../lib/native', () => ({
     syncAdd: vi.fn(),
     syncCancelAdd: vi.fn(async () => {}),
     syncApprove: vi.fn(async () => {}),
-    syncRevert: vi.fn(async () => {}),
+    syncRevert: vi.fn(async () => true),
+    syncHistory: vi.fn(),
     syncConflicts: vi.fn(),
     syncConflict: vi.fn(),
     syncResolve: vi.fn(async () => {}),
@@ -39,6 +40,7 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   root: '~/notes',
   state: 'up_to_date',
   paused: false,
+  removing: false,
   conflicts: 0,
   problems: 0,
   transferred: 0,
@@ -55,7 +57,7 @@ let view: SyncView;
 let page: ReturnType<typeof mount> | undefined;
 
 beforeEach(() => {
-  view = { folders: [], attention: 0 };
+  view = { folders: [], attention: 0, unreadable: false };
   vi.mocked(native.syncStatus).mockImplementation(async () => view);
   vi.mocked(native.syncServerState).mockResolvedValue('ok');
 });
@@ -107,20 +109,110 @@ describe('the sync screen', () => {
   it('asks about a large change on the list, with 「反映」 and 「元に戻す」', async () => {
     view = {
       attention: 1,
+      unreadable: false,
       folders: [
         folder({ state: 'confirm', confirm: { token: 't1', source: 'this', deleted: 240, changed: 0, rolledBack: false } }),
       ],
     };
+    const asked = vi.spyOn(ui, 'confirm');
+    const told = vi.spyOn(ui, 'toast');
     await open();
     expect(text()).toContain('確認が必要');
-    expect(text()).toContain('このデバイス　削除 240 件'.replace(/\s+/g, ' '));
+    expect(text()).toContain('このデバイス → 共有 削除 240 件');
     press('元に戻す');
     await vi.waitFor(() => expect(native.syncRevert).toHaveBeenCalledWith('f', 't1'));
+    await vi.waitFor(() => expect(told).toHaveBeenCalledWith('元に戻しました'));
+    // Bringing back deleted files takes nothing away: not asked
+    expect(asked).not.toHaveBeenCalled();
     expect(native.syncApprove).not.toHaveBeenCalled();
   });
 
+  it('says before 「元に戻す」 what it replaces, and not that it is done before it is', async () => {
+    view = {
+      attention: 1,
+      unreadable: false,
+      folders: [
+        folder({ state: 'confirm', confirm: { token: 't2', source: 'server', deleted: 0, changed: 40, rolledBack: false } }),
+      ],
+    };
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(false);
+    const told = vi.spyOn(ui, 'toast');
+    vi.mocked(native.syncRevert).mockResolvedValue(false);
+    await open();
+    expect(text()).toContain('共有 → このデバイス 変更 40 件');
+    press('元に戻す');
+    await vi.waitFor(() =>
+      expect(asked).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '変更 40 件を元に戻しますか？',
+          body: 'このデバイスの内容が、他のデバイスにも反映されます。',
+        }),
+      ),
+    );
+    expect(native.syncRevert).not.toHaveBeenCalled();
+    asked.mockResolvedValue(true);
+    await vi.waitFor(() => expect(button('元に戻す').disabled).toBe(false));
+    press('元に戻す');
+    await vi.waitFor(() => expect(native.syncRevert).toHaveBeenCalledWith('f', 't2'));
+    await vi.waitFor(() => expect(button('元に戻す').disabled).toBe(false));
+    expect(told).not.toHaveBeenCalled();
+    // 「反映」 is made by the cycle which follows: nothing is said to be done
+    press('反映');
+    await vi.waitFor(() => expect(native.syncApprove).toHaveBeenCalledWith('f', 't2'));
+    await vi.waitFor(() => expect(button('反映').disabled).toBe(false));
+    expect(told).not.toHaveBeenCalled();
+  });
+
+  it('says that a folder is being stopped or brought back', async () => {
+    view = {
+      attention: 0,
+      unreadable: false,
+      folders: [folder({ state: 'pausing', paused: true }), folder({ id: 'g', name: 'work', state: 'reverting' })],
+    };
+    await open();
+    expect(text()).toContain('停止処理中');
+    expect(text()).toContain('元に戻す処理中');
+  });
+
+  it('keeps 「解除」 off while a folder is being removed', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder({ state: 'pausing', removing: true })] };
+    await open();
+    press('notes');
+    expect(text()).toContain('停止処理中');
+    expect(button('同期を解除').disabled).toBe(true);
+  });
+
+  it('does not offer to add while the list of folders cannot be read', async () => {
+    view = { attention: 0, unreadable: true, folders: [] };
+    await open();
+    expect(text()).toContain('同期の設定を読み込めません');
+    expect(text()).not.toContain('同期フォルダはありません');
+    expect(button('追加').disabled).toBe(true);
+  });
+
+  it('lists the history in steps, all of it', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncHistory).mockResolvedValue(
+      Array.from({ length: 450 }, (_, i) => ({
+        path: `${i}.md`,
+        atMs: 0,
+        deleted: false,
+        device: 'NucBox',
+        thisDevice: true,
+      })),
+    );
+    ui.syncPages = [{ name: 'history', id: 'f' }];
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('199.md'));
+    expect(text()).not.toContain('200.md');
+    press('続きを表示');
+    press('続きを表示');
+    expect(text()).toContain('449.md');
+    expect(text()).not.toContain('続きを表示');
+  });
+
   it('leads from a conflict to the two versions, and keeps the chosen one', async () => {
-    view = { attention: 1, folders: [folder({ conflicts: 1 })] };
+    view = { attention: 1, unreadable: false, folders: [folder({ conflicts: 1 })] };
     vi.mocked(native.syncConflicts).mockResolvedValue([
       { id: 'c1', path: 'a.md', atMs: 0, device: 'NucBox', thisDevice: true },
     ]);
@@ -146,7 +238,7 @@ describe('the sync screen', () => {
   });
 
   it('restores an earlier version against the current one', async () => {
-    view = { attention: 0, folders: [folder()] };
+    view = { attention: 0, unreadable: false, folders: [folder()] };
     vi.mocked(native.syncVersions).mockResolvedValue([
       { version: 'v2', atMs: 0, size: 10, current: true, device: 'NucBox', thisDevice: true },
       { version: 'v1', atMs: 0, size: 5, current: false, device: '', thisDevice: false },
@@ -160,7 +252,7 @@ describe('the sync screen', () => {
   });
 
   it('shows what stops a folder on its page', async () => {
-    view = { attention: 1, folders: [folder({ state: 'server_changed', policy: null })] };
+    view = { attention: 1, unreadable: false, folders: [folder({ state: 'server_changed', policy: null })] };
     await open();
     press('notes');
     expect(text()).toContain('サーバーが変更されました');
@@ -178,6 +270,7 @@ describe('the sync screen', () => {
       different: 0,
       unsyncable: 4,
       tools: ['Syncthing'],
+      policy: null,
     });
     vi.mocked(native.syncAdd).mockResolvedValue(true);
     await open();
@@ -190,10 +283,64 @@ describe('the sync screen', () => {
     expect(native.syncCheck).toHaveBeenCalledWith('/home/u/notes', 'notes');
     expect(text()).toContain('222 MB');
     expect(text()).toContain('Syncthing が同期しているフォルダです');
+    // What is in a folder of the share which is not synchronised yet is not counted: no 「0 件」 for it
+    expect([...document.querySelectorAll('.modal dt')].map((d) => d.textContent)).toEqual([
+      'このデバイス',
+      '同期できないファイル',
+    ]);
     press('開始');
     await vi.waitFor(() => expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true));
     await vi.waitFor(() => expect(document.querySelector('.modal')).toBeNull());
-    expect(native.syncCancelAdd).not.toHaveBeenCalled();
+    // Another name which was tried before may be left registered
+    expect(native.syncCancelAdd).toHaveBeenCalled();
+  });
+
+  it('says what 「開始」 replaces and how the folder of the share settles conflicts', async () => {
+    vi.mocked(native.syncPickFolder).mockResolvedValue('/home/u/notes');
+    vi.mocked(native.syncCheck).mockResolvedValue({
+      exists: true,
+      localFiles: 3,
+      localBytes: 30,
+      remoteFiles: 5,
+      remoteBytes: 50,
+      different: 2,
+      unsyncable: 0,
+      tools: [],
+      policy: 'manual',
+    });
+    await open();
+    await vi.waitFor(() => expect(button('追加').disabled).toBe(false));
+    press('追加');
+    (document.querySelector('.modal .btn') as HTMLButtonElement).click();
+    await vi.waitFor(() => expect(text()).toContain('共有の内容に置き換え'));
+    flushSync();
+    expect(text()).toMatch(/共有の内容に置き換え ?2 件/);
+    expect(text()).toMatch(/競合したとき ?手動で選択/);
+    expect(text()).toMatch(/共有 ?5 件/);
+  });
+
+  it('names the share after the folder chosen last, until a name is typed', async () => {
+    vi.mocked(native.syncCheck).mockReturnValue(new Promise(() => {}));
+    await open();
+    await vi.waitFor(() => expect(button('追加').disabled).toBe(false));
+    press('追加');
+    const pick = async (path: string) => {
+      vi.mocked(native.syncPickFolder).mockResolvedValue(path);
+      (document.querySelector('.modal .btn') as HTMLButtonElement).click();
+      await vi.waitFor(() => expect(document.querySelector('.modal output')!.textContent).toBe(path));
+      flushSync();
+    };
+    const name = () => (document.querySelector('#sync-share') as HTMLInputElement).value;
+    await pick('/home/u/a');
+    expect(name()).toBe('a');
+    await pick('/home/u/b');
+    expect(name()).toBe('b');
+    const input = document.querySelector('#sync-share') as HTMLInputElement;
+    input.value = 'mine';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    await pick('/home/u/c');
+    expect(name()).toBe('mine');
   });
 
   it('unregisters what a closed dialog left', async () => {

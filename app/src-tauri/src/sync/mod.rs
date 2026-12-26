@@ -12,7 +12,8 @@ mod view;
 #[cfg(test)]
 mod tests;
 
-use std::path::PathBuf;
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
@@ -102,6 +103,38 @@ pub(crate) struct SyncApp {
     dir: PathBuf,
     /// What the user was told, and the view last written for the CLI.
     told: Mutex<(Told, Option<SyncView>)>,
+    picked: Picked,
+}
+
+/// The folders the picker returned in this run: the screen cannot name another one.
+#[derive(Default)]
+struct Picked(Mutex<HashSet<String>>);
+
+impl Picked {
+    fn keep(&self, root: &str) {
+        lock(&self.0).insert(root.to_owned());
+    }
+
+    fn check(&self, root: &str) -> Result<(), String> {
+        if lock(&self.0).contains(root) {
+            Ok(())
+        } else {
+            Err("フォルダを選択してください".into())
+        }
+    }
+}
+
+/// Folders which are not synchronised, with what is in them and around them: Pinohub's own files, the unified and the
+/// old ones (the tailnet's keys are there), and the folder of the works (other apps' secrets).
+fn private_dirs(layout: &crate::data::Layout, home: Option<&Path>) -> Vec<PathBuf> {
+    let roots = &layout.roots;
+    [&roots.config, &roots.cache, &roots.local_data]
+        .into_iter()
+        .cloned()
+        .chain(roots.unified.clone())
+        .chain(home.map(|home| home.join(app_paths::ROOT_DIR_NAME)))
+        .chain(std::env::var_os(app_paths::HOME_ENV).map(PathBuf::from))
+        .collect()
 }
 
 impl SyncApp {
@@ -158,22 +191,13 @@ impl SyncApp {
 
 /// Starts the folders (a sync at start). Nothing runs while there is none.
 pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
-    let Some(dir) = crate::data::sync_dir() else {
+    let Some(layout) = crate::data::layout() else {
         crate::diag::warn("sync", "no data folder: the sync does not run");
         return;
     };
+    let dir = layout.sync_dir();
     let home = dirs::home_dir();
-    // Pinohub's own files, and the works' folder they are in (other apps' secrets)
-    let private = [dir.parent().and_then(|local| local.parent()), dir.parent()]
-        .into_iter()
-        .flatten()
-        .map(PathBuf::from)
-        .chain(
-            home.as_ref()
-                .map(|home| home.join(app_paths::ROOT_DIR_NAME)),
-        )
-        .chain(std::env::var_os(app_paths::HOME_ENV).map(PathBuf::from))
-        .collect();
+    let private = private_dirs(&layout, home.as_deref());
     let handle = app.clone();
     let host = SyncHost::start(Options {
         dir: dir.clone(),
@@ -197,6 +221,7 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         host: host.clone(),
         dir,
         told: Mutex::default(),
+        picked: Picked::default(),
     });
     follow(app.clone(), link.clone(), host);
 }
@@ -292,7 +317,10 @@ pub async fn sync_server_folders(sync: State<'_, SyncApp>) -> Result<Vec<ServerF
 
 /// The folder picker; None when it was cancelled.
 #[tauri::command]
-pub async fn sync_pick_folder(app: AppHandle) -> Result<Option<String>, String> {
+pub async fn sync_pick_folder(
+    app: AppHandle,
+    sync: State<'_, SyncApp>,
+) -> Result<Option<String>, String> {
     use tauri_plugin_dialog::DialogExt;
     let (picked, wait) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -301,12 +329,16 @@ pub async fn sync_pick_folder(app: AppHandle) -> Result<Option<String>, String> 
         .pick_folder(move |folder| {
             let _ = picked.send(folder);
         });
-    Ok(wait
+    let picked = wait
         .await
         .ok()
         .flatten()
         .and_then(|folder| folder.into_path().ok())
-        .map(|path| path.display().to_string()))
+        .map(|path| path.display().to_string());
+    if let Some(root) = &picked {
+        sync.picked.keep(root);
+    }
+    Ok(picked)
 }
 
 #[tauri::command]
@@ -315,6 +347,7 @@ pub async fn sync_check(
     root: String,
     path: String,
 ) -> Result<Check, String> {
+    sync.picked.check(&root)?;
     blocking(sync, move |host| host.check(&root, &path)).await
 }
 
@@ -325,6 +358,7 @@ pub async fn sync_add(
     path: String,
     seen_new: bool,
 ) -> Result<bool, String> {
+    sync.picked.check(&root)?;
     blocking(sync, move |host| host.add(&root, &path, seen_new)).await
 }
 
@@ -343,7 +377,11 @@ pub async fn sync_open(app: AppHandle, sync: State<'_, SyncApp>, id: String) -> 
     let root = blocking(sync, move |host| host.root_of(&id)).await?;
     app.opener()
         .open_path(root.display().to_string(), None::<&str>)
-        .map_err(|e| format!("フォルダを開けません: {e}"))
+        .map_err(|_| {
+            // The system's message can hold the folder's path: not logged
+            crate::diag::warn("sync", "a folder cannot be opened by the system");
+            "フォルダを開けません".to_owned()
+        })
 }
 
 #[tauri::command]
@@ -387,7 +425,7 @@ pub async fn sync_revert(
     sync: State<'_, SyncApp>,
     id: String,
     token: String,
-) -> Result<(), String> {
+) -> Result<bool, String> {
     blocking(sync, move |host| host.revert(&id, &token)).await
 }
 

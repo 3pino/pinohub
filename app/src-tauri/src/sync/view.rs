@@ -17,7 +17,11 @@ pub(crate) const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 pub(crate) enum State {
     UpToDate,
     Syncing,
+    /// It was switched off or is being removed, and the running cycle has not ended.
+    Pausing,
     Paused,
+    /// An 「元に戻す」 is not complete.
+    Reverting,
     /// A large change waits for a person.
     Confirm,
     Offline,
@@ -60,6 +64,10 @@ pub(crate) struct Live {
     pub running: bool,
     /// The files sent or received by the cycle which is running.
     pub transferred: u32,
+    /// The engine has not yet taken that it is to stop.
+    pub pausing: bool,
+    /// When it was resumed or the PC woke: it is not called stale right after that.
+    pub fresh_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -101,6 +109,8 @@ pub(crate) struct FolderView {
     pub root: String,
     pub state: State,
     pub paused: bool,
+    /// It was asked to be removed.
+    pub removing: bool,
     pub conflicts: u64,
     pub problems: usize,
     pub transferred: u32,
@@ -118,7 +128,7 @@ pub(crate) struct FolderView {
 impl FolderView {
     /// How many things of this folder want the user: the navigation bar's number.
     pub fn attention(&self) -> u64 {
-        if self.state == State::Removing {
+        if self.removing {
             return 0;
         }
         let waiting = self.confirm.is_some() && !self.paused;
@@ -131,15 +141,27 @@ impl FolderView {
 pub(crate) struct SyncView {
     pub folders: Vec<FolderView>,
     pub attention: u64,
+    /// The list of this device's folders cannot be read.
+    pub unreadable: bool,
 }
 
 pub(crate) fn state_of(record: &Record, live: &Live, unsupported: bool, server_url: &str) -> State {
-    if record.removing {
-        return State::Removing;
+    if record.removing || record.paused {
+        return match (live.pausing, record.removing) {
+            (true, _) => State::Pausing,
+            (false, true) => State::Removing,
+            (false, false) => State::Paused,
+        };
     }
-    if record.paused {
-        return State::Paused;
+    let state = running_state(record, live, unsupported, server_url);
+    // Until an 「元に戻す」 is complete, the files are not to be taken for brought back
+    if record.reverting && !state.stopped() && state != State::Confirm {
+        return State::Reverting;
     }
+    state
+}
+
+fn running_state(record: &Record, live: &Live, unsupported: bool, server_url: &str) -> State {
     if server_url.is_empty() {
         return State::NoServer;
     }
@@ -163,11 +185,12 @@ pub(crate) fn state_of(record: &Record, live: &Live, unsupported: bool, server_u
     }
 }
 
-/// `started_ms`: when this run of Pinohub began to synchronise. A folder is not called stale right after a start.
-pub(crate) fn is_stale(record: &Record, now_ms: i64, started_ms: i64) -> bool {
+/// `since_ms`: when the folder was last able to start over (Pinohub began, it was resumed, the PC woke). It is not
+/// called stale right after that.
+pub(crate) fn is_stale(record: &Record, now_ms: i64, since_ms: i64) -> bool {
     let day = STALE_AFTER.as_millis() as i64;
     let last = record.last_synced_ms.unwrap_or(record.added_ms);
-    !record.paused && now_ms - last > day && now_ms - started_ms > 15 * 60 * 1000
+    !record.paused && now_ms - last > day && now_ms - since_ms > 15 * 60 * 1000
 }
 
 /// `~/notes` for a folder of the home folder (not on Windows, which does not write it so).
@@ -221,6 +244,7 @@ pub(crate) fn folder_view(
         root: shown_root(&record.root, home),
         state,
         paused: record.paused,
+        removing: record.removing,
         conflicts: live.conflicts,
         problems: live.problems.len(),
         transferred: live.transferred,
@@ -228,7 +252,7 @@ pub(crate) fn folder_view(
         policy: heard.map(|f| f.settings.conflict),
         excludes: heard.map_or_else(Vec::new, |f| f.settings.excludes.clone()),
         last_synced_ms: record.last_synced_ms,
-        stale: is_stale(record, now_ms, started_ms),
+        stale: is_stale(record, now_ms, started_ms.max(live.fresh_ms)),
         // A folder which is stopped or paused says that instead
         watch_failed: watch_failed && matches!(state, State::UpToDate | State::Syncing),
     }
@@ -274,6 +298,7 @@ mod tests {
             server: "http://s".into(),
             paused: false,
             removing: false,
+            reverting: false,
             added_ms: 0,
             last_synced_ms: None,
         }
@@ -315,6 +340,39 @@ mod tests {
             ..record()
         };
         assert_eq!(state(&paused, &failed, true, "http://s"), State::Paused);
+        // Switched off while a cycle runs
+        let pausing = Live {
+            pausing: true,
+            ..live(Status::UpToDate)
+        };
+        assert_eq!(state(&paused, &pausing, false, "http://s"), State::Pausing);
+        let removing = Record {
+            removing: true,
+            ..record()
+        };
+        assert_eq!(
+            state(&removing, &pausing, false, "http://s"),
+            State::Pausing
+        );
+        assert_eq!(
+            state(&removing, &Live::default(), false, "http://s"),
+            State::Removing
+        );
+        // An 「元に戻す」 which is not complete is said, unless the folder is stopped or asks
+        let reverting = Record {
+            reverting: true,
+            ..record()
+        };
+        for status in [Status::Syncing, Status::Offline("x".into())] {
+            assert_eq!(
+                state(&reverting, &live(status), false, "http://s"),
+                State::Reverting
+            );
+        }
+        assert_eq!(
+            state(&reverting, &live(Status::DiskFull), false, "http://s"),
+            State::DiskFull
+        );
     }
 
     #[test]
@@ -378,7 +436,7 @@ mod tests {
         };
         assert!(is_stale(&synced(day + 1), now, 0));
         assert!(!is_stale(&synced(day - 1), now, 0));
-        // Not right after Pinohub starts, and not while paused
+        // Not right after it starts over, and not while paused
         assert!(!is_stale(&synced(day + 1), now, now - 1000));
         assert!(!is_stale(
             &Record {

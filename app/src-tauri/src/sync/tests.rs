@@ -17,15 +17,18 @@ use reqwest::blocking::Client;
 use super::host::{Options, SyncHost};
 use super::remote::{lock, Server};
 use super::view::{FolderView, State};
+use super::{private_dirs, Picked};
 
-/// The address of the server set on a PC, which a test can change.
-struct Address(Mutex<String>);
+/// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
+/// go on.
+struct Address(Mutex<String>, Mutex<()>);
 
 impl Server for Address {
     fn url(&self) -> String {
         lock(&self.0).clone()
     }
     fn client(&self) -> Result<Client, String> {
+        drop(lock(&self.1));
         Client::builder()
             .no_proxy()
             .build()
@@ -49,7 +52,7 @@ impl Pc {
         let mut pc = Self {
             name,
             dir: tempfile::tempdir().unwrap(),
-            address: Arc::new(Address(Mutex::new(server.to_owned()))),
+            address: Arc::new(Address(Mutex::new(server.to_owned()), Mutex::default())),
             host: None,
         };
         pc.start();
@@ -330,7 +333,7 @@ fn a_large_change_waits_and_can_be_undone() {
 
     assert!(pc.host().approve(&id, "not the one shown").is_err());
     pc.until("still asked", |f| f.state == State::Confirm);
-    pc.host().revert(&id, &confirm.token).unwrap();
+    assert!(pc.host().revert(&id, &confirm.token).unwrap());
     pc.until("undone", |f| {
         f.state == State::UpToDate && f.confirm.is_none()
     });
@@ -505,7 +508,184 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
         (check.local_files, check.remote_files, check.different),
         (1, 1, 1)
     );
+    assert_eq!(check.policy, Some(ConflictPolicy::Manual));
     // The dialog is closed: what another PC registered stays
     pc.host().cancel_add();
     assert_eq!(server.remote("observer").folders().unwrap().len(), 1);
+}
+
+/// The paths of the folders which are registered on the server.
+fn registered(server: &Arc<dyn TestServer>) -> Vec<String> {
+    let folders = server.remote("observer").folders().unwrap();
+    folders.into_iter().map(|f| f.path).collect()
+}
+
+#[test]
+fn what_was_registered_and_not_added_is_taken_back() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "one").unwrap();
+    // The state cannot be made: adding fails after the folder was registered
+    let blocked = pc.dir.path().join("data/sync/state");
+    fs::create_dir_all(blocked.parent().unwrap()).unwrap();
+    fs::write(&blocked, "").unwrap();
+    assert!(pc.host().add(text(&root), "first", true).is_err());
+    assert_eq!(registered(&server), ["first"]);
+    assert!(!root.join(".pino-sync").join("folder.json").exists());
+    fs::remove_file(&blocked).unwrap();
+
+    // Another name is added: the first one goes, and the folder is not held by it
+    assert!(pc.host().add(text(&root), "second", true).unwrap());
+    assert_eq!(registered(&server), ["second"]);
+    pc.host().cancel_add();
+    assert_eq!(registered(&server), ["second"]);
+}
+
+#[test]
+fn switching_off_or_removing_during_a_cycle_is_said() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "one").unwrap();
+    let id = pc.add(&root, "notes");
+
+    // The server does not answer: the cycle runs on
+    let closed = lock(&pc.address.1);
+    pc.host().sync_now(None);
+    pc.host().set_paused(&id, true).unwrap();
+    assert_eq!(pc.folder().state, State::Pausing);
+    drop(closed);
+    pc.until("paused", |f| f.state == State::Paused);
+
+    pc.host().set_paused(&id, false).unwrap();
+    pc.until("resumed", |f| f.state == State::UpToDate);
+    let closed = lock(&pc.address.1);
+    pc.host().sync_now(None);
+    let removal = pc.host().remove(&id).unwrap();
+    assert_eq!(pc.folder().state, State::Pausing);
+    drop(closed);
+    removal.join().unwrap();
+    assert!(pc.host().view().folders.is_empty());
+}
+
+#[test]
+fn an_undo_which_is_not_complete_is_said_until_it_is() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    for n in 0..40 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "work");
+    for n in 0..35 {
+        fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
+    }
+    pc.host().sync_now(None);
+    let confirm = pc.until("asked", |f| f.state == State::Confirm).confirm;
+
+    // No connection when 「元に戻す」 is pressed
+    *lock(&pc.address.0) = "http://127.0.0.1:1".into();
+    assert!(!pc.host().revert(&id, &confirm.unwrap().token).unwrap());
+    assert_eq!(pc.folder().state, State::Reverting);
+    assert!(!root.join("0.txt").exists());
+    // It is still said after a restart
+    pc.end();
+    pc.start();
+    pc.until("after a restart", |f| f.state == State::Reverting);
+
+    *lock(&pc.address.0) = server.url();
+    pc.host().sync_now(None);
+    pc.until("complete", |f| f.state == State::UpToDate);
+    assert_eq!(fs::read_to_string(root.join("0.txt")).unwrap(), "0");
+}
+
+#[test]
+fn the_history_lists_every_file() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("many");
+    for n in 0..230 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "many");
+    assert_eq!(pc.host().history(&id).unwrap().len(), 230);
+}
+
+#[test]
+fn a_list_of_folders_which_cannot_be_read_is_not_written_over() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "one").unwrap();
+    pc.add(&root, "notes");
+    pc.end();
+
+    // In its place something which cannot be read as a file
+    let list = pc.dir.path().join("data/sync/folders.json");
+    let kept = list.with_extension("kept");
+    fs::rename(&list, &kept).unwrap();
+    fs::create_dir(&list).unwrap();
+    pc.start();
+    let view = pc.host().view();
+    assert!(view.unreadable && view.folders.is_empty());
+    let other = pc.root("other");
+    assert_eq!(
+        pc.host().add(text(&other), "other", true).unwrap_err(),
+        "同期の設定を読み込めません"
+    );
+
+    // Readable again: the folders are there and go on
+    fs::remove_dir(&list).unwrap();
+    fs::rename(&kept, &list).unwrap();
+    assert!(!pc.host().view().unreadable);
+    pc.until("back", |f| f.state == State::UpToDate);
+}
+
+#[test]
+fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
+    let server = HttpMemoryServer::start();
+    let dir = tempfile::tempdir().unwrap();
+    let home = dir.path().join("home");
+    let layout = crate::data::layout_under(&home);
+    let private = private_dirs(&layout, Some(&home));
+    let host = SyncHost::start(Options {
+        dir: layout.sync_dir(),
+        server: Arc::new(Address(Mutex::new(server.url()), Mutex::default())),
+        device: "NucBox".into(),
+        home: Some(home.clone()),
+        private,
+        triggers: Triggers::default(),
+        quiet: Duration::ZERO,
+        changed: Arc::new(|| {}),
+    });
+    // The unified folder, the old ones (the tailnet's keys were there) and a folder which holds them
+    for refused in [
+        "works/pinohub",
+        "works",
+        "config",
+        "cache",
+        "local-data",
+        "config/sub",
+    ] {
+        let folder = home.join(refused);
+        fs::create_dir_all(&folder).unwrap();
+        assert_eq!(
+            host.check(text(&folder), "notes").unwrap_err(),
+            "このフォルダは同期できません",
+            "{refused}"
+        );
+    }
+    let folder = home.join("notes");
+    fs::create_dir_all(&folder).unwrap();
+    host.check(text(&folder), "notes").unwrap();
+}
+
+#[test]
+fn only_a_folder_from_the_picker_is_taken() {
+    let picked = Picked::default();
+    assert!(picked.check("/home/u/notes").is_err());
+    picked.keep("/home/u/notes");
+    picked.check("/home/u/notes").unwrap();
+    assert!(picked.check("/home/u").is_err());
 }

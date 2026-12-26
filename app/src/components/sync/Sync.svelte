@@ -76,7 +76,7 @@
   const ROW_CLASS: Record<RowIcon, string> = { alert: 'check-warn', ok: 'check-ok', busy: '', folder: '' };
 
   const description = (f: SyncFolder) =>
-    f.watchFailed ? '変化を監視できません' : f.problems > 0 ? `同期できないファイル ${f.problems} 件` : f.root;
+    f.watchFailed ? '変更の送信に最大 10 分' : f.problems > 0 ? `同期できないファイル ${f.problems} 件` : f.root;
 
   let adding = $state(false);
 </script>
@@ -146,10 +146,19 @@
             {/snippet}
           </SettingRow>
         {:else}
-          <p class="empty">同期フォルダはありません</p>
+          {#if sync.view.unreadable}
+            <p class="error-text">同期の設定を読み込めません</p>
+          {:else}
+            <p class="empty">同期フォルダはありません</p>
+          {/if}
         {/each}
         <div>
-          <Button variant="primary" icon={Plus} disabled={server !== 'ok'} onclick={() => (adding = true)}>追加</Button>
+          <Button
+            variant="primary"
+            icon={Plus}
+            disabled={server !== 'ok' || sync.view.unreadable}
+            onclick={() => (adding = true)}>追加</Button
+          >
         </div>
       </Section>
     {/if}

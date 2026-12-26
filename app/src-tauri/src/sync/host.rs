@@ -26,7 +26,7 @@ use serde::Serialize;
 use super::detect;
 use super::remote::{error_text, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
-use super::view::{folder_view, is_stale, Live, Parts, ProblemView, SyncView};
+use super::view::{folder_view, Live, Parts, ProblemView, SyncView};
 
 /// When a PC synchronises by itself: at an interval, and once local files have been still for a moment. A push and a
 /// new connection ask for a cycle besides these.
@@ -39,11 +39,10 @@ const TICK: Duration = Duration::from_secs(30);
 const SLEPT: Duration = Duration::from_secs(60);
 /// The largest content shown line by line.
 const TEXT_LIMIT: u64 = 256 * 1024;
-/// The newest changes the history lists.
-const HISTORY_LIMIT: usize = 200;
 const REFUSED_FOLDER: &str = "このフォルダは同期できません";
-const STOPPED: &str = "同期が停止しています";
+const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
+const UNREADABLE: &str = "同期の設定を読み込めません";
 
 /// Told after anything the view shows may have changed. Called from the engines' threads.
 pub(crate) type Changed = Arc<dyn Fn() + Send + Sync>;
@@ -80,8 +79,10 @@ struct Inner {
     folders: Mutex<Vec<Arc<Folder>>>,
     /// Adding, one at a time.
     editing: Mutex<()>,
-    /// Folders which the add dialog registered on the server and has not added.
-    registered: Mutex<Vec<String>>,
+    /// Folders which the add dialog registered on the server and has not added: (id, path).
+    registered: Mutex<Vec<(String, String)>>,
+    /// The list of folders is there and could not be read: nothing is added and it is not written over.
+    unreadable: AtomicBool,
     saving: Mutex<()>,
     ticking: AtomicBool,
 }
@@ -106,6 +107,8 @@ pub(crate) struct Check {
     pub unsyncable: u64,
     /// Other synchronisation tools which keep the folder.
     pub tools: Vec<&'static str>,
+    /// How the folder of the share settles conflicts, when it is one already.
+    pub policy: Option<ConflictPolicy>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -200,7 +203,10 @@ fn engine_text(e: &EngineError) -> String {
         EngineError::Stale => "内容が変わりました。もう一度確認してください".into(),
         EngineError::Remote(e) => error_text(e),
         EngineError::Config(_) => REFUSED_FOLDER.into(),
-        EngineError::Io(e) => format!("ファイルを読み書きできません: {e}"),
+        EngineError::Io(_) => {
+            crate::diag::warn("sync", &engine_kind(e));
+            "ファイルを読み書きできません".into()
+        }
         EngineError::Db(_) => "同期の状態を読み書きできません".into(),
     }
 }
@@ -239,6 +245,34 @@ fn apply(live: &mut Live, result: &Result<SyncReport, EngineError>) -> bool {
             false
         }
     }
+}
+
+/// What a cycle which came through changes of a folder's record; whether it is to be saved. 「最終同期」 is that of a
+/// cycle which left nothing to do (`complete`), so that what fails every time is noticed after a day.
+fn note_cycle(record: &mut Record, complete: bool, server: &str, now: i64) -> bool {
+    // The same server under another address: it has the folder
+    let moved = !server.is_empty() && record.server != server;
+    if moved {
+        record.server = server.to_owned();
+    }
+    if !complete {
+        return moved;
+    }
+    let reverted = std::mem::take(&mut record.reverting);
+    // not written again and again while files keep changing
+    let synced = record
+        .last_synced_ms
+        .is_none_or(|at| moved || reverted || !(0..60_000).contains(&(now - at)));
+    if synced {
+        record.last_synced_ms = Some(now);
+    }
+    moved || reverted || synced
+}
+
+/// The PC slept between two ticks: the wall clock, which goes on while it sleeps, ran much further than the tick
+/// takes. (The monotonic clock goes on too on some systems.)
+fn slept(since_last_tick: Duration) -> bool {
+    since_last_tick > TICK + SLEPT
 }
 
 /// What the log says of a state which stops a folder.
@@ -302,9 +336,69 @@ impl Inner {
     }
 
     fn save(&self) -> Result<(), String> {
+        if self.unreadable.load(Ordering::SeqCst) {
+            return Err(UNREADABLE.into());
+        }
         let _saving = lock(&self.saving);
         let records: Vec<Record> = self.all().iter().map(|f| lock(&f.record).clone()).collect();
         self.store.save(&records)
+    }
+
+    /// Reads the list of folders and starts them. Also again, while it could not be read.
+    fn load(self: &Arc<Self>) {
+        let records = match self.store.load() {
+            Ok(records) => records,
+            Err(kind) => {
+                if !self.unreadable.swap(true, Ordering::SeqCst) {
+                    crate::diag::warn("sync", &format!("cannot read the folders: {kind}"));
+                }
+                return;
+            }
+        };
+        let folders: Vec<_> = records.into_iter().map(|r| self.new_folder(r)).collect();
+        lock(&self.folders).clone_from(&folders);
+        // Before the folders start: what they tell reads the list again while this is set
+        self.unreadable.store(false, Ordering::SeqCst);
+        if !folders.is_empty() {
+            self.tick();
+        }
+        for folder in folders {
+            if lock(&folder.record).removing {
+                let inner = self.clone();
+                thread::spawn(move || inner.finish_removal(&folder));
+            } else {
+                self.launch(&folder);
+            }
+        }
+    }
+
+    fn retry_load(self: &Arc<Self>) {
+        if !self.unreadable.load(Ordering::SeqCst) {
+            return;
+        }
+        // Skipped while another one is at it (this is also called from what that one tells)
+        let Ok(_editing) = self.editing.try_lock() else {
+            return;
+        };
+        if self.unreadable.load(Ordering::SeqCst) {
+            self.load();
+        }
+    }
+
+    /// What the add dialog registered and does not add is unregistered (files stay), but for the folder of `keep`.
+    fn unregister(&self, keep: Option<&str>) {
+        let (kept, others): (Vec<_>, Vec<_>) = std::mem::take(&mut *lock(&self.registered))
+            .into_iter()
+            .partition(|(_, path)| keep == Some(path.as_str()));
+        lock(&self.registered).extend(kept);
+        let remote = LinkRemote::new(self.options.server.clone());
+        for (id, _) in others {
+            if self.find(&id).is_none() {
+                if let Err(e) = remote.delete_folder(&id) {
+                    crate::diag::warn("sync", &format!("a folder stays registered: {e}"));
+                }
+            }
+        }
     }
 
     fn new_folder(&self, record: Record) -> Arc<Folder> {
@@ -422,25 +516,10 @@ impl Inner {
             crate::diag::warn("sync", line);
         }
         if came_through {
+            let complete = matches!(&result, Ok(r) if r.status == Status::UpToDate);
             // Outside the record's lock: it asks the connection
             let server = self.options.server.url();
-            let due = {
-                let mut record = lock(&folder.record);
-                let now = now_ms();
-                // The same server under another address: it has the folder
-                let moved = !server.is_empty() && record.server != server;
-                let due = moved
-                    || record
-                        .last_synced_ms
-                        .is_none_or(|at| !(0..60_000).contains(&(now - at)));
-                if due {
-                    record.last_synced_ms = Some(now);
-                }
-                if moved {
-                    record.server = server;
-                }
-                due
-            };
+            let due = note_cycle(&mut lock(&folder.record), complete, &server, now_ms());
             if due {
                 if let Err(e) = self.save() {
                     crate::diag::warn("sync", &e);
@@ -455,8 +534,11 @@ impl Inner {
         let engine = runner.and_then(|runner| {
             // No further cycle starts while the running one is waited for
             runner.set_triggers(Triggers::default());
-            runner.run(|engine| {
+            let (live, changed) = (folder.live.clone(), self.options.changed.clone());
+            runner.run(move |engine| {
                 let _ = engine.set_paused(true);
+                lock(&live).pausing = false;
+                changed();
             });
             runner.stop()
         });
@@ -490,22 +572,18 @@ impl Inner {
         }
         let weak = Arc::downgrade(self);
         thread::spawn(move || {
-            let (mut wall, mut running) = (SystemTime::now(), Instant::now());
+            let mut wall = SystemTime::now();
             loop {
                 thread::sleep(TICK);
                 let Some(inner) = Weak::upgrade(&weak) else {
                     return;
                 };
-                let (now, ran) = (SystemTime::now(), running.elapsed());
-                let slept = now
-                    .duration_since(wall)
-                    .unwrap_or_default()
-                    .saturating_sub(ran)
-                    > SLEPT;
-                (wall, running) = (now, Instant::now());
+                let now = SystemTime::now();
+                let woke = slept(now.duration_since(wall).unwrap_or_default());
+                wall = now;
                 let host = SyncHost { inner };
-                if slept {
-                    host.sync_now(None);
+                if woke {
+                    host.woke();
                 }
                 if !host.inner.all().is_empty() {
                     host.inner.changed();
@@ -521,7 +599,6 @@ impl SyncHost {
         let store = Store {
             dir: options.dir.clone(),
         };
-        let records = store.load();
         let inner = Arc::new(Inner {
             options,
             store,
@@ -529,26 +606,24 @@ impl SyncHost {
             folders: Mutex::default(),
             editing: Mutex::default(),
             registered: Mutex::default(),
+            unreadable: AtomicBool::new(false),
             saving: Mutex::default(),
             ticking: AtomicBool::new(false),
         });
-        let folders: Vec<_> = records.into_iter().map(|r| inner.new_folder(r)).collect();
-        lock(&inner.folders).clone_from(&folders);
-        if !folders.is_empty() {
-            inner.tick();
-        }
-        for folder in folders {
-            if lock(&folder.record).removing {
-                let inner = inner.clone();
-                thread::spawn(move || inner.finish_removal(&folder));
-            } else {
-                inner.launch(&folder);
-            }
-        }
+        inner.load();
         Self { inner }
     }
 
+    /// The PC woke: the folders are synchronised, and are not called stale before that had its time.
+    pub fn woke(&self) {
+        for folder in self.inner.all() {
+            lock(&folder.live).fresh_ms = now_ms();
+        }
+        self.sync_now(None);
+    }
+
     pub fn view(&self) -> SyncView {
+        self.inner.retry_load();
         let url = self.inner.options.server.url();
         let now = now_ms();
         let folders: Vec<_> = self
@@ -581,12 +656,16 @@ impl SyncHost {
         SyncView {
             attention: folders.iter().map(|f| f.attention()).sum(),
             folders,
+            unreadable: self.inner.unreadable.load(Ordering::SeqCst),
         }
     }
 
     /// Lines for the diagnostic log: states and counts, no names and no paths.
     pub fn diagnose(&self) -> String {
         let view = self.view();
+        if view.unreadable {
+            return "the list of folders cannot be read\n".into();
+        }
         if view.folders.is_empty() {
             return "no folders\n".into();
         }
@@ -595,19 +674,17 @@ impl SyncHost {
             .iter()
             .zip(1..)
             .map(|(f, n)| {
-                let stale = self.inner.find(&f.id).is_some_and(|folder| {
-                    is_stale(&lock(&folder.record), now, self.inner.started_ms)
-                });
                 let last = f.last_synced_ms.map_or_else(
                     || "never".into(),
                     |at| format!("{} s ago", (now - at) / 1000),
                 );
                 format!(
-                    "folder {n}: {:?}, conflicts {}, problems {}, waiting {}, last cycle {last}, stale {stale}\n",
+                    "folder {n}: {:?}, conflicts {}, problems {}, waiting {}, last complete cycle {last}, stale {}\n",
                     f.state,
                     f.conflicts,
                     f.problems,
                     f.confirm.is_some(),
+                    f.stale,
                 )
             })
             .collect()
@@ -645,9 +722,22 @@ impl SyncHost {
         lock(&folder.record).paused = paused;
         self.inner.save()?;
         if let Some(runner) = &*lock(&folder.runner) {
+            {
+                let mut live = lock(&folder.live);
+                live.pausing = paused;
+                if !paused {
+                    live.fresh_ms = now_ms();
+                }
+            }
+            // Runs once the running cycle, if any, has ended
+            let (live, changed) = (folder.live.clone(), self.inner.options.changed.clone());
             runner.run(move |engine| {
                 if let Err(e) = engine.set_paused(paused) {
                     crate::diag::warn("sync", &format!("cannot pause: {}", engine_kind(&e)));
+                }
+                if paused {
+                    lock(&live).pausing = false;
+                    changed();
                 }
             });
             runner.set_triggers(triggers_of(self.inner.options.triggers, paused));
@@ -711,20 +801,44 @@ impl SyncHost {
         approved.map_err(|e| engine_text(&e))
     }
 
-    /// 「元に戻す」: brings back what the large change would remove or replace.
-    pub fn revert(&self, id: &str, token: &str) -> Result<(), String> {
+    /// 「元に戻す」: brings back what the large change would remove or replace. False: it is not complete yet, and is
+    /// finished by the cycles which follow.
+    pub fn revert(&self, id: &str, token: &str) -> Result<bool, String> {
         let folder = self.folder(id)?;
         let token = token.to_owned();
-        match self.ask(&folder, move |engine| engine.revert(&token))? {
-            Ok(report) => {
-                self.inner.reported(id, Ok(report));
-                Ok(())
+        let (inner, held) = (Arc::downgrade(&self.inner), folder.clone());
+        // On the engine's thread, so that no other cycle ends between these
+        let reverted = self.ask(&folder, move |engine| {
+            let note = |reverting: bool| {
+                lock(&held.record).reverting = reverting;
+                if let Some(Err(e)) = inner.upgrade().map(|inner| inner.save()) {
+                    crate::diag::warn("sync", &e);
+                }
+            };
+            // Written down first: it is said also after Pinohub ended half way
+            note(true);
+            let result = engine.revert(&token);
+            match result {
+                Ok(report) => {
+                    let done = report.status == Status::UpToDate;
+                    if let Some(inner) = inner.upgrade() {
+                        inner.reported(&held.id, Ok(report));
+                    }
+                    Ok(done)
+                }
+                Err(e) => {
+                    // These leave nothing to be finished
+                    if matches!(e, EngineError::Stale | EngineError::Remote(_)) {
+                        note(false);
+                    }
+                    Err(e)
+                }
             }
-            Err(e) => {
-                self.sync_now(Some(id));
-                Err(engine_text(&e))
-            }
-        }
+        })?;
+        reverted.map_err(|e| {
+            self.sync_now(Some(id));
+            engine_text(&e)
+        })
     }
 
     /// 「同期を解除」: this device stops; the files stay here and on the server. A running cycle is waited for.
@@ -741,6 +855,8 @@ impl SyncHost {
             lock(&folder.record).removing = false;
             return Err(e);
         }
+        // Until the running cycle, if any, has ended
+        lock(&folder.live).pausing = lock(&folder.runner).is_some();
         self.inner.changed();
         let inner = self.inner.clone();
         Ok(thread::spawn(move || inner.finish_removal(&folder)))
@@ -882,6 +998,7 @@ impl SyncHost {
             different: found.different,
             unsyncable: found.unsyncable.len() as u64,
             tools: detect::other_tools(&root, &detect::onedrive_folders()),
+            policy: existing.map(|f| f.settings.conflict),
         })
     }
 
@@ -889,6 +1006,11 @@ impl SyncHost {
     /// turns out to hold files, nothing is added (false), so that the user sees their counts first.
     pub fn add(&self, root: &str, path: &str, seen_new: bool) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
+        if self.inner.unreadable.load(Ordering::SeqCst) {
+            return Err(UNREADABLE.into());
+        }
+        // Another name was tried before this one
+        self.inner.unregister(Some(path));
         let root = self.check_root(root)?;
         let remote = LinkRemote::new(self.inner.options.server.clone());
         let existing = self.server_folder(&remote, path)?;
@@ -901,7 +1023,7 @@ impl SyncHost {
                     settings: FolderSettings::default(),
                 };
                 let info = remote.create_folder(&request).map_err(|e| error_text(&e))?;
-                lock(&self.inner.registered).push(info.id.clone());
+                lock(&self.inner.registered).push((info.id.clone(), path.to_owned()));
                 info
             }
         };
@@ -919,18 +1041,25 @@ impl SyncHost {
             server: self.inner.options.server.url(),
             paused: false,
             removing: false,
+            reverting: false,
             added_ms: now_ms(),
             last_synced_ms: None,
         });
         let engine = Engine::add(self.inner.config(&info.id, &root), folder.remote.clone())
-            .map_err(|e| engine_text(&e))?;
+            .map_err(|e| {
+                // Written before the rest was made: it must not keep the folder from being added again
+                if Store::marker_is(&root, &info.id) {
+                    let _ = fs::remove_file(root.join(names::MARKER_DIR).join("folder.json"));
+                }
+                engine_text(&e)
+            })?;
         lock(&self.inner.folders).push(folder.clone());
         if let Err(e) = self.inner.save() {
             lock(&self.inner.folders).retain(|f| !Arc::ptr_eq(f, &folder));
             let _ = engine.remove();
             return Err(e);
         }
-        lock(&self.inner.registered).retain(|id| *id != info.id);
+        lock(&self.inner.registered).retain(|(id, _)| *id != info.id);
         lock(&folder.remote.heard).folder = Some(info);
         let runner = self.inner.run(&folder, engine);
         *lock(&folder.runner) = Some(runner);
@@ -939,18 +1068,11 @@ impl SyncHost {
         Ok(true)
     }
 
-    /// The add dialog was closed: what it registered on the server and did not add is unregistered (files stay).
+    /// The add dialog was closed, also after it added a folder: what it registered on the server and did not add is
+    /// unregistered (files stay).
     pub fn cancel_add(&self) {
         let _editing = lock(&self.inner.editing);
-        let registered = std::mem::take(&mut *lock(&self.inner.registered));
-        let remote = LinkRemote::new(self.inner.options.server.clone());
-        for id in registered {
-            if self.inner.find(&id).is_none() {
-                if let Err(e) = remote.delete_folder(&id) {
-                    crate::diag::warn("sync", &format!("a folder stays registered: {e}"));
-                }
-            }
-        }
+        self.inner.unregister(None);
     }
 
     pub fn problems(&self, id: &str) -> Result<Vec<ProblemView>, String> {
@@ -1077,8 +1199,8 @@ impl SyncHost {
             })
             .collect();
         files.retain(|e| e.is_live() || !parents.contains(&e.path));
+        // All of them: a file which is not listed cannot have its versions brought back
         files.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
-        files.truncate(HISTORY_LIMIT);
         Ok(files
             .into_iter()
             .map(|e| Change {
@@ -1184,5 +1306,47 @@ impl SyncHost {
             let runner = lock(&folder.runner).take();
             drop(runner);
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn the_last_sync_is_of_a_complete_cycle() {
+        let mut record = Record {
+            id: "f".into(),
+            path: "notes".into(),
+            root: "/r".into(),
+            server: "http://s".into(),
+            paused: false,
+            removing: false,
+            reverting: true,
+            added_ms: 0,
+            last_synced_ms: None,
+        };
+        // A cycle which left something: what fails every time does not look synchronised
+        assert!(!note_cycle(&mut record, false, "http://s", 1_000_000));
+        assert_eq!((record.last_synced_ms, record.reverting), (None, true));
+        assert!(note_cycle(&mut record, true, "http://s", 2_000_000));
+        assert_eq!(
+            (record.last_synced_ms, record.reverting),
+            (Some(2_000_000), false)
+        );
+        // Not saved again within a minute, but for another address of the server
+        assert!(!note_cycle(&mut record, true, "http://s", 2_030_000));
+        assert!(note_cycle(&mut record, false, "http://t", 2_040_000));
+        assert_eq!(
+            (record.server.as_str(), record.last_synced_ms),
+            ("http://t", Some(2_000_000))
+        );
+    }
+
+    #[test]
+    fn a_long_gap_between_ticks_is_a_sleep() {
+        assert!(!slept(TICK));
+        assert!(!slept(TICK + SLEPT));
+        assert!(slept(TICK + SLEPT + Duration::from_secs(1)));
     }
 }

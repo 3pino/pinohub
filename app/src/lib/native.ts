@@ -471,7 +471,8 @@ export const native = {
   /** 「反映」 the large change named by `token`. */
   syncApprove: (id: string, token: string) => call<void>('sync_approve', { id, token }),
   /** 「元に戻す」. */
-  syncRevert: (id: string, token: string) => call<void>('sync_revert', { id, token }),
+  /** False: it is not complete yet, and is finished later. */
+  syncRevert: (id: string, token: string) => call<boolean>('sync_revert', { id, token }),
   /** Stops synchronising the folder; the files stay. */
   syncRemove: (id: string) => call<void>('sync_remove', { id }),
   syncProblems: (id: string) => call<SyncProblem[]>('sync_problems', { id }),

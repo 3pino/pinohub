@@ -60,13 +60,11 @@ pub(crate) fn error_text(e: &RemoteError) -> String {
         RemoteError::Api { code: c, .. } if c == code::NAME_TAKEN => {
             "大文字と小文字のみ違う名前があります".into()
         }
-        // The server's own words, which it writes in Japanese for a person
-        RemoteError::Api {
-            status: 400,
-            message,
-            ..
-        } if !message.is_empty() => message.clone(),
-        RemoteError::Api { status, .. } => format!("サーバーのエラー: HTTP {status}"),
+        // The status and the server's words are of how it works inside: they go to the log
+        RemoteError::Api { status, code, .. } => {
+            crate::diag::warn("sync", &format!("the server answered {status} {code}"));
+            "サーバーのエラー".into()
+        }
     }
 }
 

@@ -865,6 +865,25 @@ mod tests {
         let (_, out, _) = test.run(&["pinohub", "sync", "--json"], "").await;
         assert_eq!(json(&out)["folders"][0]["state"], "confirm");
 
+        for (status, text) in [
+            (
+                r#"{"folders":[{"name":"a","state":"pausing"}]}"#,
+                "a: 停止処理中",
+            ),
+            (
+                r#"{"folders":[{"name":"a","state":"reverting"}]}"#,
+                "a: 元に戻す処理中",
+            ),
+            (
+                r#"{"folders":[],"unreadable":true}"#,
+                "同期の設定を読み込めません",
+            ),
+        ] {
+            fs::write(test.cwd.path().join("status.json"), status).unwrap();
+            let (_, out, _) = test.run(&["pinohub", "sync"], "").await;
+            assert!(out.contains(text), "{out}");
+        }
+
         let (code, _, err) = test.run(&["disnans", "sync"], "").await;
         assert_eq!(code, 2, "{err}");
     }
