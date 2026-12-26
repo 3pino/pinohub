@@ -2,7 +2,6 @@
 //! [`HttpRemote`] and the JSON of the protocol are exercised.
 
 use std::any::Any;
-use std::io::Read;
 use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 

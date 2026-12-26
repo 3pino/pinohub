@@ -214,15 +214,16 @@ impl<'a> Sides<'a> {
         if same_as_entry(here, live) {
             match live {
                 None if base.is_some() => out.push(Action::Forget { path: path_owned() }),
-                Some(e) => {
-                    if base.is_none_or(|b| b.version != e.version || !same_as_base(here, Some(b))) {
-                        out.push(Action::Adopt {
-                            path: path_owned(),
-                            base: base_of(e),
-                        });
-                    }
+                Some(e)
+                    if base
+                        .is_none_or(|b| b.version != e.version || !same_as_base(here, Some(b))) =>
+                {
+                    out.push(Action::Adopt {
+                        path: path_owned(),
+                        base: base_of(e),
+                    });
                 }
-                None => {}
+                _ => {}
             }
             return;
         }
