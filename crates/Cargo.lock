@@ -745,7 +745,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.17-beta.1"
+version = "0.3.17"
 dependencies = [
  "jiff",
  "libc",
@@ -762,7 +762,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.17-beta.1"
+version = "0.3.17"
 dependencies = [
  "ignore",
  "serde",
