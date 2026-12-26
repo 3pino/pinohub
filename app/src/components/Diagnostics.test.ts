@@ -51,10 +51,10 @@ describe('Diagnostics checks', () => {
 
     button('通信テスト').click();
     flushSync();
-    expect(button('通信テスト').textContent).toContain('確認中');
+    expect(button('通信テスト').getAttribute('aria-busy')).toBe('true');
     expect(button('通信テスト').disabled).toBe(true);
     expect(button('外部 IP アドレス').disabled).toBe(true);
-    expect(button('外部 IP アドレス').textContent).not.toContain('確認中');
+    expect(button('外部 IP アドレス').getAttribute('aria-busy')).toBeNull();
 
     // This device's own connection works, but other apps cannot use it: not 成功
     finish({ ok: false, checked: ['直接接続', 'AdGuard VPN', 'Pinohub 経由'], failed: ['AdGuard VPN', 'Pinohub 経由'] });

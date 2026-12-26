@@ -5,6 +5,7 @@
   import Search from '@lucide/svelte/icons/search';
   import Send from '@lucide/svelte/icons/send';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
@@ -140,7 +141,7 @@
 
 {#if searching}
   <Section title="見つかったサーバー">
-    <StatusLine busy>探しています…</StatusLine>
+    <Loader center label="検索中" />
   </Section>
 {:else if result}
   <Section title="見つかったサーバー">
@@ -170,6 +171,7 @@
         name={serverLabel(server, serviceRunning)}
         description={server.error || undefined}
         icon={server.error ? CircleAlert : undefined}
+        busy={!server.error}
         class={server.error ? 'check-warn' : ''}
       />
     {:else}
