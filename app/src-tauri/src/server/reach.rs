@@ -20,13 +20,14 @@ pub struct Reach {
 impl Reach {
     pub fn of(t: &TunnelStatus, url: &str) -> Self {
         let tailnet = match t.state {
-            "starting" => "starting",
+            // "error": the core ended and is started again after a wait. It is not stopped: an app waits
+            "starting" | "error" => "starting",
             "login" => "login",
             "approval" => "approval",
             "running" => "running",
             // The OS's Tailscale runs, or there is no core in this build
             "conflict" | "missing" => "os",
-            // Switched off, or the core stopped (it is started again)
+            // Switched off
             _ => "off",
         };
         let problem = match t.tun {
@@ -166,6 +167,7 @@ mod tests {
         assert_eq!(with("conflict", "off", ""), ("os", "", "unknown"));
         assert_eq!(with("missing", "off", ""), ("os", "", "unknown"));
         assert_eq!(with("off", "off", ""), ("off", "", "unknown"));
-        assert_eq!(with("error", "on", ""), ("off", "", "unknown"));
+        // The core ended and waits to start again
+        assert_eq!(with("error", "on", ""), ("starting", "", "unknown"));
     }
 }

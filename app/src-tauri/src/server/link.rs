@@ -1,7 +1,7 @@
 //! The one WebSocket to the server. Connects again by itself, waiting longer after each failure (up to
 //! a minute), and at once when the address changes.
 
-use super::handoff::Handoff;
+use super::handoff::{server_line, Handoff};
 use super::messages::{is_synced_text, notice};
 use super::protocol::{self, Incoming};
 use super::reach::Reach;
@@ -103,15 +103,16 @@ impl ServerLink {
         Reach::of(&self.inner.tunnel.status(), url)
     }
 
-    /// Sends the apps the server and the tailnet as they are now ([s]: the server's part).
-    fn tell(&self, s: &ServerStatus) {
-        let reach = self.reach(&s.url);
-        if let Ok(mut told) = self.inner.told.lock() {
-            told.clone_from(&reach);
-        }
-        self.inner
-            .handoff
-            .server_changed(s, self.proxy_url(), &reach);
+    /// Sends the apps the server and the tailnet as they are now.
+    fn tell(&self) {
+        self.inner.handoff.server_changed(|| {
+            let status = self.status();
+            let reach = self.reach(&status.url);
+            if let Ok(mut told) = self.inner.told.lock() {
+                told.clone_from(&reach);
+            }
+            server_line("server", &status, self.proxy_url(), &reach)
+        });
     }
 
     pub fn status(&self) -> ServerStatus {
@@ -127,13 +128,13 @@ impl ServerLink {
             Ok(mut s) => {
                 let before = (s.url.clone(), s.state, s.login.clone());
                 change(&mut s);
-                (before != (s.url.clone(), s.state, s.login.clone())).then(|| s.clone())
+                before != (s.url.clone(), s.state, s.login.clone())
             }
-            Err(_) => None,
+            Err(_) => false,
         };
         // The running apps hear of it (outside the lock)
-        if let Some(s) = changed {
-            self.tell(&s);
+        if changed {
+            self.tell();
         }
     }
 
@@ -262,10 +263,9 @@ pub(crate) fn device_name() -> String {
 /// The running apps also hear when the tailnet changes (and only then: the core's state is read every few seconds).
 async fn follow_tailnet(link: ServerLink, mut changes: watch::Receiver<()>) {
     while changes.changed().await.is_ok() {
-        let status = link.status();
-        let reach = link.reach(&status.url);
+        let reach = link.reach(&link.status().url);
         if link.inner.told.lock().is_ok_and(|told| *told != reach) {
-            link.tell(&status);
+            link.tell();
         }
     }
 }

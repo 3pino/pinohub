@@ -39,11 +39,13 @@ Android の列と PC の受け渡しで同じ項目。他のデバイスの名�
 
 | 項目 | 値 |
 | --- | --- |
-| `tailnet` | `off`（停止）・`starting`（起動中）・`login`（ログイン待ち）・`approval`（承認待ち）・`running`（動作中）・`os`（PC: OS の Tailscale に任せている、またはコアを含まないビルド）。空: コアが答えない |
+| `tailnet` | `off`（停止）・`starting`（起動中。PC は、コアが終わって起動し直しを待つ間も）・`login`（ログイン待ち）・`approval`（承認待ち）・`running`（動作中）・`os`（PC: OS の Tailscale に任せている、またはコアを含まないビルド）。空: コアが答えない |
 | `server_peer` | `url` のホストのデバイス: `online`・`offline`・`unknown`（tailnet が `running` でない、または見つからない）。デバイスは、tailnet のアドレス・完全な名前・短い名前で探す |
 | `problem` | 他のアプリが tailnet を使えない理由の文（アプリはそのまま画面に出す）。無ければ空。PC の管理者権限が無い場合は「Pinohub に管理者権限が必要」、その他の理由で tun を使えない場合は「Pinohub の tailnet に接続できません」 |
 
 `tailnet` の変化は、Android は知らせない（表示中のアプリが読み直す）。
+
+Android は、アプリがメインスレッドから尋ねることがあるので、コアの答えを 200 ミリ秒まで待つ。間に合わなければ `tailnet` は空・`server_peer` は `unknown`。応答しないコアを待つスレッドは 1 本だけ。
 
 ## 変更の知らせ（Android）
 
@@ -141,8 +143,8 @@ Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` �
 
 起動しているアプリは、Pinohub につないで、サーバーからのメッセージを受け、自分のメッセージ（`up`）を送れる（`app/src-tauri/src/server/handoff.rs`）。アプリ側は、tauri-kit の `tauri-plugin-pinohub`。
 
-- Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人のみアクセス可（0700）、ソケットは 0600
-- Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者と SYSTEM のみ。他の PC からは開けない
+- Linux: Unix ドメインソケット `<ランタイムのフォルダ>/pinohub/link.sock`（`$XDG_RUNTIME_DIR`。無ければ設定のフォルダ）。フォルダは本人のみアクセス可（0700）、ソケットは 0600。アプリの側に `$XDG_RUNTIME_DIR` が無い場合（cron・systemd のシステムサービス・`sudo -u`）があるので、アプリは `/run/user/<uid>` も試す
+- Windows: 名前付きパイプ `\\.\pipe\pinohub-link-<利用者の SID>`。開けるのは、その利用者と SYSTEM のみ。他の PC からは開けない。名前は PC のどのアカウントにも分かり、先に作ったものが応答するので、アプリは、開いたパイプの所有者が自分（または Administrators。管理者として実行した Pinohub）であることを確かめ、サーバー側には識別のみを許す（`SECURITY_IDENTIFICATION`）
 - 形式: 1 行に 1 つの JSON（UTF-8、256 KiB まで）。最初の行で、アプリの名前（サーバーでの名前。`a-z`・`0-9`・`-`）を言う
 
 ```text

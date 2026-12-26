@@ -3,26 +3,26 @@ package dev.pinohub.hub.link
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.Diagnostics
 import java.net.URL
-import java.util.concurrent.Callable
 import java.util.concurrent.Executors
-import java.util.concurrent.TimeUnit
 
 /**
  * What the apps are told of the tailnet (development/link.md): its state, and whether the server's device is
  * online. No device's name or address leaves pinohub.
  */
 object Reach {
-    /** An app asks on its own thread, maybe its main one: a core that hangs must not hang it. */
-    private const val ASK_TIMEOUT_MS = 1_000L
+    /**
+     * An app may ask on its main thread (a broadcast receiver), and waits for the whole answer. The running core
+     * answers in a few milliseconds; longer than this, the answer goes without the tailnet.
+     */
+    private const val ASK_TIMEOUT_MS = 200L
 
-    private val asker by lazy {
-        Executors.newCachedThreadPool { r -> Thread(r, "pinohub-link-tailnet").apply { isDaemon = true } }
-    }
+    private val asker = BoundedAsk<Diagnostics.Tailscale>(
+        ASK_TIMEOUT_MS,
+        Executors.newCachedThreadPool { r -> Thread(r, "pinohub-link-tailnet").apply { isDaemon = true } },
+    ) { Diagnostics.tailscale() }
 
     /** The core's answer; null when it gives none in time. */
-    fun ask(): Diagnostics.Tailscale? = runCatching {
-        asker.submit(Callable { Diagnostics.tailscale() }).get(ASK_TIMEOUT_MS, TimeUnit.MILLISECONDS)
-    }.getOrNull()?.takeIf { it.error.isEmpty() }
+    fun ask(): Diagnostics.Tailscale? = asker.ask()?.takeIf { it.error.isEmpty() }
 
     /**
      * `off`, `starting`, `login`, `approval` or `running`; empty when the running core does not say.

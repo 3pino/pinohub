@@ -26,6 +26,7 @@ use super::{ServerLink, ServerStatus};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::Mutex;
+use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader};
 use tokio::sync::mpsc;
 
@@ -61,19 +62,28 @@ impl Handoff {
             .count()
     }
 
-    /// Tells every app that the server, the connection to it or the tailnet changed.
-    pub fn server_changed(&self, s: &ServerStatus, proxy: Option<String>, reach: &Reach) {
-        let line = server_line("server", s, proxy, reach);
+    /// Tells every app that the server, the connection to it or the tailnet changed. [line] reads them while no
+    /// app can be added and no other change told, so what an app heard last is how they are.
+    pub fn server_changed(&self, line: impl FnOnce() -> String) {
         if let Ok(clients) = self.clients.lock() {
+            let line = line();
             for c in clients.iter() {
                 let _ = c.tx.send(line.clone());
             }
         }
     }
 
-    fn add(&self, app: &str, tx: mpsc::UnboundedSender<String>) -> u64 {
+    /// Adds a connected app, [first] being the first line it gets (read as in [`Handoff::server_changed`]: a
+    /// change after it is told to the app too).
+    fn add(
+        &self,
+        app: &str,
+        tx: mpsc::UnboundedSender<String>,
+        first: impl FnOnce() -> String,
+    ) -> u64 {
         let id = self.next.fetch_add(1, Ordering::Relaxed);
         if let Ok(mut clients) = self.clients.lock() {
+            let _ = tx.send(first());
             clients.push(Client {
                 id,
                 app: app.to_owned(),
@@ -92,7 +102,12 @@ impl Handoff {
 
 /// `proxy`: the SOCKS5 proxy (`socks5h://127.0.0.1:<port>`) the tailnet is reached through while pinohub's own
 /// core carries it; `null` when the OS's network (or the OS's Tailscale) does.
-fn server_line(kind: &str, s: &ServerStatus, proxy: Option<String>, reach: &Reach) -> String {
+pub(super) fn server_line(
+    kind: &str,
+    s: &ServerStatus,
+    proxy: Option<String>,
+    reach: &Reach,
+) -> String {
     json!({"type": kind, "v": VERSION, "url": s.url, "state": s.state, "login": s.login, "proxy": proxy,
            "tailnet": reach.tailnet, "server_peer": reach.server_peer, "problem": reach.problem})
     .to_string()
@@ -146,10 +161,11 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(link: ServerLink, str
         return;
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let status = link.status();
-    let reach = link.reach(&status.url);
-    let _ = tx.send(server_line("ready", &status, link.proxy_url(), &reach));
-    let id = link.handoff().add(&app, tx.clone());
+    let id = link.handoff().add(&app, tx.clone(), || {
+        let status = link.status();
+        let reach = link.reach(&status.url);
+        server_line("ready", &status, link.proxy_url(), &reach)
+    });
     let writer = tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
             if w.write_all(line.as_bytes()).await.is_err()
@@ -194,7 +210,7 @@ pub fn listen(link: ServerLink) {
 
 #[cfg(unix)]
 mod imp {
-    use super::{serve, ServerLink};
+    use super::{failed, serve, ServerLink};
     use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
     use std::path::PathBuf;
     use tokio::net::{UnixListener, UnixStream};
@@ -220,15 +236,20 @@ mod imp {
         let listener = UnixListener::bind(&path)?;
         std::fs::set_permissions(&path, std::fs::Permissions::from_mode(0o600))?;
         loop {
-            let (stream, _) = listener.accept().await?;
-            tokio::spawn(serve(link.clone(), stream));
+            match listener.accept().await {
+                Ok((stream, _)) => {
+                    tokio::spawn(serve(link.clone(), stream));
+                }
+                // One failure (out of descriptors, an app gone at once) does not stop the listening
+                Err(e) => failed(&e).await,
+            }
         }
     }
 }
 
 #[cfg(windows)]
 mod imp {
-    use super::{serve, ServerLink};
+    use super::{failed, serve, ServerLink};
     use std::ffi::c_void;
     use tokio::net::windows::named_pipe::ServerOptions;
     use windows_sys::Win32::Foundation::{CloseHandle, LocalFree, HANDLE};
@@ -328,13 +349,32 @@ mod imp {
         let mut security = Security::for_user(&sid)?;
         // first: a pipe of that name already there (another pinohub, or someone else's) is not ours
         let mut server = security.create(&name, true)?;
+        // One failure after that does not stop the listening: a new instance is made until one can be
         loop {
-            server.connect().await?;
-            let connected = server;
-            server = security.create(&name, false)?;
-            tokio::spawn(serve(link.clone(), connected));
+            let connection = server.connect().await;
+            let next = loop {
+                match security.create(&name, false) {
+                    Ok(next) => break next,
+                    Err(e) => failed(&e).await,
+                }
+            };
+            let connected = std::mem::replace(&mut server, next);
+            match connection {
+                Ok(()) => {
+                    tokio::spawn(serve(link.clone(), connected));
+                }
+                Err(e) => failed(&e).await,
+            }
         }
     }
+}
+
+/// How long the listening waits after a failure: it may last (out of descriptors).
+const AFTER_FAILURE: Duration = Duration::from_secs(1);
+
+async fn failed(e: &std::io::Error) {
+    crate::diag::warn_change("server", &format!("an app could not connect: {e}"));
+    tokio::time::sleep(AFTER_FAILURE).await;
 }
 
 #[cfg(test)]
@@ -356,8 +396,14 @@ mod tests {
         let h = Handoff::default();
         let (a, mut a_rx) = mpsc::unbounded_channel();
         let (b, mut b_rx) = mpsc::unbounded_channel();
-        let a_id = h.add("offsave", a);
-        h.add("disnans", b);
+        let a_id = h.add("offsave", a, || "ready a".into());
+        h.add("disnans", b, || "ready b".into());
+        // Each app's first line, then the changes
+        h.server_changed(|| "changed".into());
+        for (rx, ready) in [(&mut a_rx, "ready a"), (&mut b_rx, "ready b")] {
+            assert_eq!(rx.try_recv().unwrap(), ready);
+            assert_eq!(rx.try_recv().unwrap(), "changed");
+        }
         assert_eq!(h.deliver("offsave", 3, 9, &json!({"n": 1})), 1);
         let got: Value = serde_json::from_str(&a_rx.try_recv().unwrap()).unwrap();
         assert_eq!(
