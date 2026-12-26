@@ -2,9 +2,9 @@
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
   import { dateTime, whoText, type SyncChange, type SyncFolder } from '../../lib/sync';
@@ -27,7 +27,7 @@
   {#if error}
     <p class="error-text selectable">{error}</p>
   {:else if !changes}
-    <StatusLine busy>確認中</StatusLine>
+    <Loader center />
   {:else}
     {#each changes as c (c.path)}
       <SettingRow

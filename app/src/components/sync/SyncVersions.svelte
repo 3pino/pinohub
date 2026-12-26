@@ -2,9 +2,9 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { formatSize } from '../../lib/clips';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
@@ -15,7 +15,8 @@
 
   let versions = $state<SyncVersion[] | null>(null);
   let error = $state<string | null>(null);
-  let busy = $state(false);
+  /** The version which is being made current. */
+  let busy = $state<string | null>(null);
 
   async function load() {
     try {
@@ -28,7 +29,7 @@
   onMount(() => void load());
 
   async function restore(version: SyncVersion) {
-    busy = true;
+    busy = version.version;
     // The current file as it is shown; none: it is deleted
     const current = versions?.find((v) => v.current && v.size !== null)?.version ?? null;
     try {
@@ -38,7 +39,7 @@
       ui.toast(errorText(e), 'error');
     } finally {
       await load();
-      busy = false;
+      busy = null;
     }
   }
 </script>
@@ -47,7 +48,7 @@
   {#if error}
     <p class="error-text selectable">{error}</p>
   {:else if !versions}
-    <StatusLine busy>確認中</StatusLine>
+    <Loader center />
   {:else}
     {#each versions as v (v.version)}
       <SettingRow name={dateTime(v.atMs)} description="{whoText(v)}　{v.size === null ? '削除' : formatSize(v.size)}">
@@ -55,7 +56,7 @@
           {#if v.current}
             <span class="current">現在</span>
           {:else if v.size !== null}
-            <Button disabled={busy} onclick={() => restore(v)}>戻す</Button>
+            <Button busy={busy === v.version} disabled={busy !== null} onclick={() => restore(v)}>戻す</Button>
           {/if}
         {/snippet}
       </SettingRow>

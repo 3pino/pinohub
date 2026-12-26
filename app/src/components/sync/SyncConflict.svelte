@@ -3,9 +3,9 @@
   import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { formatSize } from '../../lib/clips';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
@@ -26,7 +26,7 @@
 
   let detail = $state<ConflictDetail | null>(null);
   let error = $state<string | null>(null);
-  let busy = $state(false);
+  let busy = $state<ConflictChoice | null>(null);
 
   async function load() {
     try {
@@ -78,7 +78,7 @@
 
   async function choose(choice: ConflictChoice, done: string) {
     if (!detail || busy) return;
-    busy = true;
+    busy = choice;
     try {
       await native.syncResolve(folder.id, detail.id, choice, detail.currentVersion);
       ui.toast(done);
@@ -88,7 +88,7 @@
       ui.toast(errorText(e), 'error');
       await load();
     } finally {
-      busy = false;
+      busy = null;
     }
   }
 </script>
@@ -97,7 +97,7 @@
   {#if error}
     <p class="error-text selectable">{error}</p>
   {:else if !detail}
-    <StatusLine busy>確認中</StatusLine>
+    <Loader center />
   {:else}
     <SettingRow name={detail.path} description={folder.name} icon={FileText} class="selectable" />
     <div class="versions">
@@ -117,13 +117,18 @@
               <p class="other">{formatSize(v.side.size)}</p>
             {/if}
           </div>
-          <Button variant="primary" disabled={busy} onclick={() => choose(v.choice, `${v.button}にしました`)}>{v.button}</Button>
+          <Button
+            variant="primary"
+            busy={busy === v.choice}
+            disabled={busy !== null}
+            onclick={() => choose(v.choice, `${v.button}にしました`)}>{v.button}</Button
+          >
         </article>
       {/each}
     </div>
     {#if detail.current}
       <div class="both">
-        <Button disabled={busy} onclick={() => choose('both', '両方を残しました')}>両方を残す</Button>
+        <Button busy={busy === 'both'} disabled={busy !== null} onclick={() => choose('both', '両方を残しました')}>両方を残す</Button>
       </div>
     {/if}
   {/if}

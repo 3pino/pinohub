@@ -173,7 +173,7 @@
 
   <div class="modal-actions">
     <Button variant="ghost" disabled={adding} onclick={close}>キャンセル</Button>
-    <Button variant="primary" disabled={!check || adding} onclick={start}>{adding ? '開始中' : '開始'}</Button>
+    <Button variant="primary" busy={adding} disabled={!check} onclick={start}>開始</Button>
   </div>
 </Modal>
 

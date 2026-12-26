@@ -10,12 +10,13 @@
 
   let { folder }: { folder: SyncFolder } = $props();
 
-  let busy = $state(false);
+  /** The button which was pressed and works. */
+  let busy = $state<'apply' | 'revert' | null>(null);
 
   async function answer(apply: boolean) {
     const token = folder.confirm?.token;
     if (!token || busy) return;
-    busy = true;
+    busy = apply ? 'apply' : 'revert';
     try {
       if (apply) await native.syncApprove(folder.id, token);
       else await native.syncRevert(folder.id, token);
@@ -23,7 +24,7 @@
     } catch (e) {
       ui.toast(errorText(e), 'error');
     } finally {
-      busy = false;
+      busy = null;
       await sync.refresh();
     }
   }
@@ -39,8 +40,8 @@
         {#if folder.confirm.rolledBack}<div class="detail">サーバーが以前の状態に戻っています</div>{/if}
       </div>
       <div class="row actions">
-        <Button variant="ghost" class="apply" disabled={busy} onclick={() => answer(true)}>反映</Button>
-        <Button variant="primary" disabled={busy} onclick={() => answer(false)}>元に戻す</Button>
+        <Button variant="ghost" class="apply" busy={busy === 'apply'} disabled={busy !== null} onclick={() => answer(true)}>反映</Button>
+        <Button variant="primary" busy={busy === 'revert'} disabled={busy !== null} onclick={() => answer(false)}>元に戻す</Button>
       </div>
     </div>
   </div>

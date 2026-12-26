@@ -7,10 +7,10 @@
   import FolderSync from '@lucide/svelte/icons/folder-sync';
   import Plus from '@lucide/svelte/icons/plus';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { errorText } from '../../lib/errors';
   import { hub } from '../../lib/hub.svelte';
@@ -107,7 +107,7 @@
       {#if sync.error}
         <p class="error-text selectable">{sync.error}</p>
       {:else}
-        <StatusLine busy>確認中</StatusLine>
+        <Loader center />
       {/if}
     {:else}
       {#if server && server !== 'ok'}

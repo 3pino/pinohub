@@ -8,4 +8,7 @@ export function restoreScreenAfterUpdate(): void {
   updateRestart.tabs(ui);
   const settingsSub = () => ui.settingsSub;
   updateRestart.screen('settingsSub', settingsSub, (sub) => (ui.settingsSub = sub), settingsSub);
+  // Plain copies: the state's proxies cannot be cloned
+  const syncPages = () => ui.syncPages.map((page) => ({ ...page }));
+  updateRestart.screen('syncPages', syncPages, (pages) => (ui.syncPages = pages), syncPages);
 }

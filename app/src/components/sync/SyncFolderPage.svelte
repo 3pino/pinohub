@@ -99,7 +99,11 @@
     </SettingRow>
     <SettingRow name={removing ? stateText('removing') : lastSyncText(folder.lastSyncedMs)}>
       {#snippet control()}
-        <Button disabled={folder.paused || removing} onclick={() => act(() => native.syncNow(folder.id))}>今すぐ同期</Button>
+        <Button
+          busy={folder.state === 'syncing'}
+          disabled={folder.paused || removing}
+          onclick={() => act(() => native.syncNow(folder.id))}>今すぐ同期</Button
+        >
       {/snippet}
     </SettingRow>
     <SettingRow name="競合したとき">
