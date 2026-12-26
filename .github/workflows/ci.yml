@@ -57,6 +57,25 @@ jobs:
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           gradle-tests: :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
 
+  # Pinohub Sync（デバイスのエンジンと、サーバーと共通の型）。詳しくは development/sync.md
+  sync:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: clippy
+      - uses: swatinem/rust-cache@v2
+        with:
+          workspaces: crates -> target
+          shared-key: sync
+      - run: cargo clippy --manifest-path crates/Cargo.toml --all-targets --locked -- -D warnings
+      - run: cargo test --manifest-path crates/Cargo.toml --locked
+
   cli:
     strategy:
       fail-fast: false

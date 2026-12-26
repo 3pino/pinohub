@@ -1,6 +1,7 @@
 node_modules/
 /app/dist
 /app/src-tauri/target
+/crates/target
 /app/src-tauri/gen/schemas
 /app/src-tauri/plugins/*/android/build
 /app/src-tauri/plugins/*/android/.tauri

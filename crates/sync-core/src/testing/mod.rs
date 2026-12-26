@@ -1,0 +1,581 @@
+//! The scenario tests of the engine, and what they run against. They run here against
+//! [`HttpMemoryServer`]; the real server runs the same ones by implementing [`TestServer`] and
+//! using [`crate::sync_scenarios!`].
+
+mod http_server;
+mod memory;
+mod random;
+pub mod scenarios;
+
+use std::any::Any;
+use std::collections::{BTreeMap, BTreeSet};
+use std::fs;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
+use std::sync::Arc;
+use std::time::{Duration, SystemTime};
+
+use pinohub_sync_protocol::api::{
+    ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, PendingRequest,
+    ResolveRequest, RestoreRequest, UpdateFolder,
+};
+use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
+use pinohub_sync_protocol::{
+    hash, Conflict, Entry, EntryKind, FolderInfo, FolderSettings, Version,
+};
+
+pub use http_server::HttpMemoryServer;
+
+use crate::remote::{Remote, RemoteResult};
+use crate::{Engine, EngineConfig, HttpRemote, Status, Step, SyncReport};
+
+/// A server the scenarios run against.
+pub trait TestServer: Send + Sync {
+    /// The server as a device reaches it.
+    fn remote(&self, device: &str) -> Arc<dyn Remote>;
+    /// The address of its HTTP API, for a scenario which needs another process.
+    fn url(&self) -> String;
+    /// Writes a file into the share itself, as over SMB, and has the server notice it.
+    fn share_write(&self, folder: &str, path: &str, content: &[u8]);
+    fn share_delete(&self, folder: &str, path: &str);
+    /// Writes a file into the share itself which the server does not notice yet.
+    fn share_write_unnoticed(&self, folder: &str, path: &str, content: &[u8]);
+    /// Has the server read what was written to the share. A large change waits for a person.
+    fn share_notice(&self, folder: &str);
+    /// A copy of the database, to put back with [`TestServer::restore`].
+    fn snapshot(&self) -> Box<dyn Any>;
+    fn restore(&self, snapshot: Box<dyn Any>);
+    /// Takes the shared storage away, or brings it back.
+    fn set_storage(&self, available: bool);
+}
+
+/// One sync folder on a server, and the devices which synchronise it.
+pub struct Rig {
+    pub server: Arc<dyn TestServer>,
+    pub folder: String,
+    dir: tempfile::TempDir,
+}
+
+impl Rig {
+    pub fn new(server: Arc<dyn TestServer>) -> Self {
+        Self::with(server, FolderSettings::default())
+    }
+
+    pub fn with(server: Arc<dyn TestServer>, settings: FolderSettings) -> Self {
+        static NEXT: AtomicU32 = AtomicU32::new(0);
+        let number = NEXT.fetch_add(1, Ordering::Relaxed);
+        let request = CreateFolder {
+            path: format!("sync-test-{}-{number}", std::process::id()),
+            settings,
+        };
+        let folder = server
+            .remote("setup")
+            .create_folder(&request)
+            .expect("create the sync folder");
+        Self {
+            server,
+            folder: folder.id,
+            dir: tempfile::tempdir().expect("temporary folder"),
+        }
+    }
+
+    /// A folder for the test's own use.
+    pub fn scratch(&self, name: &str) -> PathBuf {
+        let path = self.dir.path().join(name);
+        fs::create_dir_all(&path).expect("scratch folder");
+        path
+    }
+
+    /// A device with an empty folder, added to the sync folder.
+    pub fn device(&self, name: &str) -> Device {
+        let root = self.scratch(name);
+        let mut device = Device {
+            name: name.to_owned(),
+            root,
+            state_db: self.dir.path().join(format!("{name}.db")),
+            folder: self.folder.clone(),
+            remote: self.server.remote(name),
+            quiet: Duration::ZERO,
+            reserve_bytes: 0,
+            engine: None,
+        };
+        let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
+        device.engine = Some(engine);
+        device
+    }
+
+    pub fn remote(&self) -> Arc<dyn Remote> {
+        self.server.remote("observer")
+    }
+
+    /// Every entry of the sync folder, with the deletion records.
+    pub fn entries(&self) -> BTreeMap<String, Entry> {
+        entries_of(self.remote().as_ref(), &self.folder)
+    }
+
+    /// The files of the share.
+    pub fn share(&self) -> BTreeMap<String, String> {
+        let remote = self.remote();
+        self.entries()
+            .into_iter()
+            .filter(|(_, e)| e.kind == EntryKind::File)
+            .map(|(path, e)| {
+                let content = e.content.expect("content");
+                let mut bytes = Vec::new();
+                remote
+                    .download(&self.folder, &content.hash, &mut bytes)
+                    .expect("download");
+                (path, String::from_utf8_lossy(&bytes).into_owned())
+            })
+            .collect()
+    }
+
+    pub fn conflicts(&self) -> Vec<Conflict> {
+        self.remote().conflicts(&self.folder).expect("conflicts")
+    }
+
+    /// Whether a content is current, in a conflict or in the history of the server.
+    pub fn server_has(&self, content: &str) -> bool {
+        contents_of(self.remote().as_ref(), &self.folder)
+            .contains(&hash::hash_bytes(content.as_bytes()))
+    }
+}
+
+fn entries_of(remote: &dyn Remote, folder: &str) -> BTreeMap<String, Entry> {
+    let mut entries = BTreeMap::new();
+    let mut since = 0;
+    loop {
+        let query = ChangesQuery {
+            since,
+            ..ChangesQuery::default()
+        };
+        let response = remote.changes(folder, &query).expect("changes");
+        for entry in response.changes {
+            entries.insert(entry.path.clone(), entry);
+        }
+        if !response.more {
+            return entries;
+        }
+        since = response.next;
+    }
+}
+
+/// The hashes of everything the server still has: every version and every conflict.
+fn contents_of(remote: &dyn Remote, folder: &str) -> BTreeSet<String> {
+    let mut all = BTreeSet::new();
+    for path in entries_of(remote, folder).keys() {
+        let versions = remote.versions(folder, path).expect("versions");
+        all.extend(
+            versions
+                .into_iter()
+                .filter_map(|v| v.content.map(|c| c.hash)),
+        );
+    }
+    let conflicts = remote.conflicts(folder).expect("conflicts");
+    all.extend(conflicts.into_iter().map(|c| c.content.hash));
+    all
+}
+
+/// A device: its folder, its state and its engine.
+pub struct Device {
+    pub name: String,
+    pub root: PathBuf,
+    pub state_db: PathBuf,
+    pub folder: String,
+    pub remote: Arc<dyn Remote>,
+    pub quiet: Duration,
+    pub reserve_bytes: u64,
+    engine: Option<Engine>,
+}
+
+/// Every file below a folder which is synchronised, with its content, and every folder.
+pub fn tree(root: &Path) -> (BTreeMap<String, String>, BTreeSet<String>) {
+    fn walk(
+        dir: &Path,
+        rel: Option<&str>,
+        excludes: &Excludes,
+        files: &mut BTreeMap<String, String>,
+        dirs: &mut BTreeSet<String>,
+    ) {
+        let Ok(entries) = fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let name = entry.file_name().to_string_lossy().into_owned();
+            let path = names::join(rel, &name);
+            let kind = entry.file_type().expect("file type");
+            if name == MARKER_DIR || excludes.is_excluded(&path, kind.is_dir()) {
+                continue;
+            }
+            if kind.is_dir() {
+                dirs.insert(path.clone());
+                walk(&entry.path(), Some(&path), excludes, files, dirs);
+            } else if kind.is_file() {
+                let bytes = fs::read(entry.path()).expect("read");
+                files.insert(path, String::from_utf8_lossy(&bytes).into_owned());
+            }
+        }
+    }
+    let excludes = Excludes::new::<&str>(&[]).expect("default excludes");
+    let (mut files, mut dirs) = (BTreeMap::new(), BTreeSet::new());
+    walk(root, None, &excludes, &mut files, &mut dirs);
+    (files, dirs)
+}
+
+impl Device {
+    pub fn config(&self) -> EngineConfig {
+        let mut config = EngineConfig::new(&self.folder, &self.root, &self.state_db, &self.name);
+        config.quiet = self.quiet;
+        config.reserve_bytes = self.reserve_bytes;
+        config
+    }
+
+    pub fn engine(&mut self) -> &mut Engine {
+        self.engine.as_mut().expect("engine")
+    }
+
+    pub fn take_engine(&mut self) -> Engine {
+        self.engine.take().expect("engine")
+    }
+
+    /// Opens the engine again, as after a restart of the process.
+    pub fn reopen(&mut self) {
+        self.engine = None;
+        self.engine = Some(Engine::open(self.config(), self.remote.clone()).expect("open"));
+    }
+
+    /// As when the state database is lost.
+    pub fn lose_state(&mut self) {
+        self.engine = None;
+        for suffix in ["", "-wal", "-shm"] {
+            let mut name = self.state_db.clone().into_os_string();
+            name.push(suffix);
+            let _ = fs::remove_file(name);
+        }
+        self.reopen();
+    }
+
+    pub fn observe(&mut self, observer: impl Fn(Step<'_>) + Send + Sync + 'static) {
+        self.engine().set_observer(Arc::new(observer));
+    }
+
+    pub fn sync(&mut self) -> SyncReport {
+        self.engine().sync_once().expect("sync")
+    }
+
+    /// Synchronises and expects to be done.
+    pub fn sync_ok(&mut self) -> SyncReport {
+        let report = self.sync();
+        assert_eq!(
+            report.status,
+            Status::UpToDate,
+            "{}: {:?}",
+            self.name,
+            report.problems
+        );
+        report
+    }
+
+    pub fn path(&self, rel: &str) -> PathBuf {
+        let mut path = self.root.clone();
+        path.extend(rel.split('/'));
+        path
+    }
+
+    pub fn write(&self, rel: &str, content: &str) {
+        let path = self.path(rel);
+        fs::create_dir_all(path.parent().expect("parent")).expect("parents");
+        fs::write(path, content).expect("write");
+    }
+
+    pub fn read(&self, rel: &str) -> Option<String> {
+        fs::read_to_string(self.path(rel)).ok()
+    }
+
+    pub fn exists(&self, rel: &str) -> bool {
+        self.path(rel).exists()
+    }
+
+    pub fn remove(&self, rel: &str) {
+        let path = self.path(rel);
+        if path.is_dir() {
+            fs::remove_dir_all(path).expect("remove the folder");
+        } else {
+            fs::remove_file(path).expect("remove the file");
+        }
+    }
+
+    pub fn rename(&self, from: &str, to: &str) {
+        let to = self.path(to);
+        fs::create_dir_all(to.parent().expect("parent")).expect("parents");
+        fs::rename(self.path(from), to).expect("rename");
+    }
+
+    pub fn mkdir(&self, rel: &str) {
+        fs::create_dir_all(self.path(rel)).expect("mkdir");
+    }
+
+    pub fn set_modified(&self, rel: &str, time: SystemTime) {
+        let file = fs::File::options()
+            .write(true)
+            .open(self.path(rel))
+            .expect("open");
+        file.set_times(fs::FileTimes::new().set_modified(time))
+            .expect("set the time");
+    }
+
+    pub fn files(&self) -> BTreeMap<String, String> {
+        tree(&self.root).0
+    }
+
+    pub fn dirs(&self) -> BTreeSet<String> {
+        tree(&self.root).1
+    }
+}
+
+/// Synchronises the devices in turn, confirming large changes, until nothing changes any more.
+/// Then every device must have the same files and folders as the share.
+pub fn converge(rig: &Rig, devices: &mut [&mut Device]) {
+    let mut last = Vec::new();
+    for _ in 0..20 {
+        let mut still = true;
+        last.clear();
+        for device in devices.iter_mut() {
+            let report = device.sync();
+            if let Status::NeedsConfirm(change) = &report.status {
+                device.engine().approve(&change.token).expect("approve");
+            }
+            still &= report.status == Status::UpToDate && !report.changed();
+            last.push((device.name.clone(), report));
+        }
+        if still {
+            let share = rig.share();
+            let folders: BTreeSet<String> = rig
+                .entries()
+                .into_iter()
+                .filter(|(_, e)| e.kind == EntryKind::Dir)
+                .map(|(path, _)| path)
+                .collect();
+            for device in devices.iter() {
+                let (files, dirs) = tree(&device.root);
+                assert_eq!(files, share, "files of {}", device.name);
+                assert_eq!(dirs, folders, "folders of {}", device.name);
+            }
+            return;
+        }
+    }
+    panic!("the devices do not settle: {last:#?}");
+}
+
+/// A server with something wrong in between, for the scenarios.
+pub struct Wrapped {
+    pub inner: Arc<dyn Remote>,
+    pub uploads: AtomicUsize,
+    pub downloads: AtomicUsize,
+    /// Each download breaks off after half of the content.
+    pub break_downloads: bool,
+    /// So many commits reach the server; the connection is broken at the next ones.
+    pub commits: AtomicUsize,
+    /// The server applies commits, and its answers are lost.
+    pub lose_answers: bool,
+    /// Added to every page of changes.
+    pub extra_entries: Vec<Entry>,
+}
+
+impl Wrapped {
+    pub fn new(inner: Arc<dyn Remote>) -> Self {
+        Self {
+            inner,
+            uploads: AtomicUsize::new(0),
+            downloads: AtomicUsize::new(0),
+            break_downloads: false,
+            commits: AtomicUsize::new(usize::MAX),
+            lose_answers: false,
+            extra_entries: Vec::new(),
+        }
+    }
+}
+
+impl Remote for Wrapped {
+    fn folders(&self) -> RemoteResult<Vec<FolderInfo>> {
+        self.inner.folders()
+    }
+    fn create_folder(&self, request: &CreateFolder) -> RemoteResult<FolderInfo> {
+        self.inner.create_folder(request)
+    }
+    fn update_folder(&self, folder: &str, request: &UpdateFolder) -> RemoteResult<FolderInfo> {
+        self.inner.update_folder(folder, request)
+    }
+    fn delete_folder(&self, folder: &str) -> RemoteResult<()> {
+        self.inner.delete_folder(folder)
+    }
+    fn changes(&self, folder: &str, query: &ChangesQuery) -> RemoteResult<ChangesResponse> {
+        let mut response = self.inner.changes(folder, query)?;
+        response.changes.extend(self.extra_entries.iter().cloned());
+        Ok(response)
+    }
+    fn missing_content(&self, folder: &str, hashes: &[String]) -> RemoteResult<Vec<String>> {
+        self.inner.missing_content(folder, hashes)
+    }
+    fn upload(
+        &self,
+        folder: &str,
+        hash: &str,
+        size: u64,
+        content: Box<dyn Read + Send>,
+    ) -> RemoteResult<()> {
+        self.uploads.fetch_add(1, Ordering::SeqCst);
+        self.inner.upload(folder, hash, size, content)
+    }
+    fn download(&self, folder: &str, hash: &str, into: &mut dyn Write) -> RemoteResult<()> {
+        self.downloads.fetch_add(1, Ordering::SeqCst);
+        if self.break_downloads {
+            let mut bytes = Vec::new();
+            self.inner.download(folder, hash, &mut bytes)?;
+            let _ = into.write_all(&bytes[..bytes.len() / 2]);
+            return Err(crate::RemoteError::Offline("broke off".into()));
+        }
+        self.inner.download(folder, hash, into)
+    }
+    fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse> {
+        // one thread uses it, so nothing changes it in between
+        let left = self.commits.load(Ordering::SeqCst);
+        let Some(left) = left.checked_sub(1) else {
+            return Err(crate::RemoteError::Offline("the connection broke".into()));
+        };
+        self.commits.store(left, Ordering::SeqCst);
+        let response = self.inner.commit(folder, request)?;
+        if self.lose_answers {
+            return Err(crate::RemoteError::Offline("the answer was lost".into()));
+        }
+        Ok(response)
+    }
+    fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>> {
+        self.inner.conflicts(folder)
+    }
+    fn resolve(&self, folder: &str, conflict: &str, request: &ResolveRequest) -> RemoteResult<()> {
+        self.inner.resolve(folder, conflict, request)
+    }
+    fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
+        self.inner.versions(folder, path)
+    }
+    fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {
+        self.inner.restore(folder, request)
+    }
+    fn pending(&self, folder: &str, request: &PendingRequest) -> RemoteResult<()> {
+        self.inner.pending(folder, request)
+    }
+}
+
+/// What a child process of [`scenarios::killed_at_every_step`] is told.
+pub(crate) const CHILD_ENV: &str = "PINOHUB_SYNC_CHILD";
+
+/// The child of [`scenarios::killed_at_every_step`]: synchronises and ends the process at the step
+/// it is told. Does nothing in an ordinary test run.
+pub fn crash_child() {
+    let Ok(text) = std::env::var(CHILD_ENV) else {
+        return;
+    };
+    let task: scenarios::ChildTask = serde_json::from_str(&text).expect("task");
+    let client = reqwest::blocking::Client::builder()
+        .no_proxy()
+        .build()
+        .expect("client");
+    let remote = Arc::new(HttpRemote::new(&task.url, task.device.clone(), client));
+    let mut config = EngineConfig::new(task.folder, task.root, task.state_db, task.device);
+    config.quiet = Duration::ZERO;
+    config.reserve_bytes = 0;
+    let mut engine = Engine::open(config, remote).expect("open");
+    let count = AtomicUsize::new(0);
+    let stop_at = task.step;
+    engine.set_observer(Arc::new(move |_: Step<'_>| {
+        if count.fetch_add(1, Ordering::SeqCst) + 1 == stop_at {
+            println!("{}", scenarios::STOPPED);
+            std::io::stdout().flush().ok();
+            // no destructor runs, as when the process is killed
+            #[cfg(unix)]
+            std::process::abort();
+            #[cfg(not(unix))]
+            std::process::exit(86);
+        }
+    }));
+    engine.sync_once().expect("sync");
+}
+
+/// The name libtest knows a test by, from the module which declares it.
+pub fn test_name(module: &str, name: &str) -> String {
+    match module.split_once("::") {
+        Some((_, inside)) => format!("{inside}::{name}"),
+        None => name.to_owned(),
+    }
+}
+
+/// Declares one test per scenario, against `$server` (an expression giving an
+/// `Arc<dyn TestServer>`).
+#[macro_export]
+macro_rules! sync_scenarios {
+    (@each $server:expr; $($name:ident,)*) => {
+        $(
+            #[test]
+            fn $name() {
+                $crate::testing::scenarios::$name($server);
+            }
+        )*
+    };
+    ($server:expr) => {
+        $crate::sync_scenarios!(@each $server;
+            half_deleted_stops_and_can_be_undone,
+            half_deleted_can_be_applied,
+            incoming_deletions_can_be_refused,
+            folder_gone_or_emptied_stops,
+            storage_gone_stops,
+            offline_edits_keep_both,
+            offline_edits_latest_wins,
+            edits_during_a_cycle_are_kept,
+            lost_state_deletes_nothing,
+            server_rollback_deletes_nothing,
+            unusable_names_are_listed,
+            first_sync_of_different_folders,
+            no_space,
+            file_being_written,
+            share_overwrite_keeps_the_previous,
+            clocks_do_not_matter,
+            links_are_not_followed,
+            bad_paths_are_refused,
+            renames_are_not_resent,
+            files_and_folders_swap,
+            folders_and_excluded_leftovers,
+            conflicts_can_be_resolved,
+            obsidian_settings_do_not_conflict,
+            excluding_does_not_delete,
+            pause_and_preview,
+            confirmation_covers_only_what_was_shown,
+            runner_follows_its_triggers,
+            unread_share_writes_are_kept,
+            share_changes_can_be_undone,
+            interrupted_undo_is_finished,
+            undo_keeps_later_edits,
+            leftovers_do_not_stop_sync,
+            case_renames_meet_edits,
+            old_copies_do_not_win,
+            folder_emptied_during_a_cycle,
+            lost_requests_and_answers,
+            choices_keep_names_apart,
+            permissions_are_kept,
+            random_operations,
+        );
+
+        #[test]
+        fn crash_child() {
+            $crate::testing::crash_child();
+        }
+
+        #[test]
+        fn killed_at_every_step() {
+            let child = $crate::testing::test_name(module_path!(), "crash_child");
+            $crate::testing::scenarios::killed_at_every_step($server, &child);
+        }
+    };
+}
