@@ -212,6 +212,8 @@ export interface CatalogApp {
   latestError: string | null;
   /** The launcher icon (PNG, base64) when installed. */
   icon: string | null;
+  /** Pinohub's own, on Linux: the version that is installed and that it has not restarted into yet. */
+  pending?: string | null;
 }
 
 /**
@@ -334,6 +336,8 @@ export const native = {
     install<{ results: BatchInstallResult[] } & Restarting>('install_apps', { ids }, options),
   /** A PC: the work that updating the apps would interrupt; empty: nothing to ask about. */
   updateWork: (ids: string[]) => call<AppWork[]>('update_work', { ids }),
+  /** A PC: Pinohub restarts into its installed version once that interrupts nothing but what `confirmed` names. */
+  restartWhenClear: (confirmed: Record<string, string>) => call<void>('restart_when_clear', { confirmed }),
   /** A PC: how installs ended whose screen could not be told (Pinohub restarted, the window was closed); shown once. */
   takeInstallResults: () => call<BatchInstallResult[]>('take_install_results'),
   /** What installs left before an older Pinohub started again for its own update, by app id; shown once (a PC). */

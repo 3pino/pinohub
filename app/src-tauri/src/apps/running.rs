@@ -11,6 +11,8 @@ use super::{BatchItemResult, Failure, SELF_ID};
 use serde::Serialize;
 use std::collections::{BTreeSet, HashMap};
 use std::path::{Path, PathBuf};
+#[cfg(any(target_os = "linux", test))]
+use std::time::Duration;
 #[cfg(any(windows, test))]
 use tauri_plugin_update_restart::PrepareOutcome;
 #[cfg(any(target_os = "linux", test))]
@@ -41,6 +43,13 @@ pub struct Proc {
 /// The kinds of work that go over Pinohub's tailnet: they are cut when Pinohub restarts.
 const OVER_PINOHUB: [&str; 3] = ["call", "send", "transfer"];
 
+/// How often the work that holds Pinohub's restart back is looked at (Linux).
+#[cfg(any(target_os = "linux", test))]
+const LOOK: Duration = Duration::from_secs(5);
+/// How long after what must not be lost could not be saved before the next try, as the plugin waits by itself.
+#[cfg(any(target_os = "linux", test))]
+const SAVE_AGAIN: Duration = Duration::from_secs(5 * 60);
+
 /// What the flows ask of the PC (the tests put a script there).
 pub trait Os {
     /// The installed program of the app; None when it is not installed.
@@ -56,7 +65,7 @@ pub trait Os {
     /// This user's processes of the program.
     fn processes(&self, exe: &Path) -> Vec<Proc>;
     /// Starts the app; `hidden`: in the tray, without the window.
-    fn launch(&self, entry: &'static Entry, hidden: bool);
+    fn launch(&self, entry: &'static Entry, hidden: bool) -> Result<(), String>;
     /// The app's own step after its install (`after_install`).
     fn after_install(&self, entry: &'static Entry) -> Option<Notice>;
     /// Keeps how the apps ended, for the next start of Pinohub or its next window, which shows it.
@@ -91,10 +100,15 @@ pub trait LinuxOs: Os {
     ) -> Result<client::Restart, client::Error>;
     /// Ends those of the processes that still run; true when some did and all have ended.
     fn terminate(&self, processes: &[Proc]) -> bool;
-    /// Pinohub saves and restarts, or does so once work that began meanwhile has ended.
+    /// Pinohub saves and restarts.
     fn restart_self(&self, confirmed: Option<&str>) -> Result<RestartOutcome, String>;
     /// Removes what `keep_results` kept: Pinohub did not restart, and the screen has the results.
     fn forget_results(&self);
+    /// Keeps Pinohub from restarting by itself, and runs `restart_when_clear` on the side.
+    fn restart_later(&self, confirmed: &Confirmed);
+    /// An install of an app goes on.
+    fn installing(&self) -> bool;
+    fn pause(&self, time: Duration);
 }
 
 /// Whether two paths name one program.
@@ -157,13 +171,18 @@ pub fn survey(os: &impl Os, ids: &[&str]) -> Vec<AppWork> {
     found
 }
 
+/// The work of `survey` that the user has not agreed to interrupt: it began since the confirmation.
+fn unconfirmed(os: &impl Os, ids: &[&str], confirmed: &Confirmed) -> Vec<AppWork> {
+    survey(os, ids)
+        .into_iter()
+        .filter(|app| confirmed.get(&app.id) != Some(&app.mark))
+        .collect()
+}
+
 /// Asks once about the work that began since the confirmation. Returns what is left out: the apps whose work the user
 /// did not agree to interrupt, and then Pinohub's own update too.
 pub fn recheck(os: &impl Os, ids: &[&str], confirmed: &mut Confirmed) -> BTreeSet<String> {
-    let new: Vec<AppWork> = survey(os, ids)
-        .into_iter()
-        .filter(|app| confirmed.get(&app.id) != Some(&app.mark))
-        .collect();
+    let new = unconfirmed(os, ids, confirmed);
     if new.is_empty() {
         return BTreeSet::new();
     }
@@ -226,14 +245,24 @@ pub fn install_windows(
     let done = os.install(entry, file).map(|()| os.after_install(entry));
     if let Some(hidden) = ran {
         // Not when it is still there (the installer could not end it, and changed nothing)
-        if os
+        let there = os
             .exe(entry)
-            .is_some_and(|exe| os.processes(&exe).is_empty())
-        {
-            os.launch(entry, hidden && entry.tray);
+            .is_some_and(|exe| !os.processes(&exe).is_empty());
+        if !there && !open_again(os, entry, hidden && entry.tray) {
+            // An install that failed is told as such
+            return done.and(Err(Failure::launch(entry)));
         }
     }
     done
+}
+
+/// Opens an app that ran before its update; false when it cannot be started.
+fn open_again(os: &impl Os, entry: &'static Entry, hidden: bool) -> bool {
+    os.launch(entry, hidden)
+        .inspect_err(|e| {
+            crate::diag::warn("apps", &format!("cannot open {} again: {e}", entry.id))
+        })
+        .is_ok()
 }
 
 /// Windows, Pinohub's own: it saves and interrupts, then its installer starts and Pinohub ends. True: Pinohub is
@@ -246,6 +275,11 @@ pub fn update_self(
     confirmed: &mut Confirmed,
     results: &mut Vec<BatchItemResult>,
 ) -> bool {
+    // What began while the others were installed, also their calls, sends and transfers over Pinohub's tailnet
+    if !recheck(os, &[SELF_ID], confirmed).is_empty() {
+        results.push(BatchItemResult::err(SELF_ID, Failure::cancelled()));
+        return false;
+    }
     let prepared = loop {
         match os.prepare(confirmed.get(SELF_ID).map(String::as_str)) {
             Ok(PrepareOutcome::Ready) => break Ok(()),
@@ -278,36 +312,75 @@ pub fn update_self(
 
 /// Linux, after an install: the app that runs the old version starts again.
 #[cfg(any(target_os = "linux", test))]
-fn reopen_linux(os: &impl LinuxOs, entry: &'static Entry, confirmed: &Confirmed, before: &[Proc]) {
+fn reopen_linux(
+    os: &impl LinuxOs,
+    entry: &'static Entry,
+    confirmed: &Confirmed,
+    before: &[Proc],
+) -> Result<(), Failure> {
     if asked(os, entry).is_some() {
         match os.restart(entry, confirmed.get(entry.id).map(String::as_str)) {
             // It restarts now, has by itself already, does once its work ends, or is restarting for its own update
-            Ok(_) | Err(client::Error::Refused { .. }) => return,
+            Ok(_) | Err(client::Error::Refused { .. }) => return Ok(()),
             Err(e) => {
                 crate::diag::warn("apps", &format!("cannot ask {} to restart: {e}", entry.id))
             }
         }
     }
     // Without the mechanism (an old version, or one that does not answer): what ran before is ended and started again
-    if os.terminate(before) {
-        os.launch(entry, false);
+    if os.terminate(before) && !open_again(os, entry, false) {
+        return Err(Failure::launch(entry));
+    }
+    Ok(())
+}
+
+/// Linux: restarts Pinohub for its update, now when that cuts nothing the user did not agree to (its own work, and the
+/// other apps' calls, sends and transfers over its tailnet), else once it no longer does. Nothing is asked: this is after
+/// the password prompt. True: it restarts now.
+#[cfg(any(target_os = "linux", test))]
+fn restart_or_wait(os: &impl LinuxOs, confirmed: &Confirmed) -> bool {
+    if unconfirmed(os, &[SELF_ID], confirmed).is_empty() {
+        match os.restart_self(confirmed.get(SELF_ID).map(String::as_str)) {
+            Ok(RestartOutcome::Restarting | RestartOutcome::Busy) => return true,
+            // Work began just now
+            Ok(RestartOutcome::Deferred { .. } | RestartOutcome::Confirm { .. }) => {}
+            Err(e) => crate::diag::warn("apps", &format!("cannot restart: {e}")),
+        }
+    }
+    os.restart_later(confirmed);
+    false
+}
+
+/// Linux: restarts Pinohub once nothing it would cut is left and no install goes on.
+#[cfg(any(target_os = "linux", test))]
+pub fn restart_when_clear(os: &impl LinuxOs, confirmed: &Confirmed) {
+    let mut wait = LOOK;
+    loop {
+        os.pause(std::mem::replace(&mut wait, LOOK));
+        if os.installing() || !unconfirmed(os, &[SELF_ID], confirmed).is_empty() {
+            continue;
+        }
+        match os.restart_self(confirmed.get(SELF_ID).map(String::as_str)) {
+            Ok(RestartOutcome::Restarting | RestartOutcome::Busy) => return,
+            Ok(RestartOutcome::Deferred { .. } | RestartOutcome::Confirm { .. }) => {}
+            Err(e) => {
+                crate::diag::warn("apps", &format!("cannot restart: {e}"));
+                wait = SAVE_AGAIN;
+            }
+        }
     }
 }
 
-/// Linux: restarts Pinohub for its own update. True: it restarts now. False: the screen gets the results; with work
-/// that began after the password prompt, nothing is asked and Pinohub restarts by itself once that ends.
+/// Linux: Pinohub's own update at the end of a batch. True: it restarts now. False: the screen gets the results.
 #[cfg(any(target_os = "linux", test))]
 fn restart_pinohub(os: &impl LinuxOs, confirmed: &Confirmed, results: &[BatchItemResult]) -> bool {
     // The restarted Pinohub shows how it went
     os.keep_results(results);
-    match os.restart_self(confirmed.get(SELF_ID).map(String::as_str)) {
-        Ok(RestartOutcome::Restarting | RestartOutcome::Busy) => return true,
-        Ok(RestartOutcome::Deferred { .. } | RestartOutcome::Confirm { .. }) => {}
-        // It tries again by itself later
-        Err(e) => crate::diag::warn("apps", &format!("cannot restart: {e}")),
+    let now = restart_or_wait(os, confirmed);
+    if !now {
+        os.forget_results();
     }
-    os.forget_results();
-    false
+    now
 }
 
 /// Linux: the debs in one go (the apps run on meanwhile), each app's own step, the running apps started again, and
@@ -348,13 +421,14 @@ pub fn install_linux(
         .map(|(outcome, &(entry, ..))| outcome.map(|()| os.after_install(entry)))
         .collect();
     for ((&(entry, version, _), outcome), before) in items.iter().zip(outcomes).zip(&running) {
-        results.push(match outcome {
-            Ok(notice) => {
-                if entry.id != SELF_ID {
-                    reopen_linux(os, entry, confirmed, before);
-                }
-                BatchItemResult::ok(entry.id, version.into()).with_notice(notice)
+        let done = outcome.and_then(|notice| {
+            if entry.id != SELF_ID {
+                reopen_linux(os, entry, confirmed, before)?;
             }
+            Ok(notice)
+        });
+        results.push(match done {
+            Ok(notice) => BatchItemResult::ok(entry.id, version.into()).with_notice(notice),
             Err(failure) => BatchItemResult::err(entry.id, failure),
         });
     }
@@ -391,6 +465,16 @@ mod tests {
         no_installer: bool,
         restarts: RefCell<VecDeque<Result<RestartOutcome, String>>>,
         kept: Cell<usize>,
+        /// The app that cannot be started.
+        unlaunchable: &'static str,
+        /// Pinohub's state that only its `prepare` sees: work that began just before it.
+        began: Option<Status>,
+        /// The apps that run once `install_debs` is over, as if their work began meanwhile.
+        during_dpkg: Vec<(&'static str, Status)>,
+        /// The answers to `installing` (no once they run out).
+        installs: RefCell<VecDeque<bool>>,
+        /// The app whose work ends during each `pause` (none for "").
+        ends: RefCell<VecDeque<&'static str>>,
     }
 
     fn status(id: &str, work: &[(&str, &str)], mark: &str) -> Status {
@@ -467,9 +551,13 @@ mod tests {
             };
             pid.filter(|_| runs).map(proc).into_iter().collect()
         }
-        fn launch(&self, entry: &'static Entry, hidden: bool) {
+        fn launch(&self, entry: &'static Entry, hidden: bool) -> Result<(), String> {
             let hidden = if hidden { " hidden" } else { "" };
             self.say(format!("launch {}{hidden}", entry.id));
+            if entry.id == self.unlaunchable {
+                return Err("no program".into());
+            }
+            Ok(())
         }
         fn after_install(&self, entry: &'static Entry) -> Option<Notice> {
             self.say(format!("step {}", entry.id));
@@ -516,7 +604,7 @@ mod tests {
         }
         fn prepare(&self, confirmed: Option<&str>) -> Result<PrepareOutcome, String> {
             self.say(format!("prepare {}", confirmed.unwrap_or("-")));
-            Ok(match &self.own {
+            Ok(match self.began.as_ref().or(self.own.as_ref()) {
                 Some(own) if !own.work.is_empty() && confirmed != Some(&own.mark) => {
                     PrepareOutcome::Confirm {
                         status: own.clone(),
@@ -544,6 +632,9 @@ mod tests {
         ) -> Vec<Result<(), Failure>> {
             let ids: Vec<_> = items.iter().map(|(e, ..)| e.id).collect();
             self.say(format!("install_debs {}", ids.join(" ")));
+            self.apps
+                .borrow_mut()
+                .extend(self.during_dpkg.iter().cloned());
             items.iter().map(|(e, ..)| self.outcome(e)).collect()
         }
         fn restart(
@@ -572,6 +663,18 @@ mod tests {
         }
         fn forget_results(&self) {
             self.say("forget");
+        }
+        fn restart_later(&self, _: &Confirmed) {
+            self.say("wait");
+        }
+        fn installing(&self) -> bool {
+            self.installs.borrow_mut().pop_front().unwrap_or(false)
+        }
+        fn pause(&self, time: Duration) {
+            self.say(format!("pause {}", time.as_secs()));
+            if let Some(id) = self.ends.borrow_mut().pop_front() {
+                self.apps.borrow_mut().remove(id);
+            }
         }
     }
 
@@ -820,7 +923,6 @@ mod tests {
         assert_eq!(
             os.calls(),
             [
-                "prepare -",
                 "ask pinohub:送信中",
                 "prepare p:1",
                 "keep",
@@ -844,7 +946,101 @@ mod tests {
             &mut Confirmed::new(),
             &mut results
         ));
-        assert_eq!(os.calls(), ["prepare -", "ask pinohub:送信中"]);
+        assert_eq!(os.calls(), ["ask pinohub:送信中"]);
+        assert_eq!(results[0].code.as_deref(), Some("cancelled"));
+
+        // Work that began between that question and `prepare` is asked about too
+        let os = Script {
+            began: own(),
+            ..Default::default()
+        };
+        let mut results = Vec::new();
+        assert!(update_self(
+            &os,
+            "9.9.9",
+            file(),
+            &mut Confirmed::new(),
+            &mut results
+        ));
+        assert_eq!(
+            os.calls(),
+            [
+                "prepare -",
+                "ask pinohub:送信中",
+                "prepare p:1",
+                "keep",
+                "install_self",
+            ]
+        );
+    }
+
+    #[test]
+    fn windows_pinohub_asks_about_what_began_while_the_others_were_installed() {
+        // A call over Pinohub's tailnet, of an app that this batch does not quit again
+        let os = Script {
+            apps: running(&[("disnans", status("disnans", &[("call", "通話中")], "d:3"))]),
+            tailnet: true,
+            ..Default::default()
+        };
+        os.answers.borrow_mut().push_back(false);
+        let mut results = Vec::new();
+        assert!(!update_self(
+            &os,
+            "9.9.9",
+            file(),
+            &mut Confirmed::new(),
+            &mut results
+        ));
+        assert_eq!(os.calls(), ["ask disnans:通話中"]);
+        assert_eq!(results[0].code.as_deref(), Some("cancelled"));
+
+        // Confirmed when the button was pressed: not asked again
+        let mut confirmed = marks(&[("disnans", "d:3")]);
+        let mut results = Vec::new();
+        assert!(update_self(
+            &os,
+            "9.9.9",
+            file(),
+            &mut confirmed,
+            &mut results
+        ));
+        assert_eq!(os.calls(), ["prepare -", "keep", "install_self"]);
+    }
+
+    #[test]
+    fn an_app_that_cannot_be_opened_again_is_not_told_as_updated() {
+        let os = Script {
+            apps: running(&[("fixplor", status("fixplor", &[], "f:0"))]),
+            unlaunchable: "fixplor",
+            ..Default::default()
+        };
+        let failed = install_windows(&os, entry("fixplor"), file(), &mut Confirmed::new());
+        assert_eq!(failed.err().map(|f| f.code), Some("launch_failed"));
+        // An install that failed stays what is told
+        let os = Script {
+            apps: running(&[("fixplor", status("fixplor", &[], "f:0"))]),
+            unlaunchable: "fixplor",
+            failing: "fixplor",
+            ..Default::default()
+        };
+        let failed = install_windows(&os, entry("fixplor"), file(), &mut Confirmed::new());
+        assert_eq!(failed.err().map(|f| f.code), Some("install_failed"));
+
+        let os = Script {
+            old: RefCell::new(vec!["disnans"]),
+            unlaunchable: "disnans",
+            ..Default::default()
+        };
+        let mut results = Vec::new();
+        let items = batch(&["disnans", SELF_ID]);
+        assert!(install_linux(
+            &os,
+            &items,
+            &mut Confirmed::new(),
+            &mut results
+        ));
+        let codes: Vec<_> = results.iter().map(|r| r.code.as_deref()).collect();
+        assert_eq!(codes, [Some("launch_failed"), None]);
     }
 
     #[test]
@@ -933,7 +1129,7 @@ mod tests {
 
     #[test]
     fn linux_keeps_no_results_when_pinohub_does_not_restart_now() {
-        // It could not save, or work began meanwhile (it then restarts once that ends)
+        // It could not save, or work began meanwhile: it restarts once that is over
         let deferred = RestartOutcome::Deferred {
             status: status("pinohub", &[("send", "送信中")], "p:1"),
         };
@@ -953,9 +1149,76 @@ mod tests {
                     "step pinohub",
                     "keep",
                     "restart_self -",
+                    "wait",
                     "forget",
                 ]
             );
         }
+    }
+
+    #[test]
+    fn linux_pinohub_waits_for_what_began_after_the_password_prompt() {
+        // A call over Pinohub's tailnet began while dpkg's password prompt was open
+        let os = Script {
+            during_dpkg: vec![("disnans", status("disnans", &[("call", "通話中")], "d:1"))],
+            tailnet: true,
+            installs: RefCell::new([true].into()),
+            ends: RefCell::new(["", "", "disnans"].into()),
+            ..Default::default()
+        };
+        let mut confirmed = Confirmed::new();
+        let mut results = Vec::new();
+        assert!(!install_linux(
+            &os,
+            &batch(&[SELF_ID]),
+            &mut confirmed,
+            &mut results
+        ));
+        // Nothing is asked, and it does not restart yet
+        assert_eq!(
+            os.calls(),
+            [
+                "install_debs pinohub",
+                "step pinohub",
+                "keep",
+                "wait",
+                "forget"
+            ]
+        );
+        assert!(results[0].ok);
+        // Not while another install goes on, not while the call does
+        restart_when_clear(&os, &confirmed);
+        assert_eq!(
+            os.calls(),
+            ["pause 5", "pause 5", "pause 5", "restart_self -"]
+        );
+
+        // A call that the user agreed to interrupt does not hold it back, nor one when Pinohub carries no tailnet
+        let call = || running(&[("disnans", status("disnans", &[("call", "通話中")], "d:1"))]);
+        let os = Script {
+            apps: call(),
+            tailnet: true,
+            ..Default::default()
+        };
+        assert!(restart_or_wait(&os, &marks(&[("disnans", "d:1")])));
+        let os = Script {
+            apps: call(),
+            tailnet: false,
+            ..Default::default()
+        };
+        assert!(restart_or_wait(&os, &Confirmed::new()));
+    }
+
+    #[test]
+    fn linux_pinohub_tries_again_later_when_it_cannot_save() {
+        let os = Script {
+            restarts: RefCell::new([Err("cannot save".to_string())].into()),
+            ..Default::default()
+        };
+        restart_when_clear(&os, &Confirmed::new());
+        assert_eq!(
+            os.calls(),
+            ["pause 5", "restart_self -", "pause 300", "restart_self -"]
+        );
     }
 }

@@ -72,6 +72,11 @@ impl Failure {
         Self::new("busy", "このアプリのインストールを実行中です")
     }
 
+    /// Installed, but the app that ran before could not be started again.
+    fn launch(entry: &Entry) -> Self {
+        Self::new("launch_failed", format!("{} を開けませんでした", entry.name))
+    }
+
     /// Left out because the user did not agree to interrupt its work: the screen says nothing.
     fn cancelled() -> Self {
         Self::new("cancelled", "")
@@ -91,6 +96,9 @@ pub struct App {
     latest_error: Option<String>,
     /// There is no launcher icon to read on a PC; the screen draws the app's logo.
     icon: Option<String>,
+    /// Pinohub's own, on Linux: the version that is installed and that it has not restarted into yet.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pending: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -131,12 +139,56 @@ async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App 
         latest,
         latest_error,
         icon: None,
+        pending: None,
     }
+}
+
+/// Linux: the version of Pinohub that was installed over the running one; it restarts into it once it can. None on
+/// Windows, where the installer ends the running one.
+async fn pending_self(app: &AppHandle) -> Option<String> {
+    #[cfg(target_os = "linux")]
+    {
+        let app = app.clone();
+        tauri::async_runtime::spawn_blocking(move || {
+            // Not a development build, whose program no package replaces
+            if !app.update_restart().status().replaced {
+                return None;
+            }
+            let installed = platform::installed(catalog::by_id(SELF_ID)?)?;
+            newer_than(&installed.version, env!("CARGO_PKG_VERSION"))
+        })
+        .await
+        .ok()
+        .flatten()
+    }
+    #[cfg(not(target_os = "linux"))]
+    {
+        let _ = app;
+        None
+    }
+}
+
+/// The installed version, as a release names it (dpkg may write `~` for `-`), when it is newer than `than`.
+#[cfg(any(target_os = "linux", test))]
+fn newer_than(installed: &str, than: &str) -> Option<String> {
+    let installed = installed.replace('~', "-");
+    catalog::compare_versions(&installed, than)
+        .is_gt()
+        .then_some(installed)
 }
 
 /// The apps, what is installed, and (when asked) the latest versions.
 #[tauri::command]
-pub async fn catalog(check_latest: bool) -> CatalogReply {
+pub async fn catalog(app: AppHandle, check_latest: bool) -> CatalogReply {
+    let mut reply = list(check_latest).await;
+    let pending = pending_self(&app).await;
+    if let Some(own) = reply.apps.iter_mut().find(|a| a.id == SELF_ID) {
+        own.pending = pending;
+    }
+    reply
+}
+
+async fn list(check_latest: bool) -> CatalogReply {
     let beta = store::beta();
     let tasks: Vec<_> = catalog::ENTRIES
         .iter()
@@ -378,10 +430,8 @@ impl running::Os for Pc {
         platform::processes(exe)
     }
 
-    fn launch(&self, entry: &'static Entry, hidden: bool) {
-        if let Err(e) = platform::launch(entry, hidden) {
-            crate::diag::warn("apps", &format!("cannot open {} again: {e}", entry.id));
-        }
+    fn launch(&self, entry: &'static Entry, hidden: bool) -> Result<(), String> {
+        platform::launch(entry, hidden)
     }
 
     fn after_install(&self, entry: &'static Entry) -> Option<Notice> {
@@ -453,6 +503,48 @@ impl running::LinuxOs for Pc {
     fn forget_results(&self) {
         store::take_install_results();
     }
+
+    fn restart_later(&self, confirmed: &Confirmed) {
+        restart_once_clear(self.app.clone(), confirmed.clone());
+    }
+
+    fn installing(&self) -> bool {
+        !JOBS.snapshot().is_empty()
+    }
+
+    fn pause(&self, time: Duration) {
+        std::thread::sleep(time);
+    }
+}
+
+/// Linux: Pinohub restarts by itself once nothing it would cut is left (`running::restart_when_clear`). The plugin,
+/// which only knows Pinohub's own work, is held back meanwhile.
+#[cfg(target_os = "linux")]
+fn restart_once_clear(app: AppHandle, confirmed: Confirmed) {
+    let hold = app.update_restart().hold_restart();
+    std::thread::spawn(move || {
+        let _hold = hold;
+        running::restart_when_clear(&Pc { app, asker: None }, &confirmed);
+    });
+}
+
+/// Linux, for the screen's own update button once it installed Pinohub: restarting now would cut another app's work
+/// over its tailnet or an install that goes on, or what must not be lost could not be saved. Pinohub restarts by itself
+/// once it can. `confirmed`: the work the user agreed to interrupt.
+#[tauri::command]
+pub fn restart_when_clear(app: AppHandle, confirmed: Confirmed) {
+    #[cfg(target_os = "linux")]
+    restart_once_clear(app, confirmed);
+    #[cfg(not(target_os = "linux"))]
+    let _ = (app, confirmed);
+}
+
+/// What Pinohub starts gets the home folder as its working folder, not the one Pinohub happens to be in.
+fn at_home(command: &mut std::process::Command) -> &mut std::process::Command {
+    if let Some(home) = dirs::home_dir() {
+        command.current_dir(home);
+    }
+    command
 }
 
 fn keep_results(results: &[BatchItemResult]) {
@@ -865,8 +957,34 @@ pub fn answer_update_confirm(request: u64, ok: bool) {
 /// How installs ended whose screen could not be told: Pinohub restarted for its own update, or the window was closed.
 /// The screen asks and shows it once.
 #[tauri::command]
-pub fn take_install_results() -> Vec<Value> {
-    store::take_install_results()
+pub async fn take_install_results(app: AppHandle) -> Vec<Value> {
+    let installed = pending_self(&app)
+        .await
+        .unwrap_or_else(|| env!("CARGO_PKG_VERSION").into());
+    check_own(store::take_install_results(), &installed)
+}
+
+/// Pinohub's own update is kept as done before its installer runs. A version newer than the installed one did not go
+/// in: Windows started the old one again.
+fn check_own(results: Vec<Value>, installed: &str) -> Vec<Value> {
+    let failed = |r: &Value| {
+        r["id"] == SELF_ID
+            && r["ok"] == true
+            && r["version"]
+                .as_str()
+                .is_some_and(|v| catalog::compare_versions(v, installed).is_gt())
+    };
+    results
+        .into_iter()
+        .map(|result| {
+            if failed(&result) {
+                let message = "インストーラーが完了しませんでした".into();
+                json!(BatchItemResult::err(SELF_ID, Failure::install(message)))
+            } else {
+                result
+            }
+        })
+        .collect()
 }
 
 /// What installs left to the user before an older Pinohub started again for its own update: the screen asks at its
@@ -901,6 +1019,43 @@ pub async fn open_catalog_app(id: String) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn pinohubs_update_that_did_not_go_in_is_not_told_as_done() {
+        let kept = vec![
+            json!({ "id": "fixplor", "ok": true, "version": "9.0.0" }),
+            json!({ "id": "pinohub", "ok": true, "version": "0.3.16-beta.11" }),
+        ];
+        // The installer failed, and the old version started again
+        let told = check_own(kept.clone(), "0.3.16-beta.10");
+        assert_eq!(told[0], kept[0]);
+        assert_eq!(told[1]["ok"], json!(false));
+        assert_eq!(told[1]["code"], json!("install_failed"));
+        // It went in (on Linux, also before Pinohub has restarted into it)
+        assert_eq!(check_own(kept.clone(), "0.3.16-beta.11"), kept);
+        assert_eq!(check_own(kept.clone(), "0.3.16"), kept);
+    }
+
+    #[test]
+    fn only_a_newer_installed_version_is_waited_for() {
+        let than = "0.3.16-beta.10";
+        assert_eq!(
+            newer_than("0.3.16~beta.11", than).as_deref(),
+            Some("0.3.16-beta.11")
+        );
+        assert_eq!(newer_than("0.3.16", than).as_deref(), Some("0.3.16"));
+        assert_eq!(newer_than("0.3.16-beta.10", than), None);
+        assert_eq!(newer_than("0.3.15", than), None);
+    }
+
+    #[test]
+    fn what_pinohub_starts_is_started_in_the_home_folder() {
+        let mut command = std::process::Command::new("app");
+        assert_eq!(
+            at_home(&mut command).get_current_dir(),
+            dirs::home_dir().as_deref()
+        );
+    }
 
     #[test]
     fn dedupe_targets_preserves_order_and_puts_self_last() {
@@ -1034,7 +1189,7 @@ mod tests {
     #[test]
     #[ignore]
     fn the_catalog_lists_what_is_installed_and_the_latest() {
-        let reply = tauri::async_runtime::block_on(super::catalog(true));
+        let reply = tauri::async_runtime::block_on(list(true));
         println!("{}", serde_json::to_string_pretty(&reply).unwrap());
         assert_eq!(reply.apps.len(), 5);
         assert!(reply.apps.iter().all(|a| a.latest.is_some()));

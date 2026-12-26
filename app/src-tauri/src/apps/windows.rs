@@ -307,7 +307,7 @@ pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
     if hidden {
         command.arg(crate::tray::HIDDEN_ARG);
     }
-    let mut child = command
+    let mut child = super::at_home(&mut command)
         // It outlives Pinohub and its console
         .creation_flags(CREATE_NEW_PROCESS_GROUP)
         .stdin(Stdio::null())

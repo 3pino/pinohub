@@ -10,6 +10,8 @@ import type { AppWork, BatchInstallResult, CatalogApp, InstallPhase, InstallResu
 const device = vi.hoisted(() => ({
   android: false,
   installed: {} as Record<string, string>,
+  /** The Pinohub that is installed and not yet running (Linux). */
+  pending: null as string | null,
   /** Reads of the list are not answered. */
   hold: false,
   states: {} as Record<string, InstallPhase>,
@@ -41,6 +43,7 @@ vi.mock('../lib/native', () => ({
         latest: checkLatest ? LATEST[id] : null,
         latestError: null,
         icon: null,
+        pending: id === 'pinohub' ? device.pending : null,
       }));
       return Promise.resolve({ apps, beta: false });
     },
@@ -60,6 +63,7 @@ let page: ReturnType<typeof mount> | undefined;
 beforeEach(() => {
   Object.assign(catalog, { apps: [], jobs: {}, results: {}, beta: null, checked: false, checking: false, shizuku: null });
   device.installed = { disnans: '1.0.0', fixplor: '1.0.0', pinohub: '0.3.0' };
+  device.pending = null;
   device.hold = false;
   device.states = {};
   device.done = [];
@@ -195,6 +199,19 @@ describe('「すべて更新」 on a PC', () => {
     device.batch!({ results: [...device.done, { id: 'pinohub', ok: false, code: 'skipped', message: SKIPPED }] });
     await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '開く', Fixplor: '更新', Pinohub: '更新' }));
     expect(lines('Pinohub')).toContain(SKIPPED);
+  });
+
+  it('shows Pinohub as waiting, not as 更新, while it has not restarted into what is installed (Linux)', async () => {
+    device.pending = '0.4.0';
+    page = mount(Apps, { target: document.body });
+    await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '待機中' }));
+    expect(listButton()!.textContent).toContain('すべて更新（2）');
+    expect(catalog.updates).toBe(2);
+
+    // A release newer than the installed one is offered
+    device.pending = '0.3.5';
+    await catalog.loadApps(true);
+    expect(shows('Pinohub')).toBe('更新');
   });
 
   it('keeps Pinohub in progress while its installer ends the app (Windows)', async () => {

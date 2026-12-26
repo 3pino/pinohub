@@ -239,6 +239,8 @@
             <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={() => install(app)}>
               {actionLabel[action]}
             </Button>
+          {:else if app.pending}
+            <StatusLine busy>{PHASE_TEXT.waiting}</StatusLine>
           {:else if app.installed && app.id !== 'pinohub'}
             <OpenAppButton icon={app.icon} name={app.name} onclick={() => openApp(app)} />
           {:else if app.installed && app.latest}

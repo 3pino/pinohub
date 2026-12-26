@@ -129,6 +129,7 @@ pub fn run() {
             apps::open_catalog_app,
             apps::update_work,
             apps::answer_update_confirm,
+            apps::restart_when_clear,
             apps::take_install_results,
             apps::take_install_notices,
             tray::set_update_badge,

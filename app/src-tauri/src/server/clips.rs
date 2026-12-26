@@ -277,7 +277,13 @@ pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Val
 /// Saves a clip to Downloads/pinohub (a new name when one is taken). Resolves `{ path }`; the screen offers to
 /// show it in the file manager (opener's `revealItemInDir`).
 #[tauri::command]
-pub async fn clip_save(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
+pub async fn clip_save(
+    app: AppHandle,
+    link: State<'_, ServerLink>,
+    id: String,
+) -> Result<Value, String> {
+    // An update asks before it ends Pinohub in the middle of this, which would leave a partial file
+    let _work = app.update_restart().begin(WorkKind::Download);
     let clip = link.clip(&id).await?;
     let name = clip.get("name").and_then(Value::as_str).unwrap_or("");
     let kind = clip.get("kind").and_then(Value::as_str).unwrap_or("");
