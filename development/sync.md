@@ -23,6 +23,13 @@
 
 `/pinohub/api/sync`。JSON の項目名は camelCase。利用者の確認は pinohub の他の API と同じ（Tailscale）。デバイスは `x-pino-device` に pinohub のデバイス ID を付ける。`{id}` と `{conflict}` は、URL のパスにそのまま置ける文字列にする。
 
+### プロトコルの版
+
+- デバイスは、すべての要求に `x-pino-sync-protocol: 1`（`api::PROTOCOL_VERSION`）を付ける。サーバーは、無い要求と違う版の要求を 426 `upgrade_required` で拒否し、何も適用しない。サーバーの公開の最初から確認する。
+- 版を上げるのは、古い側が誤った動作をする変更の場合のみ。
+- 応答の列挙型に値を足す変更では、版を上げない。知らない値は `Unknown` として読む。デバイスは、知らない種類のエントリーを同期せず、知らないフォルダの状態では同期全体を止め、知らない操作の結果は次の回で比べ直す。
+- 要求の列挙型に知らない値がある場合（競合の扱いを含む）は、400 `bad_request`。
+
 | メソッドとパス | 本文 → 応答 |
 | --- | --- |
 | `GET /folders` | → `FolderList` |
@@ -48,7 +55,9 @@
 | 404 | `not_found` | 内容、競合、版が無い |
 | 409 | `folder_missing` | 共有の中の場所にフォルダが無い |
 | 409 | `folder_overlap` | 同期フォルダを含むか、その中にある |
-| 409 | `stale` | 見ていた版が今の版ではない |
+| 409 | `stale` | 見ていた版が今の版ではない。共有に、索引に入っていない内容がある |
+| 409 | `name_taken` | `resolve`・`restore` で、大文字小文字のみ違う名前がある |
+| 426 | `upgrade_required` | プロトコルの版が違う |
 | 400 | `bad_request` | 除外の書式など |
 | 422 | `hash_mismatch` | 受け取った内容がハッシュか長さと合わない |
 | 503 | `storage_unavailable` | 共有の保存先の印が無い・違う |
@@ -61,15 +70,16 @@
 ### 同期フォルダ
 
 - パスは `public/` からの相対で、`path::check_path` を通るものに限る（`public/` 全体は指定できない）。同期フォルダの入れ子は `folder_overlap`。登録済みのパスは、そのフォルダを返す。
-- フォルダが共有に無ければ作る。あるファイルは、応答の前に索引へ入れる。
+- フォルダが共有に無ければ作る。あるファイルは、応答の前に索引へ入れる。作るのは登録の時だけで、登録後に無くなった場合は、作り直さず `folder_missing` を返す。
 - 解除は索引から外すだけで、ファイルは残す。
+- ID は再利用しない。解除の後も、DB を古いコピーに戻した後も、別のフォルダに同じ ID を付けない（乱数を含める）。
 
 ### 索引と変更の一覧
 
 - パスごとに、今のエントリーを 1 件持つ。**削除の記録は消さない。** 記録が無いパスを、デバイスは削除と扱わず送り直す。
-- 変更 1 件ごとに、通し番号（同期フォルダごとに 1 ずつ増える）と新しい乱数を付ける。`version` は状態ごとに重ならない文字列。
+- 変更 1 件ごとに、通し番号（同期フォルダごとに 1 ずつ増える）と新しい乱数を付ける。`version` は状態ごとに重ならない文字列。DB を古いコピーに戻した後も、戻る前の `version` と重ならないようにする（乱数を含める）。
 - ファイルやフォルダを記録するときは、無い親フォルダを先に記録する。削除の記録やファイルの下に、今あるエントリーを置かない。
-- `changes`: `headSeq` と `headNonce` の組が自分の記録と合わなければ `reset: true`（変更は入れない）。合えば `seq > since` のエントリーを古い順に返す。1 回の件数は自由で、続きがあれば `more`。`next` は、続きがあれば最後の `seq`、無ければ `head.seq`。
+- `changes`: 応答の全体（フォルダの情報、変更、`head`）は、1 つのトランザクションで読む。`headSeq` と `headNonce` の組が自分の記録と合わなければ `reset: true`（変更は入れない）。合えば `seq > since` のエントリーを古い順に返す。1 回の件数は自由で、続きがあれば `more`。`next` は、続きがあれば最後の `seq`、無ければ `head.seq`。
 - デバイスごとの `since` を記録する（段階 2 の版の整理と、通知の宛先に使う）。
 
 ### `commit`
@@ -88,13 +98,33 @@
 | | `KeepAsConflict` | 競合と版に保管して `conflict`（今の版はそのまま）。同じパスと内容の競合があれば、その ID を返す |
 | | `KeepInHistory` | 版に保管して `superseded` |
 | | `Stale`（フォルダがある、親がファイル） | `stale` |
+| `put`・`mkdir`・`delete` | 共有が索引と違う（下） | `stale` |
 | `mkdir` | `decide_mkdir` | `applied` か `stale` |
 | `delete` | `decide_delete`（フォルダは空のときのみ） | `applied`（もう無い場合も）か `stale` |
 | `archive` | 内容をパスの版に加える。今の版は変えない | `archived` |
 
 - 原本は、一時ファイルに書いてから移動する。更新時刻は `modifiedMs`、実行の権限は `executable` にする。
+
+### 索引に入っていない内容を失わない
+
+SMB や他のアプリの書き込みは、索引に入るまで時間がかかる（書き込み中、閉じた後の 5 秒、開いたままの 10 分、監視の漏れは照合まで）。共有の書き込みのロックは、Samba の書き込みを止めない。
+
+- `commit`・`resolve`・`restore` は、ファイルを置き換える前と削除する前に、共有のファイルを索引に入れた時の状態（大きさ、時刻、ファイル番号）と比べる。違う場合は、置き換えも削除もせず `stale` にする（先に版に保管してから進めてもよい）。
+- 索引にファイルが無い場所に新しく置く場合は、何も無い場所にのみ置く。同じ名前のファイル、大文字小文字のみ違う名前、親の位置のファイルがあれば `stale`。
+- フォルダの削除は、共有の中身が空の場合のみ。
+- 同期フォルダ自体が無い場合は、作り直さず `folder_missing`。
+
+### 保存の順序（`fsync`）
+
+索引にある内容は、電源が切れても残るようにする。失われると、照合が削除や空の内容として全デバイスに伝える。
+
+- `PUT content`: 内容のファイルと、その親フォルダを `fsync` してから 204 を返す。
+- 原本を書く場合: 一時ファイルを `fsync` → 移動 → 親フォルダ（新しく作った場合は、その親も）を `fsync` → 索引に記録する。
+- 削除の場合: 削除 → 親フォルダを `fsync` → 索引に記録する。
+- 版に保管する内容も、索引が参照する前に `fsync` する。
+- 索引の DB は、応答の前に変更が確定する設定にする（SQLite の WAL では `synchronous=FULL`）。
 - **競合の「最新を採用」**: `edited_ms` は、受け取った時刻から `editAgeMs` を引いたサーバーの時刻（無ければ「不明」）。共有への書き込みは `rules::edit_age(更新時刻, 前の版の at_ms, 今, 今)` で求める。不明な場合は、後から届いた方が今の版になる。
-- `.obsidian/` の中は、どちらの設定でも競合にしない（`decide_put` が扱う）。
+- `.obsidian/` の中は、「手動で選ぶ」でも競合にしない（`decide_put` が扱う）。`base` がある `put` は今の版にする。`base` が無い `put` は、古いコピーの可能性があるので版に保管する（`superseded`）。
 
 ### 大量の変化
 
@@ -105,13 +135,14 @@
 - `total`: 今のファイルの数。
 - `empties`: 削除があり、`total + 追加の数 <= 削除の数`。
 
-共有への直接の書き込みで該当した場合は、索引に入れずに `FolderState::NeedsConfirm` にする。`token` は、その変化の内容ごとに変える。`pending` の `apply` で索引に入れ、`restore` で共有を索引の状態に戻す。
+共有への直接の書き込みで該当した場合は、索引に入れずに `FolderState::NeedsConfirm` にする。`token` は、その変化の内容ごとに変える。`pending` の `apply` で索引に入れ、`restore` で共有を索引の状態に戻す。**`restore` は、戻す前に、共有で変更・追加された内容をすべて版に保管する**（パスの版の一覧に、今の版ではないものとして入れる）。保管できない内容がある場合は、戻さない。
 
 ### 版と競合
 
 - 版の一覧には、削除（`content` なし）と、今の版にならなかった内容（競合、`superseded`、`archive`）も入れる。
 - `restore`: `currentVersion` が今の版でなければ `stale`。指定した版の内容を今の版にする。
 - `resolve`: `currentVersion`（見ていた今の版。削除されていれば無し）が違えば `stale`。`conflict` は競合の内容を今の版にする。`both` は `path::conflict_name(名前, 競合を送ったデバイス, "MM-DD HH.MM", n)` の空いている名前に置く。
+- `restore` と `resolve` も、大文字小文字（と Unicode の正規化）のみ違う名前を作らない。`restore` と `conflict` は、そのパスが今は無く、違う表記の名前がパスか親にあれば `name_taken`。`both` は、親の表記が違う場合は `name_taken`（競合は残す）。空いている名前を探す回数には上限を付ける。
 - `author.device` は、`commit` の `device`。`resolve`・`restore` は、`x-pino-device` のデバイスが `hello` で伝えた名前。
 - 段階 1 は、版と内容を削除しない。
 - 段階 2 の版の整理で、競合で今の版にならなかった内容と、`base` が違う `put` で置き換えた版を、30 日より早く消さない（「最新を採用」で負けた内容は、今の版だった時間が短いことがある）。
@@ -134,7 +165,7 @@
 
 ### 1 回の流れ
 
-`Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 大量の変化の確認 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。どこで止まっても、次の回がディスクの状態から続ける。
+`Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → 大文字小文字のみの改名の反映 → 残っている「元に戻す」の続き → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 大量の変化の確認 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。どこで止まっても、次の回がディスクの状態から続ける。ローカルを変える操作の前には、毎回、印を確認する。
 
 同期フォルダの中の `.pino-sync/`:
 
@@ -143,6 +174,7 @@
 | `folder.json` | 印（同期フォルダの ID）。追加時に 1 回だけ作る。無い・違う場合は何もしない |
 | `tmp/` | 受信中のファイル |
 | `aside/<ハッシュ>/` | 置き換えと削除の途中のファイル。中断した場合は次の回で戻す |
+| `renaming/<深さ>/` | 大文字小文字のみの改名の途中（両方の名前を同じと扱うファイルシステム）。中断した場合は次の回で戻す |
 | `trash/` | 同期で消したファイル（7 日間） |
 
 状態の DB（SQLite）は、同期フォルダの外に置く。失っても、両方の内容を残してそろえ直す。
@@ -155,6 +187,21 @@
 - ファイルは直接消さず、上書きもしない。`aside` に移して内容を確認し、予定と違えば戻す。新しい内容は、何も無い場所にのみ置く。
 - 編集と削除が重なった場合は、編集を残す。
 - ファイルとフォルダが同じ名前になった場合は、ローカルの方を `名前 (デバイス 月-日 時.分)` に改名して、両方を残す。
+- 置き換えたファイルは、前の権限を引き継ぐ（実行の権限は内容に合わせる）。
+- 同期フォルダの中の、別のファイルシステムをマウントした場所は同期せず、`problems` に入れる（外れた時に、空のフォルダを削除と扱わないため）。
+
+### サーバーが戻った場合、初回の場合
+
+- `reset` を受けたら、前回そろえた記録を捨てて両方を合わせ直し、**ローカルのファイルを置き換える変化は、1 件でも確認を出す**（`MassChange::rolled_back`）。合わせ直しが終わるまで続ける。
+- 前回そろえた記録が無いデバイス（初回、状態の DB を失った後）は、「最新を採用」で内容が違う場合、`put` ではなく `archive` を送り、今の版を受け取る。
+- 大量の変化には、記録が無いパスの置き換え（どちらかの内容が今の版ではなくなる）も数える。
+
+### 「元に戻す」
+
+対象を状態の DB に書いてから始める。終わっていないパスは、送りも受けもしない。接続が切れる・アプリが終了する場合は、次の回が続きを実行する。
+
+- 自分の変化を戻す: 今の内容を `archive` で版に残し、前回そろえた内容を受け取る。
+- 届いた変化を戻す: このデバイスの内容を `put` で今の版にする。確認を出した後に他のデバイスが変えたパスは、上書きしない（「手動で選ぶ」は競合、「最新を採用」は版に保管）。
 
 ### アプリから使う
 
@@ -167,9 +214,9 @@
 | 競合 | `conflicts`・`resolve_conflict` |
 | 版 | `Remote::versions`・`Remote::restore` |
 
-`SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
+`SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`UpgradeRequired`（アプリかサーバーの更新が必要）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
 
-いつ同期するかは、エンジンの外で決める。`Runner` は別スレッドでエンジンを動かし、`Triggers`（定期の間隔、ファイルの監視）はいつでも変えられる。`sync_now` で 1 回実行し、`set_paused` は `run` から呼ぶ。`Triggers::default()` は、指示があるまで何もしない。監視がある場合、残りのある回の後は間隔を延ばしながら（最長 5 分）再試行する。接続できない回などは、次のきっかけまで待つので、アプリは定期の間隔も指定する。
+いつ同期するかは、エンジンの外で決める。`Runner` は別スレッドでエンジンを動かし、`Triggers`（定期の間隔、ファイルの監視）はいつでも変えられる。`sync_now` で 1 回実行し、`set_paused` は `run` から呼ぶ。`Triggers::default()` は、指示があるまで何もしない。監視は、除外の初期値に当たる変化を無視し、作れなかった場合は次の回の前に作り直す。監視がある場合、残りのある回の後は間隔を延ばしながら（最長 5 分）再試行する。接続できない回などは、次のきっかけまで待つので、アプリは定期の間隔も指定する。
 
 `HttpRemote` は同期の（blocking の）クライアントを使う。非同期のランタイムの中では作らない・呼ばない。
 
@@ -181,27 +228,33 @@
 
 ## 試験
 
-`crates/sync-core/tests` が、`testing` の試験を、メモリー上のサーバー（HTTP 経由）に向けて実行する。CI は `sync`（Linux・Windows）。乱数の操作は、失敗すると種を表示する（`PINOHUB_SYNC_SEED` で再現。時刻で決まる部分は同じにならない場合がある）。
+`crates/sync-core/tests` が、`testing` の試験を、メモリー上のサーバー（HTTP 経由）に向けて実行する。CI は `sync`（Linux・Windows）。乱数の操作は 5 つの種で実行し、失敗すると種を表示する（`PINOHUB_SYNC_SEED` でその種だけを再現。時刻で決まる部分は同じにならない場合がある）。
 
 | 失う場合 | 試験（`testing::scenarios`） |
 | --- | --- |
 | 大量の削除・書き換え | `half_deleted_stops_and_can_be_undone`、`half_deleted_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown` |
+| 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits` |
+| 共有の大量の書き換え | `share_changes_can_be_undone` |
+| 索引に入る前の共有の書き込み | `unread_share_writes_are_kept` |
 | 空のフォルダ、ディスクが無い | `folder_gone_or_emptied_stops` |
 | サーバーの保存先が無い | `storage_gone_stops` |
 | 同時の編集 | `offline_edits_keep_both`、`offline_edits_latest_wins`、`conflicts_can_be_resolved` |
 | 反映の直前の編集 | `edits_during_a_cycle_are_kept` |
-| 途中で停止 | `killed_at_every_step`（各手順でプロセスを終了する） |
+| 途中で停止 | `killed_at_every_step`（各手順でプロセスを終了する）、`leftovers_do_not_stop_sync` |
+| 要求と応答が届かない | `lost_requests_and_answers` |
+| 同期中にフォルダが空になる | `folder_emptied_during_a_cycle` |
 | 状態の DB を失う | `lost_state_deletes_nothing` |
 | サーバーの DB が戻る | `server_rollback_deletes_nothing` |
-| 名前 | `unusable_names_are_listed` |
-| 初回の追加 | `first_sync_of_different_folders` |
+| 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
+| 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
+| 権限 | `permissions_are_kept` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |
 | 時計のずれ | `clocks_do_not_matter` |
 | リンク | `links_are_not_followed` |
 | 不正なパス | `bad_paths_are_refused` |
-| 全体 | `random_operations`（1,000 回） |
+| 全体 | `random_operations`（種ごとに 1,000 回） |
 
 ### 実サーバーで同じ試験を実行する
 
@@ -218,4 +271,6 @@ pinohub_sync_core::sync_scenarios!(RealServer::start()); // Arc<dyn TestServer>
 
 - `remote` は、起動したサーバーに向けた `HttpRemote` を返す。サーバーは、試験のスレッドとは別のランタイムで動かす。
 - `share_write`・`share_delete` は、索引に入れ終わってから戻る。
+- `share_write_unnoticed` は、共有に書くだけで、索引に入れない（`share_notice` まで、サーバーは気付いていない）。
+- `share_notice` は、共有を読んで索引に入れてから戻る（照合を 1 回実行する）。大量の変化は、確認待ちにする。
 - `snapshot`・`restore` は DB のみを写して戻す。`set_storage` は保存先の印を外す・戻す。
