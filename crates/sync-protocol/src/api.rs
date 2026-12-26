@@ -10,6 +10,17 @@ pub const BASE: &str = "/pinohub/api/sync";
 pub const DEVICE_HEADER: &str = "x-pino-device";
 /// The largest commit request the server has to accept.
 pub const MAX_COMMIT_BYTES: usize = 32 * 1024 * 1024;
+/// The push which tells devices that a sync folder changed: this `app`, [`Notice`] as `data`.
+pub const PUSH_APP: &str = "pinohub";
+/// How long the server keeps such a push for a device which is away.
+pub const PUSH_TTL_SECONDS: u64 = 60;
+
+/// The `data` of a push of the sync: `{ "type": "sync", "folder": "<id>" }`.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(tag = "type", rename_all = "snake_case")]
+pub enum Notice {
+    Sync { folder: String },
+}
 
 /// The `code` of an error body (`{ code, message }`).
 pub mod code {
@@ -61,7 +72,8 @@ pub struct CreateFolder {
     pub settings: FolderSettings,
 }
 
-/// `PATCH /folders/{id}` → [`FolderInfo`].
+/// `PATCH /folders/{id}` → [`FolderInfo`]. `DELETE /folders/{id}` (204) unregisters the folder; its
+/// files stay on the share.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateFolder {
@@ -96,7 +108,9 @@ pub struct ChangesResponse {
     pub head: Cursor,
 }
 
-/// `POST /folders/{id}/content/missing`: which of these the server does not have.
+/// `POST /folders/{id}/content/missing`: which of these the server does not have. The content itself
+/// is `PUT /folders/{id}/content/{hash}` (204; the bytes, with their length) and
+/// `GET /folders/{id}/content/{hash}`.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MissingRequest {
     pub hashes: Vec<String>,
@@ -301,6 +315,13 @@ mod tests {
         assert_eq!(
             serde_json::to_value(OpResult::MissingContent).unwrap(),
             serde_json::json!({ "result": "missing_content" })
+        );
+        assert_eq!(
+            serde_json::to_value(Notice::Sync {
+                folder: "f1".into()
+            })
+            .unwrap(),
+            serde_json::json!({ "type": "sync", "folder": "f1" })
         );
     }
 }
