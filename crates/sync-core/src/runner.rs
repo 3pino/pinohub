@@ -13,7 +13,7 @@ use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
 
-use crate::{Engine, EngineError, Status, SyncReport};
+use crate::{Engine, EngineError, Interrupt, Status, SyncReport};
 
 /// When to synchronise by itself. The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -50,6 +50,7 @@ pub struct Runner {
     commands: Sender<Command>,
     thread: Option<JoinHandle<Engine>>,
     watch_failed: Arc<AtomicBool>,
+    interrupt: Interrupt,
 }
 
 /// Whether a change at a path can matter: not the engine's own files, nor what is excluded
@@ -191,6 +192,7 @@ impl Runner {
         let sender = commands.clone();
         let watch_failed = Arc::new(AtomicBool::new(false));
         let failed = watch_failed.clone();
+        let interrupt = engine.interrupt_handle();
         let thread = thread::spawn(move || {
             let mut state = State {
                 engine,
@@ -210,6 +212,7 @@ impl Runner {
             commands,
             thread: Some(thread),
             watch_failed,
+            interrupt,
         }
     }
 
@@ -227,24 +230,40 @@ impl Runner {
         let _ = self.commands.send(Command::Triggers(triggers));
     }
 
-    /// Runs `task` with the engine, between two cycles (approve, revert, pause and so on).
+    /// Runs `task` with the engine, between two cycles (approve, revert and so on).
     pub fn run(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         let _ = self.commands.send(Command::Run(Box::new(task)));
     }
 
-    /// Ends the thread after the cycle which is running, and returns the engine.
+    /// [`Runner::run`] without waiting for the whole cycle which is running: it ends at the next
+    /// file boundary. For what cannot wait, such as pausing.
+    pub fn interrupt_then(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
+        self.interrupt.request();
+        let interrupt = self.interrupt.clone();
+        self.run(move |engine| {
+            interrupt.withdraw();
+            task(engine);
+        });
+    }
+
+    /// Ends the thread, the running cycle at its next file boundary, and returns the engine.
     pub fn stop(mut self) -> Option<Engine> {
+        self.interrupt.request();
         let _ = self.commands.send(Command::Stop);
-        self.thread.take().and_then(|t| t.join().ok())
+        let engine = self.thread.take().and_then(|t| t.join().ok());
+        self.interrupt.withdraw();
+        engine
     }
 }
 
 impl Drop for Runner {
     fn drop(&mut self) {
+        let Some(thread) = self.thread.take() else {
+            return;
+        };
+        self.interrupt.request();
         let _ = self.commands.send(Command::Stop);
-        if let Some(thread) = self.thread.take() {
-            let _ = thread.join();
-        }
+        let _ = thread.join();
     }
 }
 

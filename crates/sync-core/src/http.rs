@@ -8,7 +8,7 @@ use pinohub_sync_protocol::api::{
     CreateFolder, ErrorBody, FolderList, MissingRequest, MissingResponse, PendingRequest,
     ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, Version};
+use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareSummary, Version};
 use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -175,10 +175,40 @@ impl Remote for HttpRemote {
     }
 
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
-        let request = self
-            .folder(Method::GET, folder, "/versions")
-            .query(&[("path", path)]);
-        Ok(json::<VersionList>(request)?.versions)
+        let mut all = Vec::new();
+        let mut before: Option<String> = None;
+        loop {
+            let page = self.versions_page(folder, path, before.as_deref())?;
+            all.extend(page.versions);
+            match page.next {
+                None => return Ok(all),
+                Some(next) if before.as_ref() != Some(&next) => before = Some(next),
+                Some(_) => {
+                    return Err(RemoteError::Api {
+                        status: 200,
+                        code: "bad_response".into(),
+                        message: "the list of versions does not advance".into(),
+                    })
+                }
+            }
+        }
+    }
+
+    fn versions_page(
+        &self,
+        folder: &str,
+        path: &str,
+        before: Option<&str>,
+    ) -> RemoteResult<VersionList> {
+        let mut query = vec![("path", path)];
+        if let Some(before) = before {
+            query.push(("before", before));
+        }
+        json(self.folder(Method::GET, folder, "/versions").query(&query))
+    }
+
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary> {
+        json(self.request(Method::GET, "/share").query(&[("path", path)]))
     }
 
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {

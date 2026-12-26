@@ -418,11 +418,20 @@ impl State {
                 let Some(content) = content else {
                     return Ok(OpResult::MissingContent);
                 };
+                let base_hash = base.as_deref().and_then(|base| {
+                    folder
+                        .history
+                        .iter()
+                        .find(|(p, v)| p == path && v.version == base)
+                        .and_then(|(_, v)| v.content.as_ref())
+                        .map(|c| c.hash.clone())
+                });
                 let incoming = rules::Incoming {
                     path,
                     hash: &content.hash,
                     executable: content.executable,
                     base: base.as_deref(),
+                    base_hash: base_hash.as_deref(),
                     edited_ms: content.edited_ms,
                 };
                 let decision =

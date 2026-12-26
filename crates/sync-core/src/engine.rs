@@ -15,6 +15,7 @@ use std::fmt;
 use std::fs::{self, File};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -88,6 +89,43 @@ pub enum Direction {
     Share,
 }
 
+/// Asks a running cycle to end at the next file boundary, from another thread: to pause, to
+/// remove the folder or to end the app. While it is asked for, every cycle ends there.
+#[derive(Debug, Clone, Default)]
+pub struct Interrupt(Arc<AtomicUsize>);
+
+impl Interrupt {
+    pub fn request(&self) {
+        self.0.fetch_add(1, Ordering::SeqCst);
+    }
+
+    /// Takes one [`Interrupt::request`] back.
+    pub fn withdraw(&self) {
+        let mut now = self.0.load(Ordering::SeqCst);
+        while now > 0 {
+            match self
+                .0
+                .compare_exchange(now, now - 1, Ordering::SeqCst, Ordering::SeqCst)
+            {
+                Ok(_) => return,
+                Err(other) => now = other,
+            }
+        }
+    }
+
+    pub fn is_requested(&self) -> bool {
+        self.0.load(Ordering::SeqCst) > 0
+    }
+}
+
+/// One path of a large change which waits for a person.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct AffectedPath {
+    pub path: String,
+    /// The change removes it; otherwise it replaces its content.
+    pub deleted: bool,
+}
+
 /// A large change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo").
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MassChange {
@@ -99,6 +137,12 @@ pub struct MassChange {
     /// it is asked about.
     #[serde(default)]
     pub rolled_back: bool,
+    /// This device has not synchronised the folder yet (it was just added, or its state was
+    /// lost): the files differ, and neither side is a change of the other. "Apply" takes the
+    /// shared content, "undo" makes this device's content the shared one. Either way, what is
+    /// replaced is kept in a conflict or in the history.
+    #[serde(default)]
+    pub joining: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -113,6 +157,8 @@ pub enum Status {
     UpToDate,
     /// Changes are left for the next cycle.
     Syncing,
+    /// The cycle ended early as asked for ([`Interrupt`]); the next one goes on.
+    Interrupted,
     Paused,
     NeedsConfirm(MassChange),
     /// The server cannot be reached, or its storage is away.
@@ -294,6 +340,7 @@ pub struct Engine {
     db: Db,
     observer: Option<Observer>,
     trash_cleaned: Option<Instant>,
+    interrupt: Interrupt,
 }
 
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
@@ -336,7 +383,13 @@ impl Engine {
             db,
             observer: None,
             trash_cleaned: None,
+            interrupt: Interrupt::default(),
         })
+    }
+
+    /// To end a cycle of this engine early, from another thread.
+    pub fn interrupt_handle(&self) -> Interrupt {
+        self.interrupt.clone()
     }
 
     pub fn config(&self) -> &EngineConfig {
@@ -364,6 +417,28 @@ impl Engine {
     /// The large change of this device which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
+    }
+
+    /// Whether an "undo" which was asked for is not finished: the cycles which follow carry it
+    /// out.
+    pub fn undo_waits(&self) -> Result<bool, EngineError> {
+        Ok(self.undo_left()?)
+    }
+
+    /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
+    /// ([`Direction::Share`]), of which the server tells only the numbers.
+    pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
+        let mut paths: Vec<AffectedPath> = self
+            .take_pending(token)?
+            .keys
+            .into_iter()
+            .map(|key| AffectedPath {
+                path: key.path,
+                deleted: key.deleted,
+            })
+            .collect();
+        paths.sort_by(|a, b| a.path.cmp(&b.path));
+        Ok(paths)
     }
 
     /// "Apply": the large change shown with `token` may happen. Call [`Engine::sync_once`] next.
@@ -480,7 +555,7 @@ impl Engine {
         self.forget_excluded(&server.excludes)?;
         self.adopt_intents(&server.entries)?;
         let mut held = self.follow_renames(&server.entries, &mut report.problems)?;
-        if self.undo_waits()? {
+        if self.undo_left()? {
             held.extend(self.finish_undo(&server, report)?);
             // it changed the server
             server = self.receive_server(&mut Vec::new())?;
@@ -537,6 +612,7 @@ impl Engine {
                     counts: *counts,
                     token: token.clone(),
                     rolled_back: false,
+                    joining: false,
                 };
                 self.db.set_meta_json(
                     "pending",
@@ -1269,6 +1345,11 @@ pub struct Preview {
     pub unsyncable: Vec<Problem>,
     /// Paths with different contents on both sides.
     pub different: u64,
+    /// Those paths, sorted.
+    pub different_paths: Vec<String>,
+    /// Files which only this device has, and files which only the share has.
+    pub local_only: u64,
+    pub remote_only: u64,
 }
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
@@ -1312,13 +1393,24 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         if let Found::File { hash, size, .. } = found {
             preview.local_files += 1;
             preview.local_bytes += size;
-            let other = server.get(path).and_then(|e| e.content.as_ref());
-            preview.different += u64::from(other.is_some_and(|c| c.hash != *hash));
+            match server.get(path).and_then(|e| e.content.as_ref()) {
+                None => preview.local_only += 1,
+                Some(other) if other.hash != *hash => {
+                    preview.different += 1;
+                    preview.different_paths.push(path.clone());
+                }
+                Some(_) => {}
+            }
         }
     }
-    for content in server.values().filter_map(|e| e.content.as_ref()) {
+    for (path, entry) in &server {
+        let Some(content) = &entry.content else {
+            continue;
+        };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
+        let here = matches!(scan.files.get(path), Some(Found::File { .. }));
+        preview.remote_only += u64::from(!here);
     }
     Ok(preview)
 }

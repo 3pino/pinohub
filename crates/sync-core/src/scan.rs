@@ -9,6 +9,7 @@ use std::time::Duration;
 
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
+use pinohub_sync_protocol::Failure;
 
 use crate::db::Cached;
 use crate::fsutil;
@@ -43,6 +44,8 @@ pub enum ProblemKind {
     BadServerEntry,
     /// The server refused it.
     Rejected(String),
+    /// The server could not apply it; it is tried again.
+    Server(Failure),
     /// Writing or removing it failed.
     Failed(String),
 }

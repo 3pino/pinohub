@@ -56,7 +56,7 @@ impl Engine {
         self.sync_once()
     }
 
-    pub(super) fn undo_waits(&self) -> Result<bool, DbError> {
+    pub(super) fn undo_left(&self) -> Result<bool, DbError> {
         Ok(!self.db.undo::<Key>()?.is_empty())
     }
 
