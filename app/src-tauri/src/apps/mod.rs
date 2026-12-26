@@ -533,7 +533,10 @@ struct PreparedApp {
     file: PathBuf,
     /// The signature the file was checked against (checked again right before the install).
     sig: String,
+    /// The two guards are held until the app's install is over: dropping them removes the download and ends the job.
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     dir_guard: DirGuard,
+    #[cfg_attr(target_os = "linux", allow(dead_code))]
     job_guard: JobGuard<'static>,
 }
 
