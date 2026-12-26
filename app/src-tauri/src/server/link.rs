@@ -4,9 +4,10 @@
 use super::handoff::Handoff;
 use super::messages::{is_synced_text, notice};
 use super::protocol::{self, Incoming};
+use super::reach::Reach;
 use super::ServerStatus;
 use crate::data::store;
-use crate::tunnel::{proxy_url, Route};
+use crate::tunnel::{proxy_url, Route, Tunnel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -46,8 +47,12 @@ struct Inner {
     proxied: Mutex<Option<(u16, reqwest::Client)>>,
     /// How the server is reached (the tailnet core's proxy, or the OS's network).
     route: watch::Receiver<Route>,
+    /// The tailnet, for what the apps are told of it.
+    tunnel: Tunnel,
     /// The running apps on this PC (development/link.md, "PC").
     handoff: Handoff,
+    /// What the apps were last told of the tailnet.
+    told: Mutex<Reach>,
     /// What to send on the connection, while there is one (the apps' `up`).
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
     /// The connected server takes `up`.
@@ -56,7 +61,8 @@ struct Inner {
 
 impl ServerLink {
     /// Reads the saved server and starts the connection (also when none is set: it waits for one).
-    pub fn start(app: &AppHandle, route: watch::Receiver<Route>) -> Self {
+    pub fn start(app: &AppHandle, tunnel: &Tunnel) -> Self {
+        let route = tunnel.route();
         let url = store::server_url();
         let device = store::device_id(new_device_id).unwrap_or_else(|e| {
             crate::diag::warn(
@@ -79,14 +85,33 @@ impl ServerLink {
                 http,
                 proxied: Mutex::new(None),
                 route: route.clone(),
+                tunnel: tunnel.clone(),
                 handoff: Handoff::default(),
+                told: Mutex::default(),
                 outbox: Mutex::new(None),
                 takes_up: AtomicBool::new(false),
             }),
         };
         super::handoff::listen(link.clone());
+        tauri::async_runtime::spawn(follow_tailnet(link.clone(), tunnel.changes()));
         tauri::async_runtime::spawn(run(app.clone(), link.clone(), rx, route));
         link
+    }
+
+    /// What the apps are told of the tailnet now, [url] being the server's address.
+    pub fn reach(&self, url: &str) -> Reach {
+        Reach::of(&self.inner.tunnel.status(), url)
+    }
+
+    /// Sends the apps the server and the tailnet as they are now ([s]: the server's part).
+    fn tell(&self, s: &ServerStatus) {
+        let reach = self.reach(&s.url);
+        if let Ok(mut told) = self.inner.told.lock() {
+            told.clone_from(&reach);
+        }
+        self.inner
+            .handoff
+            .server_changed(s, self.proxy_url(), &reach);
     }
 
     pub fn status(&self) -> ServerStatus {
@@ -108,7 +133,7 @@ impl ServerLink {
         };
         // The running apps hear of it (outside the lock)
         if let Some(s) = changed {
-            self.inner.handoff.server_changed(&s, self.proxy_url());
+            self.tell(&s);
         }
     }
 
@@ -231,6 +256,17 @@ pub(crate) fn device_name() -> String {
         "PC".into()
     } else {
         name.chars().take(100).collect()
+    }
+}
+
+/// The running apps also hear when the tailnet changes (and only then: the core's state is read every few seconds).
+async fn follow_tailnet(link: ServerLink, mut changes: watch::Receiver<()>) {
+    while changes.changed().await.is_ok() {
+        let status = link.status();
+        let reach = link.reach(&status.url);
+        if link.inner.told.lock().is_ok_and(|told| *told != reach) {
+            link.tell(&status);
+        }
     }
 }
 

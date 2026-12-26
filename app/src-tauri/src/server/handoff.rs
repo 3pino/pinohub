@@ -10,9 +10,10 @@
 //!
 //! ```text
 //! app     -> {"type":"hello","app":"offsave"}
-//! pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234"}
+//! pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234",
+//!             "tailnet":"running","server_peer":"online","problem":""}
 //! pinohub -> {"type":"push","v":1,"app":"offsave","seq":12,"at":1765400000000,"data":{…}}
-//! pinohub -> {"type":"server","v":1,"url":…,"state":…,"login":…,"proxy":…}   (when it changes)
+//! pinohub -> {"type":"server",…the same items as `ready`}   (when one changes)
 //! app     -> {"type":"up","id":1,"data":{…}}
 //! pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 //! ```
@@ -20,6 +21,7 @@
 //! Anyone who can connect is the user's own process (the folder's and the pipe's permissions), and
 //! is taken at its word for its app name: unlike Android, a PC has no signature to check.
 
+use super::reach::Reach;
 use super::{ServerLink, ServerStatus};
 use serde_json::{json, Value};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,9 +61,9 @@ impl Handoff {
             .count()
     }
 
-    /// Tells every app that the server, or the connection to it, changed.
-    pub fn server_changed(&self, s: &ServerStatus, proxy: Option<String>) {
-        let line = server_line("server", s, proxy);
+    /// Tells every app that the server, the connection to it or the tailnet changed.
+    pub fn server_changed(&self, s: &ServerStatus, proxy: Option<String>, reach: &Reach) {
+        let line = server_line("server", s, proxy, reach);
         if let Ok(clients) = self.clients.lock() {
             for c in clients.iter() {
                 let _ = c.tx.send(line.clone());
@@ -90,8 +92,10 @@ impl Handoff {
 
 /// `proxy`: the SOCKS5 proxy (`socks5h://127.0.0.1:<port>`) the tailnet is reached through while pinohub's own
 /// core carries it; `null` when the OS's network (or the OS's Tailscale) does.
-fn server_line(kind: &str, s: &ServerStatus, proxy: Option<String>) -> String {
-    json!({"type": kind, "v": VERSION, "url": s.url, "state": s.state, "login": s.login, "proxy": proxy}).to_string()
+fn server_line(kind: &str, s: &ServerStatus, proxy: Option<String>, reach: &Reach) -> String {
+    json!({"type": kind, "v": VERSION, "url": s.url, "state": s.state, "login": s.login, "proxy": proxy,
+           "tailnet": reach.tailnet, "server_peer": reach.server_peer, "problem": reach.problem})
+    .to_string()
 }
 
 /// An app's name as the server knows it: `a-z`, `0-9` and `-`, up to 32. Not pinohub's own.
@@ -142,7 +146,9 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(link: ServerLink, str
         return;
     };
     let (tx, mut rx) = mpsc::unbounded_channel::<String>();
-    let _ = tx.send(server_line("ready", &link.status(), link.proxy_url()));
+    let status = link.status();
+    let reach = link.reach(&status.url);
+    let _ = tx.send(server_line("ready", &status, link.proxy_url(), &reach));
     let id = link.handoff().add(&app, tx.clone());
     let writer = tokio::spawn(async move {
         while let Some(line) = rx.recv().await {
@@ -361,6 +367,27 @@ mod tests {
         assert!(b_rx.try_recv().is_err());
         h.remove(a_id);
         assert_eq!(h.deliver("offsave", 4, 9, &json!({})), 0);
+    }
+
+    #[test]
+    fn the_apps_are_told_of_the_tailnet_too() {
+        let s = ServerStatus {
+            url: "http://s:8100".into(),
+            state: "connected",
+            login: "a@github".into(),
+            error: String::new(),
+        };
+        let reach = Reach {
+            tailnet: "running",
+            server_peer: "online",
+            problem: "",
+        };
+        let line: Value = serde_json::from_str(&server_line("ready", &s, None, &reach)).unwrap();
+        assert_eq!(
+            line,
+            json!({"type": "ready", "v": 1, "url": "http://s:8100", "state": "connected", "login": "a@github",
+                   "proxy": null, "tailnet": "running", "server_peer": "online", "problem": ""})
+        );
     }
 
     #[tokio::test]

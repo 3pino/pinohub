@@ -14,8 +14,8 @@ import dev.pinohub.hub.push.PushClient
 import org.json.JSONObject
 
 /**
- * `content://dev.pinohub.app.link/server`: the server's address, the login on it and the connection
- * state, for the 3pino Works apps (development/link.md). Read only. Also takes an app's request to update
+ * `content://dev.pinohub.app.link/server`: the server's address, the login on it, the connection
+ * state and the tailnet's, for the 3pino Works apps (development/link.md). Read only. Also takes an app's request to update
  * itself, and an app's message for its part of the server ([call]). Anyone but an installed catalog
  * app signed with the catalog's certificate gets a SecurityException.
  */
@@ -35,7 +35,7 @@ class LinkProvider : ContentProvider() {
             AppLog.w("LinkProvider", "refused: $caller")
             throw SecurityException("not a 3pino Works app")
         }
-        return MatrixCursor(Link.SERVER_COLUMNS, 1).apply { addRow(Link.server(ctx).row()) }
+        return MatrixCursor(Link.SERVER_COLUMNS, 1).apply { addRow(Link.answer(ctx).row()) }
     }
 
     /**

@@ -8,7 +8,7 @@
 //! connection waits while the core carries the traffic but is not up yet, `link.rs`).
 //! Messages for pinohub itself (clips, the test) become notifications. Messages for the other apps go
 //! to them when they run, through a local socket or pipe (`handoff.rs`); they send theirs (`up`) back
-//! the same way.
+//! the same way. They are also told there how the server and the tailnet are (`reach.rs`).
 
 mod clips;
 pub(crate) mod clipsync;
@@ -16,6 +16,7 @@ mod handoff;
 mod link;
 mod messages;
 mod protocol;
+mod reach;
 
 pub use clips::*;
 pub(crate) use link::device_name;

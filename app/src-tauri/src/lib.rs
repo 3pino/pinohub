@@ -88,7 +88,7 @@ pub fn run() {
                 #[cfg(windows)]
                 tunnel::notify_setup_needed(handle);
             });
-            let link = server::ServerLink::start(app.handle(), tunnel.route());
+            let link = server::ServerLink::start(app.handle(), &tunnel);
             app.manage(tunnel);
             // A text copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(app.handle(), link.clone());
