@@ -24,6 +24,7 @@
   import { catalog } from '../lib/catalog.svelte';
   import { isAndroid, native, type CatalogApp, type CompanionApp } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
+  import { updater } from '../lib/updater.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
 
   const shizuku = $derived(catalog.shizuku);
@@ -34,6 +35,12 @@
   const jobs = $derived(catalog.jobs);
   const results = $derived(catalog.results);
   const updatable = $derived(apps.filter((a) => appAction(a) === 'update' && !(a.id in jobs)));
+  // Pinohub's update goes on: from here (selfUpdating), or on a PC from the settings screen, whose dpkg would lock out
+  // another one and whose installer ends Pinohub. Once the new version is in and only its restart waits (`pending`),
+  // installs go on as usual
+  const blocked = $derived(
+    selfUpdating || (!isAndroid && updater.state.kind === 'installing' && !apps.some((a) => a.id === 'pinohub' && a.pending)),
+  );
 
   onMount(() => {
     void catalog.loadShizuku();
@@ -184,7 +191,7 @@
             {#if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
             {:else}
-              <Button variant="primary" icon={Download} disabled={selfUpdating} onclick={() => setUpCompanion(app)}>
+              <Button variant="primary" icon={Download} disabled={blocked} onclick={() => setUpCompanion(app)}>
                 インストール
               </Button>
             {/if}
@@ -208,7 +215,7 @@
     <div class="row">
       <span class="grow"></span>
       {#if updatable.length > 0}
-        <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={updateAll}>
+        <Button variant="primary" icon={Download} disabled={!ready || blocked} onclick={updateAll}>
           すべて更新（{updatable.length}）
         </Button>
       {/if}
@@ -236,7 +243,7 @@
           {#if phase}
             <StatusLine busy>{PHASE_TEXT[phase]}</StatusLine>
           {:else if action !== 'none'}
-            <Button variant="primary" icon={Download} disabled={!ready || selfUpdating} onclick={() => install(app)}>
+            <Button variant="primary" icon={Download} disabled={!ready || blocked} onclick={() => install(app)}>
               {actionLabel[action]}
             </Button>
           {:else if app.pending}

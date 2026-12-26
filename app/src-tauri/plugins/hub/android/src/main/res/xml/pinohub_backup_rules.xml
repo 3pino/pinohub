@@ -5,4 +5,6 @@
     <exclude domain="file" path="3pino-works/pinohub/secrets" />
     <exclude domain="file" path="3pino-works/pinohub/local" />
     <exclude domain="file" path="3pino-works/pinohub/logs" />
+    <exclude domain="sharedpref" path="pinohub-secrets.xml" />
+    <exclude domain="external" path="adguard_settings_pinohub.zip" />
 </full-backup-content>

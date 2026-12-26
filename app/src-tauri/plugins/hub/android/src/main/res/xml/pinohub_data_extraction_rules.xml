@@ -2,7 +2,8 @@
 <!--
   Android 12 and later: what Auto Backup and a device-to-device transfer leave out. The tailnet node's key must not
   reach another device (two devices would be one node): the old folder of the core, and the unified folder's secrets
-  and device files. Its logs too: the core's are not masked and list where connections went
+  and device files. Its logs too: the core's are not masked and list where connections went. And what holds a key or
+  a password: the preferences of the secrets, and on Android 9 and earlier the fixed copy of AdGuard's settings
   (development/data.md, "Android"). The rest is backed up as before.
 -->
 <data-extraction-rules>
@@ -11,11 +12,15 @@
         <exclude domain="file" path="3pino-works/pinohub/secrets" />
         <exclude domain="file" path="3pino-works/pinohub/local" />
         <exclude domain="file" path="3pino-works/pinohub/logs" />
+        <exclude domain="sharedpref" path="pinohub-secrets.xml" />
+        <exclude domain="external" path="adguard_settings_pinohub.zip" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="tunnel" />
         <exclude domain="file" path="3pino-works/pinohub/secrets" />
         <exclude domain="file" path="3pino-works/pinohub/local" />
         <exclude domain="file" path="3pino-works/pinohub/logs" />
+        <exclude domain="sharedpref" path="pinohub-secrets.xml" />
+        <exclude domain="external" path="adguard_settings_pinohub.zip" />
     </device-transfer>
 </data-extraction-rules>

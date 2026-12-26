@@ -3,9 +3,11 @@
 
 use super::protocol::{self, api_url, clip_path};
 use super::ServerLink;
-use futures_util::StreamExt;
+use futures_util::{Stream, StreamExt};
 use serde_json::{json, Value};
+use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
+use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
 use tauri::{AppHandle, State};
 use tauri_plugin_update_restart::{UpdateRestartExt, WorkKind};
@@ -297,22 +299,90 @@ pub async fn clip_save(
         .await
         .map_err(|e| format!("フォルダを作れません（{e}）"))?;
     let res = link.data(&id).await?;
-    let (path, mut file) = create_new(&dir, &name).await?;
-    let tmp_ok = async {
-        let mut body = res.bytes_stream();
+    let (path, file) = create_new(&dir, &name).await?;
+    let body = res.bytes_stream().map(|chunk| chunk.map_err(request_error));
+    receive(&SAVING, &path, file, body).await?;
+    Ok(json!({ "path": path.to_string_lossy() }))
+}
+
+/// The files that saves are writing. An update that interrupts them removes them: a part of a file under its name
+/// would look whole. None: that has happened, and Pinohub is ending.
+struct Saving(Mutex<Option<BTreeSet<PathBuf>>>);
+
+static SAVING: Saving = Saving::new();
+
+impl Saving {
+    const fn new() -> Self {
+        Self(Mutex::new(Some(BTreeSet::new())))
+    }
+
+    fn lock(&self) -> MutexGuard<'_, Option<BTreeSet<PathBuf>>> {
+        self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    /// `path` is being written. False: the saves were interrupted before, and it is removed.
+    fn begin(&self, path: &Path) -> bool {
+        match self.lock().as_mut() {
+            Some(paths) => {
+                paths.insert(path.to_owned());
+                true
+            }
+            None => {
+                let _ = std::fs::remove_file(path);
+                false
+            }
+        }
+    }
+
+    /// `path` is written or given up. False: an interruption has removed it.
+    fn end(&self, path: &Path) -> bool {
+        self.lock().as_mut().is_some_and(|paths| paths.remove(path))
+    }
+
+    fn interrupt(&self) {
+        for path in self.lock().take().into_iter().flatten() {
+            let _ = std::fs::remove_file(path);
+        }
+    }
+}
+
+/// Before Pinohub quits or restarts for an update: the files being saved go.
+pub fn interrupt_saves() {
+    SAVING.interrupt();
+}
+
+/// Writes `body` into the new `file` at `path`. When that fails or is interrupted, nothing stays under the name.
+async fn receive<B: AsRef<[u8]>>(
+    saving: &Saving,
+    path: &Path,
+    mut file: tokio::fs::File,
+    body: impl Stream<Item = Result<B, String>>,
+) -> Result<(), String> {
+    const INTERRUPTED: &str = "保存できません";
+    if !saving.begin(path) {
+        return Err(INTERRUPTED.into());
+    }
+    let written = async {
+        let mut body = std::pin::pin!(body);
         while let Some(chunk) = body.next().await {
-            let chunk = chunk.map_err(request_error)?;
-            file.write_all(&chunk).await.map_err(|e| e.to_string())?;
+            file.write_all(chunk?.as_ref())
+                .await
+                .map_err(|e| e.to_string())?;
         }
         file.flush().await.map_err(|e| e.to_string())
     }
     .await;
-    if let Err(e) = tmp_ok {
+    let kept = saving.end(path);
+    if let Err(e) = written {
         drop(file);
-        let _ = tokio::fs::remove_file(&path).await;
+        let _ = tokio::fs::remove_file(path).await;
         return Err(format!("受け取れませんでした（{e}）"));
     }
-    Ok(json!({ "path": path.to_string_lossy() }))
+    if kept {
+        Ok(())
+    } else {
+        Err(INTERRUPTED.into())
+    }
 }
 
 /// Deletes a clip from everyone's history (only its sender may).
@@ -427,6 +497,50 @@ mod tests {
         let long = format!("{}.png", "あ".repeat(100));
         let out = safe_name(&long, "01J", false);
         assert!(out.len() <= 200 && out.ends_with(".png"), "{out}");
+    }
+
+    #[test]
+    fn an_interrupted_or_failed_save_leaves_no_file() {
+        let dir = std::env::temp_dir().join(format!("pinohub-partial-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .build()
+            .unwrap();
+        rt.block_on(async {
+            let saving = Saving::new();
+            let chunks = |all: &[&'static str]| {
+                futures_util::stream::iter(all.to_vec()).map(Ok::<_, String>)
+            };
+
+            let (kept, file) = create_new(&dir, "kept.txt").await.unwrap();
+            assert!(receive(&saving, &kept, file, chunks(&["a", "b"]))
+                .await
+                .is_ok());
+            assert_eq!(std::fs::read(&kept).unwrap(), b"ab");
+
+            let (failed, file) = create_new(&dir, "failed.txt").await.unwrap();
+            let body = futures_util::stream::iter([Ok("a"), Err("cut".to_owned())]);
+            assert!(receive(&saving, &failed, file, body).await.is_err());
+            assert!(!failed.exists());
+
+            // Pinohub is updated in the middle of it
+            let (cut, file) = create_new(&dir, "cut.txt").await.unwrap();
+            let body = chunks(&["a", "b"]).inspect(|chunk| {
+                if chunk.as_deref() == Ok("b") {
+                    saving.interrupt();
+                }
+            });
+            assert!(receive(&saving, &cut, file, body).await.is_err());
+            assert!(!cut.exists());
+
+            // One that begins after that does not stay either
+            let (late, file) = create_new(&dir, "late.txt").await.unwrap();
+            assert!(receive(&saving, &late, file, chunks(&["a"])).await.is_err());
+            assert!(!late.exists());
+            // What was saved before stays
+            assert!(kept.exists());
+        });
+        std::fs::remove_dir_all(&dir).unwrap();
     }
 
     #[test]

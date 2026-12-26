@@ -1,7 +1,12 @@
 package dev.pinohub.hub.data
 
+import android.content.Context
+import android.content.ContextWrapper
 import android.content.SharedPreferences
+import dev.pinohub.hub.tunnel.AdGuardBackup
+import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelPaths
+import dev.pinohub.hub.tunnel.TunnelSettings
 import org.json.JSONObject
 import org.junit.After
 import org.junit.Assert.assertEquals
@@ -22,6 +27,7 @@ class DataFolderTest {
     private val files: File = Files.createTempDirectory("pinohub-data").toFile()
     private val tunnel = FakePrefs()
     private val copy = FakePrefs()
+    private val secretPrefs = FakePrefs()
     private val log = CopyOnWriteArrayList<String>()
 
     private val root = File(files, "3pino-works/pinohub")
@@ -33,6 +39,10 @@ class DataFolderTest {
     private val newState = File(root, "secrets/tailscale-state/tailscaled.state")
 
     private val secretValues = listOf("tskey-auth-SECRET1", "exit-user-SECRET2", "exit-pass-SECRET3", "adg-SECRET4", "vpn-SECRET5", "node-key-SECRET6")
+
+    /** The keys of the secrets in SharedPreferences, in the order of [secretValues], and their names in the file. */
+    private val secretKeys = listOf("auth_key", "exit_user", "exit_password", "adguard_pw", "adguard_vpn_pw")
+    private val secretNames = listOf("authKey", "exitUser", "exitPassword", "adguardPassword", "adguardVpnPassword")
     private val oldLogin = state(secretValues[5])
 
     @After
@@ -40,7 +50,7 @@ class DataFolderTest {
         files.deleteRecursively()
     }
 
-    private fun folder() = DataFolder(files, tunnel, copy, info = { log.add(it) }, warn = { log.add(it) })
+    private fun folder() = DataFolder(files, tunnel, copy, secretPrefs, info = { log.add(it) }, warn = { log.add(it) })
 
     private fun start() = folder().start()
 
@@ -100,6 +110,14 @@ class DataFolderTest {
         File(files, "tunnel/core.log").writeText("old log")
     }
 
+    /** What the version before this one leaves: the files moved, the secrets still with the settings. */
+    private fun movedByTheVersionBefore() {
+        oldInstall()
+        start()
+        tunnel.values.putAll(secretPrefs.values)
+        secretPrefs.values.clear()
+    }
+
     @Test
     fun aFreshInstallUsesTheNewFolder() {
         assertFalse(DataFolder.moved(files))
@@ -155,19 +173,18 @@ class DataFolderTest {
         assertEquals(30, d.getInt("fps"))
         assertEquals("portrait", d.getString("orientation"))
         val a = json(secrets)
-        assertEquals(
-            secretValues.take(5),
-            listOf("authKey", "exitUser", "exitPassword", "adguardPassword", "adguardVpnPassword").map { a.getString(it) },
-        )
+        assertEquals(secretValues.take(5), secretNames.map { a.getString(it) })
         assertEquals("device-123", json(device).getString("device_id"))
         assertTrue(json(device).getBoolean("autostart"))
         assertEquals(oldLogin, newState.readText())
         assertEquals("cert", File(newState.parentFile, "certs/a.crt").readText())
         assertFalse(File(newState.parentFile, "tailscaled.log1.txt").exists())
-        // The old folder and the copy stay as they were (the flag now said outright)
+        // The old folder and the copy stay as they were (the flag now said outright), but the secrets have a file of
+        // their own
         assertEquals(oldLogin, oldState.readText())
         assertTrue(File(oldState.parentFile, "tailscaled.log1.txt").exists())
-        assertEquals(before + ("onboarded" to true), HashMap(tunnel.values))
+        assertEquals(before - secretKeys + ("onboarded" to true), HashMap(tunnel.values))
+        assertEquals(secretKeys.zip(secretValues).toMap(), HashMap(secretPrefs.values))
         // Only the app reads the secrets
         assertEquals("rw-------", mode(secrets))
         assertEquals("rw-------", mode(newState))
@@ -194,16 +211,19 @@ class DataFolderTest {
         start()
         // Saved by the screen: in SharedPreferences
         tunnel.values["server_url"] = "http://100.9.9.9:8100"
-        tunnel.values["auth_key"] = ""
+        secretPrefs.values["auth_key"] = ""
         copy.values["wanted"] = false
-        // Edited in the file
+        // Edited in the files
         settings.writeText(json(settings).also { it.getJSONObject("tunnel").put("hostname", "edited") }.toString())
+        secrets.writeText(json(secrets).put("exitPassword", "edited-password").toString())
 
         folder().sync()
 
         assertEquals("http://100.9.9.9:8100", json(settings).getString("server_url"))
         assertFalse(json(settings).getBoolean("copy_auto_send"))
         assertEquals("", json(secrets).getString("authKey"))
+        assertEquals("edited-password", secretPrefs.values["exit_password"])
+        assertTrue(secretKeys.none { it in tunnel.values })
         assertEquals("edited", tunnel.values["hostname"])
         assertEquals("edited", json(settings).getJSONObject("tunnel").getString("hostname"))
     }
@@ -279,19 +299,68 @@ class DataFolderTest {
     }
 
     @Test
-    fun aRestoredBackupIsBuiltAgainFromTheCopy() {
+    fun anUpdateKeepsTheSecretsAndTakesThemOutOfTheBackedUpFile() {
+        movedByTheVersionBefore()
+        val file = secrets.readText()
+        val others = HashMap(tunnel.values) - secretKeys
+
+        start()
+
+        assertEquals(others, HashMap(tunnel.values))
+        assertEquals(secretKeys.zip(secretValues).toMap(), HashMap(secretPrefs.values))
+        assertEquals(file, secrets.readText())
+    }
+
+    @Test
+    fun anOlderVersionThatDidNotFindASecretDoesNotClearIt() {
+        oldInstall()
+        start()
+        // It saves its settings with the secrets it does not find empty, but for one that the user types again
+        for (key in secretKeys) tunnel.values[key] = ""
+        tunnel.values["exit_password"] = "typed-again"
+
+        start()
+
+        assertEquals(secretValues[0], secretPrefs.values["auth_key"])
+        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        assertEquals("typed-again", json(secrets).getString("exitPassword"))
+        assertEquals("typed-again", secretPrefs.values["exit_password"])
+        assertTrue(secretKeys.none { it in tunnel.values })
+    }
+
+    @Test
+    fun aSecretClearedByTheVersionBeforeStaysCleared() {
+        oldInstall()
+        start()
+        // Back on the version before this one, the auth key is cleared: its copy and the file say so, and what this
+        // version stored stays as it was
+        secretPrefs.values["auth_key"] = ""
+        folder().sync()
+        secretPrefs.values["auth_key"] = secretValues[0]
+        tunnel.values["auth_key"] = ""
+
+        start()
+
+        assertEquals("", json(secrets).getString("authKey"))
+        assertEquals("", secretPrefs.values["auth_key"])
+    }
+
+    @Test
+    fun afterARestoreOnlyTheSecretsAreMissing() {
         oldInstall()
         start()
         // A backup or a transfer brings the copy and settings.jsonc, and none of what is excluded
         for (excluded in listOf("secrets", "local", "logs")) File(root, excluded).deleteRecursively()
         File(files, "tunnel").deleteRecursively()
+        secretPrefs.values.clear()
         val values = HashMap(tunnel.values)
 
         start()
 
         assertTrue(DataFolder.moved(files))
         assertEquals(values, HashMap(tunnel.values))
-        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        for (name in secretNames) assertEquals("", json(secrets).getString(name))
+        assertEquals(secretKeys.associateWith { "" }, HashMap(secretPrefs.values))
         assertEquals("device-123", json(device).getString("device_id"))
         assertEquals("http://100.1.2.3:8100", json(settings).getString("server_url"))
         assertTrue(json(settings).getBoolean("onboarded"))
@@ -329,7 +398,9 @@ class DataFolderTest {
         assertFalse(DataFolder.moved(files))
         assertFalse(record.exists())
         assertEquals(File(files, "tunnel/tailscale"), TunnelPaths.of(files).tailscaleState)
-        assertEquals(before, HashMap(tunnel.values))
+        // The secrets are read from their own file from here on, moved or not
+        assertEquals(before - secretKeys, HashMap(tunnel.values))
+        assertEquals(secretKeys.zip(secretValues).toMap(), HashMap(secretPrefs.values))
         assertEquals(oldLogin, oldState.readText())
         // Nothing stays that would be taken for the node's state later
         assertFalse(File(root, "secrets/tailscale-state").exists())
@@ -345,6 +416,7 @@ class DataFolderTest {
 
         assertTrue(DataFolder.moved(files))
         assertEquals("saved-while-old", json(settings).getJSONObject("tunnel").getString("hostname"))
+        assertEquals(secretValues.take(5), secretNames.map { json(secrets).getString(it) })
         assertEquals("the old state, changed since", newState.readText())
     }
 
@@ -421,7 +493,7 @@ class DataFolderTest {
         start()
         settings.deleteRecursively()
         start()
-        tunnel.values["auth_key"] = "tskey-auth-SECRET7"
+        secretPrefs.values["auth_key"] = "tskey-auth-SECRET7"
         folder().sync()
         secrets.writeText("garbage ${secretValues[2]}")
         settings.writeText("garbage")
@@ -436,7 +508,29 @@ class DataFolderTest {
     }
 
     @Test
-    fun theBackupLeavesTheNodesKeyBehind() {
+    fun theScreensSavesKeepTheSecretsInTheFileTheBackupLeavesOut() {
+        val context = FakeContext(mapOf(TunnelSettings.PREFS to tunnel, TunnelSettings.SECRET_PREFS to secretPrefs))
+        val saved = TunnelSettings(context)
+
+        saved.options = TunnelOptions(
+            authKey = secretValues[0],
+            exitUser = secretValues[1],
+            exitPassword = secretValues[2],
+        )
+        saved.adguardPassword = secretValues[3]
+        saved.adguardVpnPassword = secretValues[4]
+
+        assertEquals(secretKeys.zip(secretValues).toMap(), HashMap(secretPrefs.values))
+        assertTrue(secretValues.none { it in tunnel.values.values })
+        val read = TunnelSettings(context)
+        assertEquals(
+            secretValues.take(5),
+            listOf(read.options.authKey, read.options.exitUser, read.options.exitPassword, read.adguardPassword, read.adguardVpnPassword),
+        )
+    }
+
+    @Test
+    fun theBackupLeavesTheKeysAndThePasswordsBehind() {
         val res = File("src/main/res/xml")
         val extraction = File(res, "pinohub_data_extraction_rules.xml").readText()
         val sections = listOf(
@@ -454,6 +548,13 @@ class DataFolderTest {
                 val path = file.toRelativeString(base)
                 assertTrue("$path is backed up", excluded.any { path == it || path.startsWith("$it/") })
             }
+            // The copy of the secrets, and AdGuard's fixed settings where they are in pinohub's own folder
+            for (other in listOf(
+                """domain="sharedpref" path="${TunnelSettings.SECRET_PREFS}.xml" """,
+                """domain="external" path="${AdGuardBackup.FIXED_FILE}" """,
+            )) {
+                assertTrue("$other is backed up", section.contains("<exclude $other/>"))
+            }
         }
         val app = File("../../../gen/android/app/src/main/AndroidManifest.xml").readText()
         assertTrue(app.contains("android:dataExtractionRules=\"@xml/pinohub_data_extraction_rules\""))
@@ -461,6 +562,12 @@ class DataFolderTest {
     }
 
     private fun mode(file: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath()))
+
+    /** As much of a Context as TunnelSettings' stored values need. */
+    private class FakeContext(private val prefs: Map<String, SharedPreferences>) : ContextWrapper(null) {
+        override fun getApplicationContext(): Context = this
+        override fun getSharedPreferences(name: String?, mode: Int): SharedPreferences = prefs.getValue(name!!)
+    }
 
     /** SharedPreferences in memory. */
     private class FakePrefs : SharedPreferences {

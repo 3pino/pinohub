@@ -528,6 +528,20 @@ fn restart_once_clear(app: AppHandle, confirmed: Confirmed) {
     });
 }
 
+/// Linux: keeps the plugin from restarting Pinohub by itself while that would cut another app's work over its tailnet
+/// (`running::hold_own_restart`). The restarts that the screen asks for do not come through here.
+#[cfg(target_os = "linux")]
+pub fn watch_own_restart(app: AppHandle) {
+    std::thread::spawn(move || {
+        let pc = Pc { app, asker: None };
+        let mut hold = None;
+        loop {
+            std::thread::sleep(running::LOOK);
+            running::hold_own_restart(&pc, &mut hold, || pc.app.update_restart().hold_restart());
+        }
+    });
+}
+
 /// Linux, for the screen's own update button once it installed Pinohub: restarting now would cut another app's work
 /// over its tailnet or an install that goes on, or what must not be lost could not be saved. Pinohub restarts by itself
 /// once it can. `confirmed`: the work the user agreed to interrupt.

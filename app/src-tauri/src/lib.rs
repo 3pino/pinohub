@@ -101,10 +101,12 @@ pub fn run() {
             app.manage(display.clone());
             // The question, when a device with USB debugging is joined, whether it is to be the extra screen
             display::start_background(app.handle(), display);
-            // Before quitting or restarting for an update: the extra screen ends as when it is stopped, then the core
+            // Before quitting or restarting for an update: the files being saved are removed, the extra screen ends as
+            // when it is stopped, then the core
             {
                 use tauri_plugin_update_restart::UpdateRestartExt;
                 app.update_restart().on_interrupt(|app| {
+                    server::interrupt_saves();
                     if let Some(display) = app.try_state::<display::Display>() {
                         display.stop_now();
                     }
@@ -114,6 +116,9 @@ pub fn run() {
                     Ok(())
                 });
             }
+            // A restart into a replaced program that no screen asks for waits for the other apps' calls too
+            #[cfg(target_os = "linux")]
+            apps::watch_own_restart(app.handle().clone());
             tray::setup(app);
             autostart::keep(app.handle());
             tray::open_first_window(app);

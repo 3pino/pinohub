@@ -12,9 +12,13 @@ class TunnelSettings(private val context: Context) {
     private val prefs: SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
 
+    /** The auth key, and the user names and passwords: a file of their own, which the backup leaves out. */
+    private val secrets: SharedPreferences =
+        context.applicationContext.getSharedPreferences(SECRET_PREFS, Context.MODE_PRIVATE)
+
     var options: TunnelOptions
         get() = TunnelOptions(
-            authKey = str("auth_key"),
+            authKey = secret("auth_key"),
             hostname = str("hostname"),
             controlUrl = str("control_url"),
             useAdguard = prefs.getBoolean("use_adguard", true),
@@ -22,14 +26,18 @@ class TunnelSettings(private val context: Context) {
             exitEnabled = prefs.getBoolean("exit_enabled", true),
             exitHost = str("exit_host", "127.0.0.1"),
             exitPort = prefs.getInt("exit_port", 1080),
-            exitUser = str("exit_user"),
-            exitPassword = str("exit_password"),
+            exitUser = secret("exit_user"),
+            exitPassword = secret("exit_password"),
             powerMode = str("power_mode", "auto"),
             excludedDomains = str("excluded_domains"),
         )
         set(o) {
-            prefs.edit()
+            secrets.edit()
                 .putString("auth_key", o.authKey.trim())
+                .putString("exit_user", o.exitUser)
+                .putString("exit_password", o.exitPassword)
+                .apply()
+            prefs.edit()
                 .putString("hostname", o.hostname.trim())
                 .putString("control_url", o.controlUrl.trim())
                 .putBoolean("use_adguard", o.useAdguard)
@@ -37,8 +45,6 @@ class TunnelSettings(private val context: Context) {
                 .putBoolean("exit_enabled", o.exitEnabled)
                 .putString("exit_host", o.exitHost.trim().ifEmpty { "127.0.0.1" })
                 .putInt("exit_port", o.exitPort)
-                .putString("exit_user", o.exitUser)
-                .putString("exit_password", o.exitPassword)
                 .putString("power_mode", o.powerMode.takeIf { it in TunnelOptions.POWER_MODES } ?: "auto")
                 .putString("excluded_domains", o.excludedDomains)
                 .apply()
@@ -53,13 +59,13 @@ class TunnelSettings(private val context: Context) {
 
     /** Password of AdGuard's Automation (Settings > Automation). Used by the fix buttons only. */
     var adguardPassword: String
-        get() = str("adguard_pw")
-        set(v) = prefs.edit().putString("adguard_pw", v.trim()).apply()
+        get() = secret("adguard_pw")
+        set(v) = secrets.edit().putString("adguard_pw", v.trim()).apply()
 
     /** Password of AdGuard VPN's Automation (Settings > General > Advanced > Automation). */
     var adguardVpnPassword: String
-        get() = str("adguard_vpn_pw")
-        set(v) = prefs.edit().putString("adguard_vpn_pw", v.trim()).apply()
+        get() = secret("adguard_vpn_pw")
+        set(v) = secrets.edit().putString("adguard_vpn_pw", v.trim()).apply()
 
     var startOnBoot: Boolean
         get() = prefs.getBoolean("start_on_boot", false)
@@ -119,7 +125,12 @@ class TunnelSettings(private val context: Context) {
 
     private fun str(key: String, def: String = ""): String = prefs.getString(key, def) ?: def
 
+    private fun secret(key: String): String = secrets.getString(key, "") ?: ""
+
     companion object {
         const val PREFS = "pinohub-tunnel"
+
+        /** Named in res/xml's backup rules. */
+        const val SECRET_PREFS = "pinohub-secrets"
     }
 }

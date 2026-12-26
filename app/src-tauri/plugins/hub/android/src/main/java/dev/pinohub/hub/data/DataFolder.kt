@@ -23,14 +23,14 @@ import java.security.MessageDigest
 /**
  * Pinohub's files on Android: `files/3pino-works/pinohub/` (development/data.md, "Android").
  *
- * The files are the master copy of the settings. The SharedPreferences of the versions before keep a copy of each
- * value, and the app reads that copy: the service, the receivers, LinkProvider and the masking of the log read
- * settings as soon as the process starts. [sync] keeps the two the same: the files win, except for a value of the
- * copy that changed since the last sync (the screen saved it, or an older version ran in between) or whose value at
- * that sync is not known.
+ * The files are the master copy of the settings. SharedPreferences keep a copy of each value, and the app reads that
+ * copy: the service, the receivers, LinkProvider and the masking of the log read settings as soon as the process
+ * starts. [sync] keeps the two the same: the files win, except for a value of the copy that changed since the last
+ * sync (the screen saved it, or an older version ran in between) or whose value at that sync is not known. The copy
+ * of the secrets is in a file of its own ([TunnelSettings.SECRET_PREFS]), which the backup leaves out.
  *
- * [start] moves the settings and the node's state here once. The old `files/tunnel/` and the SharedPreferences are
- * not removed, and until everything is placed (`local/migration-state.json`) the old folder stays in use.
+ * [start] moves the settings and the node's state here once. The old `files/tunnel/` is not removed, and until
+ * everything is placed (`local/migration-state.json`) it stays in use.
  *
  * Only the core's process uses this: [dev.pinohub.hub.Hub.init] starts it before anything else of that process
  * runs, and the screen's process asks the core through CoreProvider.
@@ -39,6 +39,7 @@ class DataFolder(
     private val filesDir: File,
     private val tunnel: SharedPreferences,
     private val copy: SharedPreferences,
+    private val secretPrefs: SharedPreferences,
     private val info: (String) -> Unit,
     private val warn: (String) -> Unit,
 ) {
@@ -50,6 +51,8 @@ class DataFolder(
 
     /** Moves what is not moved yet (never while the core runs: this is the process's start), then syncs. */
     fun start() = synchronized(LOCK) {
+        runCatching { separateSecrets() }
+            .onFailure { warn("the secrets stay with the settings (${it.javaClass.simpleName})") }
         if (!moved(filesDir)) {
             try {
                 move()
@@ -79,6 +82,28 @@ class DataFolder(
         }
     }
 
+    // ---- the secrets ----
+
+    /**
+     * The versions before kept the secrets with the settings, in a file the backup takes. They move to
+     * [secretPrefs], also those that an older version run since wrote there again. An empty one does not replace a
+     * stored one, as that version may only not have found it: after the move, the file's value is taken then.
+     */
+    private fun separateSecrets() {
+        val stored = tunnel.all
+        val keys = SECRET_KEYS.filter { it in stored }
+        if (keys.isEmpty()) return
+        val filesDecide = moved(filesDir)
+        val into = secretPrefs.edit()
+        for (key in keys) {
+            val value = stored[key] as? String
+            if (!value.isNullOrEmpty()) into.putString(key, value) else if (filesDecide) into.remove(key)
+        }
+        // Where they are stays until the new file is written: tried again at the next start
+        if (!into.commit()) throw IOException("cannot write the secrets")
+        tunnel.edit().apply { keys.forEach { remove(it) } }.commit()
+    }
+
     // ---- the move ----
 
     private fun move() {
@@ -90,9 +115,7 @@ class DataFolder(
                 placeState()
                 placedState = true
             }
-            val stored = tunnel.all
-            val storedCopy = copy.all
-            val values = ITEMS.associateWith { raw(it, stored, storedCopy) }
+            val values = ITEMS.associateWith { raw(it) }
             // As TunnelSettings reads it: without the flag, a device that joined the tailnet is set up. Unknown
             // otherwise: the key is left out, so that this stays so
             val joined = if (oldState.list().isNullOrEmpty()) null else true
@@ -185,19 +208,15 @@ class DataFolder(
         makeDirs()
         // What apply() has not written yet goes to disk first: a later start must not read an older copy than the
         // one recorded below, and take it for a change
-        tunnel.edit().commit()
-        copy.edit().commit()
-        val stored = tunnel.all
-        val storedCopy = copy.all
+        for (each in listOf(tunnel, copy, secretPrefs)) each.edit().commit()
         val state = readState()
         val seen = state.optJSONObject(SEEN) ?: JSONObject()
         val files = Place.entries.associateWith { read(it) }
         val changed = mutableSetOf<Place>()
-        var tunnelEdit: SharedPreferences.Editor? = null
-        var copyEdit: SharedPreferences.Editor? = null
+        val edits = mutableMapOf<SharedPreferences, SharedPreferences.Editor>()
         for (item in ITEMS) {
             val json = files[item.place] ?: continue
-            val inCopy = raw(item, stored, storedCopy)
+            val inCopy = raw(item)
             val inFile = fileValue(json, item)
             val base = seen.optString(item.path)
             // Not known (state.json lost): the copy, which is what the app uses
@@ -213,11 +232,7 @@ class DataFolder(
                     changed += item.place
                 }
                 if (value != inCopy) {
-                    val editor = if (item.inCopyPrefs) {
-                        copyEdit ?: copy.edit().also { copyEdit = it }
-                    } else {
-                        tunnelEdit ?: tunnel.edit().also { tunnelEdit = it }
-                    }
+                    val editor = edits.getOrPut(prefs(item)) { prefs(item).edit() }
                     when (value) {
                         is String -> editor.putString(item.key, value)
                         is Boolean -> editor.putBoolean(item.key, value)
@@ -227,8 +242,7 @@ class DataFolder(
             }
             seen.put(item.path, digest(value))
         }
-        tunnelEdit?.commit()
-        copyEdit?.commit()
+        edits.values.forEach { it.commit() }
         for (place in changed) {
             val json = files.getValue(place)!!
             if (place == Place.SETTINGS && !json.has(SCHEMA)) json.put(SCHEMA, SCHEMA_VERSION)
@@ -314,8 +328,15 @@ class DataFolder(
 
     // ---- the values ----
 
-    private fun raw(item: Item, stored: Map<String, *>, storedCopy: Map<String, *>): Any? {
-        val value = (if (item.inCopyPrefs) storedCopy else stored)[item.key]
+    /** Where the item's copy is. */
+    private fun prefs(item: Item): SharedPreferences = when {
+        item.place == Place.SECRETS -> secretPrefs
+        item.inCopyPrefs -> copy
+        else -> tunnel
+    }
+
+    private fun raw(item: Item): Any? {
+        val value = prefs(item).all[item.key]
         return when (item.kind) {
             Kind.TEXT -> value as? String
             Kind.FLAG -> value as? Boolean
@@ -447,6 +468,8 @@ class DataFolder(
             Item(Place.DEVICE, "autostart", "start_on_boot", Kind.FLAG, false),
         )
 
+        private val SECRET_KEYS = ITEMS.filter { it.place == Place.SECRETS }.map { it.key }
+
         private fun isPort(port: Int) = port in 1..65535
 
         /** Empty, or an `http` / `https` address: what the other apps read too. */
@@ -482,6 +505,7 @@ class DataFolder(
                 app.filesDir,
                 app.getSharedPreferences(TunnelSettings.PREFS, Context.MODE_PRIVATE),
                 app.getSharedPreferences(CopySettings.PREFS, Context.MODE_PRIVATE),
+                app.getSharedPreferences(TunnelSettings.SECRET_PREFS, Context.MODE_PRIVATE),
                 info = { AppLog.i(TAG, it, change = true) },
                 warn = { AppLog.w(TAG, it, change = true) },
             )

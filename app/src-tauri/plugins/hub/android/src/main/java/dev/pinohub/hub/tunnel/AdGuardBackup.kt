@@ -28,6 +28,12 @@ object AdGuardBackup {
 
     private val READ = setOf(FILTERING, PROXY, PROTECTION, HTTPS, INTEGRATION, AUTOMATION)
 
+    /**
+     * The name of the fixed copy. It holds AdGuard's Automation password: res/xml's backup rules name it, as before
+     * Android 10 it is in pinohub's own folder ([dev.pinohub.hub.Downloads]), which is backed up.
+     */
+    const val FIXED_FILE = "adguard_settings_pinohub.zip"
+
     /** The tailnet (CGNAT) range AdGuard leaves out of its VPN by default. */
     private const val TAILNET_START = (100L shl 24) or (64L shl 16)
     private const val TAILNET_END = TAILNET_START + (1L shl 22) - 1

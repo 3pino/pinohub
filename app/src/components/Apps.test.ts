@@ -5,6 +5,7 @@ import { flushSync, mount, unmount } from 'svelte';
 import Apps from './Apps.svelte';
 import { catalog } from '../lib/catalog.svelte';
 import type { AppWork, BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from '../lib/native';
+import { updater } from '../lib/updater.svelte';
 
 /** The device: what is installed on it, and how the installs under way are answered. */
 const device = vi.hoisted(() => ({
@@ -71,6 +72,7 @@ beforeEach(() => {
   device.batch = null;
   device.work = [];
   device.confirm.mockClear();
+  updater.state = { kind: 'idle' };
 });
 
 afterEach(async () => {
@@ -261,6 +263,31 @@ describe('the question before an update', () => {
     update('Pinohub');
     await vi.waitFor(() => expect(device.installs.has('pinohub')).toBe(true));
     expect(device.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pinohub を更新しますか？' }));
+  });
+});
+
+describe('while Pinohub updates from the settings screen', () => {
+  const held = { Disnans: '更新（押せない）', Fixplor: '更新（押せない）', Pinohub: '更新（押せない）' };
+
+  it('holds the installs of a PC back until the new version is in', async () => {
+    device.android = false;
+    await open();
+    updater.state = { kind: 'installing' };
+    expect(rows()).toEqual(held);
+    expect(listButton()!.disabled).toBe(true);
+
+    // dpkg is over and only the restart waits
+    device.pending = '0.4.0';
+    await catalog.loadApps(false);
+    expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '待機中' });
+    expect(listButton()!.disabled).toBe(false);
+  });
+
+  it('does not hold them on Android, where an install waits its turn', async () => {
+    device.android = true;
+    await open();
+    updater.state = { kind: 'installing' };
+    expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '更新' });
   });
 });
 
