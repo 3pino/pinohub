@@ -22,11 +22,29 @@ root が無いと、Shizuku はデバイスを再起動するたびに止まる�
 アプリが自分の更新を頼んだときは、1 の版の代わりに、アプリが渡したタグを使う（`installer/AppUpdates.kt`。入っている版より新しいものに限る）。2 から先は同じ。
 
 1. 最新のリリースの版: `https://github.com/<repo>/releases/latest` のリダイレクト先（`/releases/tag/<タグ>`）から読む（API を使わないので、回数の制限が無い）。「アプリ」の「ベータ版」がオンなら、`https://github.com/<repo>/releases.atom`（新しいリリース 10 個。プレリリースも含む）のタグも読み、いちばん新しい版を使う。版の比べ方は semver と同じ（`0.2.0-beta.10` > `0.2.0-beta.9`、`0.2.0-beta.1` < `0.2.0`）。新しい順に 3 つまで見て、**入れるファイル（APK）が取れるいちばん新しいもの**を使う。下書き（ドラフト）や、ビルドの途中で見えているタグは、ファイルが取れない（404）ので、紹介しない（`latest.json` ではなくファイルそのものを見る。Android 専用アプリ（Widfull）には `latest.json` が無いため）
-2. APK を取る: 名前は [works のリリース規約](https://github.com/3pino/works/blob/main/docs/release.md) に従う（`<アプリ>_<版>_android-arm64.apk`）。GitHub と配布ファイルのホストに限定し、アプリの外部ファイル領域の更新ごとのフォルダに置く。処理後は削除する
+2. APK を取る: 名前は [works のリリース規約](https://github.com/3pino/works/blob/main/docs/release.md) に従う（`<アプリ>_<版>_android-arm64.apk`）。GitHub と配布ファイルのホストに限定し、内部ストレージ（`no_backup/apks/`。他のアプリは書き換えられず、バックアップにも入らない）の更新ごとのフォルダに置く。処理後は削除し、残ったもの（Pinohub 自身の更新など）は、次の起動で消す
 3. Android 自身に APK を読ませて確認する: パッケージ名・版がリリースと同じか、署名の証明書（SHA-256）が**カタログに固定したもの**か。入っているアプリの署名が違えば、入れる前に止める
-4. Shizuku で `pm install -r -i dev.pinohub.app --user current <ファイル>`。shell がファイルを読めないときは、標準入力で渡す（`-S <大きさ>`）
+4. 入れる直前に 3 をもう一度行い、Shizuku で `pm install -r -i dev.pinohub.app --user current -S <大きさ>` に標準入力で渡す（shell は内部ストレージを読めない）
 
-Pinohub 自身の更新では、Android が Pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。
+## 動いているアプリと Pinohub 自身（`installer/ScreenInstall.kt`）
+
+「アプリ」の画面の更新は、アプリに作業を尋ね、保存させてから入れる（tauri-kit の `tauri-plugin-update-restart`。`UpdateRestartClient` が `<パッケージ>.updaterestart` に尋ねる）。
+
+1. ボタンを押した直後に、対象の作業を尋ねる（`update_work`）。作業の途中のときのみ、確認を出す。動いていないアプリ（`pidof`）には尋ねない
+2. 取得と確認
+3. `pm install` の順番が来たら `prepare`（保存と中断）。新しい作業があれば、もう一度確認する。保存できない・答えが無い場合は入れない
+4. 仕組みの無い版（と `status` に答えないアプリ）は、そのまま入れる（Android がアプリを終了させる）
+
+画面から更新したアプリは開かない（前面は Pinohub）。アプリが自分で頼んだ更新（[link.md](link.md#更新を頼むandroid)）は、開き直す。
+
+Pinohub 自身の更新:
+
+- 作業は、クリップの送信と保存、拡張画面の接続。常駐の作業なので、Kotlin の `UpdateRestart.begin` で登録し（`core/UpdateWork.kt`）、Pinohub 自身の `dev.pinohub.app.updaterestart` に尋ねる。tailnet が切れるので、他のアプリの通話・送信・転送も確認に含める
+- 他のインストール（アプリが頼んだものを含む）が終わるのを待つ
+- 画面の状態を保存する（tauri-plugin-update-restart の `prepare`）。拡張画面を終わらせ、保存中のクリップは中止する
+- 他のアプリの結果と、画面が前面かを `local/` に残す（`installer/SelfUpdate.kt`）
+- Android が Pinohub を入れ替えるときにプロセスが終わる。`pm` は Shizuku の側で動いているので、入れ替えは最後まで進む。更新のあと（`MY_PACKAGE_REPLACED`）、止めていなければ常駐サービスが自動で始まる。画面が前面だった場合は、Shizuku で開き直す。次の画面は、残した結果を 1 回だけ表示する
+- 設定の画面の更新（システムのインストーラー）も、同じく待ち、保存し、`MY_PACKAGE_REPLACED` で開き直す（Shizuku が使える場合）
 
 ## カタログ（`installer/Catalog.kt`）
 
@@ -110,6 +128,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 ## 並行更新と一括更新
 
 - ダウンロードと検証はアプリごとに並行する。インストール直前にファイルを再検証する。各行の状態は `install_status` で取得する。
+- 作業の確認は、始める前にまとめて 1 回。
 - 入ったアプリの行は、一覧の読み直しを待たずに、入った版にする。Android は Pinohub 自身の更新で画面が終わるので、読み直しまで待てない。PC の `install_apps` は最後にまとめて結果を返すので、先に終わったアプリは `install_status` の `done` で反映する。
 - 「すべて更新」は更新可能なアプリのうち、インストール中のものを除く。Android では Pinohub 以外を並行で準備し、`pm install` は直列化する。Pinohub の更新は他がすべて成功した後に行い、それまで Pinohub の行は「待機中」になる。Linux の PC は、`dpkg` で入らなかったアプリがあっても Pinohub を再起動し、再起動後に失敗を表示する。
 - PC の一括更新は `install_apps` が処理する。Linux の `.deb` は `pkexec dpkg -i` 1 回でまとめて処理し、Windows の全ユーザー向けインストーラーでは個別に UAC の承認が必要になる。

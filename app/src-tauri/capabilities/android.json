@@ -4,5 +4,5 @@
   "description": "Android 版の常駐サービスと、アプリの更新",
   "platforms": ["android"],
   "windows": ["main"],
-  "permissions": ["hub:default", "apk-updater:default"]
+  "permissions": ["hub:default", "apk-updater:default", "update-restart:default"]
 }

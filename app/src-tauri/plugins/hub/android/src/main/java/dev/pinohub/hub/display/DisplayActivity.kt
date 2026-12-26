@@ -27,10 +27,13 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.R
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.updaterestart.UpdateRestart
+import dev.threepino.updaterestart.WorkKind
 import java.io.DataInputStream
 import java.net.InetAddress
 import java.net.Socket
 import java.net.SocketTimeoutException
+import java.util.concurrent.CountDownLatch
 import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
@@ -52,6 +55,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var spinner: ImageView
     private var port = 0
     private var session: Session? = null
+    /** The session as work that an update of pinohub interrupts. */
+    private var work: AutoCloseable? = null
 
     /** The size of the picture the PC sends (0: none yet); set by the reader, used by the screen's thread. */
     @Volatile private var pictureWidth = 0
@@ -196,6 +201,18 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private fun begin(holder: SurfaceHolder) {
         if (session != null || port <= 0) return
         session = Session(port, holder, this).also { it.start() }
+        // An update ends the use first, as the user's back does
+        work = UpdateRestart.begin(WorkKind.DISPLAY) { leaveForUpdate() }
+    }
+
+    /** [leave] from the thread of an update, which waits until it is done. */
+    private fun leaveForUpdate() {
+        val left = CountDownLatch(1)
+        runOnUiThread {
+            leave("Pinohub is updated")
+            left.countDown()
+        }
+        left.await(5, TimeUnit.SECONDS)
     }
 
     /** Ends the session; [why] goes to the log with it. */
@@ -204,6 +221,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val old = session
         session = null
         old?.close(why)
+        work?.close()
+        work = null
     }
 
     /** The spinner turns while the picture has not come (the first one, and the first of a new size). */

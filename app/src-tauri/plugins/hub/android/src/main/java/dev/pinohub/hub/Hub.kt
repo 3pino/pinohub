@@ -6,6 +6,7 @@ import android.net.ConnectivityManager
 import android.os.Build
 import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.diag.DiagReport
+import dev.pinohub.hub.installer.Installer
 import java.io.File
 
 /**
@@ -36,6 +37,8 @@ object Hub {
             // The log of the versions before this one (now in the shared diagnostic log's folder)
             runCatching { File(app.filesDir, "hub.log").delete() }
             runCatching { File(app.filesDir, "hub.log.1").delete() }
+            // No install runs yet: the APKs still here are left over
+            runCatching { Installer.clearLeftovers(app.noBackupFilesDir, app.getExternalFilesDir(null)) }
             // The settings and the node's state move to the unified folder before anything of the core reads them
             // (a ContentProvider runs this first in the core's process, before the service and the receivers)
             runCatching { DataFolder.start(app) }

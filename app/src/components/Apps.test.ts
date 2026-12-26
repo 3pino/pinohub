@@ -19,7 +19,7 @@ const device = vi.hoisted(() => ({
   done: [] as BatchInstallResult[],
   installs: new Map<string, (r: InstallResult) => void>(),
   batch: null as null | ((r: { results: BatchInstallResult[]; restarting?: boolean }) => void),
-  /** A PC: the work in progress an update would interrupt. */
+  /** The work in progress an update would interrupt. */
   work: [] as AppWork[],
   confirm: vi.fn(async (_opts: { title: string; body: string; okLabel: string }) => true),
 }));
@@ -152,6 +152,16 @@ describe('「すべて更新」 on Android', () => {
     expect(listButton()).toBeUndefined();
   });
 
+  it('leaves Pinohub out, saying nothing, when the user cancels another app', async () => {
+    await updateAll();
+    end('fixplor', { ok: false, code: 'cancelled', message: '' });
+    end('disnans', { ok: true, version: '1.1.0' });
+    await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '開く', Fixplor: '更新', Pinohub: '更新' }));
+    expect(lines('Fixplor')).toEqual(['v1.0.0・→ v1.2.0']);
+    expect(lines('Pinohub')).not.toContain(SKIPPED);
+    expect(device.installs.has('pinohub')).toBe(false);
+  });
+
   it('tells a failed app and the Pinohub that was not updated apart from the updated one', async () => {
     await updateAll();
     end('fixplor', { ok: false, code: 'install_failed', message: 'x' });
@@ -257,12 +267,24 @@ describe('the question before an update', () => {
     expect(device.confirm).toHaveBeenCalledWith({ title: '中断して更新しますか？', body: 'Fixplor: ファイル操作中', okLabel: '更新' });
   });
 
-  it('still says on Android that Pinohub closes', async () => {
+  it('is not asked on Android without work in progress, not even for Pinohub', async () => {
     device.android = true;
     await open();
     update('Pinohub');
     await vi.waitFor(() => expect(device.installs.has('pinohub')).toBe(true));
-    expect(device.confirm).toHaveBeenCalledWith(expect.objectContaining({ title: 'Pinohub を更新しますか？' }));
+    expect(device.confirm).not.toHaveBeenCalled();
+  });
+
+  it('names the work on Android, and installs nothing when cancelled', async () => {
+    device.android = true;
+    device.work = [{ id: 'disnans', name: 'Disnans', work: ['通話中', '送信中'], mark: 'd:1' }];
+    device.confirm.mockResolvedValueOnce(false);
+    await open();
+    listButton()!.click();
+    await vi.waitFor(() => expect(device.confirm).toHaveBeenCalledOnce());
+    expect(device.confirm).toHaveBeenCalledWith({ title: '中断して更新しますか？', body: 'Disnans: 通話中・送信中', okLabel: '更新' });
+    await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '更新' }));
+    expect(device.installs.size).toBe(0);
   });
 });
 

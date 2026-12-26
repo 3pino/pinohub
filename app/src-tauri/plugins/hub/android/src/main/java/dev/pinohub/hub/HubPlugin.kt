@@ -609,17 +609,32 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
+    /** The work that updating the apps `ids` would interrupt. Resolves `{ apps: [{ id, name, work, mark }] }`. */
+    @Command
+    fun updateWork(invoke: Invoke) = core(invoke, "update_work", invoke.getArgs())
+
     /**
-     * Installs or updates a catalog app to its latest release through Shizuku. Resolves
-     * `{ ok: true, version }` or `{ ok: false, code, message }` (codes: Installer.Failure).
-     * Updating pinohub itself ends this process when Android replaces it.
+     * Installs or updates a catalog app to its latest release through Shizuku (installer/ScreenInstall.kt says what
+     * it takes and resolves with). Updating pinohub itself ends this process when Android replaces it.
      */
     @Command
     fun installApp(invoke: Invoke) {
-        val id = invoke.parseArgs(AppArgs::class.java).id
-        if (Catalog.byId(id) == null) return invoke.reject("unknown app")
-        core(invoke, "install_app", JSONObject().put("id", id))
+        val args = invoke.getArgs()
+        if (Catalog.byId(args.optString("id")) == null) return invoke.reject("unknown app")
+        core(invoke, "install_app", args)
     }
+
+    /** The user cancelled an install that asked: what it downloaded is let go. */
+    @Command
+    fun discardInstall(invoke: Invoke) = core(invoke, "discard_install", invoke.getArgs())
+
+    /** How installs ended before pinohub replaced itself, once. Resolves `{ results }`. */
+    @Command
+    fun takeInstallResults(invoke: Invoke) = core(invoke, "take_install_results")
+
+    /** The screen has saved and pinohub's own update follows (the settings screen's button). */
+    @Command
+    fun prepareOwnUpdate(invoke: Invoke) = core(invoke, "prepare_own_update", invoke.getArgs())
 
     /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). Answers at once. */
     @Command

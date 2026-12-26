@@ -60,20 +60,52 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 
 アプリは、自分の更新を Pinohub に頼める（tauri-kit の `apk-updater` が、Pinohub があれば頼み、無ければ、これまでどおりシステムのインストーラーを開く）。Pinohub が Shizuku で入れるので、アプリは「不明なアプリのインストール」の許可が要らず、インストーラーの画面も出ない。
 
+頼み方は 2 つ（`installer/AppUpdates.kt`・`UpdateJobs.kt`）。
+
+- 分ける: `update_download` → アプリが保存（tauri-plugin-update-restart の `prepare`）→ `update_install`。取得の間に始めた作業が残る
+- まとめて: `update`。取得してすぐ入れる（公開済みのアプリ）
+
 `ContentResolver.call(content://dev.pinohub.app.link, <メソッド>, <引数>, null)` で頼む。答えは `Bundle`（`v`・`ok`・`reason`）。
 
 | メソッド | 引数 | 答え |
 | --- | --- | --- |
 | `update_ready` | なし | `ok`: いま入れられる（Shizuku が使える）。だめなら `reason`（`shizuku_not_running` など） |
-| `update` | タグ（`v0.3.13`） | `ok`: 始めた（すぐ答え、入れるのは裏で続く）。だめなら `reason` |
-| `update_status` | なし | `state`（`downloading`・`installing`・`done`・`failed`。無ければ空）・`tag`・`downloaded`・`total`（不明なら -1）・`error`（失敗の理由） |
+| `update` | タグ（`v0.3.13`） | `ok`: 始めた（すぐ答え、取得と入れるのは裏で続く）。だめなら `reason` |
+| `update_download` | タグ | `ok`: 取得を始めた・取得中・取得済み。取得して確認した APK を持つ。だめなら `reason` |
+| `update_install` | タグ | `ok`: 持っている APK を入れ始めた・入れている途中。だめなら `reason` |
+| `update_status` | なし | `state`（`downloading`・`downloaded`・`installing`・`done`・`failed`。無ければ空）・`tag`・`downloaded`・`total`（不明なら -1）・`error`（失敗の理由） |
 
 - 頼めるのは、カタログのアプリが**自分自身**の更新のみ（呼び出し元の署名を、[相手の確認](#相手の確認)と同じく確認する）。取るのはカタログのリポジトリのリリースに限り、署名の確認もふだんのインストールと同じ（[development/installer.md](installer.md)）
-- 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（Pinohub 自身は、自分の画面で更新する）・`busy`（他のタグを入れている途中）・`shizuku_<状態>`
-- 同じタグをもう一度頼むと、入れている途中のものが続く
-- 入れ終わると、Android がアプリを入れ替える（アプリのプロセスは終わる）。アプリは `installing` になったところで待つのをやめる
+- APK は Pinohub の内部ストレージ（`no_backup/apks/`。他のアプリは書き換えられず、バックアップにも入らない）に置き、入れる直前にもパッケージ名・版・署名を確認する
+- 断る理由（`reason`）: `bad_tag`（タグの形でない）・`not_newer`（入っている版より新しくない。版を下げない）・`self`（Pinohub 自身は、自分の画面で更新する）・`busy`・`not_downloaded`・`shizuku_<状態>`
+
+取得中・保持中・インストール中の答え（アプリごと。`UpdateJobs.kt`）。`busy`・`not_downloaded` は `ok: false` の `reason`。
+
+| そのときの状態 | `update_download` | `update_install` | `update` |
+| --- | --- | --- | --- |
+| 取得も保持もない（`done`・`failed` を含む） | `ok`（取得を始める） | `not_downloaded` | `ok`（取得して入れる） |
+| 同じタグを取得中 | `ok` | `not_downloaded` | `ok`（取得の後に入れる） |
+| 同じタグを保持 | `ok` | `ok`（入れ始める） | `ok`（入れ始める） |
+| 同じタグを入れている途中（順番待ちを含む） | `ok` | `ok` | `ok` |
+| 別のタグを取得中・入れている途中 | `busy` | `not_downloaded` | `busy` |
+| 別のタグを保持 | `ok`（保持を捨てて取得） | `not_downloaded`（保持は残る） | `ok`（保持を捨てて取得） |
+
+`update_install` で `ok` を答えた後の `state` は、ほかのアプリのインストールを待つ間は `downloading`、`pm install` を始めるときに `installing`（`downloaded` には残らない）。アプリは `installing` を読むともう一度保存するので、それまでは `installing` を返さない。Shizuku が使えないときは `shizuku_<状態>` を返し、保持は残る。
+
+保持を捨てるのは、次の場合（その後の `state` は空）。
+
+- 別のタグの `update_download`・`update` を受けた
+- インストールが終わった（成功・失敗。`state` は `done`・`failed`）
+- アプリがそのタグ以上の版になった、またはアンインストールされた
+- 保持してから 24 時間たった
+- Pinohub の起動（前のプロセスが残したファイルを消す）
+
+入れた後の動き:
+
+- Android がアプリを入れ替える（アプリのプロセスは終わる）。アプリは `installing` になったところで待つのをやめる
+- Pinohub がアプリを開き直す（起動していて、ウィンドウを表示していた場合。仕組みの無い版は、起動していれば開く）
 - 失敗したとき（`failed`）や Pinohub が答えなくなったときは、アプリはシステムのインストーラーで入れ直す（許可があれば）
-- 古い Pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおりに入れる
+- 古い Pinohub（そのメソッドが無い）は `null` を返す。アプリは、`update` か、これまでの方法で入れる
 
 ## サーバーに送る（Android）
 

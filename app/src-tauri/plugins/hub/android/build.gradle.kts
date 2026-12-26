@@ -42,6 +42,9 @@ dependencies {
     // Installs and updates with the shell's rights (installer/) and the Android settings' fixes:
     // Shizuku through tauri-kit's tauri-plugin-shizuku
     implementation(project(":tauri-plugin-shizuku"))
+    // The apps' work before they are updated, and opening them again (installer/): tauri-kit's
+    // tauri-plugin-update-restart
+    implementation(project(":tauri-plugin-update-restart"))
     // The diagnostic log (diag/, AppLog): tauri-kit's tauri-plugin-diag
     implementation(project(":tauri-plugin-diag"))
     implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")

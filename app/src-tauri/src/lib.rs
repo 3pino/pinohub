@@ -173,7 +173,9 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder
         .plugin(tauri_plugin_hub::init())
-        .plugin(tauri_plugin_apk_updater::init());
+        .plugin(tauri_plugin_apk_updater::init())
+        // Saves what the screen shows before an update replaces pinohub, and brings it back
+        .plugin(tauri_plugin_update_restart::init("pinohub"));
 
     let app = builder
         .build(tauri::generate_context!())

@@ -2,35 +2,26 @@ package dev.pinohub.hub.installer
 
 import android.content.Context
 import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.link.Link
 import dev.threepino.shizuku.ShizukuShell
-import java.util.concurrent.ConcurrentHashMap
+import java.io.File
 import kotlin.concurrent.thread
 
 /**
  * The 3pino Works apps ask pinohub to update themselves (development/link.md, "更新を頼む"): tauri-kit's
- * `apk-updater` calls `update` with the tag it found, then reads `update_status` until the app is
- * replaced. Pinohub installs only the asking app ([Link.trusted] checked its signer), only from the
- * catalog's repository, only a newer version, and only an APK signed with the catalog's certificate
- * ([Installer.installRelease]), so an app cannot make pinohub install anything else.
+ * `apk-updater` calls `update_download` and `update_install` with the tag it found (the app saves between them), or
+ * `update` for both at once, and reads `update_status` until the app is replaced. Pinohub installs only the asking app
+ * ([Link.trusted] checked its signer), only from the catalog's repository, only a newer version, and only an APK signed
+ * with the catalog's certificate ([Installer.installFetched]), so an app cannot make pinohub install anything else.
+ * The app is opened again after the install: its button was pressed.
  */
 object AppUpdates {
     private const val TAG = "AppUpdates"
 
-    data class Job(
-        val tag: String,
-        /** `downloading`, `installing`, `done` or `failed`. */
-        val state: String,
-        val downloaded: Long = 0,
-        val total: Long = -1,
-        /** The [Installer.Failure] code when [state] is `failed`. */
-        val error: String = "",
-    ) {
-        val running get() = state == "downloading" || state == "installing"
-    }
-
-    private val jobs = ConcurrentHashMap<String, Job>()
+    private val jobs = UpdateJobs()
 
     /** Null when pinohub can install now (Shizuku is ready), else why not (`shizuku_<state>`). */
     fun notReady(ctx: Context): String? {
@@ -44,51 +35,59 @@ object AppUpdates {
         return answer(why == null, why ?: "")
     }
 
-    /**
-     * `update`: starts installing [tag] of the asking app. Answers at once; the install goes on in the background.
-     * Synchronized: the check for a running job and the new job are one step, so two calls at once for the same
-     * app cannot both start (installs of different apps no longer wait for each other in [Installer]).
-     */
+    /** `update`: starts installing [tag] of the asking app. Answers at once; the install goes on in the background. */
+    fun start(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle = fetch(ctx, entry, tag, install = true)
+
+    /** `update_download`: as `update`, but the APK is held for `update_install` once it is downloaded and checked. */
+    fun download(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle = fetch(ctx, entry, tag, install = false)
+
     @Synchronized
-    fun start(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle {
-        val installed = runCatching { installedVersion(ctx, entry.pkg) }.getOrNull()
-        UpdateRules.refusal(entry, tag, installed)?.let { return answer(false, it) }
+    private fun fetch(ctx: Context, entry: Catalog.Entry, tag: String?, install: Boolean): Bundle {
+        sweep(ctx)
+        refusal(ctx, entry, tag)?.let { return answer(false, it) }
         notReady(ctx)?.let { return answer(false, it) }
         tag!!
-        val current = jobs[entry.pkg]
-        if (current != null && current.running) {
-            // A second press while it runs: the same install goes on
-            return if (current.tag == tag) answer(true, "") else answer(false, "busy")
-        }
-        jobs[entry.pkg] = Job(tag, "downloading")
+        val step = jobs.download(entry.pkg, tag, install)
+        if (step is UpdateJobs.Step.Refused) return answer(false, step.reason)
+        if (step !is UpdateJobs.Step.Start) return answer(true, "")
         val app = ctx.applicationContext
+        val held = step.apk
         AppLog.i(TAG, "${entry.id} asked for $tag")
-        thread(name = "pinohub-app-update") {
-            try {
-                Installer.installRelease(app, entry, Installer.Latest(tag, Catalog.versionOf(tag)), object : Installer.Progress {
-                    override fun downloading(downloaded: Long, total: Long) {
-                        jobs[entry.pkg] = Job(tag, "downloading", downloaded, total)
-                    }
-
-                    override fun installing() {
-                        jobs[entry.pkg] = Job(tag, "installing")
-                    }
-                })
-                jobs[entry.pkg] = Job(tag, "done")
-            } catch (f: Installer.Failure) {
-                AppLog.w(TAG, "${entry.id} $tag: ${f.code}: ${f.message}")
-                jobs[entry.pkg] = Job(tag, "failed", error = f.code)
-            } catch (t: Throwable) {
-                AppLog.w(TAG, "${entry.id} $tag: ${t.message}")
-                jobs[entry.pkg] = Job(tag, "failed", error = "install_failed")
+        work(entry, tag) {
+            if (held != null) {
+                replace(app, entry, tag, held)
+            } else {
+                val apk = Installer.fetch(app, entry, latest(tag), progress(entry), subdir = "app-${entry.id}")
+                if (jobs.fetched(entry.pkg, apk)) {
+                    replace(app, entry, tag, apk)
+                } else {
+                    // Held: let go after a day also when no app asks again
+                    Handler(Looper.getMainLooper()).postDelayed({ sweep(app) }, UpdateJobs.HELD_MS + 1_000)
+                }
             }
         }
         return answer(true, "")
     }
 
+    /** `update_install`: installs what `update_download` holds. */
+    @Synchronized
+    fun install(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle {
+        if (tag == null) return answer(false, "bad_tag")
+        sweep(ctx)
+        // What is held stays for when Shizuku is ready again
+        if (jobs.get(entry.pkg)?.state == UpdateJobs.DOWNLOADED) notReady(ctx)?.let { return answer(false, it) }
+        val step = jobs.install(entry.pkg, tag)
+        if (step is UpdateJobs.Step.Refused) return answer(false, step.reason)
+        val apk = (step as? UpdateJobs.Step.Start)?.apk ?: return answer(true, "")
+        val app = ctx.applicationContext
+        work(entry, tag) { replace(app, entry, tag, apk) }
+        return answer(true, "")
+    }
+
     /** `update_status`: the asking app's install. `state` is empty when there is none. */
-    fun status(entry: Catalog.Entry): Bundle {
-        val job = jobs[entry.pkg] ?: return answer(true, "").apply { putString("state", "") }
+    fun status(ctx: Context, entry: Catalog.Entry): Bundle {
+        sweep(ctx)
+        val job = jobs.get(entry.pkg) ?: return answer(true, "").apply { putString("state", "") }
         return answer(true, "").apply {
             putString("tag", job.tag)
             putString("state", job.state)
@@ -96,6 +95,61 @@ object AppUpdates {
             putLong("total", job.total)
             putString("error", job.error)
         }
+    }
+
+    /** Whether an app's update is being downloaded or installed (pinohub's own update waits for it). */
+    fun running(): Boolean = jobs.running()
+
+    /** Lets go what is held for an app that is gone or already has that version. */
+    private fun sweep(ctx: Context) = jobs.sweep { pkg, tag ->
+        val installed = runCatching { installedVersion(ctx, pkg) }.getOrNull()
+        installed != null && Catalog.compareVersions(Catalog.versionOf(tag), installed) > 0
+    }
+
+    private fun work(entry: Catalog.Entry, tag: String, block: () -> Unit) {
+        thread(name = "pinohub-app-update") {
+            try {
+                block()
+            } catch (f: Installer.Failure) {
+                AppLog.w(TAG, "${entry.id} $tag: ${f.code}: ${f.message}")
+                jobs.failed(entry.pkg, f.code)
+            } catch (t: Throwable) {
+                AppLog.w(TAG, "${entry.id} $tag: ${t.message}")
+                jobs.failed(entry.pkg, "install_failed")
+            }
+        }
+    }
+
+    /** Installs [apk] and opens the app again. The app saved before it asked: it is not told to here. */
+    private fun replace(ctx: Context, entry: Catalog.Entry, tag: String, apk: File) {
+        var reopen = false
+        try {
+            Installer.installFetched(ctx, entry, latest(tag), apk, progress(entry)) {
+                // Not one the user closed meanwhile (a version without the mechanism cannot say that itself)
+                reopen = RunningApps.running(entry.pkg) && Survey.reopen(RunningApps.status(ctx, entry.pkg))
+            }
+        } finally {
+            apk.delete()
+        }
+        if (reopen) RunningApps.open(ctx, entry.pkg)
+        jobs.done(entry.pkg)
+    }
+
+    private fun progress(entry: Catalog.Entry) = object : Installer.Progress {
+        override fun downloading(downloaded: Long, total: Long) {
+            jobs.progress(entry.pkg, downloaded, total)
+        }
+
+        override fun installing() {
+            jobs.installing(entry.pkg)
+        }
+    }
+
+    private fun latest(tag: String) = Installer.Latest(tag, Catalog.versionOf(tag))
+
+    private fun refusal(ctx: Context, entry: Catalog.Entry, tag: String?): String? {
+        val installed = runCatching { installedVersion(ctx, entry.pkg) }.getOrNull()
+        return UpdateRules.refusal(entry, tag, installed)
     }
 
     private fun answer(ok: Boolean, reason: String) = Bundle().apply {

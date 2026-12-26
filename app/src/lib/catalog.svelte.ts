@@ -1,7 +1,13 @@
 // The 3pino Works apps of the アプリ screen: the list, the beta switch and the install under way.
 // Kept here, not in the screen, so that going to another tab and back shows the same list (not an
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
-import { isCheckDue, UPDATE_CHECK_FOCUS_GAP_MS, UPDATE_CHECK_INTERVAL_MS, UPDATE_WATCH_TICK_MS } from '@3pino/app-kit-web/updater';
+import {
+  isCheckDue,
+  tauriRestartPlugin,
+  UPDATE_CHECK_FOCUS_GAP_MS,
+  UPDATE_CHECK_INTERVAL_MS,
+  UPDATE_WATCH_TICK_MS,
+} from '@3pino/app-kit-web/updater';
 import { getItem, setItem } from '@3pino/app-kit-web/core/storage';
 import { appAction, INSTALL_NOTICE_TEXT, installErrorText, keepLatest, withInstalled, type AppUpdateResult } from './apps';
 import { errorText } from './errors';
@@ -17,7 +23,7 @@ import {
   type ShizukuStatus,
 } from './native';
 import { ui } from './ui.svelte';
-import { CONFIRM_TITLE, workLines } from './updateWork';
+import { CONFIRM_TITLE, INSTALL_WAIT_STEP_MS, saveScreen, workLines } from './updateWork';
 import { WORKS_APPS } from './worksApps';
 
 /** When the latest versions were last read by the watch (localStorage). */
@@ -44,16 +50,23 @@ function rowResult(r: BatchInstallResult): AppUpdateResult | null {
   return r.code === 'cancelled' ? null : { ok: false, text: installErrorText(r.code, r.message) };
 }
 
-/** Asks before an update interrupts work. */
-const askInterrupt = (apps: AppWork[]) => ui.confirm({ title: CONFIRM_TITLE, body: workLines(apps).join('\n'), okLabel: '更新' });
+/** The question before this one. */
+let question: Promise<unknown> = Promise.resolve();
 
 /**
- * A PC: asks about the work that updating the apps would interrupt, once for all of them; null when the user cancels.
- * Android asks nothing.
+ * Asks before an update interrupts work. One question at a time: the installs of 「すべて更新」 run side by side on
+ * Android, and a new dialog closes the one before it.
  */
+function askInterrupt(apps: AppWork[]): Promise<boolean> {
+  const answer = question.then(() => ui.confirm({ title: CONFIRM_TITLE, body: workLines(apps).join('\n'), okLabel: '更新' }));
+  question = answer.catch(() => {});
+  return answer;
+}
+
+/** Asks about the work that updating the apps would interrupt, once for all of them; null when the user cancels. */
 async function confirmWork(ids: string[]): Promise<InstallOptions | null> {
   // Unknown: the install asks before it interrupts anything
-  const work = isAndroid ? [] : await native.updateWork(ids).catch(() => []);
+  const work = await native.updateWork(ids).catch(() => []);
   if (work.length > 0 && !(await askInterrupt(work))) return null;
   return { confirmed: Object.fromEntries(work.map((a) => [a.id, a.mark])), ask: askInterrupt };
 }
@@ -233,10 +246,21 @@ class CatalogState {
     }
   }
 
+  /**
+   * Android, Pinohub's own update: it ends every install under way, so it waits for them, then the screen saves what it
+   * shows.
+   */
+  private async saveForOwnUpdate(): Promise<void> {
+    const others = () => Object.keys(this.jobs).some((id) => id !== 'pinohub');
+    if (others()) this.jobs.pinohub = 'waiting';
+    while (others()) await new Promise((resolve) => setTimeout(resolve, INSTALL_WAIT_STEP_MS));
+    await saveScreen(tauriRestartPlugin);
+  }
+
   private async runSingle(
     app: CatalogApp,
     options: InstallOptions,
-    opts: { quiet?: boolean; refresh?: boolean } = {},
+    opts: { quiet?: boolean; refresh?: boolean; results?: BatchInstallResult[] } = {},
   ): Promise<BatchInstallResult> {
     delete this.results[app.id];
     this.jobSeq[app.id] = ++this.statusSeq;
@@ -245,7 +269,11 @@ class CatalogState {
     let result: BatchInstallResult;
     let closing = false;
     try {
-      const r = await native.installApp(app.id, options);
+      const own = isAndroid && app.id === 'pinohub';
+      const r = await native.installApp(
+        app.id,
+        own ? { ...options, save: () => this.saveForOwnUpdate(), results: opts.results ?? [] } : options,
+      );
       if (r.ok) {
         result = { id: app.id, ok: true, version: r.version, notice: r.notice };
         if (!opts.quiet) {
@@ -353,17 +381,20 @@ class CatalogState {
       );
       let finalResults: BatchInstallResult[] = results;
       if (self) {
-        const allOk = results.every((r): boolean => r.ok);
+        const failed = results.filter((r) => !r.ok);
         let selfResult: BatchInstallResult;
-        if (allOk) {
-          selfResult = await this.runSingle(self, options, { quiet: true, refresh: false });
+        if (failed.length === 0) {
+          selfResult = await this.runSingle(self, options, { quiet: true, refresh: false, results });
         } else {
-          selfResult = {
-            id: self.id,
-            ok: false,
-            code: 'skipped',
-            message: '他のアプリの更新に失敗したため、Pinohub の更新を中止しました',
-          };
+          // Only cancelled ones: as on a PC, Pinohub's own update is left out with them, and nothing is said
+          selfResult = failed.every((r) => !r.ok && r.code === 'cancelled')
+            ? { id: self.id, ok: false, code: 'cancelled', message: '' }
+            : {
+                id: self.id,
+                ok: false,
+                code: 'skipped',
+                message: '他のアプリの更新に失敗したため、Pinohub の更新を中止しました',
+              };
           delete this.jobs[self.id];
           this.syncPolling();
           this.recordResult(selfResult);

@@ -11,7 +11,8 @@ import java.io.OutputStream
 
 /**
  * Files pinohub hands to the user (saved clips, AdGuard's fixed settings) go to Download/pinohub,
- * where file managers and other apps' pickers find them. Writing again replaces the file.
+ * where file managers and other apps' pickers find them. Writing again replaces the file; a write
+ * that fails or is cancelled leaves none.
  */
 object Downloads {
     const val DIR = "pinohub"
@@ -23,7 +24,12 @@ object Downloads {
         if (Build.VERSION.SDK_INT < 29) {
             // Before scoped storage there is no MediaStore.Downloads: the app's own folder.
             val file = File(ctx.getExternalFilesDir(null), name)
-            file.outputStream().use(write)
+            try {
+                file.outputStream().use(write)
+            } catch (t: Throwable) {
+                file.delete()
+                throw t
+            }
             return Saved(Uri.fromFile(file), file.path)
         }
         val resolver = ctx.contentResolver
@@ -45,7 +51,12 @@ object Downloads {
                 put(MediaStore.MediaColumns.RELATIVE_PATH, relative)
             },
         ) ?: error("cannot create $path")
-        (resolver.openOutputStream(uri, "wt") ?: error("cannot write $path")).use(write)
+        try {
+            (resolver.openOutputStream(uri, "wt") ?: error("cannot write $path")).use(write)
+        } catch (t: Throwable) {
+            runCatching { resolver.delete(uri, null, null) }
+            throw t
+        }
         return Saved(uri, path)
     }
 }
