@@ -1574,10 +1574,7 @@ pub fn files_added_while_a_share_change_waits_are_kept(server: Server) {
             since,
             ..ChangesQuery::default()
         };
-        let page = rig
-            .remote()
-            .changes(&rig.folder, &query)
-            .expect("changes");
+        let page = rig.remote().changes(&rig.folder, &query).expect("changes");
         let found = page.changes.into_iter().find(|e| e.path == "ransom.txt");
         if found.is_some() || !page.more {
             break found;
