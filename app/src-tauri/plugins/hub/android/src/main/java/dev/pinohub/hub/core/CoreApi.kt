@@ -347,7 +347,7 @@ object CoreApi {
     private fun adguardSaveFixed(ctx: Context, src: Uri): JSONObject {
         val port = TunnelSettings(ctx).options.proxyPort
         val fixed = AdGuardBackup.fix(AdGuardBackup.read(ctx, src), ctx.packageName, port)
-        val saved = Downloads.save(ctx, "adguard_settings_pinohub.zip", "application/zip") { out ->
+        val saved = Downloads.save(ctx, AdGuardBackup.FIXED_FILE, "application/zip") { out ->
             AdGuardBackup.write(ctx, src, out, fixed)
         }
         return JSONObject().put("path", saved.path)
