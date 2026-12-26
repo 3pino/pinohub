@@ -40,6 +40,8 @@ enum Command {
     SyncNow,
     Triggers(Triggers),
     Run(Task),
+    /// As `Run`, for which the running cycle was asked to end.
+    Urgent(Task),
     Changed,
     Stop,
 }
@@ -100,6 +102,8 @@ struct State {
     every: Option<Instant>,
     /// The cycles in a row which left something over.
     retries: u32,
+    /// The last cycle was ended early, and what it left has not been looked at since.
+    cut: bool,
 }
 
 impl State {
@@ -142,6 +146,12 @@ impl State {
                 Ok(Command::SyncNow) => self.due = Some(Instant::now()),
                 Ok(Command::Triggers(triggers)) => self.set(triggers),
                 Ok(Command::Run(task)) => task(&mut self.engine),
+                Ok(Command::Urgent(task)) => {
+                    task(&mut self.engine);
+                    if std::mem::take(&mut self.cut) {
+                        self.due = Some(Instant::now());
+                    }
+                }
                 Ok(Command::Changed) => self.changed(),
                 Ok(Command::Stop) | Err(RecvTimeoutError::Disconnected) => return self.engine,
                 Err(RecvTimeoutError::Timeout) => {}
@@ -160,6 +170,7 @@ impl State {
                 if matches!(&result, Ok(r) if r.status == Status::FolderMissing) {
                     self.watching = None;
                 }
+                self.cut = matches!(&result, Ok(r) if r.status == Status::Interrupted);
                 // Changes left over are looked at again once they are still. What stopped the
                 // cycle (no connection, a full disk) waits for the next trigger instead.
                 if matches!(&result, Ok(r) if r.status == Status::Syncing) {
@@ -198,6 +209,7 @@ impl Runner {
                 changed_since: None,
                 every: None,
                 retries: 0,
+                cut: false,
             };
             state.set(triggers);
             state.run(receive, report)
@@ -223,14 +235,16 @@ impl Runner {
     }
 
     /// [`Runner::run`] without waiting for the whole cycle which is running: it ends at the next
-    /// file boundary. For what cannot wait, such as pausing.
+    /// file boundary, and after `task` another one goes on. For what cannot wait, such as
+    /// pausing.
     pub fn interrupt_then(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         self.interrupt.request();
         let interrupt = self.interrupt.clone();
-        self.run(move |engine| {
+        let task = move |engine: &mut Engine| {
             interrupt.withdraw();
             task(engine);
-        });
+        };
+        let _ = self.commands.send(Command::Urgent(Box::new(task)));
     }
 
     /// Ends the thread, the running cycle at its next file boundary, and returns the engine.

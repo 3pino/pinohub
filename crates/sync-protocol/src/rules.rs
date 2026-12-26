@@ -125,15 +125,25 @@ pub fn decide_put(
             executable,
             edited_ms,
         }) => {
+            let based = incoming.base == Some(version);
             if hash == incoming.hash {
                 return if executable == incoming.executable {
                     PutDecision::Unchanged
-                } else {
+                } else if based {
                     PutDecision::Write
+                } else {
+                    // the permission alone, from one who has not seen the current version
+                    PutDecision::KeepInHistory
                 };
             }
-            if incoming.base == Some(version) {
+            // Only the permission differs between what the change is based on and what is
+            // current: the content did not change there.
+            if based || incoming.base_hash == Some(hash) {
                 return PutDecision::Write;
+            }
+            // Only the permission is brought, to a content which changed meanwhile.
+            if incoming.base_hash == Some(incoming.hash) {
+                return PutDecision::KeepInHistory;
             }
             // Both sides changed.
             match policy {
