@@ -68,10 +68,10 @@ impl Engine {
     ) -> Result<BTreeSet<String>, Stop> {
         let look = self.look(&server.excludes, &server.entries)?;
         let mut items: BTreeMap<String, Key> = self.db.undo()?;
-        self.forget_removed(&items, &look, server)?;
+        let mut left = self.forget_removed(&items, &look, server)?;
         items.retain(|_, key| !key.deleted);
-        let mut left = BTreeSet::new();
         for (path, key) in items {
+            self.check_interrupt()?;
             self.check_folder()?;
             // what is excluded since is not followed any more
             let done = server.excludes.is_excluded(&path, false)
@@ -86,20 +86,32 @@ impl Engine {
     }
 
     /// Deletions are undone by dropping the records: without one, the comparison takes what a side
-    /// still has as new, and deletes nothing.
+    /// still has as new, and deletes nothing. Returns the paths which stay to be done.
     fn forget_removed(
         &self,
         items: &BTreeMap<String, Key>,
         look: &Look,
         server: &ServerSide,
-    ) -> Result<(), DbError> {
+    ) -> Result<BTreeSet<String>, DbError> {
+        let mut left = BTreeSet::new();
         let removed: Vec<&Key> = items.values().filter(|k| k.deleted).collect();
         let Some(direction) = removed.first().map(|k| k.direction) else {
-            return Ok(());
+            return Ok(left);
         };
         self.db.batch(|db| {
             for key in &removed {
-                db.remove_base(&key.path)?;
+                let own = direction == Direction::Outgoing;
+                // being written: whether it is there again is not known yet
+                if own && look.scan.unknown.contains(&key.path) {
+                    left.insert(key.path.clone());
+                    continue;
+                }
+                // A file made there since it was shown is a new change on the record.
+                let made =
+                    own && matches!(look.scan.files.get(&key.path), Some(Found::File { .. }));
+                if !made {
+                    db.remove_base(&key.path)?;
+                }
                 db.remove_undo(&key.path)?;
             }
             // and the folders which went with the files
@@ -113,7 +125,8 @@ impl Engine {
                 }
             }
             Ok(())
-        })
+        })?;
+        Ok(left)
     }
 
     /// One changed file of an "undo". False: it stays to be done.
@@ -150,6 +163,11 @@ impl Engine {
         };
         let known = look.base.get(path).filter(|b| !b.dir);
         if key.direction == Direction::Outgoing {
+            // Edited since it was shown: that was not asked to be undone. It stays, and the
+            // comparison takes it as a new change.
+            if local.as_ref().is_some_and(|l| l.hash != key.hash) {
+                return Ok(true);
+            }
             self.discard_change(path, known, local, server, report)
         } else {
             self.keep_own(path, key, known, local, server, report)
@@ -192,7 +210,7 @@ impl Engine {
             path: path.to_owned(),
             content: local.content(local_executable),
         };
-        if !matches!(self.commit_one(archive)?, OpResult::Archived) {
+        if !matches!(self.commit_one(archive, report)?, OpResult::Archived) {
             return Ok(false);
         }
         let entry = match known {
@@ -296,7 +314,7 @@ impl Engine {
                 path: path.to_owned(),
                 content,
             };
-            if !matches!(self.commit_one(archive)?, OpResult::Archived) {
+            if !matches!(self.commit_one(archive, report)?, OpResult::Archived) {
                 return Ok(false);
             }
             let wanted = Wanted {
@@ -312,7 +330,7 @@ impl Engine {
             content,
             base: key.version.clone(),
         };
-        let (current, conflict) = match self.commit_one(put)? {
+        let (current, conflict) = match self.commit_one(put, report)? {
             OpResult::Applied { entry } => {
                 self.record(path, base_of(&entry))?;
                 return Ok(true);
@@ -338,18 +356,24 @@ impl Engine {
     }
 
     /// One operation of an "undo", which a person asked for.
-    fn commit_one(&self, op: Op) -> Result<OpResult, Stop> {
+    fn commit_one(&self, op: Op, report: &mut SyncReport) -> Result<OpResult, Stop> {
+        let path = op.path().to_owned();
         let request = CommitRequest {
             device: self.config.device.clone(),
             ops: vec![op],
             allow_mass_change: true,
         };
         let response = self.remote.commit(&self.config.folder_id, &request)?;
-        Ok(response
+        let result = response
             .results
             .into_iter()
             .next()
-            .unwrap_or(OpResult::Unknown))
+            .unwrap_or(OpResult::Unknown);
+        if let OpResult::Failed { reason, .. } = &result {
+            let kind = ProblemKind::Server(*reason);
+            report.problems.push(Problem { path, kind });
+        }
+        Ok(result)
     }
 
     /// Uploads a file if the server does not have its content. False: not in this cycle.

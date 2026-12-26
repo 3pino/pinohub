@@ -105,7 +105,5 @@ pub trait Remote: Send + Sync {
     /// Answers the server's own waiting large change.
     fn pending(&self, folder: &str, request: &PendingRequest) -> RemoteResult<()>;
     /// What a folder of the share holds, without registering it. `path`: relative to `public/`.
-    fn share_summary(&self, _path: &str) -> RemoteResult<ShareSummary> {
-        Err(RemoteError::NotFound)
-    }
+    fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary>;
 }

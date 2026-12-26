@@ -537,6 +537,15 @@ impl Engine {
         }
     }
 
+    /// Where one file is done and the next is not started.
+    fn check_interrupt(&self) -> Result<(), Stop> {
+        if self.interrupt.is_requested() {
+            Err(Stop::Status(Status::Interrupted))
+        } else {
+            Ok(())
+        }
+    }
+
     fn check_folder(&self) -> Result<(), Stop> {
         match marker::check(&self.config.root, &self.config.folder_id) {
             MarkerState::Ok => Ok(()),
@@ -548,6 +557,7 @@ impl Engine {
         if self.db.meta("paused")?.is_some() {
             return Err(Stop::Status(Status::Paused));
         }
+        self.check_interrupt()?;
         self.check_folder()?;
         self.local().recover(&mut report.problems)?;
         let mut server = self.receive_server(&mut report.problems)?;
@@ -787,8 +797,11 @@ impl Engine {
             quiet: self.config.quiet,
             preferred: &preferred,
             cache: &cache,
-        })
-        .map_err(|_| Stop::Status(Status::FolderMissing))?;
+            interrupt: &self.interrupt,
+        });
+        // a reading which was cut short says nothing about what is not there
+        self.check_interrupt()?;
+        let scan = scan.map_err(|_| Stop::Status(Status::FolderMissing))?;
         self.db.save_cache(&cache, &scan.cache)?;
         // A folder which was kept and is gone since is not kept any more.
         let mut kept = self.db.kept()?;
@@ -880,6 +893,7 @@ impl Engine {
         )?;
         puts.retain(|p| !failed.contains(p.2.as_str()));
 
+        self.check_interrupt()?;
         let mut ops = Vec::new();
         let mut folders = Vec::new();
         for action in &look.plan.actions {
@@ -961,7 +975,14 @@ impl Engine {
         if let Some(counts) = response.refused {
             // The server may count as deletions what is seen as moves here.
             let keys = destructive(Direction::Outgoing, look, &server.entries, joining).all;
-            return Err(self.wait_for_person(Direction::Outgoing, counts, false, keys)?);
+            let change = MassChange {
+                direction: Direction::Outgoing,
+                counts,
+                token: String::new(),
+                rolled_back: false,
+                joining: false,
+            };
+            return Err(self.wait_for_person(change, keys)?);
         }
         if response.results.len() != request.ops.len() {
             let message = "the server answered another number of operations".to_owned();
@@ -1058,6 +1079,14 @@ impl Engine {
                 path: op.path().to_owned(),
                 kind: ProblemKind::Rejected(format!("{code}: {message}")),
             }),
+            // nothing happened there: shown with its reason, and tried again
+            (op, OpResult::Failed { reason, .. }) => {
+                report.problems.push(Problem {
+                    path: op.path().to_owned(),
+                    kind: ProblemKind::Server(reason),
+                });
+                report.pending += 1;
+            }
             // It changed on the server meanwhile: the next cycle sees how.
             _ => report.pending += 1,
         }
@@ -1084,6 +1113,7 @@ impl Engine {
             let Some(&(path, size)) = by_hash.get(&hash) else {
                 continue;
             };
+            self.check_interrupt()?;
             self.step(Step::Uploading(path));
             let opened = self
                 .local()
@@ -1137,6 +1167,7 @@ impl Engine {
         for action in &look.plan.actions {
             match action {
                 Action::DeleteLocalFile { path, hash } => {
+                    self.check_interrupt()?;
                     self.check_folder()?;
                     match self.local().remove_file(path, hash) {
                         Ok(Some(trashed)) => {
@@ -1168,6 +1199,7 @@ impl Engine {
         }
         remove_dirs.sort_by_key(|p| std::cmp::Reverse(names::depth(p)));
         for path in remove_dirs {
+            self.check_interrupt()?;
             self.check_folder()?;
             match self.local().remove_dir(path, excludes) {
                 Ok(removal) => {
@@ -1189,6 +1221,7 @@ impl Engine {
             }
         }
         for path in set_aside {
+            self.check_interrupt()?;
             self.check_folder()?;
             // first the records: without them the old paths are never taken as deleted
             self.db.remove_base_tree(path)?;
@@ -1199,6 +1232,7 @@ impl Engine {
         }
         make_dirs.sort_by_key(|(path, _)| names::depth(path));
         for (path, entry) in make_dirs {
+            self.check_interrupt()?;
             self.check_folder()?;
             match self.local().make_dir(path) {
                 Ok(true) => {
@@ -1211,6 +1245,7 @@ impl Engine {
             }
         }
         for file in wanted {
+            self.check_interrupt()?;
             self.receive(&file, &mut sources, report)?;
         }
         Ok(())
@@ -1384,6 +1419,7 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         quiet: Duration::ZERO,
         preferred: &preferred,
         cache: &HashMap::new(),
+        interrupt: &Interrupt::default(),
     })?;
     let mut preview = Preview {
         unsyncable: scan.problems.clone(),

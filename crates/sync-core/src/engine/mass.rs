@@ -32,6 +32,8 @@ pub(super) struct Destructive {
     pub counts: MassCounts,
     /// Whether no file is left.
     pub empties: bool,
+    /// Some of it is a difference found while the device joins, not a change of the others.
+    pub joining: bool,
 }
 
 /// `joining`: no cycle has been completed with what the server has now.
@@ -162,6 +164,7 @@ pub(super) fn destructive(
         all,
         counts,
         empties,
+        joining: unbased && direction == Direction::Incoming,
     }
 }
 
@@ -187,27 +190,28 @@ impl Engine {
             // After the server went back, nothing here is replaced unasked, however little.
             let back = rolled_back && direction == Direction::Incoming && found.counts.changed > 0;
             if (back || rules::is_mass_change(&found.counts, found.empties)) && !covered {
-                return Err(self.wait_for_person(direction, found.counts, back, found.keys)?);
+                let change = MassChange {
+                    direction,
+                    counts: found.counts,
+                    token: String::new(),
+                    rolled_back: back,
+                    // after a rollback the server is the odd one, not this device
+                    joining: found.joining && !rolled_back,
+                };
+                return Err(self.wait_for_person(change, found.keys)?);
             }
         }
         Ok(allow)
     }
 
+    /// `change`: without its token, which is that of the keys.
     pub(super) fn wait_for_person(
         &self,
-        direction: Direction,
-        counts: MassCounts,
-        rolled_back: bool,
+        mut change: MassChange,
         keys: BTreeSet<Key>,
     ) -> Result<Stop, DbError> {
         let text = serde_json::to_vec(&keys).map_err(|e| DbError(e.to_string()))?;
-        let change = MassChange {
-            direction,
-            counts,
-            token: hash::hash_bytes(&text),
-            rolled_back,
-            joining: false,
-        };
+        change.token = hash::hash_bytes(&text);
         self.db.set_meta_json(
             "pending",
             &Pending {

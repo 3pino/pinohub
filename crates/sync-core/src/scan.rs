@@ -13,6 +13,7 @@ use pinohub_sync_protocol::Failure;
 
 use crate::db::Cached;
 use crate::fsutil;
+use crate::Interrupt;
 
 /// How close to its reading a change may be for the next scan to read the file again.
 const RACY_NS: i64 = 2_000_000_000;
@@ -113,6 +114,8 @@ pub(crate) struct Options<'a> {
     /// The paths which win when two differ only by case: those synchronised or on the server.
     pub preferred: &'a BTreeSet<String>,
     pub cache: &'a HashMap<String, Cached>,
+    /// The reading fails when it is asked to end.
+    pub interrupt: &'a Interrupt,
 }
 
 /// Fails only when the folder itself cannot be read.
@@ -137,6 +140,9 @@ fn walk(
     let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
     for entry in entries {
+        if options.interrupt.is_requested() {
+            return Err(io::Error::other("asked to end"));
+        }
         let name = match entry.file_name().into_string() {
             Ok(name) => name,
             Err(name) => {

@@ -324,7 +324,7 @@ pub struct PendingRequest {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{ConflictPolicy, EntryKind, FolderState, Via};
+    use crate::{ConflictPolicy, EntryKind, Failure, FolderState, Via};
 
     #[test]
     fn the_json_of_an_operation() {
@@ -383,6 +383,21 @@ mod tests {
         let result: OpResult =
             serde_json::from_value(serde_json::json!({ "result": "later", "at": 1 })).unwrap();
         assert_eq!(result, OpResult::Unknown);
+        let result: OpResult = serde_json::from_value(
+            serde_json::json!({ "result": "failed", "reason": "quota", "at": 1 }),
+        )
+        .unwrap();
+        assert_eq!(
+            result,
+            OpResult::Failed {
+                reason: Failure::Other,
+                message: String::new()
+            }
+        );
+        assert_eq!(
+            serde_json::to_value(Failure::NoSpace).unwrap(),
+            serde_json::json!("no_space")
+        );
         let notice: Notice =
             serde_json::from_value(serde_json::json!({ "type": "other" })).unwrap();
         assert_eq!(notice, Notice::Unknown);
