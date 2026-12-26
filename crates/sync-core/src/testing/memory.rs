@@ -2,7 +2,7 @@
 //! the real server answers. "The share" is the current files of each folder.
 
 use std::any::Any;
-use std::collections::{BTreeMap, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::io::{Read, Write};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -71,6 +71,8 @@ struct Folder {
     unread: BTreeMap<String, Content>,
     /// The large change which those make, while it waits for a person.
     waiting: Option<(MassCounts, String)>,
+    /// The new files which were unread when it began to wait, and their hashes.
+    raised: Option<BTreeSet<(String, String)>>,
 }
 
 impl Folder {
@@ -273,25 +275,32 @@ impl Folder {
             .values()
             .filter(|e| e.kind == EntryKind::File)
             .count() as u64;
-        let changed = self
-            .unread
-            .iter()
-            .filter(|(path, new)| {
-                let old = self.live(path).and_then(|e| e.content.as_ref());
-                old.is_some_and(|old| old.hash != new.hash)
-            })
-            .count() as u64;
+        let (mut changed, mut added, mut lines) = (0, 0, String::new());
+        for (path, new) in &self.unread {
+            match self.live(path) {
+                Some(e) => {
+                    let old = e.content.as_ref();
+                    changed += u64::from(old.is_some_and(|old| old.hash != new.hash));
+                }
+                // added since the change began to wait: not part of it
+                None if !self.added_with_the_change(path, new) => continue,
+                None => added += 1,
+            }
+            lines.push_str(&format!("{path}\t{}\n", new.hash));
+        }
         let counts = MassCounts {
             deleted: 0,
             changed,
             total,
+            added,
         };
-        let lines: String = self
-            .unread
-            .iter()
-            .map(|(path, c)| format!("{path}\t{}\n", c.hash))
-            .collect();
         rules::is_mass_change(&counts, false).then(|| (counts, hash::hash_bytes(lines.as_bytes())))
+    }
+
+    fn added_with_the_change(&self, path: &str, content: &Content) -> bool {
+        self.raised
+            .as_ref()
+            .is_none_or(|raised| raised.contains(&(path.to_owned(), content.hash.clone())))
     }
 
     fn read_share(&mut self) {
@@ -331,6 +340,7 @@ impl Folder {
             deleted: moved.iter().filter(|m| !**m).count() as u64,
             changed,
             total,
+            added: 0,
         };
         rules::is_mass_change(&counts, empties).then_some(counts)
     }
@@ -562,7 +572,16 @@ impl MemoryServer {
         let folder = state.folder(folder).expect("folder");
         folder.waiting = folder.unread_mass_change();
         if folder.waiting.is_none() {
+            folder.raised = None;
             folder.read_share();
+        } else if folder.raised.is_none() {
+            let added = folder
+                .unread
+                .iter()
+                .filter(|(path, _)| folder.live(path).is_none())
+                .map(|(path, c)| (path.clone(), c.hash.clone()))
+                .collect();
+            folder.raised = Some(added);
         }
     }
 
@@ -652,6 +671,7 @@ impl Remote for MemoryRemote {
             conflicts: Vec::new(),
             unread: BTreeMap::new(),
             waiting: None,
+            raised: None,
         };
         let info = folder.info(&id);
         state.folders.insert(id, folder);
@@ -936,14 +956,23 @@ impl Remote for MemoryRemote {
         match request.action {
             PendingAction::Apply => folder.read_share(),
             // The share becomes as the index says. What was written there goes into the
-            // history first.
+            // history first. Files added since the change began to wait are taken in.
             PendingAction::Restore => {
                 for (path, content) in std::mem::take(&mut folder.unread) {
-                    folder.keep(&path, content, author("", Via::Share));
+                    let by = author("", Via::Share);
+                    if folder.live(&path).is_some() {
+                        folder.keep(&path, content, by);
+                    } else if folder.added_with_the_change(&path, &content) {
+                        folder.keep(&path, content, by.clone());
+                        folder.record(&path, EntryKind::Deleted, None, by);
+                    } else {
+                        assert!(folder.put_file(&path, content, by), "cannot read {path}");
+                    }
                 }
             }
         }
         folder.waiting = None;
+        folder.raised = None;
         Ok(())
     }
 }

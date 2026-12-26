@@ -158,6 +158,7 @@ pub(super) fn destructive(
         deleted: removed,
         changed: changed.len() as u64,
         total,
+        added: 0,
     };
     Destructive {
         keys,

@@ -27,6 +27,8 @@ export interface Confirm {
   source: 'this' | 'server' | 'share';
   deleted: number;
   changed: number;
+  /** New files of a change of the share, which 「元に戻す」 takes off the share. */
+  added: number;
   /** The server is in an earlier state than this device has seen. */
   rolledBack: boolean;
   /** The folder has just been added: the files differ, and neither side is a change of the other. */
@@ -233,6 +235,7 @@ export function confirmText(confirm: Confirm): string {
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
     confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',
+    confirm.added > 0 ? `追加 ${confirm.added} 件` : '',
   ]
     .filter(Boolean)
     .join('・');

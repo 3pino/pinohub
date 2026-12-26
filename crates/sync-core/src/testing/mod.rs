@@ -592,6 +592,7 @@ macro_rules! sync_scenarios {
             runner_follows_its_triggers,
             unread_share_writes_are_kept,
             share_changes_can_be_undone,
+            files_added_while_a_share_change_waits_are_kept,
             interrupted_undo_is_finished,
             undo_keeps_later_edits,
             leftovers_do_not_stop_sync,

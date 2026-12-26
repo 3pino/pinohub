@@ -59,6 +59,7 @@ const change = (over: Partial<Confirm>): Confirm => ({
   source: 'server',
   deleted: 0,
   changed: 0,
+  added: 0,
   rolledBack: false,
   joining: false,
   ...over,
@@ -227,6 +228,30 @@ describe('the sync screen', () => {
     await vi.waitFor(() => expect(button('共有の内容にする').disabled).toBe(false));
     press('共有の内容にする');
     await vi.waitFor(() => expect(native.syncApprove).toHaveBeenCalledWith('f', 'j'));
+  });
+
+  it('says how many new files 「元に戻す」 takes off the share', async () => {
+    view = {
+      attention: 1,
+      unreadable: false,
+      folders: [
+        folder({ state: 'confirm', confirm: change({ token: 's2', source: 'share', changed: 40, added: 3 }) }),
+      ],
+    };
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
+    await open();
+    expect(text()).toContain('共有 変更 40 件・追加 3 件');
+    press('元に戻す');
+    await vi.waitFor(() =>
+      expect(asked).toHaveBeenCalledWith(
+        expect.objectContaining({
+          title: '変更 40 件を元に戻しますか？',
+          body: '共有のファイルは前の内容になります。追加の 3 件は、共有から削除します。履歴から戻せます。',
+          danger: true,
+        }),
+      ),
+    );
+    await vi.waitFor(() => expect(native.syncRevert).toHaveBeenCalledWith('f', 's2'));
   });
 
   it('has no list of files for a change of the share itself', async () => {

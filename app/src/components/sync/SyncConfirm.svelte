@@ -1,6 +1,7 @@
 <!--
-  A large change which waits: 「反映」 lets it happen, 「元に戻す」 brings back what it would remove or replace. Right after a
-  folder was added the two sides only differ, and one of the two contents is chosen.
+  A large change which waits: 「反映」 lets it happen, 「元に戻す」 brings back what it would remove or replace, and takes
+  off the share the files a change of the share added. Right after a folder was added the two sides only differ, and one
+  of the two contents is chosen.
 -->
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -43,7 +44,7 @@
     await run('apply', () => native.syncApprove(folder.id, token));
   }
 
-  /** What is asked before 「元に戻す」 replaces files. Bringing back deleted ones takes nothing away: not asked. */
+  /** What is asked before 「元に戻す」 replaces or removes files. Bringing back deleted ones takes nothing away: not asked. */
   function question(confirm: Confirm) {
     if (confirm.joining) {
       return {
@@ -52,10 +53,14 @@
         okLabel: 'このデバイスの内容にする',
       };
     }
-    if (confirm.changed === 0) return null;
+    const { changed, added } = confirm;
+    if (changed === 0 && added === 0) return null;
     return {
-      title: `変更 ${confirm.changed} 件を元に戻しますか？`,
-      body: REPLACED[confirm.source],
+      title: changed > 0 ? `変更 ${changed} 件を元に戻しますか？` : '元に戻しますか？',
+      body: [
+        changed > 0 ? REPLACED[confirm.source] : '',
+        added > 0 ? `追加の ${added} 件は、共有から削除します。履歴から戻せます。` : '',
+      ].join(''),
       okLabel: '元に戻す',
     };
   }

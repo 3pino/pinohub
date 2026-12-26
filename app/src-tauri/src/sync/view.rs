@@ -80,6 +80,8 @@ pub(crate) struct Confirm {
     pub source: &'static str,
     pub deleted: u64,
     pub changed: u64,
+    /// New files of a change of the share, which 「元に戻す」 takes off the share.
+    pub added: u64,
     /// The server is in an earlier state than this device has seen.
     pub rolled_back: bool,
     /// The folder has just been added: the files differ, and neither side is a change of the other.
@@ -97,6 +99,7 @@ impl From<&MassChange> for Confirm {
             },
             deleted: change.counts.deleted,
             changed: change.counts.changed,
+            added: change.counts.added,
             rolled_back: change.rolled_back,
             joining: change.joining,
         }
@@ -404,6 +407,7 @@ mod tests {
                 deleted: 240,
                 changed: 0,
                 total: 300,
+                added: 0,
             },
             token: "t".into(),
             rolled_back: false,
