@@ -129,6 +129,7 @@ pub(crate) struct Who {
 pub(crate) struct Change {
     pub path: String,
     pub at_ms: i64,
+    pub deleted: bool,
     #[serde(flatten)]
     pub who: Who,
 }
@@ -1058,6 +1059,7 @@ impl SyncHost {
             .into_iter()
             .map(|e| Change {
                 who: who(&e.author, &self.inner.options.device),
+                deleted: !e.is_live(),
                 path: e.path,
                 at_ms: e.at_ms,
             })
