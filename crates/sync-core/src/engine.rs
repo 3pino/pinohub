@@ -55,6 +55,9 @@ pub struct EngineConfig {
     pub quiet: Duration,
     /// Free space to leave on the disk besides the file being received.
     pub reserve_bytes: u64,
+    /// The storage keeps the execute permission. Android's does not (the shared storage shows none, a card all of
+    /// them): a file keeps the value it has on the server there.
+    pub permissions: bool,
     /// How long removed files stay in `.pino-sync/trash`.
     pub trash_keep: Duration,
     /// What this device leaves out besides the folder's list for all devices (gitignore
@@ -125,6 +128,7 @@ impl EngineConfig {
             device: device.into(),
             quiet: Duration::from_secs(3),
             reserve_bytes: 1 << 30,
+            permissions: !cfg!(target_os = "android"),
             trash_keep: Duration::from_secs(7 * 24 * 60 * 60),
             ignore_here: Vec::new(),
             gate: Gate::default(),
@@ -949,6 +953,7 @@ impl Engine {
             root: &self.config.root,
             excludes: &server.excludes,
             quiet: self.config.quiet,
+            permissions: self.config.permissions,
             preferred: &preferred,
             cache: &cache,
             interrupt: &self.interrupt,
@@ -1476,7 +1481,8 @@ impl Engine {
             report.pending += 1;
             return Ok(false);
         }
-        if let Err(e) = fsutil::finish_file(&file, content.executable, content.modified_ms) {
+        let executable = content.executable && self.config.permissions;
+        if let Err(e) = fsutil::finish_file(&file, executable, content.modified_ms) {
             drop(file);
             discard_temporary();
             return self.refused(path, e.into(), report).map(|()| false);
@@ -1600,6 +1606,7 @@ pub fn preview_listed(
         root: &config.root,
         excludes: &excludes,
         quiet: Duration::ZERO,
+        permissions: config.permissions,
         preferred: &preferred,
         cache: &HashMap::new(),
         interrupt: &Interrupt::default(),

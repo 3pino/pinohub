@@ -132,7 +132,7 @@
 
 - `executable` は、**持ち主の実行のビット**（`mode & 0o100`）のみ。グループと他の利用者のビットは見ない（ACL があるファイルでは、グループのビットはマスクを表す）。
 - `true` を書く場合は、読める利用者に実行を付ける。
-- Windows は値を持たないので、元の版の値を引き継ぐ。
+- Windows は値を持たないので、元の版の値を引き継ぐ。Android の共有ストレージと SD カードも同じ（内部ストレージは付けても残らず、SD カードはすべて実行可能に見えるため、読み書きしない；`EngineConfig::permissions`）。
 - **権限のみの違いは、競合にしない。** サーバーは、`base` の版の内容のハッシュを `rules::Incoming::base_hash` に渡す（その版が無ければ `None`）。`decide_put` は、次の順で扱う。内容が今の版と同じで、`base` が今の版でない `put` は `KeepInHistory`。`base` の版と今の版の内容が同じ（今の版は権限のみ変わった）場合は `Write`。`base` の版の内容のまま権限のみ変えた `put` は `KeepInHistory`。
 
 ### 索引に入っていない内容を失わない
@@ -402,7 +402,7 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 | サーバーの DB が戻る | `server_rollback_deletes_nothing` |
 | 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
 | 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
-| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict` |
+| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict`、`a_storage_without_permissions_sends_none` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |

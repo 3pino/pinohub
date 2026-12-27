@@ -111,6 +111,8 @@ pub(crate) struct Options<'a> {
     pub excludes: &'a Excludes,
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
+    /// The storage keeps the execute permission.
+    pub permissions: bool,
     /// The paths which win when two differ only by case: those synchronised or on the server.
     pub preferred: &'a BTreeSet<String>,
     pub cache: &'a HashMap<String, Cached>,
@@ -240,7 +242,7 @@ fn read_file(
         Found::File {
             hash,
             size: stat.size,
-            executable: fsutil::executable(meta),
+            executable: fsutil::executable(meta).filter(|_| options.permissions),
             modified_ms,
         },
     );

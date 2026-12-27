@@ -3128,3 +3128,27 @@ pub fn permissions_are_kept(server: Server) {
     #[cfg(unix)]
     assert_eq!(mode(&b.path("private.md")), 0o600);
 }
+
+/// Storage which keeps no execute permission (Android's) sends no change of it, and a new content
+/// from there keeps it.
+pub fn a_storage_without_permissions_sends_none(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    b.permissions = false;
+    b.reopen();
+    a.write("run.sh", "v1");
+    #[cfg(unix)]
+    set_mode(&a.path("run.sh"), 0o755);
+    a.sync_ok();
+    b.sync_ok();
+    // such storage does not show what was set
+    #[cfg(unix)]
+    set_mode(&b.path("run.sh"), 0o644);
+    assert_eq!(b.sync_ok().uploaded, 0);
+    b.write("run.sh", "v2");
+    assert_eq!(b.sync_ok().uploaded, 1);
+    a.sync_ok();
+    assert_eq!(a.read("run.sh").as_deref(), Some("v2"));
+    #[cfg(unix)]
+    assert_ne!(mode(&a.path("run.sh")) & 0o100, 0);
+}
