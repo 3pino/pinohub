@@ -4,7 +4,7 @@
 
 USB で接続した Android デバイスを、PC の拡張画面にする。映像は PC からデバイスへ、タッチはデバイスから PC へ、いずれも USB のみを通る。サーバーと tailnet は通らない。
 
-PC 側は Windows のみ対応。
+PC 側は、Windows と、Linux の KDE Plasma 6（Wayland）に対応する。それ以外の Linux（GNOME、X11、Plasma 5 など）は未対応で、USB デバッグが有効なデバイスがケーブルにある間、ホームのデバイス一覧の下に「拡張画面 未対応」と出す。OS を書いていないところは Windows の動きで、Linux で違う所は「Linux（KDE Plasma 6）」に書く。
 
 ## 使い始め
 
@@ -14,7 +14,7 @@ USB デバッグが有効なデバイスをつなぐと、PC とデバイスの�
 - PC: トーストを出す。トーストを押すと、Pinohub のウィンドウでダイアログが開く。最後のデバイスを抜いたとき、拡張画面を始めたときに、トーストを消す。
 - デバイス: PC は、自分の待ち受けのポート（デバイスからの「開始」「取り消し」を受け、進み具合を返す）を `adb reverse` でデバイスにつなぎ、`adb shell am broadcast` でデバイスの Pinohub（`OfferReceiver`）へ知らせる。Pinohub は、PC へ接続し、通知「拡張画面モードにしますか？」を出す。通知を押すと、Pinohub の画面でダイアログが開く。PC への接続が切れる（ケーブルを抜く・USB デバッグを切る・PC の Pinohub が終わる）と、通知を消す。拡張画面が開いたときも消す。
 - Pinohub を起動する前からつながっていたデバイスにも、PC は同じポートを知らせる。通知は出さない。デバイスのダイアログから始めるには、この接続が要る。
-- ホームのデバイス一覧では、ケーブルでつながっている相手（PC では Android のデバイス、Android では Windows の PC）の行にのみ、コピーの左隣に「拡張画面にする」のボタンがある。ダイアログは、トーストと通知から開くものと同じ。どの行がその相手かは、下の `who` で知る。
+- ホームのデバイス一覧では、ケーブルでつながっている相手（PC では Android のデバイス、Android では Windows か Linux の PC）の行にのみ、コピーの左隣に「拡張画面にする」のボタンがある。ダイアログは、トーストと通知から開くものと同じ。どの行がその相手かは、下の `who` で知る。
 
 ダイアログは、解像度（100・75・50%）とフレームレート（60・30 fps）の選択、「接続」と「キャンセル」。「接続」を押すと進み具合のバーが出る。「キャンセル」と Esc は、接続の途中でも効き、始めかけた拡張画面を止める。動いているあいだは「切断」と「閉じる」になる。選択は、次にダイアログを開くときの初期値になる。
 
@@ -31,6 +31,42 @@ Android のダイアログから始めるときは、PC の待ち受けへ `star
 5. デバイスを回すと、デバイスが新しい向きを伝える。PC は、モニターをもう一方の形にし、取り込みを始め直して、`CONFIG` を送り直す。
 
 終了（ダイアログの「切断」と「キャンセル」・ケーブルを抜く・デバイスの戻る操作・デバイスの画面のロック・Pinohub を終了）で、仮想モニターと `adb reverse` は元に戻る。元に戻す操作（adb の `reverse --remove` と、モニターを消すタスク）は、別のスレッドで行う。adb が応答しなくても、画面は待たずに「オフ」に戻る。次の使い始めは、前の元に戻す操作が終わるのを（最大 20 秒）待ってから、モニターを作る。
+
+## Linux（KDE Plasma 6）
+
+コードは `app/src-tauri/src/display/linux/`。流れ、通信、デバイス側は Windows と同じ（`session.rs`）。
+
+| 部分 | 方式 |
+| --- | --- |
+| 使えるか | `XDG_CURRENT_DESKTOP` が KDE、Wayland、Plasma 6、KWin が `zkde_screencast_unstable_v1`（版 2 以上）と `org_kde_kwin_fake_input` を与える（`kwin.rs`） |
+| 尋ね方 | 通知（`notify.rs`。答えるまで残る）。USB は `/sys/bus/usb/devices` の ADB のインターフェースを 1.5 秒おきに調べる |
+| 仮想モニター | KWin の画面共有の仕組みで作る（画面の選択は出ない）。名前はデバイスごとに `Pinohub-<製造番号>` で、KDE の設定で変えた位置と拡大率は次も残る。60 Hz。デバイスが回ったら作り直す。プロセスが終わると、どう終わっても消える |
+| 取り込みと圧縮 | GStreamer を pinohub-app の中で（`video.rs`）。`pipewiresrc` → 変換 → H.264。エンコーダは `vah264enc`・`vah264lpenc`・`nvh264enc`・`openh264enc`・`x264enc` の順に、短い試験で動いたもの |
+| 指 | `org_kde_kwin_fake_input` のタッチ（画面全体の座標） |
+| ペン | uinput の仮想ペンタブレット（`tablet.rs`）。筆圧、傾き、ホバー、消しゴム、側面の 2 つのボタン。KWin の D-Bus（`outputName`）で仮想モニターに割り当てる |
+
+- **許可**: 仮想モニターと指は、`/usr/share/applications/pinohub-app.desktop` の `X-KDE-Wayland-Interfaces` で KWin が与える（画面は出ない。`Exec` は絶対パス）。
+- **パイプラインの時計は外す**（`use_clock(None)`）。時計があると、`pipewiresrc` は最初の 1 枚の時刻を基準に各フレームを待たせ、画面が止まった後に始めたパイプラインは約 0.5 秒遅れて毎秒 5〜6 枚になる。外すと 2560×1600 で毎秒 57 枚（Radeon 780M）。
+- **枚数の上限**は、caps の `max-framerate` で KWin に伝える。変わらない画面の間は、何も来ない。
+- **止まった画面**: 最後の 1 枚をエンコーダへ入れ直す（`appsrc`）。Windows のように画面を塗り直さない。回数と間隔は同じ（`settle.rs`）。
+- **CPU での圧縮**は、GPU でできないときのみ。大きさは変えない（遅ければ枚数が減る）。
+- **ペンの筆圧**: libinput は筆圧の範囲の 5% からを接触とみるので、接触中はそこから上に割り当てる。範囲外（`ABS_DISTANCE`）も宣言し、装置を作った直後にペンが離れるイベントを 1 回送る（送らないと、libinput は 50 ms の無言を「離れた」とみなす）。
+- **adb**: Google の platform-tools（Linux 版）。デバイスを開けるサーバーは 1 つなので、通常の 5037 を共有し、止めない。
+
+### ペンの権限
+
+仮想の入力装置を作るには、`/dev/uinput` への書き込みが要る。拡張画面のダイアログの「許可」（管理者パスワード、1 回）が `/usr/lib/pinohub/permit-pen` を実行し、次を置く。
+
+- `/etc/udev/rules.d/70-pinohub-uinput.rules`（`uaccess`）と `/etc/modules-load.d/pinohub-uinput.conf`。
+- **範囲**: 画面でログインしているユーザー。そのユーザーで動くどのアプリも、仮想のキーボード・マウス・ペンを作り、利用者の代わりに操作できるようになる。他の入力の読み取りはできない。
+- アプリを削除すると消える（`postrm.sh`）。更新では残る。
+- 使用中に許可すると、1 秒ほどでペンタブレットを作り、`CONFIG` を送り直す。
+
+### ソフトと USB の権限
+
+- `.deb` は、`gstreamer1.0-pipewire`・`-plugins-base`・`-plugins-bad`・`-plugins-extra`（新しい Ubuntu の VA の部品）・`va-driver-all` を「推奨」にする。アプリ内の更新（`dpkg -i`）は推奨を入れないので、使うときに足りなければ `/usr/lib/pinohub/install-display` を管理者パスワードで実行する。
+- パスワードの画面の文は `linux/dev.pinohub.app.policy`。
+- `70-pinohub-android.rules` が、ADB のインターフェースを持つ USB デバイスをログイン中のユーザーに開く。
 
 ## 通信
 
@@ -224,6 +260,7 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 ## 試験
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`settle.rs`（止まった画面を作り直す時期）、`touch.rs`（指の動き）、`pen.rs`（ペンの状態）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
+- Linux: `linux/` の純粋な部分（ペンのイベント、指の座標、モニターの名前）と USB の調べ方（`usb.rs`）は `cargo test`。仮想モニター・取り込み・指は画面に出ない KWin で、ペンと `.deb` は仮想マシンで確かめる。
 - デバイス: `DisplayProtocolTest.kt`（測定の記録と通信を含む）、`PenAndFingersTest.kt`、`DisplayOrientationTest.kt`、`DisplayControlTest.kt`。
 - 診断の集計と時計合わせ（`measure.rs`）も、`cargo test` で試験する。試験用の画面（`canvas.rs`）、注入した押下が 80 ms 以内にウィンドウへ届くこと、注入したペンが筆圧と傾きを持ったペンとして届き、無言の間も接触が続くことは、Windows の `cargo test`（CI）で試験する。診断の流れ（`measure_run.rs`）は、Windows の実機でのみ動く。画面のボタンは `Diagnostics.test.ts`。
 - PC の、デバイスからの開始・状態の行（`control.rs`）、インターフェースの増減（`usb.rs`）、進み具合（`mod.rs`）、`PING`（`protocol.rs`）、デバイスの OS（`tunnel/mod.rs`）も、`cargo test` で試験する。

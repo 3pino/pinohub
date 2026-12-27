@@ -53,7 +53,7 @@ fn missing() -> Option<&'static str> {
 fn install() -> Result<(), String> {
     crate::display::log::line("installing what the screen needs");
     elevated(INSTALL)?;
-    gstreamer::update_registry().map_err(|e| e.to_string())
+    gstreamer::Registry::update().map_err(|e| e.to_string())
 }
 
 /// An encoder that works on this PC, with everything else the capture needs; installs what is missing. Blocks.

@@ -17,7 +17,7 @@
 //! and the capture's own drop).
 
 use super::adb::{Adb, Device};
-use super::host::{Capture, Closer, Ended, Host};
+use super::host::{Closer, Ended, Host};
 use super::measure::{self, DeviceReport, DrawTouch, Exchange};
 use super::options::Options;
 use super::protocol::{self, PenAction};
