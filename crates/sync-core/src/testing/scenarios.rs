@@ -12,15 +12,15 @@ use std::thread;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest,
-    RevertMode, RevertRequest, RevertResponse, UpdateFolder,
+    Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, RevertMode,
+    RevertRequest, RevertResponse, UpdateFolder,
 };
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_protocol::path::MARKER_DIR;
 use pinohub_sync_protocol::{
-    Change, ChangeKind, ChangedFile, ConflictPolicy, DeviceStatus, EntryKind, Failure, FileAction,
-    FolderInfo, FolderSettings, ShareSummary,
+    Change, ChangeKind, ChangedFile, ConflictPolicy, DeviceStatus, Failure, FileAction, FolderInfo,
+    FolderSettings, ShareSummary,
 };
 use serde::{Deserialize, Serialize};
 
@@ -2029,11 +2029,11 @@ pub fn undo_keeps_later_edits(server: Server) {
     b.sync_ok();
     roll_back_after(&rig, &mut a, &mut b, 40);
     let change = needs_confirm(&b.sync());
-    let other = needs_confirm(&a.sync());
-    a.engine().approve(&other.token).expect("approve");
-    a.sync_ok();
-    a.write("f000.md", "edited since");
-    a.sync_ok();
+    // one which is added after the server went back
+    let mut c = rig.device("c");
+    c.sync_ok();
+    c.write("f000.md", "edited since");
+    c.sync_ok();
 
     let report = b.engine().revert(&change.token).expect("undo");
     assert_eq!(report.status, Status::UpToDate, "{report:?}");
@@ -2047,7 +2047,7 @@ pub fn undo_keeps_later_edits(server: Server) {
     let conflicts = rig.conflicts();
     assert_eq!(conflicts.len(), 1);
     assert_eq!(conflicts[0].path, "f000.md");
-    converge(&rig, &mut [&mut a, &mut b]);
+    converge(&rig, &mut [&mut a, &mut b, &mut c]);
 }
 
 /// 6: what a stopped process left aside never keeps the folder from being synchronised.
@@ -2138,7 +2138,8 @@ pub fn case_renames_meet_edits(server: Server) {
 /// place of the current ones unchosen, however new the times of the files are.
 pub fn old_copies_do_not_win(server: Server) {
     for settings in [latest(), FolderSettings::default()] {
-        let conflicts = usize::from(settings.conflict == ConflictPolicy::Manual) * 41;
+        // `.obsidian` does not conflict
+        let conflicts = usize::from(settings.conflict == ConflictPolicy::Manual) * 40;
         let rig = Rig::with(server.clone(), settings);
         let mut a = rig.device("a");
         numbered(&a, 40, "current");
