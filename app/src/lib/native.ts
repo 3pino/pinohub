@@ -12,7 +12,10 @@ import type {
   RevertResult,
   ServerView,
   ShareEntry,
-  SyncChange,
+  Compare,
+  EntryFiles,
+  FileContent,
+  HistoryPage,
   SyncCheck,
   SyncProblem,
   SyncVersions,
@@ -497,7 +500,11 @@ export const native = {
   syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),
   syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
     call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
-  syncHistory: (id: string) => call<SyncChange[]>('sync_history', { id }),
+  syncChanges: (id: string, before: string | null) => call<HistoryPage>('sync_changes', { id, before }),
+  syncChange: (id: string, change: string, after: string | null) =>
+    call<EntryFiles>('sync_change', { id, change, after }),
+  syncCompare: (id: string, path: string, before: FileContent | null, after: FileContent | null) =>
+    call<Compare>('sync_compare', { id, path, before, after }),
   /** `before`: the `next` of the page of the newer ones. */
   syncVersions: (id: string, path: string, before: string | null) =>
     call<SyncVersions>('sync_versions', { id, path, before }),

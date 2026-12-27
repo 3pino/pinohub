@@ -1,5 +1,6 @@
 import { TabUi } from '@3pino/app-kit-web/shell';
 import type { Shared } from './clips';
+import type { ChangedFile, HistoryEntry } from './sync';
 
 export type Tab = 'home' | 'clips' | 'sync' | 'apps' | 'settings';
 /** Sub-pages inside the sync tab, each opened from the one before. `id`: a sync folder. `add`: a new sync folder;
@@ -13,6 +14,8 @@ export type SyncPage =
   | { name: 'conflict'; id: string; conflict: string }
   | { name: 'problems'; id: string }
   | { name: 'history'; id: string }
+  | { name: 'change'; id: string; change: string }
+  | { name: 'diff'; id: string; entry: HistoryEntry; file: ChangedFile }
   | { name: 'versions'; id: string; path: string };
 /** Sub-pages inside the settings tab. */
 /** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */

@@ -11,12 +11,14 @@ use std::time::{Duration, Instant};
 
 use pinohub_sync_core::protocol::api::{ChangesQuery, Choice, RevertMode};
 use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
-use pinohub_sync_core::protocol::{ConflictPolicy, EntryKind};
+use pinohub_sync_core::protocol::{
+    ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction,
+};
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{Options, SyncHost};
+use super::host::{Compare, Options, SideRef, SyncHost};
 use super::remote::{lock, Server};
 use super::view::{FolderView, State};
 use super::{private_dirs, Picked};
@@ -138,6 +140,19 @@ fn text(path: &Path) -> &str {
 }
 
 /// The files of a folder of the server.
+/// What the screen of one file of a change shows.
+fn compared(pc: &Pc, id: &str, file: &ChangedFile) -> Compare {
+    let side = |content: &Option<Content>| {
+        content.as_ref().map(|c| SideRef {
+            hash: c.hash.clone(),
+            size: c.size,
+        })
+    };
+    pc.host()
+        .compare(id, &file.path, side(&file.before), side(&file.after))
+        .unwrap()
+}
+
 fn on_server(server: &Arc<dyn TestServer>, id: &str) -> Vec<(String, String)> {
     let remote = server.remote("observer");
     // The test server answers in small pages
@@ -300,9 +315,25 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     second.until("resolved", |f| f.conflicts == 0);
     eventually("chosen", || holds(&b.join("a.md"), "one\nMINI-S\n"));
 
-    // The history names both, and an earlier version comes back
-    let changes = second.host().history(&id).unwrap();
-    assert_eq!(changes[0].path, "a.md");
+    // The history has the choice, with what the file was before and after it
+    let history = second.host().changes(&id, None).unwrap();
+    assert_eq!(history.next, None);
+    let newest = &history.changes[0];
+    assert_eq!(
+        (newest.path.as_str(), newest.kind),
+        ("a.md", ChangeKind::Resolve)
+    );
+    assert!(newest.who.this_device);
+    let chosen = second.host().change(&id, &newest.id, None).unwrap().files;
+    assert_eq!(
+        compared(&second, &id, &chosen[0]),
+        Compare::Text {
+            before: Some("one\nNucBox\n".into()),
+            after: Some("one\nMINI-S\n".into()),
+        }
+    );
+
+    // An earlier version comes back
     let page = second.host().versions(&id, "a.md", None).unwrap();
     assert_eq!(page.next, None);
     let versions = page.versions;
@@ -367,8 +398,16 @@ fn an_emptied_folder_waits_and_can_be_undone() {
         .unwrap();
     eventually("applied", || on_server(&server, &id).is_empty());
     // The history has the deletions too, so that a deleted file can be brought back
-    let changes = pc.host().history(&id).unwrap();
-    assert_eq!(changes.iter().filter(|c| c.deleted).count(), 40);
+    let history = pc.host().changes(&id, None).unwrap();
+    let detail = pc.host().change(&id, &history.changes[0].id, None);
+    let deleted = detail.unwrap().files;
+    assert_eq!(
+        deleted
+            .iter()
+            .filter(|f| f.action == FileAction::Deleted)
+            .count(),
+        40
+    );
 }
 
 #[test]
@@ -735,7 +774,7 @@ fn an_undo_which_is_not_complete_is_said_until_it_is() {
 }
 
 #[test]
-fn the_history_lists_every_file() {
+fn an_entry_of_the_history_lists_every_file() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("many");
@@ -743,7 +782,43 @@ fn the_history_lists_every_file() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "many");
-    assert_eq!(pc.host().history(&id).unwrap().len(), 230);
+    let history = pc.host().changes(&id, None).unwrap();
+    assert_eq!(history.changes[0].files, 230);
+    let detail = pc.host().change(&id, &history.changes[0].id, None);
+    assert_eq!(detail.unwrap().files.len(), 230);
+}
+
+#[test]
+fn a_change_is_shown_as_far_as_it_can_be() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("mix");
+    fs::write(root.join("a.png"), b"\x89PNG\0").unwrap();
+    fs::write(root.join("b.bin"), b"\0\x01").unwrap();
+    fs::write(root.join("c.md"), "c\n").unwrap();
+    let id = pc.add(&root, "mix");
+    let history = pc.host().changes(&id, None).unwrap();
+    let detail = pc.host().change(&id, &history.changes[0].id, None);
+    let files = detail.unwrap().files;
+    let shown = |name: &str| {
+        let file = files.iter().find(|f| f.path == name).unwrap();
+        compared(&pc, &id, file)
+    };
+    assert_eq!(
+        shown("a.png"),
+        Compare::Image {
+            before: None,
+            after: Some("data:image/png;base64,iVBORwA=".into()),
+        }
+    );
+    assert_eq!(shown("b.bin"), Compare::Other);
+    assert_eq!(
+        shown("c.md"),
+        Compare::Text {
+            before: None,
+            after: Some("c\n".into()),
+        }
+    );
 }
 
 #[test]

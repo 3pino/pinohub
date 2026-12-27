@@ -2,7 +2,6 @@
 //! runs and nothing is asked of the server by itself while there is no folder. Every call here may block; Tauri is not
 //! used here (mod.rs).
 
-use std::collections::HashSet;
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -11,19 +10,20 @@ use std::sync::{mpsc, Arc, Mutex, Weak};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use base64::Engine as _;
 use pinohub_sync_core::protocol::api::{
-    ChangesQuery, Choice, CreateFolder, ResolveRequest, RestoreRequest, RevertMode, RevertRequest,
+    Choice, CreateFolder, ResolveRequest, RestoreRequest, RevertMode, RevertRequest,
     RevertResponse, UpdateFolder,
 };
 use pinohub_sync_core::protocol::{
-    path as names, rules, Author, ConflictPolicy, Content, Device, EntryKind, FolderInfo,
-    FolderSettings, ShareEntry,
+    path as names, rules, Author, Change, ChangeCounts, ChangeKind, ChangedFile, ConflictPolicy,
+    Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
     check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Interrupt, JoinChoice,
     Observer, Preview, Remote, RemoteError, Runner, Status, Step, SyncReport, Triggers,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
@@ -41,6 +41,8 @@ const TICK: Duration = Duration::from_secs(30);
 const SLEPT: Duration = Duration::from_secs(60);
 /// The largest content shown line by line.
 const TEXT_LIMIT: u64 = 256 * 1024;
+/// The largest image shown before and after.
+const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 const REFUSED_FOLDER: &str = "このフォルダは同期できません";
 const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
@@ -151,14 +153,64 @@ pub(crate) struct ServerView {
     pub folders: Vec<ServerFolder>,
 }
 
+/// An entry of a folder's history.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
-pub(crate) struct Change {
-    pub path: String,
-    pub at_ms: i64,
-    pub deleted: bool,
+pub(crate) struct ChangeView {
+    pub id: String,
+    pub kind: ChangeKind,
     #[serde(flatten)]
     pub who: Who,
+    pub at_ms: i64,
+    pub counts: ChangeCounts,
+    /// The first of its paths, and how many it has.
+    pub path: String,
+    pub files: u64,
+    /// For an undo and for putting back: when the entry which it took back was made.
+    pub target_ms: Option<i64>,
+}
+
+/// A page of the history, the newest first.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChangePage {
+    pub changes: Vec<ChangeView>,
+    /// What to ask the older ones with; None: there are no more.
+    pub next: Option<String>,
+}
+
+/// One entry and a page of its files.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ChangeFiles {
+    pub change: ChangeView,
+    pub files: Vec<ChangedFile>,
+    /// What to ask the following files with; None: there are no more.
+    pub next: Option<String>,
+}
+
+/// The content of one side of a change.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct SideRef {
+    pub hash: String,
+    pub size: u64,
+}
+
+/// The two sides of a changed file, to be shown. None: there was no file.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "snake_case")]
+pub(crate) enum Compare {
+    Text {
+        before: Option<String>,
+        after: Option<String>,
+    },
+    /// `data:` URLs.
+    Image {
+        before: Option<String>,
+        after: Option<String>,
+    },
+    /// Neither: their sizes are all there is to show.
+    Other,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -351,20 +403,54 @@ fn resolve_folder(path: &Path) -> Option<PathBuf> {
 }
 
 /// Keeps what is downloaded up to a limit.
-struct Capped(Vec<u8>);
+struct Capped {
+    bytes: Vec<u8>,
+    limit: u64,
+}
+
+impl Capped {
+    fn new(limit: u64) -> Self {
+        Self {
+            bytes: Vec::new(),
+            limit,
+        }
+    }
+}
 
 impl Write for Capped {
     fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        if self.0.len() + bytes.len() > TEXT_LIMIT as usize {
+        if (self.bytes.len() + bytes.len()) as u64 > self.limit {
             return Err(io::Error::other("too large"));
         }
-        self.0.extend_from_slice(bytes);
+        self.bytes.extend_from_slice(bytes);
         Ok(bytes.len())
     }
 
     fn flush(&mut self) -> io::Result<()> {
         Ok(())
     }
+}
+
+/// The type a picture of this name is shown as.
+fn image_type(path: &str) -> Option<&'static str> {
+    let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
+    Some(match extension.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "gif" => "image/gif",
+        "webp" => "image/webp",
+        "bmp" => "image/bmp",
+        "svg" => "image/svg+xml",
+        "avif" => "image/avif",
+        _ => return None,
+    })
+}
+
+/// The content as a text which can be shown line by line; None: it is not one.
+fn as_text(bytes: Vec<u8>) -> Option<String> {
+    String::from_utf8(bytes)
+        .ok()
+        .filter(|text| !text.contains('\0'))
 }
 
 impl Inner {
@@ -1447,14 +1533,12 @@ impl SyncHost {
     fn side(&self, folder: &Folder, content: &Content, author: &Author) -> Side {
         let text = (content.size <= TEXT_LIMIT)
             .then(|| {
-                let mut bytes = Capped(Vec::new());
+                let mut bytes = Capped::new(TEXT_LIMIT);
                 folder
                     .remote
                     .download(&folder.id, &content.hash, &mut bytes)
                     .ok()?;
-                String::from_utf8(bytes.0)
-                    .ok()
-                    .filter(|text| !text.contains('\0'))
+                as_text(bytes.bytes)
             })
             .flatten();
         Side {
@@ -1511,52 +1595,102 @@ impl SyncHost {
         Ok(())
     }
 
-    /// The files changed lately, the newest first.
-    pub fn history(&self, id: &str) -> Result<Vec<Change>, String> {
-        let folder = self.folder(id)?;
-        let mut files = Vec::new();
-        let mut since = 0;
-        loop {
-            let query = ChangesQuery {
-                since,
-                ..ChangesQuery::default()
-            };
-            let response = folder
-                .remote
-                .changes(id, &query)
-                .map_err(|e| error_text(&e))?;
-            files.extend(
-                response
-                    .changes
-                    .into_iter()
-                    .filter(|e| matches!(e.kind, EntryKind::File | EntryKind::Deleted)),
-            );
-            if !response.more || response.next <= since {
-                break;
-            }
-            since = response.next;
+    fn change_view(&self, change: Change) -> ChangeView {
+        ChangeView {
+            who: who(&change.author, &self.inner.options.device),
+            id: change.id,
+            kind: change.kind,
+            at_ms: change.at_ms,
+            counts: change.counts,
+            path: change.path,
+            files: change.files,
+            target_ms: change.target_ms,
         }
-        // A deleted folder is not a file: leave out the deletions which others are under
-        let parents: HashSet<String> = files
-            .iter()
-            .flat_map(|e| {
-                e.path
-                    .match_indices('/')
-                    .map(|(at, _)| e.path[..at].to_owned())
-            })
-            .collect();
-        files.retain(|e| e.is_live() || !parents.contains(&e.path));
-        // All of them: a file which is not listed cannot have its versions brought back
-        files.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
-        Ok(files
-            .into_iter()
-            .map(|e| Change {
-                who: who(&e.author, &self.inner.options.device),
-                deleted: !e.is_live(),
-                path: e.path,
-                at_ms: e.at_ms,
-            })
-            .collect())
+    }
+
+    /// A page of the history, the newest first. `before`: the `next` of the page of the newer ones.
+    pub fn changes(&self, id: &str, before: Option<&str>) -> Result<ChangePage, String> {
+        let folder = self.folder(id)?;
+        let page = folder
+            .remote
+            .history(id, before)
+            .map_err(|e| error_text(&e))?;
+        Ok(ChangePage {
+            changes: page
+                .changes
+                .into_iter()
+                .map(|c| self.change_view(c))
+                .collect(),
+            next: page.next,
+        })
+    }
+
+    /// An entry of the history and a page of its files. `after`: the `next` of the page before.
+    pub fn change(
+        &self,
+        id: &str,
+        change: &str,
+        after: Option<&str>,
+    ) -> Result<ChangeFiles, String> {
+        let folder = self.folder(id)?;
+        let detail = folder
+            .remote
+            .change(id, change, after)
+            .map_err(|e| error_text(&e))?;
+        Ok(ChangeFiles {
+            change: self.change_view(detail.change),
+            files: detail.files,
+            next: detail.next,
+        })
+    }
+
+    /// What a file was before and after a change, as far as it can be shown.
+    pub fn compare(
+        &self,
+        id: &str,
+        path: &str,
+        before: Option<SideRef>,
+        after: Option<SideRef>,
+    ) -> Result<Compare, String> {
+        let folder = self.folder(id)?;
+        let image = image_type(path);
+        let limit = if image.is_some() {
+            IMAGE_LIMIT
+        } else {
+            TEXT_LIMIT
+        };
+        let sides = [before, after];
+        if sides.iter().flatten().any(|side| side.size > limit) {
+            return Ok(Compare::Other);
+        }
+        let fetch = |side: SideRef| -> Result<Vec<u8>, String> {
+            let mut bytes = Capped::new(limit);
+            folder
+                .remote
+                .download(id, &side.hash, &mut bytes)
+                .map_err(|e| error_text(&e))?;
+            Ok(bytes.bytes)
+        };
+        let [before, after] = sides.map(|side| side.map(fetch).transpose());
+        let (before, after) = (before?, after?);
+        if let Some(kind) = image {
+            let url = |bytes: Vec<u8>| {
+                let data = base64::engine::general_purpose::STANDARD.encode(bytes);
+                format!("data:{kind};base64,{data}")
+            };
+            return Ok(Compare::Image {
+                before: before.map(url),
+                after: after.map(url),
+            });
+        }
+        let readable = |side: Option<Vec<u8>>| match side {
+            None => Some(None),
+            Some(bytes) => as_text(bytes).map(Some),
+        };
+        Ok(match (readable(before), readable(after)) {
+            (Some(before), Some(after)) => Compare::Text { before, after },
+            _ => Compare::Other,
+        })
     }
 
     /// A page of the versions of a file. `before`: the `next` of the page of the newer ones.

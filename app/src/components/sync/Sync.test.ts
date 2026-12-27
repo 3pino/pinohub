@@ -5,7 +5,16 @@ import Sync from './Sync.svelte';
 import { native } from '../../lib/native';
 import { sync } from '../../lib/syncState.svelte';
 import { ui } from '../../lib/ui.svelte';
-import type { Confirm, Device, ServerFolder, ServerView, SyncCheck, SyncFolder, SyncView } from '../../lib/sync';
+import type {
+  Confirm,
+  Device,
+  HistoryEntry,
+  ServerFolder,
+  ServerView,
+  SyncCheck,
+  SyncFolder,
+  SyncView,
+} from '../../lib/sync';
 
 vi.mock('../../lib/native', () => ({
   isAndroid: false,
@@ -22,7 +31,9 @@ vi.mock('../../lib/native', () => ({
     syncRevert: vi.fn(async () => true),
     syncRevertChange: vi.fn(),
     syncCloseLarge: vi.fn(async () => {}),
-    syncHistory: vi.fn(),
+    syncChanges: vi.fn(),
+    syncChange: vi.fn(),
+    syncCompare: vi.fn(),
     syncConflicts: vi.fn(),
     syncConflict: vi.fn(),
     syncResolve: vi.fn(async () => {}),
@@ -380,25 +391,91 @@ describe('the sync screen', () => {
     expect(button('追加').disabled).toBe(true);
   });
 
-  it('lists the history in steps, all of it', async () => {
+  const entry = (over: Partial<HistoryEntry> = {}): HistoryEntry => ({
+    id: 'c1',
+    kind: 'sync',
+    device: 'NucBox',
+    thisDevice: true,
+    atMs: Date.now(),
+    counts: { added: 0, changed: 1, deleted: 0, moved: 0 },
+    path: 'a.md',
+    files: 1,
+    targetMs: null,
+    ...over,
+  });
+
+  it('lists the history by day, the older entries when they are asked for', async () => {
     view = { attention: 0, unreadable: false, folders: [folder()] };
-    vi.mocked(native.syncHistory).mockResolvedValue(
-      Array.from({ length: 450 }, (_, i) => ({
-        path: `${i}.md`,
-        atMs: 0,
-        deleted: false,
-        device: 'NucBox',
-        thisDevice: true,
-      })),
+    const old = new Date(2000, 11, 26, 19, 18).getTime();
+    vi.mocked(native.syncChanges).mockImplementation(async (_, before) =>
+      before === null
+        ? { changes: [entry({ path: '日記/a.md', files: 4, counts: { added: 1, changed: 2, deleted: 0, moved: 1 } })], next: 'c1' }
+        : {
+            changes: [entry({ id: 'c0', kind: 'share', device: '', thisDevice: false, atMs: old, path: 'b.md' })],
+            next: null,
+          },
     );
     ui.syncPages = [{ name: 'history', id: 'f' }];
     await open();
-    await vi.waitFor(() => expect(text()).toContain('199.md'));
-    expect(text()).not.toContain('200.md');
+    await vi.waitFor(() => expect(text()).toContain('日記/a.md 他 3 件'));
+    expect(text()).toMatch(/今日.*NucBox ?追加 1 ?変更 2 ?移動 1/);
     press('続きを表示');
-    press('続きを表示');
-    expect(text()).toContain('449.md');
+    await vi.waitFor(() => expect(text()).toContain('b.md'));
+    expect(native.syncChanges).toHaveBeenLastCalledWith('f', 'c1');
+    expect(text()).toContain('2000/12/26');
+    expect(text()).toContain('19:18　共有');
     expect(text()).not.toContain('続きを表示');
+  });
+
+  it('leads from an entry to the difference of a file, and brings that file back', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncChanges).mockResolvedValue({ changes: [entry()], next: null });
+    const before = { hash: 'h1', size: 9 };
+    const after = { hash: 'h2', size: 10 };
+    vi.mocked(native.syncChange).mockResolvedValue({
+      change: entry(),
+      files: [{ path: 'dir/a.md', action: 'changed', dir: false, before, after }],
+      next: null,
+    });
+    vi.mocked(native.syncCompare).mockResolvedValue({ kind: 'text', before: 't\nroom B\n', after: 't\nonline\n' });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 1, skipped: 0, failed: 0 });
+    vi.spyOn(ui, 'confirm').mockResolvedValue(true);
+    ui.syncPages = [{ name: 'history', id: 'f' }];
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('a.md'));
+    document.querySelector<HTMLButtonElement>('.entry')!.click();
+    await vi.waitFor(() => expect(text()).toContain('dir/a.md'));
+    flushSync();
+    document.querySelector<HTMLButtonElement>('.files button')!.click();
+    await vi.waitFor(() => expect(document.querySelector('.diff .add')).not.toBeNull());
+    expect(native.syncCompare).toHaveBeenCalledWith('f', 'dir/a.md', before, after);
+    expect(document.querySelector('.diff .del span')!.textContent).toBe('room B');
+    expect(document.querySelector('.diff .add span')!.textContent).toBe('online');
+    press('復元');
+    await vi.waitFor(() => expect(native.syncRevertChange).toHaveBeenLastCalledWith('f', 'c1', 'file', 'dir/a.md', false));
+  });
+
+  it('takes an entry back after saying how many files it is about, and returns to the history', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncChanges).mockResolvedValue({ changes: [entry()], next: null });
+    vi.mocked(native.syncChange).mockResolvedValue({ change: entry(), files: [], next: null });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 3, skipped: 1, failed: 0 });
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
+    ui.syncPages = [
+      { name: 'history', id: 'f' },
+      { name: 'change', id: 'f', change: 'c1' },
+    ];
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('この時点を復元'));
+    press('取り消し');
+    await vi.waitFor(() => expect(ui.syncPages.map((p) => p.name)).toEqual(['history']));
+    expect(asked).toHaveBeenCalledWith(
+      expect.objectContaining({
+        title: expect.stringContaining('の変更 3 件を取り消しますか？'),
+        body: '後で変更された 1 件は除きます。',
+      }),
+    );
+    expect(native.syncRevertChange).toHaveBeenLastCalledWith('f', 'c1', 'undo', null, false);
   });
 
   it('leads from a conflict to the two versions, and keeps the chosen one', async () => {

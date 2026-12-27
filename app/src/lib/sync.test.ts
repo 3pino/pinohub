@@ -1,5 +1,16 @@
 import { describe, expect, it } from 'vitest';
-import { baseName, confirmText, dateTime, diffLines, rowIcon, rowStatus, type SyncFolder } from './sync';
+import {
+  baseName,
+  confirmText,
+  dateTime,
+  diffLines,
+  diffRows,
+  entryTitle,
+  rowIcon,
+  rowStatus,
+  type HistoryEntry,
+  type SyncFolder,
+} from './sync';
 
 const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   id: 'f',
@@ -90,5 +101,66 @@ describe('diffLines', () => {
 
   it('marks nothing for the same text', () => {
     expect(marked(diffLines('same\n', 'same').a)).toEqual([]);
+  });
+});
+
+describe('diffRows', () => {
+  const shown = (before: string | null, after: string | null) =>
+    diffRows(before, after).map((r) => `${r.kind} ${r.before ?? '-'} ${r.after ?? '-'} ${r.text}`);
+
+  it('has the removed lines before the added ones, numbered on their sides', () => {
+    expect(shown('a\nb\nc\n', 'a\nB\nc\nd\n')).toEqual([
+      'same 1 1 a',
+      'del 2 - b',
+      'add - 2 B',
+      'same 3 3 c',
+      'add - 4 d',
+    ]);
+  });
+
+  it('leaves out the unchanged lines far from a change', () => {
+    const lines = Array.from({ length: 20 }, (_, i) => `${i}`);
+    const after = lines.map((l) => (l === '10' ? 'ten' : l));
+    expect(diffRows(lines.join('\n'), after.join('\n')).map((r) => r.kind)).toEqual([
+      'gap',
+      'same',
+      'same',
+      'same',
+      'del',
+      'add',
+      'same',
+      'same',
+      'same',
+      'gap',
+    ]);
+  });
+
+  it('has every line of a file which was added or deleted', () => {
+    expect(shown(null, 'a\nb')).toEqual(['add - 1 a', 'add - 2 b']);
+    expect(shown('a', null)).toEqual(['del 1 - a']);
+  });
+});
+
+describe('entryTitle', () => {
+  const entry: HistoryEntry = {
+    id: 'c',
+    kind: 'sync',
+    device: 'NucBox',
+    thisDevice: true,
+    atMs: 0,
+    counts: { added: 0, changed: 1, deleted: 0, moved: 0 },
+    path: 'a.md',
+    files: 1,
+    targetMs: null,
+  };
+  const at = new Date(2026, 11, 25, 23, 10).getTime();
+  const now = new Date(2026, 11, 27).getTime();
+
+  it('names the first file and how many more there are, or what was taken back', () => {
+    expect(entryTitle(entry, now)).toBe('a.md');
+    expect(entryTitle({ ...entry, files: 312 }, now)).toBe('a.md 他 311 件');
+    expect(entryTitle({ ...entry, kind: 'undo', targetMs: at }, now)).toBe('12/25 23:10 の取り消し');
+    expect(entryTitle({ ...entry, kind: 'point', targetMs: at }, now)).toBe('12/25 23:10 の時点を復元');
+    expect(entryTitle({ ...entry, kind: 'file' }, now)).toBe('a.md の復元');
   });
 });

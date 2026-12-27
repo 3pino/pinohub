@@ -26,8 +26,8 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
 use self::host::{
-    Affected, Change, Check, ConflictDetail, ConflictSummary, Options, ServerView, SyncHost,
-    Versions,
+    Affected, ChangeFiles, ChangePage, Check, Compare, ConflictDetail, ConflictSummary, Options,
+    ServerView, SideRef, SyncHost, Versions,
 };
 use self::news::Told;
 use self::remote::{lock, Server};
@@ -539,8 +539,36 @@ pub async fn sync_resolve(
 }
 
 #[tauri::command]
-pub async fn sync_history(sync: State<'_, SyncApp>, id: String) -> Result<Vec<Change>, String> {
-    blocking(sync, move |host| host.history(&id)).await
+pub async fn sync_changes(
+    sync: State<'_, SyncApp>,
+    id: String,
+    before: Option<String>,
+) -> Result<ChangePage, String> {
+    blocking(sync, move |host| host.changes(&id, before.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn sync_change(
+    sync: State<'_, SyncApp>,
+    id: String,
+    change: String,
+    after: Option<String>,
+) -> Result<ChangeFiles, String> {
+    blocking(sync, move |host| {
+        host.change(&id, &change, after.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_compare(
+    sync: State<'_, SyncApp>,
+    id: String,
+    path: String,
+    before: Option<SideRef>,
+    after: Option<SideRef>,
+) -> Result<Compare, String> {
+    blocking(sync, move |host| host.compare(&id, &path, before, after)).await
 }
 
 #[tauri::command]

@@ -165,11 +165,61 @@ export interface Who {
   thisDevice: boolean;
 }
 
-export interface SyncChange extends Who {
-  path: string;
-  atMs: number;
-  deleted: boolean;
+export type ChangeKind = 'sync' | 'share' | 'resolve' | 'version' | 'undo' | 'point' | 'file' | 'unknown';
+
+export interface ChangeCounts {
+  added: number;
+  changed: number;
+  deleted: number;
+  moved: number;
 }
+
+/** An entry of a folder's history. */
+export interface HistoryEntry extends Who {
+  id: string;
+  kind: ChangeKind;
+  atMs: number;
+  counts: ChangeCounts;
+  /** The first of its paths, and how many it has. */
+  path: string;
+  files: number;
+  /** For an undo and for putting back: when the entry which it took back was made. */
+  targetMs: number | null;
+}
+
+export interface HistoryPage {
+  changes: HistoryEntry[];
+  /** What to ask the older ones with; null: there are no more. */
+  next: string | null;
+}
+
+export interface FileContent {
+  hash: string;
+  size: number;
+}
+
+export type FileAction = 'added' | 'changed' | 'deleted' | 'moved' | 'unknown';
+
+/** What one entry of the history did to one path. */
+export interface ChangedFile {
+  path: string;
+  action: FileAction;
+  dir: boolean;
+  /** The old path of a move. */
+  from?: string;
+  /** Absent: there was no file. */
+  before?: FileContent;
+  after?: FileContent;
+}
+
+export interface EntryFiles {
+  change: HistoryEntry;
+  files: ChangedFile[];
+  next: string | null;
+}
+
+/** The two sides of a changed file; null: there was no file. `image`: `data:` URLs. */
+export type Compare = { kind: 'text' | 'image'; before: string | null; after: string | null } | { kind: 'other' };
 
 export interface SyncVersion extends Who {
   version: string;
@@ -373,6 +423,33 @@ export const joinPath = (folder: string, name: string) => (folder ? `${folder}/$
 
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
+/** What an entry of the history is listed as. */
+export function entryTitle(entry: HistoryEntry, now = Date.now()): string {
+  if (entry.targetMs !== null && entry.kind === 'undo') return `${dateTime(entry.targetMs, now)} の取り消し`;
+  if (entry.targetMs !== null && entry.kind === 'point') return `${dateTime(entry.targetMs, now)} の時点を復元`;
+  if (entry.kind === 'file' || entry.kind === 'version') return `${entry.path} の復元`;
+  if (entry.kind === 'resolve') return `${entry.path} の競合の解決`;
+  return entry.files > 1 ? `${entry.path} 他 ${entry.files - 1} 件` : entry.path;
+}
+
+/** Who made an entry: a device, or a write to the share. */
+export const entryWho = (who: Who) => who.device || '共有';
+
+/** `14:32`. */
+export function clockTime(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** The day entries of the history are listed under: 「今日」, `12/26`, with the year when it is another one. */
+export function dayText(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return '今日';
+  const day = `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.getFullYear() === today.getFullYear() ? day : `${d.getFullYear()}/${day}`;
+}
+
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
 /** The name a local folder gets on the share unless another is typed. */
@@ -430,4 +507,43 @@ export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] 
   }
   const mark = (lines: string[], kept: boolean[]) => lines.map((text, i) => ({ text, diff: !kept[i] }));
   return { a: mark(left, same[0]), b: mark(right, same[1]) };
+}
+
+/** One line of a comparison shown in one column. `gap`: unchanged lines left out. */
+export interface DiffRow {
+  kind: 'same' | 'del' | 'add' | 'gap';
+  /** The line number on each side. */
+  before: number | null;
+  after: number | null;
+  text: string;
+}
+
+/** The unchanged lines shown around a change. */
+const CONTEXT = 3;
+
+/** The lines of a change, the removed ones before the added ones. null: there was no file on that side. */
+export function diffRows(before: string | null, after: string | null): DiffRow[] {
+  const marked = before !== null && after !== null ? diffLines(before, after) : null;
+  const whole = (text: string | null) => (text === null ? [] : diffLines(text, text).a.map((l) => ({ ...l, diff: true })));
+  const a = marked?.a ?? whole(before);
+  const b = marked?.b ?? whole(after);
+  const rows: DiffRow[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length; ) {
+    // The unmarked lines of the two sides are each other's, in order
+    if (a[i]?.diff) rows.push({ kind: 'del', before: i + 1, after: null, text: a[i++]!.text });
+    else if (b[j]?.diff) rows.push({ kind: 'add', before: null, after: j + 1, text: b[j++]!.text });
+    else rows.push({ kind: 'same', before: ++i, after: j + 1, text: b[j++]!.text });
+  }
+  const near = new Array<boolean>(rows.length).fill(false);
+  rows.forEach((row, at) => {
+    if (row.kind === 'same') return;
+    near.fill(true, Math.max(0, at - CONTEXT), at + CONTEXT + 1);
+  });
+  if (!near.includes(true)) return rows;
+  const shown: DiffRow[] = [];
+  rows.forEach((row, at) => {
+    if (near[at]) shown.push(row);
+    else if (shown.at(-1)?.kind !== 'gap') shown.push({ kind: 'gap', before: null, after: null, text: '' });
+  });
+  return shown;
 }
