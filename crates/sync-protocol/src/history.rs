@@ -7,7 +7,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::RevertMode;
 use crate::exclude::Excludes;
-use crate::{path, ChangeCounts, ChangeKind, ChangedFile, Content, Entry, EntryKind, FileAction};
+use crate::{
+    path, rules, ChangeCounts, ChangeKind, ChangedFile, Content, Entry, EntryKind, FileAction,
+};
 
 /// A device's changes are added to the entry before when that is its own and was last added to
 /// within this.
