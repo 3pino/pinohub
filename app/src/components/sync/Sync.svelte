@@ -1,40 +1,54 @@
-<!-- Pinohub Sync (a PC, beta): the folders which are kept the same as folders of the share, and their sub-pages. -->
+<!-- Pinohub Sync (beta): the sync folders, which devices have each and how they stand, and their sub-pages. -->
 <script lang="ts">
-  import { onMount, untrack } from 'svelte';
-  import CircleAlert from '@lucide/svelte/icons/circle-alert';
-  import CircleCheck from '@lucide/svelte/icons/circle-check';
-  import Folder from '@lucide/svelte/icons/folder';
-  import FolderSync from '@lucide/svelte/icons/folder-sync';
+  import { onDestroy, onMount, untrack } from 'svelte';
   import Plus from '@lucide/svelte/icons/plus';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
-  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { errorText } from '../../lib/errors';
   import { hub } from '../../lib/hub.svelte';
   import { native } from '../../lib/native';
-  import { rowIcon, rowStatus, type RowIcon, type ServerSyncState, type SyncFolder } from '../../lib/sync';
+  import type { ServerSyncState } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
-  import SyncAdd from './SyncAdd.svelte';
+  import SyncCard from './SyncCard.svelte';
   import SyncConfirm from './SyncConfirm.svelte';
   import SyncConflict from './SyncConflict.svelte';
   import SyncConflicts from './SyncConflicts.svelte';
   import SyncFolderPage from './SyncFolderPage.svelte';
   import SyncHistory from './SyncHistory.svelte';
   import SyncProblems from './SyncProblems.svelte';
+  import SyncShare from './SyncShare.svelte';
+  import SyncStart from './SyncStart.svelte';
   import SyncVersions from './SyncVersions.svelte';
+
+  /** How often the devices are asked about while the screen is open. */
+  const ASK_EVERY = 30_000;
 
   const folders = $derived(sync.view?.folders ?? []);
   const waiting = $derived(folders.filter((f) => f.confirm));
+  const server = $derived(sync.server?.state ?? null);
+  /** The folders of other devices which this one does not have. */
+  const others = $derived(
+    (sync.server?.folders ?? []).filter((s) => !folders.some((f) => f.id === s.id || f.path === s.path)),
+  );
   const page = $derived(ui.syncPages.at(-1) ?? null);
-  const folder = $derived(page ? (folders.find((f) => f.id === page.id) ?? null) : null);
+  const folder = $derived(
+    page && 'id' in page && page.name !== 'download' ? (folders.find((f) => f.id === page.id) ?? null) : null,
+  );
+  const target = $derived(
+    page?.name === 'download' ? (sync.server?.folders.find((f) => f.id === page.id) ?? null) : null,
+  );
 
   // A folder which was removed: back to the list
   $effect(() => {
-    if (page && sync.view && !folder) ui.syncPages = [];
+    const gone =
+      page?.name === 'download'
+        ? sync.server?.state === 'ok' && !target
+        : page && 'id' in page && sync.view && !folder;
+    if (gone) ui.syncPages = [];
   });
   // Each sub-page closes with the back action, the newest first
   $effect(() => {
@@ -46,22 +60,43 @@
     (depth) => depth,
   );
 
-  // Whether the server can synchronise: asked when the screen opens and when the connection changes
-  let server = $state<ServerSyncState | null>(null);
-  let asked = 0;
-  async function askServer() {
-    const mine = ++asked;
+  // What was registered on the server for a new folder and not added is unregistered when its screen is left
+  const adding = $derived(ui.syncPages.some((p) => p.name === 'add'));
+  $effect(() => {
+    if (!adding) return;
+    return () => void native.syncCancelAdd().catch(() => {});
+  });
+
+  async function ask() {
     try {
-      const state = await native.syncServerState();
-      if (mine === asked) server = state;
+      await sync.askServer();
     } catch (e) {
-      if (mine === asked) ui.toast(errorText(e), 'error');
+      ui.toast(errorText(e), 'error');
     }
   }
+  // Asked when the screen opens, when the connection changes, after the folders changed and now and then
   const connection = $derived(`${hub.server?.url ?? ''} ${hub.server?.state ?? ''}`);
   $effect(() => {
     void connection;
-    untrack(() => void askServer());
+    untrack(() => void ask());
+  });
+  let soon: ReturnType<typeof setTimeout> | undefined;
+  const seen = sync.revision;
+  $effect(() => {
+    // not for every file of a running cycle
+    if (sync.revision !== seen) {
+      soon ??= setTimeout(() => {
+        soon = undefined;
+        void ask();
+      }, 3000);
+    }
+  });
+  const often = setInterval(() => {
+    if (document.visibilityState === 'visible') void ask();
+  }, ASK_EVERY);
+  onDestroy(() => {
+    clearTimeout(soon);
+    clearInterval(often);
   });
   onMount(() => void sync.refresh());
 
@@ -72,16 +107,19 @@
     offline: '接続できません',
   };
 
-  const ICONS = { alert: CircleAlert, ok: CircleCheck, busy: FolderSync, folder: Folder };
-  const ROW_CLASS: Record<RowIcon, string> = { alert: 'check-warn', ok: 'check-ok', busy: '', folder: '' };
-
-  const description = (f: SyncFolder) =>
-    f.watchFailed ? '変更の送信に最大 10 分' : f.problems > 0 ? `同期できないファイル ${f.problems} 件` : f.root;
-
-  let adding = $state(false);
+  function add() {
+    sync.begin();
+    ui.openSyncPage({ name: 'add' });
+  }
 </script>
 
-{#if page && folder}
+{#if page?.name === 'add' || (page?.name === 'download' && target)}
+  {#key ui.syncPages.length}
+    <SyncStart {target} />
+  {/key}
+{:else if page?.name === 'share'}
+  <SyncShare />
+{:else if page && folder}
   {#key `${ui.syncPages.length} ${page.name}`}
     {#if page.name === 'folder'}
       <SyncFolderPage {folder} />
@@ -93,7 +131,7 @@
       <SyncProblems {folder} />
     {:else if page.name === 'history'}
       <SyncHistory {folder} />
-    {:else}
+    {:else if page.name === 'versions'}
       <SyncVersions {folder} path={page.path} />
     {/if}
   {/key}
@@ -117,7 +155,7 @@
             {#if server === 'unset'}
               <Button variant="primary" onclick={() => ui.openSettings('server')}>サーバーの設定</Button>
             {:else}
-              <Button onclick={askServer}>再確認</Button>
+              <Button onclick={ask}>再確認</Button>
             {/if}
           </div>
         </Section>
@@ -132,41 +170,25 @@
       {/if}
 
       <Section title="フォルダ">
-        {#each folders as f (f.id)}
-          {@const status = rowStatus(f)}
-          <SettingRow
-            name={f.name}
-            description={description(f)}
-            icon={ICONS[rowIcon(f)]}
-            class={ROW_CLASS[rowIcon(f)]}
-            onclick={() => ui.openSyncPage({ name: 'folder', id: f.id })}
-          >
-            {#snippet control()}
-              <span class="state {status.tone}">{status.text}</span>
-            {/snippet}
-          </SettingRow>
-        {:else}
-          {#if sync.view.unreadable}
-            <p class="error-text">同期の設定を読み込めません</p>
-          {:else}
-            <p class="empty">同期フォルダはありません</p>
-          {/if}
-        {/each}
+        <div class="cards">
+          {#each folders as f (f.id)}
+            <SyncCard folder={f} remote={sync.server?.folders.find((s) => s.id === f.id) ?? null} />
+          {/each}
+          {#each others as remote (remote.id)}
+            <SyncCard {remote} />
+          {/each}
+        </div>
+        {#if sync.view.unreadable}
+          <p class="error-text">同期の設定を読み込めません</p>
+        {:else if folders.length === 0 && others.length === 0 && server !== null}
+          <p class="empty">同期フォルダはありません</p>
+        {/if}
         <div>
-          <Button
-            variant="primary"
-            icon={Plus}
-            disabled={server !== 'ok' || sync.view.unreadable}
-            onclick={() => (adding = true)}>追加</Button
-          >
+          <Button variant="primary" icon={Plus} disabled={server !== 'ok' || sync.view.unreadable} onclick={add}>追加</Button>
         </div>
       </Section>
     {/if}
   </Page>
-{/if}
-
-{#if adding}
-  <SyncAdd onclose={() => (adding = false)} />
 {/if}
 
 <style>
@@ -179,21 +201,9 @@
     color: var(--text-muted);
     font-size: var(--fs-base);
   }
-  .state {
-    font-size: var(--fs-sm);
-    font-weight: var(--fw-semibold);
-    white-space: nowrap;
-  }
-  .state.ok {
-    color: var(--success);
-  }
-  .state.warn {
-    color: var(--warning);
-  }
-  .state.busy {
-    color: var(--accent);
-  }
-  .state.muted {
-    color: var(--text-muted);
+  .cards {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
   }
 </style>

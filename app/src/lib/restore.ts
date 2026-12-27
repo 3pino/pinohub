@@ -8,7 +8,10 @@ export function restoreScreenAfterUpdate(): void {
   updateRestart.tabs(ui);
   const settingsSub = () => ui.settingsSub;
   updateRestart.screen('settingsSub', settingsSub, (sub) => (ui.settingsSub = sub), settingsSub);
-  // Plain copies: the state's proxies cannot be cloned
-  const syncPages = () => ui.syncPages.map((page) => ({ ...page }));
+  // Plain copies: the state's proxies cannot be cloned. A folder half way through being added is started again
+  const syncPages = () =>
+    ui.syncPages
+      .filter((page) => page.name !== 'add' && page.name !== 'share' && page.name !== 'download')
+      .map((page) => ({ ...page }));
   updateRestart.screen('syncPages', syncPages, (pages) => (ui.syncPages = pages), syncPages);
 }

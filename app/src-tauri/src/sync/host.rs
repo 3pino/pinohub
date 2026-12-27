@@ -12,14 +12,16 @@ use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_core::protocol::api::{
-    ChangesQuery, Choice, CreateFolder, ResolveRequest, RestoreRequest, UpdateFolder,
+    ChangesQuery, Choice, CreateFolder, ResolveRequest, RestoreRequest, RevertMode, RevertRequest,
+    RevertResponse, UpdateFolder,
 };
 use pinohub_sync_core::protocol::{
-    path as names, rules, Author, ConflictPolicy, Content, EntryKind, FolderInfo, FolderSettings,
+    path as names, rules, Author, ConflictPolicy, Content, Device, EntryKind, FolderInfo,
+    FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
-    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Interrupt, Observer,
-    Remote, RemoteError, Runner, Status, Step, SyncReport, Triggers,
+    check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Interrupt, JoinChoice,
+    Observer, Preview, Remote, RemoteError, Runner, Status, Step, SyncReport, Triggers,
 };
 use serde::Serialize;
 
@@ -89,6 +91,8 @@ struct Inner {
     unreadable: AtomicBool,
     saving: Mutex<()>,
     ticking: AtomicBool,
+    /// The names of the folders which were removed for all devices, to be told.
+    removed: Mutex<Vec<String>>,
 }
 
 #[derive(Clone)]
@@ -114,6 +118,8 @@ pub(crate) struct Check {
     pub different_paths: Vec<String>,
     pub local_only: u64,
     pub remote_only: u64,
+    pub local_only_bytes: u64,
+    pub remote_only_bytes: u64,
     pub unsyncable: u64,
     /// Other synchronisation tools which keep the folder.
     pub tools: Vec<&'static str>,
@@ -121,12 +127,28 @@ pub(crate) struct Check {
     pub policy: Option<ConflictPolicy>,
 }
 
+/// A sync folder of the server.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerFolder {
+    pub id: String,
+    pub name: String,
     pub path: String,
     pub files: u64,
     pub bytes: u64,
+    /// The devices which have it.
+    pub devices: Vec<Device>,
+}
+
+/// What the server says of all sync folders.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ServerView {
+    /// `ok`, `unset`, `unsupported`, `update_required` or `offline`.
+    pub state: &'static str,
+    /// This device's id, to tell it in the lists of devices.
+    pub me: String,
+    pub folders: Vec<ServerFolder>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -308,6 +330,24 @@ fn log_line(status: &Status) -> Option<&'static str> {
 fn overlaps(a: &str, b: &str) -> bool {
     let (a, b) = (names::path_key(a), names::path_key(b));
     a == b || names::is_under(&a, &b) || names::is_under(&b, &a)
+}
+
+/// The last part of a path of the share, which names the folder.
+fn folder_name(path: &str) -> &str {
+    path.rsplit('/').next().unwrap_or_default()
+}
+
+/// The folder as the file system has it; one which is not there yet is put below the nearest
+/// which is. None: it is no folder.
+fn resolve_folder(path: &Path) -> Option<PathBuf> {
+    match fs::canonicalize(path) {
+        Ok(real) => real.is_dir().then_some(real),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => {
+            let name = path.file_name()?;
+            Some(resolve_folder(path.parent()?)?.join(name))
+        }
+        Err(_) => None,
+    }
 }
 
 /// Keeps what is downloaded up to a limit.
@@ -528,6 +568,9 @@ impl Inner {
         if let Some(line) = after.filter(|line| Some(*line) != before) {
             crate::diag::warn("sync", line);
         }
+        if matches!(&result, Ok(r) if r.status == Status::RemoteFolderMissing) {
+            self.check_removed(&folder);
+        }
         if came_through {
             let complete = matches!(&result, Ok(r) if r.status == Status::UpToDate);
             // Outside the record's lock: it asks the connection
@@ -552,6 +595,40 @@ impl Inner {
         }
         self.check_undo(&folder);
         self.changed();
+    }
+
+    /// Stops a folder which was removed for all devices; its files stay. A folder which the server
+    /// only does not know (another server, or one set back) is kept.
+    fn check_removed(self: &Arc<Self>, folder: &Arc<Folder>) {
+        let server = self.options.server.url();
+        let (same, name) = {
+            let record = lock(&folder.record);
+            (
+                record.server == server && !record.removing,
+                folder_name(&record.path).to_owned(),
+            )
+        };
+        let removed = same
+            && folder
+                .remote
+                .removed_folders()
+                .is_ok_and(|ids| ids.contains(&folder.id));
+        if !removed {
+            return;
+        }
+        // Not on the engine's thread, which the removal waits for
+        let (host, id) = (
+            SyncHost {
+                inner: self.clone(),
+            },
+            folder.id.clone(),
+        );
+        thread::spawn(move || {
+            if host.remove(&id).is_ok() {
+                lock(&host.inner.removed).push(name);
+                host.inner.changed();
+            }
+        });
     }
 
     /// Notes that an 「元に戻す」 is complete, once the engine says that nothing of it is left.
@@ -662,6 +739,7 @@ impl SyncHost {
             unreadable: AtomicBool::new(false),
             saving: Mutex::default(),
             ticking: AtomicBool::new(false),
+            removed: Mutex::default(),
         });
         inner.load();
         Self { inner }
@@ -733,12 +811,7 @@ impl SyncHost {
             record.told_changes.retain(listed);
             record.closed_changes.retain(listed);
             noted |= before != (record.told_changes.len(), record.closed_changes.len());
-            let name = record
-                .path
-                .rsplit('/')
-                .next()
-                .unwrap_or_default()
-                .to_owned();
+            let name = folder_name(&record.path).to_owned();
             for change in &large {
                 if !record.told_changes.contains(&change.id) {
                     record.told_changes.push(change.id.clone());
@@ -956,35 +1029,63 @@ impl SyncHost {
         Ok(thread::spawn(move || inner.finish_removal(&folder)))
     }
 
-    /// Whether the server can synchronise: `ok`, `unset`, `unsupported`, `update_required` or `offline`.
-    pub fn server_state(&self) -> &'static str {
+    /// Whether the server can synchronise, and every sync folder it has.
+    pub fn server(&self) -> ServerView {
+        let me = self.inner.options.server.device_id();
+        let mut view = ServerView {
+            state: "unset",
+            me,
+            folders: Vec::new(),
+        };
         if self.inner.options.server.url().is_empty() {
-            return "unset";
+            return view;
         }
         let remote = LinkRemote::new(self.inner.options.server.clone());
         match remote.folders() {
-            Ok(_) => "ok",
-            Err(_) if lock(&remote.heard).unsupported => "unsupported",
-            Err(pinohub_sync_core::RemoteError::UpgradeRequired) => "update_required",
-            Err(_) => "offline",
+            Ok(folders) => {
+                self.hear(&folders);
+                view.state = "ok";
+                view.folders = folders
+                    .into_iter()
+                    .map(|f| ServerFolder {
+                        name: folder_name(&f.path).to_owned(),
+                        id: f.id,
+                        path: f.path,
+                        files: f.files,
+                        bytes: f.bytes,
+                        devices: f.devices,
+                    })
+                    .collect();
+            }
+            Err(_) if lock(&remote.heard).unsupported => view.state = "unsupported",
+            Err(RemoteError::UpgradeRequired) => view.state = "update_required",
+            Err(_) => view.state = "offline",
+        }
+        view
+    }
+
+    /// Keeps what was heard of this device's folders for [`SyncHost::view`].
+    fn hear(&self, folders: &[FolderInfo]) {
+        let mut differs = false;
+        for folder in self.inner.all() {
+            if let Some(info) = folders.iter().find(|f| f.id == folder.id) {
+                let mut heard = lock(&folder.remote.heard);
+                if heard.folder.as_ref() != Some(info) {
+                    heard.folder = Some(info.clone());
+                    differs = true;
+                }
+            }
+        }
+        if differs {
+            self.inner.changed();
         }
     }
 
-    /// The folders which other devices synchronise, and which this one can add.
-    pub fn server_folders(&self) -> Result<Vec<ServerFolder>, String> {
-        let remote = LinkRemote::new(self.inner.options.server.clone());
-        let mine = self.paths();
-        Ok(remote
-            .folders()
-            .map_err(|e| error_text(&e))?
-            .into_iter()
-            .filter(|f| !mine.iter().any(|path| overlaps(path, &f.path)))
-            .map(|f| ServerFolder {
-                path: f.path,
-                files: f.files,
-                bytes: f.bytes,
-            })
-            .collect())
+    /// What a folder of `public/` holds, for choosing where a sync folder is.
+    pub fn share_entries(&self, path: &str) -> Result<Vec<ShareEntry>, String> {
+        LinkRemote::new(self.inner.options.server.clone())
+            .share_entries(path)
+            .map_err(|e| error_text(&e))
     }
 
     fn paths(&self) -> Vec<String> {
@@ -1001,10 +1102,7 @@ impl SyncHost {
             return Err(NO_FOLDER.into());
         }
         let root = std::path::absolute(root).map_err(|_| NO_FOLDER)?;
-        let real = fs::canonicalize(&root).map_err(|_| NO_FOLDER)?;
-        if !real.is_dir() {
-            return Err(NO_FOLDER.into());
-        }
+        let real = resolve_folder(&root).ok_or(NO_FOLDER)?;
         if real.parent().is_none() {
             return Err("ドライブ全体は同期できません".into());
         }
@@ -1070,19 +1168,52 @@ impl SyncHost {
         }
     }
 
+    /// A folder which is not there is made only to hold a download: it may not be inside a
+    /// synchronised folder.
+    fn check_missing_place(&self, root: &Path) -> Result<(), String> {
+        let real = resolve_folder(root).ok_or("フォルダがありません")?;
+        let inside = self.inner.all().iter().any(|f| {
+            let other = lock(&f.record).root.clone();
+            real.starts_with(fs::canonicalize(&other).unwrap_or(other))
+        });
+        if inside {
+            return Err("他の同期フォルダと重なっています".into());
+        }
+        // The markers of the folders around it
+        let around = real.ancestors().find(|a| a.is_dir());
+        match around.map(|a| check_new_root(a, &[])) {
+            Some(Err(AddError::Synchronised(_))) => Err("同期中のフォルダです".into()),
+            _ => Ok(()),
+        }
+    }
+
     /// The counts to show before a folder is added; changes nothing, here or on the server.
     pub fn check(&self, root: &str, path: &str) -> Result<Check, String> {
         let root = self.check_root(root)?;
         let remote = LinkRemote::new(self.inner.options.server.clone());
         let existing = self.server_folder(&remote, path)?;
-        self.check_place(&root, existing.as_ref().map(|f| f.id.as_str()))?;
-        let id = existing.as_ref().map_or("new", |f| f.id.as_str());
-        let config = self.inner.config(id, &root);
-        let found = match &existing {
-            Some(_) => preview(&config, &remote),
-            None => preview(&config, &NewFolder),
-        }
-        .map_err(|e| engine_text(&e))?;
+        let missing = !root.exists();
+        let found = if missing {
+            self.check_missing_place(&root)?;
+            existing
+                .as_ref()
+                .map_or_else(Preview::default, |f| Preview {
+                    remote_files: f.files,
+                    remote_bytes: f.bytes,
+                    remote_only: f.files,
+                    remote_only_bytes: f.bytes,
+                    ..Preview::default()
+                })
+        } else {
+            self.check_place(&root, existing.as_ref().map(|f| f.id.as_str()))?;
+            let id = existing.as_ref().map_or("new", |f| f.id.as_str());
+            let config = self.inner.config(id, &root);
+            match &existing {
+                Some(_) => preview(&config, &remote),
+                None => preview(&config, &NewFolder),
+            }
+            .map_err(|e| engine_text(&e))?
+        };
         // A folder of the share which is not registered is counted without registering it
         let (remote_known, remote_files, remote_bytes) = match &existing {
             Some(_) => (true, found.remote_files, found.remote_bytes),
@@ -1104,6 +1235,8 @@ impl SyncHost {
             different_paths: found.different_paths,
             local_only: found.local_only,
             remote_only: found.remote_only,
+            local_only_bytes: found.local_only_bytes,
+            remote_only_bytes: found.remote_only_bytes,
             unsyncable: found.unsyncable.len() as u64,
             tools: detect::other_tools(&root, &detect::onedrive_folders()),
             policy: existing.map(|f| f.settings.conflict),
@@ -1112,8 +1245,14 @@ impl SyncHost {
 
     /// Adds a folder and starts synchronising it. `if_empty`: the folder of the share was not compared with this
     /// device's, which holds files. When the share's turns out to hold files too, nothing is added (false), so that
-    /// the user sees first what would be replaced.
-    pub fn add(&self, root: &str, path: &str, if_empty: bool) -> Result<bool, String> {
+    /// the user sees first what would be replaced. `choice`: whose content is taken where the two differ.
+    pub fn add(
+        &self,
+        root: &str,
+        path: &str,
+        if_empty: bool,
+        choice: Option<JoinChoice>,
+    ) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {
             return Err(UNREADABLE.into());
@@ -1123,6 +1262,33 @@ impl SyncHost {
         let root = self.check_root(root)?;
         let remote = LinkRemote::new(self.inner.options.server.clone());
         let existing = self.server_folder(&remote, path)?;
+        // The place offered for a download may not be there yet
+        let made = !root.exists();
+        if made {
+            if existing.is_none() {
+                return Err("フォルダがありません".into());
+            }
+            self.check_missing_place(&root)?;
+            fs::create_dir_all(&root).map_err(|_| "フォルダを作成できません")?;
+        }
+        let added = self.add_at(&remote, root.clone(), path, existing, if_empty, choice);
+        if made && !matches!(added, Ok(true)) {
+            // only what is empty is removed
+            let _ = fs::remove_dir(root.join(names::MARKER_DIR));
+            let _ = fs::remove_dir(&root);
+        }
+        added
+    }
+
+    fn add_at(
+        &self,
+        remote: &LinkRemote,
+        root: PathBuf,
+        path: &str,
+        existing: Option<FolderInfo>,
+        if_empty: bool,
+        choice: Option<JoinChoice>,
+    ) -> Result<bool, String> {
         self.check_place(&root, existing.as_ref().map(|f| f.id.as_str()))?;
         let info = match existing {
             Some(info) => info,
@@ -1158,6 +1324,12 @@ impl SyncHost {
             closed_changes: Vec::new(),
         });
         let engine = Engine::add(self.inner.config(&info.id, &root), folder.remote.clone())
+            .and_then(|mut engine| {
+                if let Some(choice) = choice {
+                    engine.set_join_choice(choice)?;
+                }
+                Ok(engine)
+            })
             .map_err(|e| {
                 // Written before the rest was made: it must not keep the folder from being added again
                 if Store::marker_is(&root, &info.id) {
@@ -1180,7 +1352,70 @@ impl SyncHost {
         Ok(true)
     }
 
-    /// The add dialog was closed, also after it added a folder: what it registered on the server and did not add is
+    /// 「全デバイスで解除」: the folder is unregistered and this device stops; the files stay everywhere.
+    /// The other devices stop when they hear of it.
+    pub fn remove_all(&self, id: &str) -> Result<(), String> {
+        let folder = self.folder(id)?;
+        match folder.remote.delete_folder(id) {
+            Ok(()) | Err(RemoteError::FolderNotFound) => {}
+            Err(e) => return Err(error_text(&e)),
+        }
+        match self.remove(id) {
+            // the cycle which ran heard of it first
+            Err(e) if !lock(&folder.record).removing => Err(e),
+            _ => Ok(()),
+        }
+    }
+
+    /// The folders which were removed for all devices and are not told yet.
+    pub fn take_removed(&self) -> Vec<String> {
+        std::mem::take(&mut *lock(&self.inner.removed))
+    }
+
+    /// Closes the notice of a large change on this device.
+    pub fn close_large(&self, id: &str, change: &str) -> Result<(), String> {
+        let folder = self.folder(id)?;
+        {
+            let mut record = lock(&folder.record);
+            if !record.closed_changes.iter().any(|c| c == change) {
+                record.closed_changes.push(change.to_owned());
+            }
+        }
+        self.inner.save()?;
+        self.inner.changed();
+        Ok(())
+    }
+
+    /// Puts back what an entry of the history changed; `preview`: only counts it.
+    pub fn revert_change(
+        &self,
+        id: &str,
+        change: &str,
+        mode: RevertMode,
+        path: Option<String>,
+        preview: bool,
+    ) -> Result<RevertResponse, String> {
+        let folder = self.folder(id)?;
+        let request = RevertRequest {
+            mode,
+            path,
+            preview,
+        };
+        let response = folder
+            .remote
+            .revert_change(id, change, &request)
+            .map_err(|e| error_text(&e))?;
+        if !preview {
+            // the entry is listed as reverted now
+            if let Ok(folders) = folder.remote.folders() {
+                self.hear(&folders);
+            }
+            self.sync_now(Some(id));
+        }
+        Ok(response)
+    }
+
+    /// The add screen was left, also after it added a folder: what it registered on the server and did not add is
     /// unregistered (files stay).
     pub fn cancel_add(&self) {
         let _editing = lock(&self.inner.editing);

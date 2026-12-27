@@ -96,6 +96,7 @@ fn route(
     match (method, parts.as_slice()) {
         ("GET", ["folders"]) => json(&FolderList {
             folders: remote.folders()?,
+            removed: remote.removed_folders()?,
         }),
         ("POST", ["folders"]) => json(&remote.create_folder(&parse(&content)?)?),
         ("PATCH", ["folders", id]) => json(&remote.update_folder(id, &parse(&content)?)?),

@@ -85,6 +85,7 @@ impl EngineConfig {
 /// Whose content is taken where the two sides differ when a device is added to a sync folder.
 /// What it replaces is kept in the server's history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum JoinChoice {
     /// The shared content.
     Download,
@@ -678,6 +679,7 @@ impl Engine {
         let applied = self.db.meta_json::<u64>("applied");
         let report = DeviceReport {
             name: self.config.device.clone(),
+            mobile: cfg!(target_os = "android"),
             seq: applied.ok().flatten().unwrap_or_default(),
             syncing,
             paused,
@@ -1484,6 +1486,8 @@ pub struct Preview {
     /// Files which only this device has, and files which only the share has.
     pub local_only: u64,
     pub remote_only: u64,
+    pub local_only_bytes: u64,
+    pub remote_only_bytes: u64,
 }
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
@@ -1530,7 +1534,10 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
             preview.local_files += 1;
             preview.local_bytes += size;
             match server.get(path).and_then(|e| e.content.as_ref()) {
-                None => preview.local_only += 1,
+                None => {
+                    preview.local_only += 1;
+                    preview.local_only_bytes += size;
+                }
                 Some(other) if other.hash != *hash => {
                     preview.different += 1;
                     preview.different_paths.push(path.clone());
@@ -1545,8 +1552,10 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
-        let here = matches!(scan.files.get(path), Some(Found::File { .. }));
-        preview.remote_only += u64::from(!here);
+        if !matches!(scan.files.get(path), Some(Found::File { .. })) {
+            preview.remote_only += 1;
+            preview.remote_only_bytes += content.size;
+        }
     }
     Ok(preview)
 }

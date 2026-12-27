@@ -1,16 +1,46 @@
 // The sync folders as the PC's Rust tells them: read at the start and on every `pinohub://sync` (the navigation
-// bar's number and the Sync screens).
+// bar's number and the Sync screens). What the server says of all folders is asked while the Sync screens are open.
 import { errorText } from './errors';
 import { native } from './native';
-import type { SyncView } from './sync';
+import type { JoinChoice, Place, ServerView, SyncView } from './sync';
+
+/** A folder being added or downloaded: kept while another screen (the share's folders) is in front of it. */
+export interface Setup {
+  /** The folder of this device. */
+  place: Place | null;
+  /** Under the share's `public/`. */
+  path: string;
+  /** The path was picked: another folder of this device does not change it. */
+  named: boolean;
+  /** Whose content is taken where the two sides differ. */
+  choice: JoinChoice;
+}
+
+const blank = (): Setup => ({ place: null, path: '', named: false, choice: 'download' });
 
 class SyncStore {
   view = $state<SyncView | null>(null);
   error = $state<string | null>(null);
   /** Counts the changes told, for the screens which read more than the view. */
   revision = $state(0);
+  /** null: not asked yet. */
+  server = $state<ServerView | null>(null);
+  setup = $state<Setup>(blank());
   private inFlight = false;
   private again = false;
+  private asked = 0;
+
+  /** Starts the screen of a new folder, or of a download of the server folder at `path`. */
+  begin(path = '') {
+    this.setup = { ...blank(), path, named: path !== '' };
+  }
+
+  /** Asks the server again; an older answer does not replace a newer one. */
+  async askServer(): Promise<void> {
+    const mine = ++this.asked;
+    const server = await native.syncServer();
+    if (mine === this.asked) this.server = server;
+  }
 
   /** Follows the changes; returns the stopper. */
   start(): () => void {

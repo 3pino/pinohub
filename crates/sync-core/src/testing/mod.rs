@@ -431,6 +431,9 @@ impl Remote for Wrapped {
     fn update_folder(&self, folder: &str, request: &UpdateFolder) -> RemoteResult<FolderInfo> {
         self.inner.update_folder(folder, request)
     }
+    fn removed_folders(&self) -> RemoteResult<Vec<String>> {
+        self.inner.removed_folders()
+    }
     fn delete_folder(&self, folder: &str) -> RemoteResult<()> {
         self.inner.delete_folder(folder)
     }

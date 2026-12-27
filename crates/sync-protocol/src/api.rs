@@ -76,6 +76,10 @@ pub struct ErrorBody {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderList {
     pub folders: Vec<FolderInfo>,
+    /// The ids of the folders which were removed for all devices. A device which still has one
+    /// stops synchronising it; an id which is in neither list says nothing of that.
+    #[serde(default)]
+    pub removed: Vec<String>,
 }
 
 /// `POST /folders` → [`FolderInfo`]. The folder is made on the share if it is not there, and what
@@ -366,6 +370,9 @@ pub struct RevertResponse {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceReport {
     pub name: String,
+    /// A phone or a tablet.
+    #[serde(default)]
+    pub mobile: bool,
     /// The position up to which the device's folder has the server's changes.
     pub seq: u64,
     /// Changes are being sent or received.

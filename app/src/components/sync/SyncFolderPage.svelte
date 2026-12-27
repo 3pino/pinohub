@@ -1,17 +1,30 @@
-<!-- One sync folder: what waits for the user, its history, its settings and leaving it. -->
+<!-- One sync folder: what waits for the user, the devices which have it, its history and settings, and leaving it. -->
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
-  import Folder from '@lucide/svelte/icons/folder';
   import History from '@lucide/svelte/icons/rotate-ccw-clock';
+  import Monitor from '@lucide/svelte/icons/monitor';
+  import Network from '@lucide/svelte/icons/network';
+  import Smartphone from '@lucide/svelte/icons/smartphone';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Divider from '@3pino/ui-kit-web/Divider.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
+  import Section from '@3pino/ui-kit-web/Section.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
-  import { lastSyncText, stateText, stopped, working, type SyncFolder } from '../../lib/sync';
+  import {
+    ago,
+    deviceState,
+    lastSyncText,
+    rowStatus,
+    stateText,
+    stopped,
+    working,
+    type Device,
+    type SyncFolder,
+  } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncConfirm from './SyncConfirm.svelte';
@@ -30,6 +43,15 @@
         : null,
   );
 
+  const devices = $derived(sync.server?.folders.find((f) => f.id === folder.id)?.devices ?? []);
+  const me = $derived(devices.find((d) => d.id === sync.server?.me));
+  const others = $derived(devices.filter((d) => d.id !== sync.server?.me));
+  const status = $derived(rowStatus(folder));
+
+  const deviceIcon = (device: Device | undefined) => (device?.mobile ? Smartphone : Monitor);
+  const lastSeen = (device: Device) =>
+    device.status === 'latest' || device.syncedMs === undefined ? undefined : ago(device.syncedMs);
+
   let busy = $state(false);
 
   async function act(task: () => Promise<unknown>, done?: string) {
@@ -45,14 +67,24 @@
     }
   }
 
-  async function remove() {
+  async function leave() {
     const ok = await ui.confirm({
-      title: '同期を解除しますか？',
-      body: 'このデバイスと共有のファイルは残ります。',
+      title: 'このデバイスで解除しますか？',
+      body: 'ファイルは残ります。',
       okLabel: '解除',
       danger: true,
     });
-    if (ok) await act(() => native.syncRemove(folder.id), '同期を解除しました');
+    if (ok) await act(() => native.syncRemove(folder.id), '解除しました');
+  }
+
+  async function removeAll() {
+    const ok = await ui.confirm({
+      title: '全デバイスで解除しますか？',
+      body: 'すべてのデバイスと共有のファイルは残ります。',
+      okLabel: '解除',
+      danger: true,
+    });
+    if (ok) await act(() => native.syncRemoveAll(folder.id), '解除しました');
   }
 </script>
 
@@ -62,6 +94,28 @@
       <SyncConfirm {folder} />
     </section>
   {/if}
+
+  <Section title="デバイス">
+    <SettingRow
+      name={me?.name ?? 'このデバイス'}
+      description={me ? `このデバイス　${folder.root}` : folder.root}
+      icon={deviceIcon(me)}
+      class="selectable"
+    >
+      {#snippet control()}
+        <span class="state {status.tone}">{status.text}</span>
+        <Button onclick={() => act(() => native.syncOpen(folder.id))}>開く</Button>
+      {/snippet}
+    </SettingRow>
+    {#each others as device (device.id)}
+      {@const state = deviceState(device)}
+      <SettingRow name={device.name} description={lastSeen(device)} icon={deviceIcon(device)}>
+        {#snippet control()}
+          <span class="state {state.tone}">{state.text}</span>
+        {/snippet}
+      </SettingRow>
+    {/each}
+  </Section>
 
   <section class="setting-section">
     <Divider class="setting-section-divider" />
@@ -79,35 +133,16 @@
         onclick={() => ui.openSyncPage({ name: 'conflicts', id: folder.id })}
       />
     {/if}
+    {#if folder.problems > 0}
+      <SettingRow
+        name="同期できないファイル {folder.problems} 件"
+        icon={CircleAlert}
+        class="check-warn"
+        onclick={() => ui.openSyncPage({ name: 'problems', id: folder.id })}
+      />
+    {/if}
     <SettingRow name="履歴" icon={History} onclick={() => ui.openSyncPage({ name: 'history', id: folder.id })} />
-    <SettingRow name={folder.root} description="共有 public/{folder.path}" icon={Folder} class="selectable">
-      {#snippet control()}
-        <Button onclick={() => act(() => native.syncOpen(folder.id))}>開く</Button>
-      {/snippet}
-    </SettingRow>
-  </section>
-
-  <section class="setting-section">
-    <Divider class="setting-section-divider" />
-    <SettingRow name="同期">
-      {#snippet control()}
-        <Toggle
-          label="同期"
-          checked={!folder.paused}
-          disabled={busy || removing}
-          onchange={(on) => act(() => native.syncSetPaused(folder.id, !on))}
-        />
-      {/snippet}
-    </SettingRow>
-    <SettingRow name={running ?? lastSyncText(folder.lastSyncedMs)}>
-      {#snippet control()}
-        <Button
-          busy={folder.state === 'syncing'}
-          disabled={folder.paused || removing}
-          onclick={() => act(() => native.syncNow(folder.id))}>今すぐ同期</Button
-        >
-      {/snippet}
-    </SettingRow>
+    <SettingRow name="共有" description="public/{folder.path}" icon={Network} class="selectable" />
     <SettingRow name="競合したとき" description="全デバイス共通">
       {#snippet control()}
         {#if folder.policy === null}
@@ -128,28 +163,61 @@
     {#if folder.excludes.length > 0}
       <SettingRow name="除外" description={folder.excludes.join('、')} class="selectable" />
     {/if}
-    <SettingRow
-      name="同期できないファイル"
-      onclick={folder.problems > 0 ? () => ui.openSyncPage({ name: 'problems', id: folder.id }) : undefined}
-    >
-      {#snippet control()}
-        <span class="muted">{folder.problems} 件</span>
-      {/snippet}
-    </SettingRow>
   </section>
 
-  <section class="setting-section">
-    <Divider class="setting-section-divider" />
-    <div>
-      <Button variant="ghost" class="leave" disabled={busy || removing} onclick={remove}>同期を解除</Button>
+  <Section title="このデバイス">
+    <SettingRow name="同期">
+      {#snippet control()}
+        <Toggle
+          label="同期"
+          checked={!folder.paused}
+          disabled={busy || removing}
+          onchange={(on) => act(() => native.syncSetPaused(folder.id, !on))}
+        />
+      {/snippet}
+    </SettingRow>
+    <SettingRow name={running ?? lastSyncText(folder.lastSyncedMs)}>
+      {#snippet control()}
+        <Button
+          busy={folder.state === 'syncing'}
+          disabled={folder.paused || removing}
+          onclick={() => act(() => native.syncNow(folder.id))}>今すぐ同期</Button
+        >
+      {/snippet}
+    </SettingRow>
+    <div class="leaving">
+      <Button variant="ghost" class="leave" disabled={busy || removing} onclick={leave}>このデバイスで解除</Button>
+      <Button variant="ghost" class="leave" disabled={busy || removing} onclick={removeAll}>全デバイスで解除</Button>
     </div>
-  </section>
+  </Section>
 </Page>
 
 <style>
   .muted {
     color: var(--text-muted);
     font-size: var(--fs-sm);
+  }
+  .state {
+    font-size: var(--fs-sm);
+    font-weight: var(--fw-semibold);
+    white-space: nowrap;
+  }
+  .state.ok {
+    color: var(--success);
+  }
+  .state.warn {
+    color: var(--warning);
+  }
+  .state.busy {
+    color: var(--accent);
+  }
+  .state.muted {
+    color: var(--text-muted);
+  }
+  .leaving {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--space-4);
   }
   :global(.btn.leave) {
     color: var(--danger);

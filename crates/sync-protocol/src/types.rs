@@ -263,6 +263,9 @@ pub struct Device {
     /// The pinohub id.
     pub id: String,
     pub name: String,
+    /// A phone or a tablet, for the screen's icon.
+    #[serde(default)]
+    pub mobile: bool,
     pub status: DeviceStatus,
     /// The files changed on the server which it does not have yet.
     pub pending: u64,

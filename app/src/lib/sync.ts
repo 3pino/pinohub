@@ -90,16 +90,73 @@ export interface SyncCheck {
   differentPaths: string[];
   localOnly: number;
   remoteOnly: number;
+  localOnlyBytes: number;
+  remoteOnlyBytes: number;
   unsyncable: number;
   tools: string[];
   /** How the folder of the share settles conflicts, when it is one already. */
   policy: ConflictPolicy | null;
 }
 
+export type DeviceStatus = 'latest' | 'syncing' | 'behind' | 'paused' | 'unknown';
+
+/** A device which has a sync folder, as the server knows it. */
+export interface Device {
+  id: string;
+  name: string;
+  /** A phone or a tablet. */
+  mobile: boolean;
+  status: DeviceStatus;
+  /** The files changed on the server which it does not have yet. */
+  pending: number;
+  /** When it was last the same as the server. */
+  syncedMs?: number;
+}
+
+/** A sync folder of the server. */
 export interface ServerFolder {
+  id: string;
+  name: string;
+  /** Under the share's `public/`. */
   path: string;
   files: number;
   bytes: number;
+  devices: Device[];
+}
+
+/** What the server says of all sync folders. */
+export interface ServerView {
+  state: ServerSyncState;
+  /** This device's id. */
+  me: string;
+  folders: ServerFolder[];
+}
+
+/** A folder of this device: as the commands take it, and as it is shown. */
+export interface Place {
+  root: string;
+  shown: string;
+}
+
+/** A file or folder of the share. */
+export interface ShareEntry {
+  name: string;
+  dir: boolean;
+  size: number;
+  modifiedMs: number;
+}
+
+/** Whose content is taken where the two sides differ when a folder is added. */
+export type JoinChoice = 'download' | 'upload';
+
+export type RevertMode = 'undo' | 'point' | 'file';
+
+export interface RevertResult {
+  /** The files which were (for a preview: would be) put back. */
+  reverted: number;
+  /** Those left as they are because they changed since. */
+  skipped: number;
+  failed: number;
 }
 
 export interface Who {
@@ -276,7 +333,45 @@ export function dateTime(ms: number, now = Date.now()): string {
   return d.getFullYear() === new Date(now).getFullYear() ? day : `${d.getFullYear()}/${day}`;
 }
 
-export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `最終同期 ${dateTime(ms)}`);
+/** `3 日前`. */
+export function ago(ms: number, now = Date.now()): string {
+  const minutes = Math.max(1, Math.floor((now - ms) / 60_000));
+  if (minutes < 60) return `${minutes} 分前`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} 時間前` : `${Math.floor(hours / 24)} 日前`;
+}
+
+export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `${ago(ms)}に同期`);
+
+/** 「MINI-S が 312 件を削除」, as the notification says it (src-tauri/src/sync/news.rs). */
+export function largeText(change: LargeChange): string {
+  const what =
+    change.changed === 0
+      ? `${change.deleted} 件を削除`
+      : change.deleted === 0
+        ? `${change.changed} 件を変更`
+        : `${change.deleted} 件を削除、${change.changed} 件を変更`;
+  if (change.who.thisDevice) return `このデバイスが ${what}`;
+  return change.who.device ? `${change.who.device} が ${what}` : `共有で ${what}`;
+}
+
+/** How another device's folder stands. */
+export function deviceState(device: Device): { text: string; tone: Tone } {
+  switch (device.status) {
+    case 'latest':
+      return { text: '最新', tone: 'ok' };
+    case 'syncing':
+      return { text: '同期中', tone: 'busy' };
+    case 'paused':
+      return { text: '一時停止中', tone: 'muted' };
+    default:
+      return device.pending > 0 ? { text: `未反映 ${device.pending} 件`, tone: 'warn' } : { text: '未確認', tone: 'muted' };
+  }
+}
+
+export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+
+export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 

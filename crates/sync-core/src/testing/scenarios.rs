@@ -583,6 +583,15 @@ pub fn share_entries_are_listed(server: Server) {
     );
     assert!(listed(&format!("{path}/none")).is_empty());
     assert!(remote.share_entries("../outside").is_err());
+
+    // a folder which is removed for all devices is named
+    assert!(remote.removed_folders().expect("removed").is_empty());
+    remote.delete_folder(&rig.folder).expect("delete");
+    assert_eq!(
+        remote.removed_folders().expect("removed"),
+        [rig.folder.clone()]
+    );
+    assert!(remote.folders().expect("folders").is_empty());
 }
 
 /// 21: the list of what is not synchronised is edited for all devices; nothing is deleted by it.

@@ -108,6 +108,10 @@ impl Remote for HttpRemote {
         Ok(json::<FolderList>(self.request(Method::GET, "/folders"))?.folders)
     }
 
+    fn removed_folders(&self) -> RemoteResult<Vec<String>> {
+        Ok(json::<FolderList>(self.request(Method::GET, "/folders"))?.removed)
+    }
+
     fn create_folder(&self, request: &CreateFolder) -> RemoteResult<FolderInfo> {
         json(self.request(Method::POST, "/folders").json(request))
     }

@@ -67,6 +67,10 @@ pub type RemoteResult<T> = Result<T, RemoteError>;
 /// The server's API (`development/sync.md`). `folder` is a sync folder's id.
 pub trait Remote: Send + Sync {
     fn folders(&self) -> RemoteResult<Vec<FolderInfo>>;
+    /// The ids of the folders which were removed for all devices. An older server names none.
+    fn removed_folders(&self) -> RemoteResult<Vec<String>> {
+        Ok(Vec::new())
+    }
     fn create_folder(&self, request: &CreateFolder) -> RemoteResult<FolderInfo>;
     fn update_folder(&self, folder: &str, request: &UpdateFolder) -> RemoteResult<FolderInfo>;
     fn delete_folder(&self, folder: &str) -> RemoteResult<()>;

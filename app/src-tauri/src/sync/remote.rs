@@ -118,6 +118,10 @@ impl Remote for LinkRemote {
         self.call(|r| r.folders())
     }
 
+    fn removed_folders(&self) -> Result<Vec<String>, RemoteError> {
+        self.call(|r| r.removed_folders())
+    }
+
     fn create_folder(&self, request: &CreateFolder) -> Result<FolderInfo, RemoteError> {
         self.call(|r| r.create_folder(request))
     }

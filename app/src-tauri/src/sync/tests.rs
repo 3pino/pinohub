@@ -9,11 +9,11 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pinohub_sync_core::protocol::api::{ChangesQuery, Choice};
+use pinohub_sync_core::protocol::api::{ChangesQuery, Choice, RevertMode};
 use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_core::protocol::{ConflictPolicy, EntryKind};
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
-use pinohub_sync_core::Triggers;
+use pinohub_sync_core::{JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
 use super::host::{Options, SyncHost};
@@ -119,7 +119,10 @@ impl Pc {
     fn add(&self, root: &Path, path: &str) -> String {
         let check = self.host().check(text(root), path).expect("check");
         let if_empty = !check.exists && check.local_files > 0;
-        assert!(self.host().add(text(root), path, if_empty).expect("add"));
+        assert!(self
+            .host()
+            .add(text(root), path, if_empty, None)
+            .expect("add"));
         self.until("added", |f| f.state == State::UpToDate).id
     }
 }
@@ -182,7 +185,7 @@ fn a_folder_is_added_synchronised_and_left() {
     let pc = Pc::new("NucBox", &server.url());
     // Nothing runs and nothing is asked while there is no folder
     assert!(pc.host().view().folders.is_empty());
-    assert_eq!(pc.host().server_state(), "ok");
+    assert_eq!(pc.host().server().state, "ok");
 
     let root = pc.root("notes");
     fs::write(root.join("a.md"), "one").unwrap();
@@ -256,7 +259,9 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     let id = first.add(&a, "notes");
 
     let b = second.root("notes");
-    assert_eq!(second.host().server_folders().unwrap()[0].path, "notes");
+    let listed = second.host().server();
+    assert_eq!(listed.folders[0].path, "notes");
+    assert_eq!(listed.folders[0].devices[0].name, "NucBox");
     let check = second.host().check(text(&b), "notes").unwrap();
     assert!(check.exists);
     assert_eq!((check.local_files, check.remote_files), (0, 1));
@@ -395,8 +400,24 @@ fn a_large_change_is_listed_and_told_once() {
     assert!(pc.host().take_large().is_empty());
     pc.end();
     pc.start();
-    pc.until("listed again", |f| !f.large.is_empty());
+    let view = pc.until("listed again", |f| !f.large.is_empty());
     assert!(pc.host().take_large().is_empty());
+
+    // The notice is closed on this device, and the deletion is still taken back
+    let change = view.large[0].id.clone();
+    pc.host().close_large(&id, &change).unwrap();
+    assert!(pc.folder().large.is_empty());
+    let counted = pc
+        .host()
+        .revert_change(&id, &change, RevertMode::Undo, None, true)
+        .unwrap();
+    assert_eq!((counted.reverted, counted.skipped), (35, 0));
+    assert_eq!(on_server(&server, &id).len(), 5);
+    pc.host()
+        .revert_change(&id, &change, RevertMode::Undo, None, false)
+        .unwrap();
+    assert_eq!(on_server(&server, &id).len(), 40);
+    eventually("back", || holds(&root.join("0.txt"), "0"));
 }
 
 #[test]
@@ -454,7 +475,7 @@ fn right_after_adding_differing_files_are_kept() {
     }
     let check = second.host().check(text(&ours), "work").unwrap();
     assert_eq!((check.different, check.different_paths.len()), (40, 40));
-    assert!(second.host().add(text(&ours), "work", false).unwrap());
+    assert!(second.host().add(text(&ours), "work", false, None).unwrap());
     second.until("added", |f| f.state == State::UpToDate && f.conflicts == 40);
     // The shared content stays, and this device's is kept as conflicts
     let shared = on_server(&server, &id);
@@ -533,11 +554,11 @@ fn a_missing_folder_and_another_server_are_said() {
     *lock(&pc.address.0) = "http://127.0.0.1:1".into();
     pc.host().sync_now(None);
     pc.until("no connection", |f| f.state == State::Offline);
-    assert_eq!(pc.host().server_state(), "offline");
+    assert_eq!(pc.host().server().state, "offline");
 
     *lock(&pc.address.0) = String::new();
     assert_eq!(pc.folder().state, State::NoServer);
-    assert_eq!(pc.host().server_state(), "unset");
+    assert_eq!(pc.host().server().state, "unset");
 }
 
 /// A server of an earlier version: every request of the sync is 404 with no body.
@@ -571,13 +592,19 @@ fn a_server_without_sync_is_said_and_nothing_is_added() {
     pc.add(&root, "notes");
 
     *lock(&pc.address.0) = old_server();
-    assert_eq!(pc.host().server_state(), "unsupported");
+    assert_eq!(pc.host().server().state, "unsupported");
+    assert_eq!(
+        pc.host().share_entries("").unwrap_err(),
+        "サーバーが未対応です"
+    );
     pc.host().sync_now(None);
     pc.until("unsupported", |f| f.state == State::Unsupported);
     assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "one");
     let other = pc.root("other");
     assert_eq!(
-        pc.host().add(text(&other), "other", true).unwrap_err(),
+        pc.host()
+            .add(text(&other), "other", true, None)
+            .unwrap_err(),
         "サーバーが未対応です"
     );
     assert!(!other.join(".pino-sync").exists());
@@ -598,7 +625,7 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
     fs::write(theirs.join("a.md"), "there").unwrap();
     other.add(&theirs, "shared");
 
-    assert!(!pc.host().add(text(&root), "shared", true).unwrap());
+    assert!(!pc.host().add(text(&root), "shared", true, None).unwrap());
     assert!(pc.host().view().folders.is_empty());
     assert!(!root.join(".pino-sync").exists());
     let check = pc.host().check(text(&root), "shared").unwrap();
@@ -632,13 +659,13 @@ fn what_was_registered_and_not_added_is_taken_back() {
     let blocked = pc.dir.path().join("data/sync/state");
     fs::create_dir_all(blocked.parent().unwrap()).unwrap();
     fs::write(&blocked, "").unwrap();
-    assert!(pc.host().add(text(&root), "first", true).is_err());
+    assert!(pc.host().add(text(&root), "first", true, None).is_err());
     assert_eq!(registered(&server), ["first"]);
     assert!(!root.join(".pino-sync").join("folder.json").exists());
     fs::remove_file(&blocked).unwrap();
 
     // Another name is added: the first one goes, and the folder is not held by it
-    assert!(pc.host().add(text(&root), "second", true).unwrap());
+    assert!(pc.host().add(text(&root), "second", true, None).unwrap());
     assert_eq!(registered(&server), ["second"]);
     pc.host().cancel_add();
     assert_eq!(registered(&server), ["second"]);
@@ -738,7 +765,9 @@ fn a_list_of_folders_which_cannot_be_read_is_not_written_over() {
     assert!(view.unreadable && view.folders.is_empty());
     let other = pc.root("other");
     assert_eq!(
-        pc.host().add(text(&other), "other", true).unwrap_err(),
+        pc.host()
+            .add(text(&other), "other", true, None)
+            .unwrap_err(),
         "同期の設定を読み込めません"
     );
 
@@ -790,6 +819,85 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
     let folder = home.join("notes");
     fs::create_dir_all(&folder).unwrap();
     host.check(text(&folder), "notes").unwrap();
+}
+
+#[test]
+fn a_download_makes_its_folder_and_takes_the_chosen_side() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::new("NucBox", &server.url());
+    let a = first.root("notes");
+    fs::write(a.join("a.md"), "there").unwrap();
+    fs::write(a.join("b.md"), "only there").unwrap();
+    let id = first.add(&a, "notes");
+
+    // The place offered may not be there yet
+    let second = Pc::new("MINI-S", &server.url());
+    let home = second.dir.path().join("home");
+    let missing = home.join("Documents").join("notes");
+    let check = second.host().check(text(&missing), "notes").unwrap();
+    assert!(check.exists && !missing.exists());
+    assert_eq!(
+        (
+            check.local_files,
+            check.remote_only,
+            check.remote_only_bytes
+        ),
+        (0, 2, 15)
+    );
+    // but only a download makes it
+    assert_eq!(
+        second
+            .host()
+            .add(text(&missing), "new", false, None)
+            .unwrap_err(),
+        "フォルダがありません"
+    );
+    assert!(!missing.exists());
+    second.add(&missing, "notes");
+    eventually("downloaded", || holds(&missing.join("a.md"), "there"));
+
+    // A third one has its own content of a file, which it chooses to send
+    let third = Pc::new("dynabook", &server.url());
+    let c = third.root("notes");
+    fs::write(c.join("a.md"), "here").unwrap();
+    let check = third.host().check(text(&c), "notes").unwrap();
+    assert_eq!(
+        (check.different, check.remote_only, check.local_only),
+        (1, 1, 0)
+    );
+    assert!(third
+        .host()
+        .add(text(&c), "notes", false, Some(JoinChoice::Upload))
+        .unwrap());
+    third.until("added", |f| f.state == State::UpToDate);
+    eventually("sent", || on_server(&server, &id)[0].1 == "here");
+    assert_eq!(fs::read_to_string(c.join("a.md")).unwrap(), "here");
+    assert!(third.folder().conflicts == 0);
+}
+
+#[test]
+fn a_folder_removed_for_all_devices_stops_everywhere_and_keeps_its_files() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::new("NucBox", &server.url());
+    let second = Pc::new("MINI-S", &server.url());
+    let a = first.root("notes");
+    fs::write(a.join("a.md"), "one").unwrap();
+    let id = first.add(&a, "notes");
+    let b = second.root("notes");
+    second.add(&b, "notes");
+
+    first.host().remove_all(&id).unwrap();
+    eventually("left", || first.host().view().folders.is_empty());
+    assert!(server.remote("observer").folders().unwrap().is_empty());
+
+    second.host().sync_now(None);
+    eventually("told", || second.host().view().folders.is_empty());
+    assert_eq!(second.host().take_removed(), ["notes"]);
+    assert!(second.host().take_removed().is_empty());
+    for root in [&a, &b] {
+        assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "one");
+        assert!(!root.join(".pino-sync").join("folder.json").exists());
+    }
 }
 
 #[test]

@@ -6,8 +6,12 @@ import type {
   ConflictDetail,
   ConflictPolicy,
   ConflictSummary,
-  ServerFolder,
-  ServerSyncState,
+  JoinChoice,
+  Place,
+  RevertMode,
+  RevertResult,
+  ServerView,
+  ShareEntry,
   SyncChange,
   SyncCheck,
   SyncProblem,
@@ -452,17 +456,21 @@ export const native = {
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
   // Pinohub Sync (a PC): folders kept the same as folders of the share (src-tauri/src/sync).
   syncStatus: () => call<SyncView>('sync_status'),
-  /** Whether the server can synchronise (asks it). */
-  syncServerState: () => call<ServerSyncState>('sync_server_state'),
-  /** The sync folders of other devices which this one can add. */
-  syncServerFolders: () => call<ServerFolder[]>('sync_server_folders'),
+  /** Whether the server can synchronise, and every sync folder it has (asks it). */
+  syncServer: () => call<ServerView>('sync_server'),
+  /** What a folder of the share holds ("": `public/` itself). */
+  syncShareEntries: (path: string) => call<ShareEntry[]>('sync_share_entries', { path }),
+  /** Where a download goes unless another folder is picked; null: there is no such place. */
+  syncDefaultFolder: (name: string) => call<Place | null>('sync_default_folder', { name }),
   /** The folder picker; null when cancelled. */
-  syncPickFolder: () => call<string | null>('sync_pick_folder'),
+  syncPickFolder: () => call<Place | null>('sync_pick_folder'),
   /** What adding `root` as `path` of the share would do; changes nothing. */
   syncCheck: (root: string, path: string) => call<SyncCheck>('sync_check', { root, path }),
   /** false: the folder of the share has files which the counts did not show; nothing was added. */
   /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
-  syncAdd: (root: string, path: string, ifEmpty: boolean) => call<boolean>('sync_add', { root, path, ifEmpty }),
+  /** `choice`: whose content is taken where the two sides differ. */
+  syncAdd: (root: string, path: string, ifEmpty: boolean, choice: JoinChoice | null) =>
+    call<boolean>('sync_add', { root, path, ifEmpty, choice }),
   syncCancelAdd: () => call<void>('sync_cancel_add'),
   syncOpen: (id: string) => call<void>('sync_open', { id }),
   /** null: every folder. */
@@ -477,6 +485,13 @@ export const native = {
   syncRevert: (id: string, token: string) => call<boolean>('sync_revert', { id, token }),
   /** Stops synchronising the folder; the files stay. */
   syncRemove: (id: string) => call<void>('sync_remove', { id }),
+  /** Unregisters the folder for every device; the files stay everywhere. */
+  syncRemoveAll: (id: string) => call<void>('sync_remove_all', { id }),
+  /** Closes the notice of a large change on this device. */
+  syncCloseLarge: (id: string, change: string) => call<void>('sync_close_large', { id, change }),
+  /** Puts back what an entry of the history changed; `preview`: only counts it. */
+  syncRevertChange: (id: string, change: string, mode: RevertMode, path: string | null, preview: boolean) =>
+    call<RevertResult>('sync_revert_change', { id, change, mode, path, preview }),
   syncProblems: (id: string) => call<SyncProblem[]>('sync_problems', { id }),
   syncConflicts: (id: string) => call<ConflictSummary[]>('sync_conflicts', { id }),
   syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),

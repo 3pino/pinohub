@@ -2,8 +2,12 @@ import { TabUi } from '@3pino/app-kit-web/shell';
 import type { Shared } from './clips';
 
 export type Tab = 'home' | 'clips' | 'sync' | 'apps' | 'settings';
-/** Sub-pages inside the sync tab (a PC), each opened from the one before. `id`: a sync folder. */
+/** Sub-pages inside the sync tab, each opened from the one before. `id`: a sync folder. `add`: a new sync folder;
+ *  `share`: choosing where it is on the share; `download`: a folder of the server onto this device. */
 export type SyncPage =
+  | { name: 'add' }
+  | { name: 'share' }
+  | { name: 'download'; id: string }
   | { name: 'folder'; id: string }
   | { name: 'conflicts'; id: string }
   | { name: 'conflict'; id: string; conflict: string }

@@ -315,6 +315,7 @@ impl Folder {
                 Device {
                     id: id.clone(),
                     name: report.name.clone(),
+                    mobile: report.mobile,
                     status: rules::device_status(
                         report.paused,
                         report.syncing,
@@ -657,6 +658,7 @@ impl Folder {
 #[derive(Clone, Default)]
 struct State {
     folders: BTreeMap<String, Folder>,
+    removed: Vec<String>,
     objects: HashMap<String, Arc<Vec<u8>>>,
     away: bool,
     next_id: u64,
@@ -1032,13 +1034,18 @@ impl Remote for MemoryRemote {
         Ok(folder.info(id))
     }
 
+    fn removed_folders(&self) -> RemoteResult<Vec<String>> {
+        Ok(lock(&self.state).removed.clone())
+    }
+
     fn delete_folder(&self, id: &str) -> RemoteResult<()> {
         let mut state = lock(&self.state);
         state
             .folders
             .remove(id)
-            .map(drop)
-            .ok_or(RemoteError::FolderNotFound)
+            .ok_or(RemoteError::FolderNotFound)?;
+        state.removed.push(id.to_owned());
+        Ok(())
     }
 
     fn changes(&self, id: &str, query: &ChangesQuery) -> RemoteResult<ChangesResponse> {
