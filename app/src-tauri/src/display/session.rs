@@ -284,7 +284,7 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
 
 /// One use. `asking`: the user's asking for a diagnosis while it goes.
 pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, String> {
-    let adb = |progress: Box<dyn Fn(u8) + Send>| async move {
+    let adb = |progress: Box<dyn Fn(u8) + Send + Sync>| async move {
         Ok(Adb::new(&tools::ensure_adb(progress).await?))
     };
     run_with(report, asking, adb).await
@@ -297,7 +297,7 @@ pub(super) async fn run_with<F, Fut>(
     make_adb: F,
 ) -> Result<DeviceLeft, String>
 where
-    F: FnOnce(Box<dyn Fn(u8) + Send>) -> Fut,
+    F: FnOnce(Box<dyn Fn(u8) + Send + Sync>) -> Fut,
     Fut: std::future::Future<Output = Result<Adb, String>>,
 {
     // The desktop is watched from the start to a minute after the end (`desktop.rs`)
