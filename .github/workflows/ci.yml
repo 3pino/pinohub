@@ -56,6 +56,12 @@ jobs:
           project-path: app
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           gradle-tests: :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
+      # temporary: the APK for the emulator checks
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk-for-emulator
+          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
+          retention-days: 3
 
   # Pinohub Sync（デバイスのエンジンと、サーバーと共通の型）。詳しくは development/sync.md
   sync:
