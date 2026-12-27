@@ -1,23 +1,25 @@
-//! A device on USB as an extra screen of this PC (development/display.md). Windows now; Wayland after.
+//! A device on USB as an extra screen of this PC (development/display.md): on Windows, and on KDE Plasma 6
+//! (Wayland). Other Linux desktops are not supported (`supported`).
 //!
-//! The steps are in `session` (Windows). This module keeps the state the screen shows and the commands:
-//! `display_status`, `display_start`, `display_stop`, `display_diagnose`, `display_diagnose_stop`, `display_options`,
-//! `display_dialog_requested`.
+//! The steps are in `session`; what of them is of one OS is in `windows` and `linux` (`host`). This module keeps the
+//! state the screen shows and the commands: `display_status`, `display_start`, `display_stop`, `display_diagnose`,
+//! `display_diagnose_stop`, `display_options`, `display_dialog_requested`, `display_pen_permit`.
 //!
 //! - `protocol`: what goes over the USB cable (the Kotlin side is `display/DisplayProtocol.kt`)
 //! - `options`: the size and the rate of the picture, as the user chose them
-//! - `touch`, `inject`: the touches of the device as the PC's mouse
-//! - `settle`, `repaint`: the last picture of a change is made again until it is sharp
-//! - `measure`, `measure_run`, `canvas`: the measurement of the delay, when the user asks for a diagnosis
-//! - `encoder`: ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
-//! - `vdd`: the virtual monitor (the Virtual Display Driver)
-//! - `usb`, `offer`, `toast`: the question, when a device with USB debugging is joined, whether it is to be the
-//!   extra screen (on this PC: a toast; on the device: a notification)
+//! - `touch`, `pen`, `inject` (Windows), `linux/input` and `linux/tablet`: the touches and the pen of the device as
+//!   the PC's input
+//! - `settle`: the last picture of a change is made again until it is sharp (Windows: `repaint`)
+//! - `measure`, `measure_run`, `canvas`: the measurement of the delay, when the user asks for a diagnosis (Windows)
+//! - `encoder`: the bitrate and ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
+//! - `vdd`: the size of the virtual monitor, and on Windows the monitor itself (the Virtual Display Driver)
+//! - `usb`, `offer`, `toast` (Windows) or `linux/notify`: the question, when a device with USB debugging is joined,
+//!   whether it is to be the extra screen (on this PC: a notification; on the device: a notification)
 //! - `control`: the line the device uses to ask this PC to start, from its own dialog
-//! - `log`: `display.log`; `desktop`: whether the desktop answers, while it is used and after; `diagnose`: the
-//!   report's part about the extra screen
+//! - `log`: `display.log`; `desktop`: whether the desktop answers, while it is used and after (Windows); `diagnose`:
+//!   the report's part about the extra screen
 
-// What is only for Windows (the session and what it uses) is not used on another OS
+// What is of one OS only is not used on the other
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod adb;
@@ -28,6 +30,8 @@ mod desktop;
 pub mod diagnose;
 mod encoder;
 mod inject;
+#[cfg(target_os = "linux")]
+mod linux;
 pub(crate) mod log;
 mod measure;
 #[cfg(windows)]
@@ -38,7 +42,6 @@ mod pen;
 mod protocol;
 #[cfg(windows)]
 mod repaint;
-#[cfg(windows)]
 mod session;
 mod settle;
 #[cfg(windows)]
@@ -47,6 +50,13 @@ mod tools;
 mod touch;
 mod usb;
 pub(crate) mod vdd;
+#[cfg(windows)]
+mod windows;
+
+#[cfg(target_os = "linux")]
+use linux as host;
+#[cfg(windows)]
+use windows as host;
 
 use options::Options as Chosen;
 use serde::Serialize;
@@ -56,6 +66,15 @@ use tauri::{AppHandle, Emitter, State};
 use tokio::sync::watch;
 
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+
+/// Whether this PC can have an extra screen: Windows, or a Linux desktop that gives the app what it needs (KDE
+/// Plasma 6 on Wayland).
+pub fn supported() -> bool {
+    #[cfg(windows)]
+    return true;
+    #[cfg(target_os = "linux")]
+    return linux::supported();
+}
 
 /// What the session tells while it goes.
 pub enum Update {
@@ -92,8 +111,13 @@ pub struct Asking {
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// This PC can do it (Windows).
+    /// This PC can do it (`supported`).
     pub supported: bool,
+    /// This PC cannot, and a device with USB debugging is on the cable: the list of devices has the button that says
+    /// so.
+    pub cabled: bool,
+    /// The pen of the device can be a pen on this PC once the user allows it (`display_pen_permit`).
+    pub pen_permit: bool,
     /// `off`, `preparing`, `running`, `error`.
     pub state: &'static str,
     /// `preparing`: the step; `running`: the device; `error`: why.
@@ -115,7 +139,9 @@ pub struct Status {
 impl Status {
     fn new(state: &'static str, message: impl Into<String>) -> Self {
         Self {
-            supported: cfg!(windows),
+            supported: supported(),
+            cabled: false,
+            pen_permit: false,
             state,
             message: message.into(),
             progress: if state == "running" { 100 } else { 0 },
@@ -188,6 +214,11 @@ impl Display {
             status
         };
         status.joined = self.joined.addresses();
+        #[cfg(target_os = "linux")]
+        {
+            status.cabled = !status.supported && !usb::adb_interfaces().is_empty();
+            status.pen_permit = status.supported && !linux::pen_allowed();
+        }
         status
     }
 
@@ -286,10 +317,13 @@ impl Display {
     }
 
     /// Starts a session; nothing happens when one is going.
-    #[cfg(windows)]
     pub fn start(&self) {
+        if !supported() {
+            self.inner.lock().unwrap().status = Status::new("error", "未対応");
+            return;
+        }
         // The question whether to start is answered
-        toast::hide();
+        offer::answered();
         let (stop, mut stopped) = watch::channel(false);
         let (generation, asking) = {
             let mut inner = self.inner.lock().unwrap();
@@ -351,12 +385,6 @@ impl Display {
         }
         inner.status = status;
         inner.stop = None;
-    }
-
-    #[cfg(not(windows))]
-    pub fn start(&self) {
-        let mut inner = self.inner.lock().unwrap();
-        inner.status = Status::new("error", "この OS では使用できません");
     }
 
     /// Ends the session that is going. The screen shows `off` when it is over.
@@ -438,27 +466,42 @@ pub fn display_dialog_requested() -> Requested {
     }
 }
 
-/// The line for the device's dialog, and (Windows) the question when a device is joined.
+/// The line for the device's dialog, and the question when a device is joined.
 pub fn start_background(app: &AppHandle, display: Display) {
+    use tauri::Manager;
     let _ = display.app.set(app.clone());
-    #[cfg(windows)]
-    {
-        use tauri::Manager;
-        // This PC's address on the tailnet: the device is told, to know which of its devices is this PC
-        let tunnel = app
-            .try_state::<crate::tunnel::Tunnel>()
-            .map(|t| t.inner().clone());
-        let own: control::Own = Arc::new(move || {
-            tunnel
-                .as_ref()
-                .map(|t| t.status().self_ip)
-                .filter(|ip| !ip.is_empty())
-                .into_iter()
-                .collect()
+    let tunnel = app
+        .try_state::<crate::tunnel::Tunnel>()
+        .map(|t| t.inner().clone());
+    // Asked off the main thread: a Linux desktop is asked what it gives the app
+    let app = app.clone();
+    let _ = std::thread::Builder::new()
+        .name("pinohub-display".into())
+        .spawn(move || {
+            if !supported() {
+                return;
+            }
+            // This PC's address on the tailnet: the device is told, to know which of its devices is this PC
+            let own: control::Own = Arc::new(move || {
+                tunnel
+                    .as_ref()
+                    .map(|t| t.status().self_ip)
+                    .filter(|ip| !ip.is_empty())
+                    .into_iter()
+                    .collect()
+            });
+            let control_port = control::start(display, own);
+            offer::watch(app, control_port);
         });
-        let control_port = control::start(display, own);
-        offer::watch(app.clone(), control_port);
-    }
+}
+
+/// The user allows the pen of the device to be a pen on this PC (Linux: a password dialog of the desktop). Blocks.
+#[tauri::command]
+pub async fn display_pen_permit() -> Result<(), String> {
+    #[cfg(target_os = "linux")]
+    return session::blocking(linux::permit_pen).await?;
+    #[cfg(windows)]
+    return Err("この OS では不要です".to_string());
 }
 
 #[tauri::command]
@@ -473,7 +516,6 @@ pub fn display_options() -> Chosen {
 }
 
 /// What a screen shows of an error: the first line, short (adb can say a whole stack trace).
-#[cfg_attr(not(windows), allow(dead_code))]
 fn one_line(message: &str) -> String {
     let line = message.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let line = line.trim();
@@ -500,7 +542,7 @@ mod tests {
     fn it_is_off_until_started() {
         let display = Display::new();
         assert_eq!(display.status().state, "off");
-        assert_eq!(display.status().supported, cfg!(windows));
+        assert_eq!(display.status().supported, supported());
     }
 
     #[test]

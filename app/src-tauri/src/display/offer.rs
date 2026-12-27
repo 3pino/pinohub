@@ -57,11 +57,18 @@ fn arrived(app: &AppHandle, control_port: Option<u16>) {
     }
     #[cfg(windows)]
     super::toast::show(app);
+    #[cfg(not(windows))]
+    let _ = app;
     tell_in_background(control_port, true, true);
 }
 
 fn gone() {
     super::log::line("the last device with USB debugging was taken out");
+    answered();
+}
+
+/// The question is answered (or there is nothing to ask of): what asked goes.
+pub fn answered() {
     #[cfg(windows)]
     super::toast::hide();
 }
