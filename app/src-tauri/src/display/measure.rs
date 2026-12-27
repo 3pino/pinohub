@@ -990,6 +990,7 @@ mod tests {
                 send: Some(3.0),
                 decode: Some(8.0),
                 show: Some(15.0),
+                decoded: Some(35.0),
             }]
         );
         let run = Run {
