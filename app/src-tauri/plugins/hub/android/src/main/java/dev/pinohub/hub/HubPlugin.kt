@@ -160,6 +160,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun getSettings(invoke: Invoke) = core(invoke, "get_settings")
 
+    /** Takes in what changed in the shared copy of the settings. Resolves `{ changed, unreadable }`. */
+    @Command
+    fun syncSettings(invoke: Invoke) = core(invoke, "sync_settings")
+
     /** Saves the settings; a running service restarts when the tunnel options changed. Resolves `{ restarted }`. */
     @Command
     fun setSettings(invoke: Invoke) {

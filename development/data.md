@@ -69,6 +69,15 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 - ファイルの使えない値は、そのまま残して写しの値を使う。JSON として読めないファイルは、写しから作り直す（`settings.jsonc` と `device.json` は `.broken-<時刻>` に残す）。
 - 写しのみに持つ値: `wantRunning`、受信した番号（`push_last_seq`）、回復の状態、終了の理由、通信テストの結果、受け渡し中の共有とサーバーのアドレス。
 
+### 共有ストレージのコピー
+
+全ファイルへのアクセスの許可があるときは、`/storage/emulated/0/.3pino-works/pinohub/settings.jsonc` に `settings.jsonc` のコピーを置く（Android 11 以降。`data/SharedCopy.kt` と tauri-kit の `tauri-plugin-shared-settings`）。2 つを比べてそろえる方法は tauri-kit の README。
+
+- コピーするのは、`onboarded` を除く `settings.jsonc` の項目。`secrets/`・`local/`・`logs/` はコピーしない。
+- 取り込む値は、画面で保存できる値のみ（`DataFolder.sharedSpec`）。項目を足すときは `ITEMS` に足す。
+- そろえるのは、コアのプロセスの開始時、画面を開いたときと戻ったとき（`sync_settings`）、画面で保存した後。
+- 取り込んだ値は、画面で保存したときと同じように反映する（接続先が変われば接続し直し、tailnet の設定が変わればサービスを再起動する）。VPN の同意が必要な変更でまだ同意が無い場合は再起動せず、画面からの次の起動で反映する。
+
 ### 旧版からの移行
 
 コアのプロセス（`dev.pinohub.app`）の開始時に、`Hub.init` で 1 回だけ行う。`CoreProvider` の作成時に走るので、サービス、レシーバー、画面の呼び出しより先に終わる。画面のプロセス（`:ui`）は `CoreProvider` を通して読むのみで、ファイルを触らない。

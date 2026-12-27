@@ -6,6 +6,7 @@ permissions = [
   "allow-status",
   "allow-get-settings",
   "allow-set-settings",
+  "allow-sync-settings",
   "allow-start",
   "allow-stop",
   "allow-restart",

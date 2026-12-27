@@ -3,6 +3,7 @@ const COMMANDS: &[&str] = &[
     "status",
     "get_settings",
     "set_settings",
+    "sync_settings",
     "start",
     "stop",
     "restart",

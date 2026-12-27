@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import CircleX from '@lucide/svelte/icons/circle-x';
@@ -29,6 +29,14 @@
     void hub.refresh();
     if (!settings.value) await settings.load();
     if (settings.value) draft = { ...settings.value };
+  });
+
+  // The settings file was changed outside the screen: the form takes the new values
+  let revision = settings.revision;
+  $effect(() => {
+    if (settings.revision === revision) return;
+    revision = settings.revision;
+    untrack(() => settings.value && (draft = { ...settings.value }));
   });
 
 

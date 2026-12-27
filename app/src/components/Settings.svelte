@@ -20,7 +20,7 @@
   import { copyButtonDescription } from '../lib/copyStatus';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
-  import { ANDROID_SETTINGS, hubSettings, isAndroid, native, type CopyButtonStatus } from '../lib/native';
+  import { ANDROID_SETTINGS, hubSettings, isAndroid, native, SETTINGS_FILE_ACCESS, type CopyButtonStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import AndroidDisplay from './AndroidDisplay.svelte';
@@ -101,6 +101,9 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
+  const androidSettings = $derived(
+    (status?.sdk ?? 0) >= 30 ? [...ANDROID_SETTINGS, SETTINGS_FILE_ACCESS] : ANDROID_SETTINGS,
+  );
   // A PC: what is still to be allowed for the tailnet (said by its row, whose icon takes the error color)
   const approval = $derived.by(() => {
     const problem = pcTunProblem(hub.pcTunnel);
@@ -187,10 +190,14 @@
               {/snippet}
             </SettingRow>
             <SettingChecks
-              items={ANDROID_SETTINGS}
+              items={androidSettings}
               backend={hubSettings}
               notify={(text, kind) => ui.toast(text, kind)}
-              onchange={() => void hub.refresh()}
+              onchange={() => {
+                void hub.refresh();
+                // 全ファイルへのアクセスが付いたら、設定ファイルをすぐにそろえる
+                void settings.takeFileChanges();
+              }}
             />
           {/if}
         </Section>

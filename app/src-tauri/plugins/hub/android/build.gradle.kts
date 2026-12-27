@@ -45,6 +45,8 @@ dependencies {
     // The apps' work before they are updated, and opening them again (installer/): tauri-kit's
     // tauri-plugin-update-restart
     implementation(project(":tauri-plugin-update-restart"))
+    // The copy of the settings in the shared storage (data/SharedCopy.kt): tauri-kit's tauri-plugin-shared-settings
+    implementation(project(":tauri-plugin-shared-settings"))
     // The diagnostic log (diag/, AppLog): tauri-kit's tauri-plugin-diag
     implementation(project(":tauri-plugin-diag"))
     implementation("dev.rikka.shizuku:api:${versions.getProperty("shizuku")}")
