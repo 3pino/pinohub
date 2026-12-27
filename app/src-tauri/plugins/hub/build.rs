@@ -53,6 +53,8 @@ const COMMANDS: &[&str] = &[
     "display_stop",
     "display_options",
     "display_dialog_requested",
+    "permissions",
+    "take_permission_request",
 ];
 
 fn main() {

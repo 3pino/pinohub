@@ -140,6 +140,12 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
+        <!-- Every 15 minutes: the notices of missing permissions, for Pinohub and the apps (permissions/PermissionNotices.kt) -->
+        <service
+            android:name="dev.pinohub.hub.permissions.PermissionJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
         <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver
             android:name="dev.pinohub.hub.push.ClipActions"

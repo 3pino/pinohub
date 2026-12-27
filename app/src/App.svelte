@@ -26,6 +26,7 @@
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
   import { onPcSettingsChanged } from './lib/pcSettings';
+  import { permissions } from './lib/permissions.svelte';
   import { settings } from './lib/settings.svelte';
   import { sync } from './lib/syncState.svelte';
   import { ui, type Tab } from './lib/ui.svelte';
@@ -124,6 +125,18 @@
     return () => document.removeEventListener('visibilitychange', take);
   });
 
+  // Android: the permissions the features in use need (the Settings tab's mark); a permission notice opens their rows.
+  onMount(() => (isAndroid ? permissions.start(() => ui.showPermissions()) : undefined));
+  // Read again after what can change what is needed. A derived value: the status is read every few seconds, and only a
+  // change of these asks again
+  const needs = $derived(
+    [hub.status?.state, hub.status?.onboarded, settings.value?.startOnBoot, ui.tab, ui.onboarding].join(),
+  );
+  $effect(() => {
+    void needs;
+    if (isAndroid) untrack(() => void permissions.refresh());
+  });
+
   // An app can hand over the server address it used to keep (`pinohub://setup`): ask when pinohub comes to the front.
   onMount(() => {
     if (!isAndroid) return;
@@ -212,7 +225,8 @@
     const problem = pcTunProblem(hub.pcTunnel);
     return problem?.approve ? problem.name : null;
   });
-  const settingsAlert = $derived(approval ?? (showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null));
+  const lacking = $derived(permissions.missing.length > 0 ? '権限' : null);
+  const settingsAlert = $derived(approval ?? lacking ?? (showUpdateBadge(updater.state) ? UPDATE_BADGE_LABEL : null));
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
@@ -262,7 +276,7 @@
       label="ナビゲーション"
       {items}
       selected={ui.tab}
-      onselect={(id) => ui.selectTab(id as Tab)}
+      onselect={(id) => (id === 'settings' && lacking ? ui.showPermissions() : ui.selectTab(id as Tab))}
     />
   </div>
 {/if}

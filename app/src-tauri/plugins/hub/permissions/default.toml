@@ -56,4 +56,6 @@ permissions = [
   "allow-display-stop",
   "allow-display-options",
   "allow-display-dialog-requested",
+  "allow-permissions",
+  "allow-take-permission-request",
 ]
