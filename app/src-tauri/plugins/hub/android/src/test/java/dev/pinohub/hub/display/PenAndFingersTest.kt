@@ -110,6 +110,30 @@ class PenAndFingersTest {
     }
 
     @Test
+    fun whileTheHandStaysNothingThatComesDownIsAFinger() {
+        pens.finger(down, 0, 10, 10)
+        pens.penDown(at(5))
+        pens.penUp(at(5), canceled = false)
+        // No hover comes while the hand is down
+        pens.gone()
+        pens.finger(down, 1, 20, 20)
+        pens.finger(up, 0, 10, 10)
+        // The second part of the hand is still there
+        pens.finger(down, 2, 30, 30)
+        pens.finger(up, 1, 20, 20)
+        pens.finger(up, 2, 30, 30)
+        pens.finger(down, 3, 40, 40)
+        assertEquals(listOf("T 0 10", "T 3 10", "P 0 5", "P 2 5", "P 5 5", "T 0 40"), told())
+        // A gesture that starts has nothing of an old hand, whatever was lost
+        pens.penDown(at(6))
+        pens.penUp(at(6), canceled = false)
+        pens.gone()
+        pens.start()
+        pens.finger(down, 4, 50, 50)
+        assertEquals(listOf("T 3 40", "P 0 6", "P 2 6", "P 5 6", "T 0 50"), told())
+    }
+
+    @Test
     fun aCancelTakesTheContactsBackAndLeavesAHoverAlone() {
         pens.hover(at(1))
         pens.cancel()
