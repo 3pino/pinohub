@@ -1955,10 +1955,17 @@ pub fn an_emptied_share_waits_and_keeps_what_is_added(server: Server) {
 /// The server goes back to what it was before both devices' files became `newer`.
 fn roll_back_after(rig: &Rig, a: &mut Device, b: &mut Device, count: usize) {
     let snapshot = rig.server.snapshot();
+    let old = rig.share();
     numbered(a, count, "newer");
     a.sync_ok();
     b.sync_ok();
     rig.server.restore(snapshot);
+    // the share goes back with the database
+    for (path, content) in &old {
+        let server = &rig.server;
+        server.share_write_unnoticed(&rig.folder, path, content.as_bytes());
+    }
+    rig.server.share_notice(&rig.folder);
 }
 
 /// 1, 6: an "undo" which is stopped half way is finished; the rest is not sent or applied.

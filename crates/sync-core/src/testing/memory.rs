@@ -515,10 +515,17 @@ impl Folder {
             }
         }
         for (path, content) in std::mem::take(&mut self.unread) {
-            assert!(
-                self.put_file(&path, content, author("", Via::Share)),
-                "cannot read {path}"
-            );
+            // written again as it was
+            let same = self.live(&path).is_some_and(|e| {
+                let data = |c: &Content| (c.hash.clone(), c.executable);
+                e.content.as_ref().map(data) == Some(data(&content))
+            });
+            if !same {
+                assert!(
+                    self.put_file(&path, content, author("", Via::Share)),
+                    "cannot read {path}"
+                );
+            }
         }
     }
 
