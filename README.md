@@ -34,6 +34,10 @@
 
 AdGuard と AdGuard VPN は、[AdGuard](https://adguard.com/ja/adguard-android/overview.html) と [AdGuard VPN](https://adguard-vpn.com/ja/android/overview.html) の公式サイトの APK をインストールします。更新は、それぞれのアプリが行います。
 
+#### 設定ファイル
+
+「設定」→「Android の設定」→「Android の権限」ですべてのファイルへのアクセスを許可すると、内部ストレージの `.3pino-works/pinohub/settings.jsonc` にも設定を保存します（Android 11 以降）。ファイルアプリで見る・編集する・コピーすることができます。編集した内容は、Pinohub を開いたときに反映されます。認証キーとパスワードは保存しません。
+
 ### PC（Linux・Windows）
 
 Linux は `.deb`、Windows は `x64-setup.exe` をインストールします。

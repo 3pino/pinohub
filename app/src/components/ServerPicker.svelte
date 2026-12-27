@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import CircleCheck from '@lucide/svelte/icons/circle-check';
   import Search from '@lucide/svelte/icons/search';
@@ -43,6 +43,13 @@
   });
 
   const server = $derived(hub.server);
+  // Android: the settings file was changed outside the screen
+  let revision = settings.revision;
+  $effect(() => {
+    if (settings.revision === revision) return;
+    revision = settings.revision;
+    untrack(() => (url = settings.value?.serverUrl ?? url));
+  });
   // A PC: the saved address can change under this screen (settings.jsonc was edited)
   const savedUrl = $derived(isAndroid ? undefined : hub.server?.url);
   $effect(() => {

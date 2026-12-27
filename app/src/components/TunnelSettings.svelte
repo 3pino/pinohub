@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import Info from '@lucide/svelte/icons/info';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
@@ -33,6 +33,14 @@
   onMount(async () => {
     if (!settings.value) await settings.load();
     if (settings.value) fill(settings.value);
+  });
+
+  // The settings file was changed outside the screen: the form takes the new values
+  let revision = settings.revision;
+  $effect(() => {
+    if (settings.revision === revision) return;
+    revision = settings.revision;
+    untrack(() => settings.value && fill(settings.value));
   });
 
   // From the least battery use to the most.
