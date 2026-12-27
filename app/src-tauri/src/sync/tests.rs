@@ -425,7 +425,7 @@ fn an_emptied_folder_waits_and_can_be_undone() {
 #[test]
 fn many_deletions_are_not_asked_about_and_are_taken_back_from_the_history() {
     let server = HttpMemoryServer::start();
-    let mut pc = Pc::new("NucBox", &server.url());
+    let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("work");
     for n in 0..40 {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
