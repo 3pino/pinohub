@@ -89,6 +89,7 @@ impl Pc {
             changed: Arc::new(|| {}),
             gate: Gate::new(move || *held.lock().unwrap()),
             after_sleep: false,
+            system: None,
         }));
     }
 
@@ -1012,6 +1013,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
         changed: Arc::new(|| {}),
         gate: Gate::default(),
         after_sleep: false,
+        system: None,
     });
     // The unified folder, the old ones (the tailnet's keys were there) and a folder which holds them
     for refused in [

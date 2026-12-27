@@ -173,6 +173,7 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         }),
         gate: Gate::default(),
         after_sleep: true,
+        system: None,
     });
     app.manage(SyncApp {
         app: app.clone(),

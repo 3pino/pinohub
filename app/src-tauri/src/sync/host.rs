@@ -75,6 +75,9 @@ pub(crate) struct Options {
     pub gate: Gate,
     /// Synchronise after the computer slept (a PC; Android has its own triggers).
     pub after_sleep: bool,
+    /// Android: the storage the system runs from. A sync leaves room free there, and may fill a card which is
+    /// not it. None (a PC): room is left free wherever a folder is.
+    pub system: Option<PathBuf>,
 }
 
 struct Folder {
@@ -647,6 +650,9 @@ impl Inner {
         let mut config = EngineConfig::new(id, root, self.store.state_db(id), &self.options.device);
         config.quiet = self.options.quiet;
         config.gate = self.options.gate.clone();
+        if self.options.system.as_ref().is_some_and(|system| !root.starts_with(system)) {
+            config.reserve_bytes = 0;
+        }
         config
     }
 

@@ -199,6 +199,7 @@ fn start(config: Config, bridge: Arc<Bridge>) {
         }),
         gate: Gate::new(move || gate.gate()),
         after_sleep: false,
+        system: Some(config.home.clone()),
     });
     let told_file = config.dir.join(TOLD_FILE);
     let told = fs::read(&told_file)
