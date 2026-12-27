@@ -64,6 +64,8 @@ export interface HubStatus {
   lastError: string;
   coreVersion: string;
   version: string;
+  /** Android's API level. */
+  sdk?: number;
   proxyPort: number;
   notifications: boolean;
   batteryUnrestricted: boolean;
@@ -315,6 +317,8 @@ function install<T>(cmd: string, args: Record<string, unknown>, options: Install
 export const native = {
   status: () => call<HubStatus>('status'),
   getSettings: () => call<HubSettings>('get_settings'),
+  /** Android: takes in what changed in the shared copy of the settings file. */
+  syncSettings: () => call<{ changed: boolean; unreadable: boolean }>('sync_settings'),
   /** Resolves whether the running service restarted with the new settings. */
   setSettings: (s: HubSettings) => call<{ restarted: boolean }>('set_settings', { ...s }),
   start: (opts?: { allowVpn?: boolean }) => call<void>('start', { allowVpn: opts?.allowVpn ?? true }),
@@ -496,6 +500,9 @@ export const ANDROID_SETTINGS: { id: SettingId; name: string }[] = [
   { id: 'notifications', name: '通知' },
   { id: 'battery', name: '電池の最適化から除外' },
 ];
+
+/** In the settings only (not needed by the setup): the settings file in the shared storage, Android 11 and later. */
+export const SETTINGS_FILE_ACCESS: { id: SettingId; name: string } = { id: 'all_files', name: 'すべてのファイルへのアクセス' };
 
 /** app-kit-web's SettingChecks through the hub's core (the screen's process has no Shizuku binder). */
 export const hubSettings: SettingsBackend = {

@@ -12,6 +12,7 @@ import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.copy.CopyFeature
 import dev.pinohub.hub.data.DataFolder
+import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
@@ -60,7 +61,7 @@ object CoreApi {
     /** The latest-release lookups of the catalog run side by side. */
     private val lookups = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-lookup").apply { isDaemon = true } }
 
-    /** The methods that save a setting: the unified folder's files follow (DataFolder). */
+    /** The methods that save a setting: the unified folder's files (DataFolder) and the shared copy follow. */
     private val SAVES = setOf(
         "set_settings", "set_beta", "set_onboarded", "set_copy_button", "display_start", "adguard_read",
         "grant_with_shizuku",
@@ -72,13 +73,17 @@ object CoreApi {
         return try {
             answer(ctx, method, a)
         } finally {
-            if (method in SAVES) DataFolder.sync(ctx)
+            if (method in SAVES) {
+                DataFolder.sync(ctx)
+                SharedCopy.sync(ctx)
+            }
         }
     }
 
     private fun answer(ctx: Context, method: String, a: JSONObject): JSONObject = when (method) {
         "status" -> status(ctx)
         "get_settings" -> getSettings(ctx)
+        "sync_settings" -> SharedCopy.forScreen(ctx)
         "set_settings" -> setSettings(ctx, a)
         "own_vpn" -> JSONObject().put("ownVpn", TunnelSettings(ctx).effectiveOptions.ownVpn)
         "always_on_vpn" -> alwaysOnVpn(ctx)
@@ -170,6 +175,7 @@ object CoreApi {
         out.put("lastError", TunnelService.lastError)
         out.put("coreVersion", TunnelService.coreVersion())
         out.put("version", Hub.versionName())
+        out.put("sdk", Build.VERSION.SDK_INT)
         out.put("proxyPort", o.proxyPort)
         out.put("notifications", notificationsAllowed(ctx))
         out.put("batteryUnrestricted", batteryUnrestricted(ctx))

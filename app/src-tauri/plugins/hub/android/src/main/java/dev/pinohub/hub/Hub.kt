@@ -5,6 +5,7 @@ import android.content.Context
 import android.net.ConnectivityManager
 import android.os.Build
 import dev.pinohub.hub.data.DataFolder
+import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.installer.Installer
 import java.io.File
@@ -56,6 +57,8 @@ object Hub {
             }
             runCatching { dev.pinohub.hub.copy.CopyFeature.init(app) }
                 .onFailure { AppLog.w("CopyFeature", "could not observe Shizuku", it) }
+            // What was changed in the shared copy of the settings while the core was not running
+            SharedCopy.sync(app)
         }
     }
 

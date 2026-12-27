@@ -26,6 +26,7 @@
   import { isAndroid, native } from './lib/native';
   import { openExternal } from './lib/open';
   import { onPcSettingsChanged } from './lib/pcSettings';
+  import { settings } from './lib/settings.svelte';
   import { sync } from './lib/syncState.svelte';
   import { ui, type Tab } from './lib/ui.svelte';
   import { updater } from './lib/updater.svelte';
@@ -110,6 +111,17 @@
     },
     openExternal,
     confirmLayer: { request: () => ui.shell.confirmReq, pushLayer: (close) => ui.pushLayer(close) },
+  });
+
+  // Android: what was changed in the settings file (.3pino-works/pinohub/) is taken in when pinohub comes to the front.
+  onMount(() => {
+    if (!isAndroid) return;
+    const take = () => {
+      if (document.visibilityState === 'visible') void settings.takeFileChanges();
+    };
+    take();
+    document.addEventListener('visibilitychange', take);
+    return () => document.removeEventListener('visibilitychange', take);
   });
 
   // An app can hand over the server address it used to keep (`pinohub://setup`): ask when pinohub comes to the front.

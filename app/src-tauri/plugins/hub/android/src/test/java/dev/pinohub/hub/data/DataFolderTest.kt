@@ -561,6 +561,42 @@ class DataFolderTest {
         assertTrue(app.contains("android:fullBackupContent=\"@xml/pinohub_backup_rules\""))
     }
 
+    @Test
+    fun theSharedCopySeesWhatTheScreenSavedAndItsChangesReachTheApp() {
+        start()
+        tunnel.values["server_url"] = "http://100.1.2.3:8100"
+
+        val result = folder().syncWith { file ->
+            assertEquals(settings, file)
+            assertEquals("http://100.1.2.3:8100", json(file).getString("server_url"))
+            file.writeText(json(file).put("server_url", "http://100.9.9.9:8100").toString())
+            "shared"
+        }
+
+        assertEquals("shared", result)
+        assertEquals("http://100.9.9.9:8100", tunnel.values["server_url"])
+    }
+
+    @Test
+    fun nothingIsSharedBeforeTheMove() {
+        assertNull(folder().syncWith { "shared" })
+    }
+
+    @Test
+    fun onlySettingsAreSharedAndOnlyValuesTheScreenCouldSaveAreTaken() {
+        val valid = DataFolder.sharedSpec.items.associate { it.path to it.valid }
+        assertTrue("server_url" in valid && "tunnel.hostname" in valid && "copy_auto_send" in valid)
+        for (path in listOf("onboarded", "authKey", "exitPassword", "device_id", "autostart")) {
+            assertFalse(path, path in valid)
+        }
+        assertTrue(valid.getValue("tunnel.proxyPort")(java.math.BigDecimal(1081)))
+        assertFalse(valid.getValue("tunnel.proxyPort")(java.math.BigDecimal(80)))
+        assertTrue(valid.getValue("server_url")("http://100.1.2.3:8100"))
+        assertFalse(valid.getValue("server_url")("100.1.2.3:8100"))
+        assertFalse(valid.getValue("beta")("true"))
+        assertEquals("", JSONObject(DataFolder.sharedSpec.defaults).getString("server_url"))
+    }
+
     private fun mode(file: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath()))
 
     /** As much of a Context as TunnelSettings' stored values need. */
