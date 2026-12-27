@@ -782,9 +782,9 @@ impl Inner {
             }
         }
         // The server tells the other devices of a large change; this one asks, to show it too
-        let sent = result.as_ref().map_or(0, |r| {
-            u64::from(r.uploaded) + u64::from(r.deleted_remote)
-        });
+        let sent = result
+            .as_ref()
+            .map_or(0, |r| u64::from(r.uploaded) + u64::from(r.deleted_remote));
         if sent > 0 && folder.sent_lately(sent, now_ms()) >= rules::LARGE_CHANGE {
             if let Ok(folders) = folder.remote.folders() {
                 if let Some(info) = folders.into_iter().find(|f| f.id == folder.id) {

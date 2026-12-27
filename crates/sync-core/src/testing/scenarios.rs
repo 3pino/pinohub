@@ -500,7 +500,7 @@ pub fn taking_back_leaves_what_is_excluded(server: Server) {
 /// 1: what was read of a file before it was received again is not taken for what is there now.
 /// Windows shows two versions of one size and time alike, which would send the old one back.
 pub fn a_received_file_is_read_again(server: Server) {
-    // b tells files apart as on Windows; a, which makes the changes, sees each of them
+    // b tells files apart as on Windows
     let sync_b = |b: &mut Device| {
         let _as_windows = super::as_on_windows();
         b.sync_ok()
@@ -521,8 +521,35 @@ pub fn a_received_file_is_read_again(server: Server) {
     sync_b(&mut b);
     // reads what it received
     sync_b(&mut b);
-    write(&a, "two");
-    assert_eq!(a.sync_ok().uploaded, 1);
+    // another version of the same size and time, from a device which is not one of these: a
+    // device on Windows would not see it in its own file either
+    let content = NewContent {
+        hash: hash::hash_bytes(b"two"),
+        size: 3,
+        executable: false,
+        modified_ms: time.duration_since(UNIX_EPOCH).expect("time").as_millis() as i64,
+        edit_age_ms: None,
+    };
+    let remote = rig.remote();
+    remote
+        .upload(
+            &rig.folder,
+            &content.hash,
+            content.size,
+            Box::new(&b"two"[..]),
+        )
+        .expect("upload");
+    let op = Op::Put {
+        path: "n.md".into(),
+        base: Some(rig.entries()["n.md"].version.clone()),
+        content,
+    };
+    let request = CommitRequest {
+        device: "other".into(),
+        ops: vec![op],
+        allow_mass_change: false,
+    };
+    remote.commit(&rig.folder, &request).expect("commit");
     assert_eq!(sync_b(&mut b).downloaded, 1);
     let again = sync_b(&mut b);
     assert_eq!(again.uploaded, 0, "{again:?}");
@@ -530,6 +557,7 @@ pub fn a_received_file_is_read_again(server: Server) {
     assert_eq!(rig.share().get("n.md").map(String::as_str), Some("two"));
 
     // the same for a file which is taken away and made again before it is read
+    a.sync_ok();
     a.remove("n.md");
     a.sync_ok();
     assert_eq!(sync_b(&mut b).deleted_local, 1);
