@@ -1,5 +1,4 @@
-<!-- One sync folder in the list: on this device (its state, and the notice of a large change), or only on others
-     (「ダウンロード」). -->
+<!-- One sync folder in the list: on this device (its state), or only on others (「ダウンロード」). -->
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -7,13 +6,7 @@
   import Download from '@lucide/svelte/icons/download';
   import Folder from '@lucide/svelte/icons/folder';
   import FolderSync from '@lucide/svelte/icons/folder-sync';
-  import X from '@lucide/svelte/icons/x';
-  import Button from '@3pino/ui-kit-web/Button.svelte';
-  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
-  import { errorText } from '../../lib/errors';
-  import { native } from '../../lib/native';
-  import { largeText, rowIcon, rowStatus, type LargeChange, type ServerFolder, type SyncFolder } from '../../lib/sync';
-  import { revertChange } from '../../lib/syncRevert';
+  import { rowIcon, rowStatus, type ServerFolder, type SyncFolder } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncDevices from './SyncDevices.svelte';
@@ -26,9 +19,6 @@
   const status = $derived(folder ? rowStatus(folder) : null);
   const Icon = $derived(folder ? ICONS[rowIcon(folder)] : Folder);
   const tone = $derived(folder ? rowIcon(folder) : 'folder');
-  const change = $derived(folder?.large[0] ?? null);
-
-  let busy = $state(false);
 
   function open() {
     if (folder) {
@@ -39,30 +29,6 @@
     }
   }
 
-  function counted(change: LargeChange): string {
-    if (change.changed === 0) return `${change.deleted} 件の削除`;
-    if (change.deleted === 0) return `${change.changed} 件の変更`;
-    return `削除 ${change.deleted} 件と変更 ${change.changed} 件`;
-  }
-
-  async function undo(change: LargeChange) {
-    busy = true;
-    await revertChange(folder!.id, change.id, 'undo', null, () => ({
-      title: `${counted(change)}を取り消しますか？`,
-      okLabel: '取り消し',
-      done: '取り消しました',
-    }));
-    busy = false;
-  }
-
-  async function close(change: LargeChange) {
-    try {
-      await native.syncCloseLarge(folder!.id, change.id);
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    }
-    await sync.refresh();
-  }
 </script>
 
 <div class="sync-card">
@@ -79,13 +45,6 @@
     </span>
     <SyncDevices devices={remote?.devices ?? []} me={sync.server?.me ?? ''} {folder} />
   </button>
-  {#if change}
-    <div class="notice">
-      <span>{largeText(change)}</span>
-      <Button {busy} onclick={() => undo(change)}>取り消し</Button>
-      <IconButton label="閉じる" icon={X} onclick={() => close(change)} />
-    </div>
-  {/if}
 </div>
 
 <style>
@@ -154,17 +113,5 @@
   }
   .state.muted {
     color: var(--text-muted);
-  }
-  .notice {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    padding: var(--space-4) var(--space-5) var(--space-4) var(--space-7);
-    border-top: 1px solid var(--border);
-    font-size: var(--fs-base);
-  }
-  .notice > span {
-    flex: 1;
-    min-width: 0;
   }
 </style>

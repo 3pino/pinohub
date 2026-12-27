@@ -7,17 +7,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::api::RevertMode;
 use crate::exclude::Excludes;
-use crate::{
-    path, rules, ChangeCounts, ChangeKind, ChangedFile, Content, Entry, EntryKind, FileAction,
-};
+use crate::{path, ChangeCounts, ChangeKind, ChangedFile, Content, Entry, EntryKind, FileAction};
 
 /// A device's changes are added to the entry before when that is its own and was last added to
 /// within this.
 pub const APPEND_SYNC_MS: i64 = 5 * 60 * 1000;
 /// The same for what is read from the share.
 pub const APPEND_SHARE_MS: i64 = 60 * 1000;
-/// For how long a large change is told to the devices.
-pub const NOTICE_MS: i64 = 7 * 24 * 60 * 60 * 1000;
 
 /// Whether a change of `kind` is added to the newest entry of the folder, of `last` kind, last
 /// added to `age_ms` ago. `same_device`: both are one device's. An entry which was taken back is
@@ -234,15 +230,11 @@ pub struct Summary {
     /// The first path, and how many there are.
     pub path: String,
     pub files: u64,
-    /// Whether it deleted and rewrote enough to be told to the devices.
-    pub large: bool,
 }
 
 pub fn summary(items: &[Item]) -> Summary {
     let files = files(items);
     let mut counts = ChangeCounts::default();
-    // what "undo" can bring back
-    let mut replaced = 0;
     for file in &files {
         match file.action {
             FileAction::Added => counts.added += 1,
@@ -251,26 +243,11 @@ pub fn summary(items: &[Item]) -> Summary {
             FileAction::Moved => counts.moved += 1,
             FileAction::Unknown => {}
         }
-        let lost = matches!(file.action, FileAction::Changed | FileAction::Deleted);
-        replaced += u64::from(lost && file.before.is_some());
     }
     Summary {
         counts,
         path: files.first().map(|f| f.path.clone()).unwrap_or_default(),
         files: files.len() as u64,
-        large: replaced >= rules::LARGE_CHANGE,
-    }
-}
-
-/// Whether an entry of this kind is told to the devices when it is large. What a device sends is
-/// told send by send, as one entry may hold several sends; an entry none of whose sends is large
-/// (`large_send`) is told by what it did as a whole. What takes one entry or one file back is not
-/// told: it is what a person just asked for.
-pub fn told(kind: ChangeKind, large_send: bool) -> bool {
-    match kind {
-        ChangeKind::Share | ChangeKind::Point => true,
-        ChangeKind::Sync => !large_send,
-        _ => false,
     }
 }
 
@@ -512,7 +489,6 @@ mod tests {
             (3, 1, 1, 1)
         );
         assert_eq!((summary.path.as_str(), summary.files), ("add", 6));
-        assert!(!summary.large);
     }
 
     #[test]
@@ -531,17 +507,6 @@ mod tests {
         );
         let plan = plan(RevertMode::File, Some("gone"), &items, &BTreeMap::new());
         assert!(plan.steps.is_empty());
-
-        // many of them are not a large change: nothing would come back
-        let many: Vec<Item> = (0..40)
-            .map(|n| {
-                let path = format!("f{n}");
-                let mut item = item(&path, None, Some("1"));
-                item.then(entry(&path, None));
-                item
-            })
-            .collect();
-        assert!(!summary(&many).large);
     }
 
     #[test]
@@ -673,14 +638,6 @@ mod tests {
             &excludes,
         );
         assert_eq!((one.reverted, one.steps.len()), (0, 0));
-    }
-
-    #[test]
-    fn an_entry_without_a_large_send_is_told_as_a_whole() {
-        use ChangeKind::{File, Point, Share, Sync, Undo};
-        assert!(told(Sync, false) && !told(Sync, true));
-        assert!(told(Share, false) && told(Point, false));
-        assert!(!told(Undo, false) && !told(File, false));
     }
 
     #[test]

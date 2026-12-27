@@ -17,9 +17,8 @@ use pinohub_sync_core::protocol::api::{
     RevertResponse, UpdateFolder,
 };
 use pinohub_sync_core::protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
-use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_core::protocol::{
-    path as names, rules, Author, Change, ChangeCounts, ChangeKind, ChangedFile, ConflictPolicy,
+    path as names, Author, Change, ChangeCounts, ChangeKind, ChangedFile, ConflictPolicy,
     Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
@@ -32,7 +31,7 @@ use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
 use super::tree::{Level, Listing, Lists, Scope};
-use super::view::{folder_view, who, LargeChange, Live, Parts, ProblemView, SyncView, Who};
+use super::view::{folder_view, who, Live, Parts, ProblemView, SyncView, Who};
 
 /// When a PC synchronises by itself: at an interval, and once local files have been still for a moment. A push and a
 /// new connection ask for a cycle besides these.
@@ -83,24 +82,6 @@ struct Folder {
     interrupt: Mutex<Interrupt>,
     /// Its cycles were asked to end, until [`SyncHost::resume`].
     quiesced: AtomicBool,
-    /// When something was last sent (Unix ms), and how much since a pause.
-    sent: Mutex<(i64, u64)>,
-}
-
-impl Folder {
-    /// Adds what a cycle sent to what was sent lately, as the server's history puts sends which
-    /// are close in time into one entry, and returns how many that is.
-    fn sent_lately(&self, count: u64, now: i64) -> u64 {
-        let mut sent = lock(&self.sent);
-        let (at, total) = *sent;
-        let total = if now.saturating_sub(at) <= APPEND_SYNC_MS {
-            total.saturating_add(count)
-        } else {
-            count
-        };
-        *sent = (now, total);
-        total
-    }
 }
 
 struct Inner {
@@ -653,7 +634,6 @@ impl Inner {
             runner: Mutex::new(None),
             interrupt: Mutex::default(),
             quiesced: AtomicBool::new(false),
-            sent: Mutex::default(),
         })
     }
 
@@ -778,17 +758,6 @@ impl Inner {
             if due {
                 if let Err(e) = self.save() {
                     crate::diag::warn("sync", &e);
-                }
-            }
-        }
-        // The server tells the other devices of a large change; this one asks, to show it too
-        let sent = result
-            .as_ref()
-            .map_or(0, |r| u64::from(r.uploaded) + u64::from(r.deleted_remote));
-        if sent > 0 && folder.sent_lately(sent, now_ms()) >= rules::LARGE_CHANGE {
-            if let Ok(folders) = folder.remote.folders() {
-                if let Some(info) = folders.into_iter().find(|f| f.id == folder.id) {
-                    lock(&folder.remote.heard).folder = Some(info);
                 }
             }
         }
@@ -976,7 +945,6 @@ impl SyncHost {
                         heard: heard.folder.as_ref(),
                         unsupported: heard.unsupported,
                         watch_failed,
-                        device: &self.inner.options.device,
                     },
                     &url,
                     self.inner.options.home.as_deref(),
@@ -990,43 +958,6 @@ impl SyncHost {
             folders,
             unreadable: self.inner.unreadable.load(Ordering::SeqCst),
         }
-    }
-
-    /// The large changes which no notification was shown for yet, with each folder's name; they
-    /// are noted as told, and those which the server lists no more are forgotten.
-    pub fn take_large(&self) -> Vec<(String, LargeChange)> {
-        let mut news = Vec::new();
-        let mut noted = false;
-        for folder in self.inner.all() {
-            let Some(large) = lock(&folder.remote.heard)
-                .folder
-                .as_ref()
-                .map(|f| f.large_changes.clone())
-            else {
-                continue;
-            };
-            let listed = |id: &String| large.iter().any(|c| c.id == *id);
-            let mut record = lock(&folder.record);
-            let before = (record.told_changes.len(), record.closed_changes.len());
-            record.told_changes.retain(listed);
-            record.closed_changes.retain(listed);
-            noted |= before != (record.told_changes.len(), record.closed_changes.len());
-            let name = folder_name(&record.path).to_owned();
-            for change in &large {
-                if !record.told_changes.contains(&change.id) {
-                    record.told_changes.push(change.id.clone());
-                    let change = LargeChange::of(change, &self.inner.options.device);
-                    news.push((name.clone(), change));
-                    noted = true;
-                }
-            }
-        }
-        if noted {
-            if let Err(e) = self.inner.save() {
-                crate::diag::warn("sync", &e);
-            }
-        }
-        news
     }
 
     /// Lines for the diagnostic log: states and counts, no names and no paths.
@@ -1577,8 +1508,6 @@ impl SyncHost {
             added_ms: now_ms(),
             last_synced_ms: None,
             ignore: chosen.here.clone(),
-            told_changes: Vec::new(),
-            closed_changes: Vec::new(),
         });
         let mut config = self.inner.config(&info.id, &root);
         config.ignore_here = chosen.here;
@@ -1629,20 +1558,6 @@ impl SyncHost {
     /// The folders which were removed for all devices and are not told yet.
     pub fn take_removed(&self) -> Vec<String> {
         std::mem::take(&mut *lock(&self.inner.removed))
-    }
-
-    /// Closes the notice of a large change on this device.
-    pub fn close_large(&self, id: &str, change: &str) -> Result<(), String> {
-        let folder = self.folder(id)?;
-        {
-            let mut record = lock(&folder.record);
-            if !record.closed_changes.iter().any(|c| c == change) {
-                record.closed_changes.push(change.to_owned());
-            }
-        }
-        self.inner.save()?;
-        self.inner.changed();
-        Ok(())
     }
 
     /// Puts back what an entry of the history changed; `preview`: only counts it.
@@ -2203,8 +2118,6 @@ mod tests {
             added_ms: 0,
             last_synced_ms: None,
             ignore: Vec::new(),
-            told_changes: Vec::new(),
-            closed_changes: Vec::new(),
         };
         // A cycle which left something: what fails every time does not look synchronised
         assert!(!note_cycle(&mut record, false, "http://s", 1_000_000));

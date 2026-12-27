@@ -151,9 +151,6 @@ impl SyncApp {
         for body in told.0.news(&view) {
             self.notify(body);
         }
-        for (folder, change) in self.host.take_large() {
-            self.notify(news::large_text(&folder, &change));
-        }
         for folder in self.host.take_removed() {
             self.notify(format!("{folder}: 全デバイスで解除されました"));
         }
@@ -536,15 +533,6 @@ pub async fn sync_remove(sync: State<'_, SyncApp>, id: String) -> Result<(), Str
 #[tauri::command]
 pub async fn sync_remove_all(sync: State<'_, SyncApp>, id: String) -> Result<(), String> {
     blocking(sync, move |host| host.remove_all(&id)).await
-}
-
-#[tauri::command]
-pub async fn sync_close_large(
-    sync: State<'_, SyncApp>,
-    id: String,
-    change: String,
-) -> Result<(), String> {
-    blocking(sync, move |host| host.close_large(&id, &change)).await
 }
 
 #[tauri::command]

@@ -256,7 +256,6 @@ impl Remote for NewFolder {
                 bytes: 0,
                 conflicts: 0,
                 devices: Vec::new(),
-                large_changes: Vec::new(),
             },
             reset: false,
             changes: Vec::new(),

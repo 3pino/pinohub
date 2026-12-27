@@ -191,7 +191,6 @@ pub fn run() {
             sync::sync_revert,
             sync::sync_remove,
             sync::sync_remove_all,
-            sync::sync_close_large,
             sync::sync_revert_change,
             sync::sync_problems,
             sync::sync_conflicts,
