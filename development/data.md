@@ -17,7 +17,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | `local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、フォルダごとの状態の DB `state/`、CLI が読む `status.json`） |
 | `cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
 | `tools/display/` | adb・ffmpeg |
-| `logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |
+| `logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-measure.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |
 
 `%ProgramData%\Pinohub\`、`C:\VirtualDisplayDriver\`、ソケットとパイプは、このフォルダの外のまま。
 

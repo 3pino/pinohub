@@ -529,6 +529,15 @@ mod platform {
     /// The monitor with the mode, ready to be captured. Blocks. The mode turned a quarter is put in the driver's
     /// settings too, so that the monitor can turn with the device without the driver starting again.
     pub fn open(mode: Mode) -> Result<Monitor, String> {
+        open_with(mode, &[])
+    }
+
+    /// [open], with more modes put in the driver's settings before it starts, to be set later. A driver that runs
+    /// already is not asked to read them (the reload takes the monitor away for seconds): they are not there then.
+    pub fn open_with(mode: Mode, extra: &[Mode]) -> Result<Monitor, String> {
+        for &more in extra {
+            ensure_mode(more)?;
+        }
         let first = ensure_mode(mode)?;
         let second = ensure_mode(mode.turned())?;
         let changed = first || second;

@@ -4,6 +4,7 @@ import java.io.DataInputStream
 import java.io.EOFException
 import java.io.IOException
 import java.io.OutputStream
+import java.nio.ByteBuffer
 
 /**
  * The wire format between a PC and this device while the device is the PC's extra screen (development/display.md).
@@ -21,6 +22,18 @@ import java.io.OutputStream
  *   device -> PC  TOUCH        [action: u8, pointer: u8, x: u16, y: u16] (x, y: 0..65535 over the picture)
  *   both ways     PING         (no payload) every 2 seconds. A cable that broke can leave a connection that never says
  *                              it ended; the end that hears nothing for a few seconds ends it.
+ *   device -> PC  INFO         (UTF-8) facts about this device, for the PC's log
+ *
+ * The measurement that a beta takes (a PC asks for it only of a device whose HELLO says it can):
+ *
+ *   PC -> device  SYNC         [sent: u64] a question for the time, answered by PONG [sent, got: u64, answered: u64]
+ *                              (this device's System.nanoTime)
+ *   PC -> device  MEASURE      [1, flags, generation] what to do from the next CONFIG on; [2, x: u16, y: u16] send a
+ *                              tap at that place
+ *   PC -> device  BULK         [last: u8, filler] taken and timed, to see how fast the line is
+ *   device -> PC  REPORT       [1, generation, count: u16, records of the pictures] or [2, bytes, first, last] of BULK
+ *   device -> PC  TOUCH        while measured, after the position: [event: u64, sent: u64, tool: u8, pressure: u16,
+ *                              tilt: u16, flags: u8]
  */
 object DisplayProtocol {
     const val VERSION = 3
@@ -32,8 +45,39 @@ object DisplayProtocol {
     const val ORIENTATION = 18
     const val PING = 19
     const val VISIBILITY = 20
+    const val INFO = 21
+    const val REPORT = 22
+    const val PONG = 23
+    const val SYNC = 24
+    const val MEASURE = 25
+    const val BULK = 26
 
     private const val KEEPS_HIDDEN = 1
+
+    /** The tool of a tap that the measurement asked for. */
+    const val TOOL_TAP = 255
+
+    /** What the PC asks in MEASURE: how to do from the next CONFIG on, or a tap. */
+    sealed class Measure {
+        data class Tune(val flags: Int, val generation: Int) : Measure() {
+            val measuring get() = flags and 1 != 0
+            val decoderKeys get() = flags and 2 != 0
+            val maxRefresh get() = flags and 4 != 0
+            val alternateUnbuffered get() = flags and 8 != 0
+        }
+
+        data class Tap(val x: Int, val y: Int) : Measure()
+    }
+
+    /** The times of one picture, for REPORT. */
+    class PictureTimes(val seq: Int, val receivedNs: Long) {
+        var queuedNs = 0L
+        var outputNs = 0L
+        var renderedNs = 0L
+
+        /** The pictures that were in the decoder when it gave this one back. */
+        var held = 0
+    }
 
     /** How often a ping is sent, and how long the PC may say nothing before the connection is taken as gone. */
     const val PING_EVERY_MS = 2_000L
@@ -62,7 +106,61 @@ object DisplayProtocol {
         return out
     }
 
-    fun hello(landscape: Boolean): ByteArray = frame(HELLO, byteArrayOf(VERSION.toByte(), flag(landscape)))
+    /** The last byte: this device can be measured. */
+    fun hello(landscape: Boolean): ByteArray = frame(HELLO, byteArrayOf(VERSION.toByte(), flag(landscape), 1))
+
+    fun info(text: String): ByteArray = frame(INFO, text.toByteArray(Charsets.UTF_8))
+
+    /** The answer to SYNC: what it carried (the PC's time), when it came and when it is answered. */
+    fun pong(sent: ByteArray, gotNs: Long, answeredNs: Long): ByteArray =
+        frame(PONG, ByteBuffer.allocate(24).put(sent, 0, 8).putLong(gotNs).putLong(answeredNs).array())
+
+    fun parseMeasure(payload: ByteArray): Measure? {
+        val command = payload.getOrNull(0)?.toInt() ?: return null
+        return when {
+            command == 1 && payload.size >= 3 -> Measure.Tune(payload[1].toInt() and 0xff, payload[2].toInt() and 0xff)
+            command == 2 && payload.size >= 5 -> {
+                val buffer = ByteBuffer.wrap(payload, 1, 4)
+                Measure.Tap(buffer.short.toInt() and 0xffff, buffer.short.toInt() and 0xffff)
+            }
+            else -> null
+        }
+    }
+
+    fun picturesReport(generation: Int, pictures: List<PictureTimes>): ByteArray {
+        val buffer = ByteBuffer.allocate(4 + pictures.size * 37)
+        buffer.put(1).put(generation.toByte()).putShort(pictures.size.toShort())
+        for (p in pictures) {
+            buffer.putInt(p.seq).putLong(p.receivedNs).putLong(p.queuedNs).putLong(p.outputNs).putLong(p.renderedNs)
+            buffer.put(p.held.coerceIn(0, 255).toByte())
+        }
+        return frame(REPORT, buffer.array())
+    }
+
+    fun bulkReport(bytes: Long, firstNs: Long, lastNs: Long): ByteArray =
+        frame(REPORT, ByteBuffer.allocate(25).put(2).putLong(bytes).putLong(firstNs).putLong(lastNs).array())
+
+    /** A touch with what the measurement wants to know of it. [pressure] 0..1, [tilt] in radians. */
+    fun measuredTouch(
+        action: Int,
+        pointer: Int,
+        x: Int,
+        y: Int,
+        eventNs: Long,
+        sentNs: Long,
+        tool: Int,
+        pressure: Float,
+        tilt: Float,
+        unbuffered: Boolean,
+    ): ByteArray {
+        val buffer = ByteBuffer.allocate(28)
+        buffer.put(action.toByte()).put(pointer.coerceIn(0, 255).toByte()).putShort(x.toShort()).putShort(y.toShort())
+        buffer.putLong(eventNs).putLong(sentNs).put(tool.toByte())
+        buffer.putShort(Math.round(pressure.coerceIn(0f, 1f) * 65535f).toShort())
+        buffer.putShort(Math.round(tilt.coerceIn(0f, 6.5f) * 10_000f).toShort())
+        buffer.put(flag(unbuffered))
+        return frame(TOUCH, buffer.array())
+    }
 
     fun orientation(landscape: Boolean): ByteArray = frame(ORIENTATION, byteArrayOf(flag(landscape)))
 

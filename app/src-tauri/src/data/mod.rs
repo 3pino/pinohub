@@ -155,6 +155,11 @@ impl Layout {
         }
     }
 
+    /// The last measurement of the extra screen's delay.
+    pub fn display_measure_log(&self) -> PathBuf {
+        self.display_log().with_file_name("display-measure.log")
+    }
+
     /// Why the last use of the extra screen ended in an error.
     #[cfg(any(windows, test))]
     pub fn display_last_error(&self) -> PathBuf {

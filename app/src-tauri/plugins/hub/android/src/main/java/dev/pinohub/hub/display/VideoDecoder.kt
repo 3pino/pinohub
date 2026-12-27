@@ -1,8 +1,11 @@
 package dev.pinohub.hub.display
 
 import android.media.MediaCodec
+import android.media.MediaCodecInfo
 import android.media.MediaFormat
 import android.os.Build
+import android.os.Handler
+import android.os.HandlerThread
 import android.view.Surface
 import dev.pinohub.hub.AppLog
 import java.util.concurrent.atomic.AtomicInteger
@@ -12,12 +15,26 @@ import java.util.concurrent.atomic.AtomicInteger
  * the extra screen is worth more when it is quick). [feed] takes one access unit; a second thread hands the
  * decoded pictures to the surface. [onFirstPicture] is called (on the thread that hands them over) once the first
  * picture has been drawn.
+ *
+ * For the measurement: [lowLatencyKeys] asks for the chips' own low-latency modes, and [records] gets the times.
  */
-class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirstPicture: () -> Unit = {}) {
+class VideoDecoder(
+    surface: Surface,
+    width: Int,
+    height: Int,
+    lowLatencyKeys: Boolean = false,
+    private val records: PictureRecords? = null,
+    private val onFirstPicture: () -> Unit = {},
+) {
     private val codec: MediaCodec = MediaCodec.createDecoderByType(MIME)
     @Volatile private var running = true
     private val drain: Thread
     private val made = System.nanoTime()
+    private var renderedThread: HandlerThread? = null
+
+    /** Whether the decoder took the extra low-latency keys. */
+    var tookKeys = false
+        private set
 
     // For the log: what came, what had to wait for the decoder, what was dropped, what was drawn
     private val fed = AtomicInteger()
@@ -27,17 +44,64 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
     @Volatile private var firstMs = -1L
 
     init {
-        val format = MediaFormat.createVideoFormat(MIME, width, height)
-        format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT)
-        format.setInteger(MediaFormat.KEY_PRIORITY, 0)
-        if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
-        codec.configure(format, surface, null, 0)
-        codec.start()
+        fun format(extra: Boolean): MediaFormat {
+            val format = MediaFormat.createVideoFormat(MIME, width, height)
+            format.setInteger(MediaFormat.KEY_MAX_INPUT_SIZE, MAX_INPUT)
+            format.setInteger(MediaFormat.KEY_PRIORITY, 0)
+            if (Build.VERSION.SDK_INT >= 30) format.setInteger(MediaFormat.KEY_LOW_LATENCY, 1)
+            if (extra) {
+                format.setInteger(MediaFormat.KEY_OPERATING_RATE, Short.MAX_VALUE.toInt())
+                // A key that a chip does not know is left aside
+                for ((key, value) in VENDOR_KEYS) format.setInteger(key, value)
+            }
+            return format
+        }
+        val told = records?.let {
+            HandlerThread("display-rendered").also { thread ->
+                thread.start()
+                renderedThread = thread
+            }
+        }
+        fun begin(extra: Boolean) {
+            codec.configure(format(extra), surface, null, 0)
+            if (records != null && told != null) {
+                codec.setOnFrameRenderedListener({ _, presentationUs, nanoTime ->
+                    records.rendered(presentationUs, nanoTime)
+                }, Handler(told.looper))
+            }
+            codec.start()
+        }
+        if (lowLatencyKeys) {
+            try {
+                begin(true)
+                tookKeys = true
+            } catch (e: Exception) {
+                AppLog.w(TAG, "the decoder refuses the low-latency keys: ${e.javaClass.simpleName}: ${e.message}")
+                codec.reset()
+            }
+        }
+        if (!tookKeys) begin(false)
         drain = Thread({ drainLoop() }, "display-decode")
         drain.start()
     }
 
-    fun feed(accessUnit: ByteArray, presentationUs: Long) {
+    /** For the log: the decoder's name, what it says of low latency, and the keys of its maker about it. */
+    fun describe(): String {
+        val info: MediaCodecInfo = codec.codecInfo
+        val lowLatency = if (Build.VERSION.SDK_INT >= 30) {
+            info.getCapabilitiesForType(MIME).isFeatureSupported(MediaCodecInfo.CodecCapabilities.FEATURE_LowLatency)
+        } else {
+            false
+        }
+        val keys = if (Build.VERSION.SDK_INT >= 31) {
+            codec.supportedVendorParameters.filter { it.contains("latency", ignoreCase = true) }.joinToString()
+        } else {
+            ""
+        }
+        return "decoder ${codec.name}, low latency feature $lowLatency, its keys: ${keys.ifEmpty { "none told" }}"
+    }
+
+    fun feed(accessUnit: ByteArray, presentationUs: Long, seq: Int = 0, receivedNs: Long = 0) {
         if (!running) return
         var index = codec.dequeueInputBuffer(INPUT_WAIT_US)
         // No free buffer: the decoder is behind, and this waits for it. A dropped picture would leave the screen
@@ -60,6 +124,8 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
             return
         }
         buffer.put(accessUnit)
+        // Before the decoder has it: it may give it back at once
+        records?.fed(presentationUs, seq, receivedNs, System.nanoTime())
         codec.queueInputBuffer(index, 0, accessUnit.size, presentationUs, 0)
     }
 
@@ -72,6 +138,8 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
                 if (index >= 0) {
                     // Only a buffer that holds a picture is one (the end of the stream has none)
                     val picture = info.size != 0
+                    val out = System.nanoTime()
+                    if (picture) records?.output(info.presentationTimeUs, out, fed.get() - drawnCount.get() - 1)
                     codec.releaseOutputBuffer(index, true)
                     if (picture) drawnCount.incrementAndGet()
                     if (picture && !drawn) {
@@ -86,6 +154,9 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
             }
         }
     }
+
+    /** It took no picture for long and has not drawn one. */
+    val stuck get() = dropped.get() > 0 && drawnCount.get() == 0
 
     /** For the log: `120 fed, 3 waited, 0 dropped, 118 drawn, the first after 850 ms`. */
     fun stats(): String =
@@ -107,6 +178,7 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
             codec.release()
         } catch (_: Exception) {
         }
+        renderedThread?.quitSafely()
     }
 
     private companion object {
@@ -117,5 +189,19 @@ class VideoDecoder(surface: Surface, width: Int, height: Int, private val onFirs
         /** A second in all. */
         const val INPUT_TRIES = 50
         const val OUTPUT_WAIT_US = 10_000L
+
+        /**
+         * The low-latency keys of the chips' makers (Qualcomm, HiSilicon, Exynos, Amlogic, MediaTek), as Moonlight
+         * sets them.
+         */
+        val VENDOR_KEYS = listOf(
+            "vdec-lowlatency" to 1,
+            "vendor.qti-ext-dec-low-latency.enable" to 1,
+            "vendor.qti-ext-dec-picture-order.enable" to 1,
+            "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-req" to 1,
+            "vendor.hisi-ext-low-latency-video-dec.video-scene-for-low-latency-rdy" to -1,
+            "vendor.rtc-ext-dec-low-latency.enable" to 1,
+            "vendor.low-latency.enable" to 1,
+        )
     }
 }
