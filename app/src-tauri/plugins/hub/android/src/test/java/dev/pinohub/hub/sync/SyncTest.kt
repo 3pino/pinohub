@@ -42,6 +42,20 @@ class SyncTest {
     }
 
     @Test
+    fun openingTheSyncScreenHoldsNoProcessWithoutAFolder() {
+        for (method in listOf("sync_status", "sync_server", "sync_add", "sync_cancel_add")) {
+            assertEquals(method, true, SyncCore.keeping(method, folders = true))
+        }
+        // only opened: as it is
+        assertNull(SyncCore.keeping("sync_server", folders = false))
+        // a folder is being added
+        assertEquals(true, SyncCore.keeping("sync_default_folder", folders = false))
+        assertEquals(true, SyncCore.keeping("sync_add", folders = false))
+        // and the adding was left
+        assertEquals(false, SyncCore.keeping("sync_cancel_add", folders = false))
+    }
+
+    @Test
     fun theSyncRunsOnlyWithAFolder() {
         val dir = Files.createTempDirectory("sync").toFile()
         val list = File(dir, "folders.json")

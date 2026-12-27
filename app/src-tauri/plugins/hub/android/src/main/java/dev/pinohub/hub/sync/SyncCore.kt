@@ -102,7 +102,7 @@ object SyncCore {
                 return JSONObject().put("folders", JSONArray()).put("attention", 0).put("unreadable", false)
             }
         }
-        keep(app, true)
+        keeping(method, hasFolders(app))?.let { keep(app, it) }
         return try {
             tell(app, "call", JSONObject().put("method", method).put("args", args)).opt("value") ?: JSONObject.NULL
         } catch (e: IllegalStateException) {
@@ -112,6 +112,19 @@ object SyncCore {
             // its process ended meanwhile (a card was taken out); it starts again
             throw Refused(UNAVAILABLE)
         }
+    }
+
+    /**
+     * Whether a command of the screen's keeps the sync's process (true), lets it go (false) or leaves it as it is
+     * (null): it is kept while there is a folder and while one is being added.
+     */
+    internal fun keeping(method: String, folders: Boolean): Boolean? = when {
+        folders -> true
+        // the Sync screen asks this when it is only opened
+        method == "sync_server" -> null
+        // the screen of a new folder was left
+        method == "sync_cancel_add" -> false
+        else -> true
     }
 
     /** For the diagnostic report: states and counts. */
