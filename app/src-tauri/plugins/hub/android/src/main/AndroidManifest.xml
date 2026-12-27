@@ -8,12 +8,14 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+    <!-- Pinohub Sync: the device stays awake while a sync which a push or a job asked for runs -->
+    <uses-permission android:name="android.permission.WAKE_LOCK" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
     <!-- Invisible 1x1 overlay window used to briefly take focus and read the clipboard on Android 10+
          (copy/CopyReader.kt). Granted once through Shizuku. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
-    <!-- The copy of the settings in the shared storage (.3pino-works/pinohub/, data/SharedCopy.kt). Given from the
-         settings' list of Android permissions -->
+    <!-- The copy of the settings in the shared storage (.3pino-works/pinohub/, data/SharedCopy.kt), and Pinohub Sync's
+         folders (sync/). Given from the settings' list of Android permissions -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -143,6 +145,12 @@
         <!-- Every 15 minutes: the notices of missing permissions, for Pinohub and the apps (permissions/PermissionNotices.kt) -->
         <service
             android:name="dev.pinohub.hub.permissions.PermissionJob"
+            android:exported="false"
+            android:permission="android.permission.BIND_JOB_SERVICE" />
+
+        <!-- Every 15 minutes while there is a sync folder: what no push or watcher told of (sync/SyncCore.kt) -->
+        <service
+            android:name="dev.pinohub.hub.sync.SyncJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 

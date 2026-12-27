@@ -9,6 +9,7 @@ import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.permissions.PermissionNotices
+import dev.pinohub.hub.sync.SyncCore
 import java.io.File
 
 /**
@@ -63,6 +64,8 @@ object Hub {
             // Permissions taken away while the core was not running (Android ends the process for some of them)
             PermissionNotices.schedule(app)
             PermissionNotices.check(app)
+            // Pinohub Sync, when this device has sync folders
+            runCatching { SyncCore.resume(app) }.onFailure { AppLog.w("Sync", "could not start", it) }
         }
     }
 

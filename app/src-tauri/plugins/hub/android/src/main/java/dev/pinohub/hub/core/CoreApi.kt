@@ -30,6 +30,7 @@ import dev.pinohub.hub.push.Clips
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
 import dev.pinohub.hub.push.ShareRequest
+import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.AdGuardBackup
 import dev.pinohub.hub.tunnel.Automation
 import dev.pinohub.hub.tunnel.Checks
@@ -165,6 +166,12 @@ object CoreApi {
         "settings_check" -> settingsJson(ctx, SettingChecks.check(ctx, items(a)))
         "settings_fix" -> SettingChecks.fix(ctx, items(a)).let { settingsJson(ctx, it.items, it.shizuku) }
         "permissions" -> permissions(ctx)
+        // Pinohub Sync (sync/SyncCore.kt): `{ method, args }`, the answer under `value`
+        "sync" -> try {
+            JSONObject().put("value", SyncCore.call(ctx, a.getString("method"), a.getJSONObject("args")))
+        } catch (e: SyncCore.Refused) {
+            refuse(e.message.orEmpty())
+        }
         else -> throw IllegalArgumentException("unknown method: $method")
     }
 

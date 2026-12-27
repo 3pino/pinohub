@@ -55,6 +55,9 @@ const COMMANDS: &[&str] = &[
     "display_dialog_requested",
     "permissions",
     "take_permission_request",
+    "sync_call",
+    "sync_pick_folder",
+    "sync_open",
 ];
 
 fn main() {

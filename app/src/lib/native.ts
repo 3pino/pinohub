@@ -316,6 +316,13 @@ type Restarting = { restarting?: boolean };
 const call = <T>(cmd: string, args?: Record<string, unknown>) =>
   isAndroid ? invoke<T>(`plugin:hub|${cmd}`, args) : invoke<T>(cmd, args);
 
+// Pinohub Sync: a PC has a command for each; on Android they go to the core's process through one, which answers
+// `{ value }`.
+const syncCall = <T>(cmd: string, args: Record<string, unknown> = {}) =>
+  isAndroid
+    ? invoke<{ value: T }>('plugin:hub|sync_call', { method: cmd, args }).then((answer) => answer.value)
+    : invoke<T>(cmd, args);
+
 /** An install command with what a PC's one needs on top of `args`. */
 function install<T>(cmd: string, args: Record<string, unknown>, options: InstallOptions): Promise<T> {
   const confirm = new Channel<{ request: number; apps: AppWork[] }>();
@@ -469,22 +476,28 @@ export const native = {
   setUpdateBadge: (count: number) => call<void>('set_update_badge', { count }),
   /** Sends files dropped on the window. */
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
-  // Pinohub Sync (a PC): folders kept the same as folders of the share (src-tauri/src/sync).
-  syncStatus: () => call<SyncView>('sync_status'),
+  // Pinohub Sync: folders kept the same as folders of the share (src-tauri/src/sync).
+  syncStatus: () => syncCall<SyncView>('sync_status'),
   /** Whether the server can synchronise, and every sync folder it has (asks it). */
-  syncServer: () => call<ServerView>('sync_server'),
+  syncServer: () => syncCall<ServerView>('sync_server'),
   /** What a folder of the share holds ("": `public/` itself). */
-  syncShareEntries: (path: string) => call<ShareEntry[]>('sync_share_entries', { path }),
+  syncShareEntries: (path: string) => syncCall<ShareEntry[]>('sync_share_entries', { path }),
   /** Where a download goes unless another folder is picked; null: there is no such place. */
-  syncDefaultFolder: (name: string) => call<Place | null>('sync_default_folder', { name }),
+  syncDefaultFolder: (name: string) => syncCall<Place | null>('sync_default_folder', { name }),
   /** The folder picker; null when cancelled. */
-  syncPickFolder: () => call<Place | null>('sync_pick_folder'),
+  syncPickFolder: () =>
+    isAndroid
+      ? invoke<{ value: Place | null }>('plugin:hub|sync_pick_folder').then((answer) => answer.value)
+      : invoke<Place | null>('sync_pick_folder'),
+  /** Android: 「モバイル通信でも同期」. */
+  syncMobile: () => syncCall<boolean>('sync_mobile'),
+  setSyncMobile: (on: boolean) => syncCall<void>('sync_set_mobile', { on }),
   /**
    * What adding `root` as `path` of the share would do; changes nothing. `all`: the list of what no device
    * synchronises (null: as the folder has it); `here`: what this device leaves out besides.
    */
   syncCheck: (root: string, path: string, all: string[] | null, here: string[]) =>
-    call<SyncCheck>('sync_check', { root, path, all, here }),
+    syncCall<SyncCheck>('sync_check', { root, path, all, here }),
   /** false: the folder of the share has files which the counts did not show; nothing was added. */
   /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
   /** `choice`: whose content is taken where the two sides differ. */
@@ -495,15 +508,15 @@ export const native = {
     choice: JoinChoice | null,
     all: string[] | null,
     here: string[],
-  ) => call<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
-  syncCancelAdd: () => call<void>('sync_cancel_add'),
+  ) => syncCall<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
+  syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
   /** The lists of what is not synchronised; `id` null: of a folder which is new. */
-  syncExcludes: (id: string | null) => call<ExcludeLists>('sync_excludes', { id }),
+  syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
   /** How many files a folder of this device does not synchronise. */
-  syncExcluded: (id: string) => call<number>('sync_excluded', { id }),
+  syncExcluded: (id: string) => syncCall<number>('sync_excluded', { id }),
   /** null: that list stays. */
   syncSetExcludes: (id: string, all: string[] | null, here: string[] | null) =>
-    call<void>('sync_set_excludes', { id, all, here }),
+    syncCall<void>('sync_set_excludes', { id, all, here }),
   /** The files of a folder, for the folders `open` besides the top; `root`: the one of a folder being added. */
   syncTree: (of: {
     id: string | null;
@@ -513,42 +526,42 @@ export const native = {
     scope: ExcludeScope;
     open: string[];
     fresh: boolean;
-  }) => call<ExcludeLevel[]>('sync_tree', of),
-  syncOpen: (id: string) => call<void>('sync_open', { id }),
+  }) => syncCall<ExcludeLevel[]>('sync_tree', of),
+  syncOpen: (id: string) => (isAndroid ? invoke<void>('plugin:hub|sync_open', { id }) : invoke<void>('sync_open', { id })),
   /** null: every folder. */
-  syncNow: (id: string | null) => call<void>('sync_now', { id }),
-  syncSetPaused: (id: string, paused: boolean) => call<void>('sync_set_paused', { id, paused }),
+  syncNow: (id: string | null) => syncCall<void>('sync_now', { id }),
+  syncSetPaused: (id: string, paused: boolean) => syncCall<void>('sync_set_paused', { id, paused }),
   /** The folder's setting, the same for every device. */
-  syncSetPolicy: (id: string, policy: ConflictPolicy) => call<void>('sync_set_policy', { id, policy }),
+  syncSetPolicy: (id: string, policy: ConflictPolicy) => syncCall<void>('sync_set_policy', { id, policy }),
   /** 「反映」 the large change named by `token`. */
-  syncApprove: (id: string, token: string) => call<void>('sync_approve', { id, token }),
+  syncApprove: (id: string, token: string) => syncCall<void>('sync_approve', { id, token }),
   /** 「元に戻す」. */
   /** False: it is not complete yet, and is finished later. */
-  syncRevert: (id: string, token: string) => call<boolean>('sync_revert', { id, token }),
+  syncRevert: (id: string, token: string) => syncCall<boolean>('sync_revert', { id, token }),
   /** Stops synchronising the folder; the files stay. */
-  syncRemove: (id: string) => call<void>('sync_remove', { id }),
+  syncRemove: (id: string) => syncCall<void>('sync_remove', { id }),
   /** Unregisters the folder for every device; the files stay everywhere. */
-  syncRemoveAll: (id: string) => call<void>('sync_remove_all', { id }),
+  syncRemoveAll: (id: string) => syncCall<void>('sync_remove_all', { id }),
   /** Puts back what an entry of the history changed; `preview`: only counts it. */
   syncRevertChange: (id: string, change: string, mode: RevertMode, path: string | null, preview: boolean) =>
-    call<RevertResult>('sync_revert_change', { id, change, mode, path, preview }),
-  syncProblems: (id: string) => call<SyncProblem[]>('sync_problems', { id }),
-  syncConflicts: (id: string) => call<ConflictSummary[]>('sync_conflicts', { id }),
-  syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),
+    syncCall<RevertResult>('sync_revert_change', { id, change, mode, path, preview }),
+  syncProblems: (id: string) => syncCall<SyncProblem[]>('sync_problems', { id }),
+  syncConflicts: (id: string) => syncCall<ConflictSummary[]>('sync_conflicts', { id }),
+  syncConflict: (id: string, conflict: string) => syncCall<ConflictDetail>('sync_conflict', { id, conflict }),
   syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
-    call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
-  syncFiles: (id: string) => call<ListedFile[]>('sync_files', { id }),
-  syncChanges: (id: string, before: string | null) => call<HistoryPage>('sync_changes', { id, before }),
+    syncCall<void>('sync_resolve', { id, conflict, choice, currentVersion }),
+  syncFiles: (id: string) => syncCall<ListedFile[]>('sync_files', { id }),
+  syncChanges: (id: string, before: string | null) => syncCall<HistoryPage>('sync_changes', { id, before }),
   syncChange: (id: string, change: string, after: string | null) =>
-    call<EntryFiles>('sync_change', { id, change, after }),
+    syncCall<EntryFiles>('sync_change', { id, change, after }),
   syncCompare: (id: string, path: string, before: FileContent | null, after: FileContent | null) =>
-    call<Compare>('sync_compare', { id, path, before, after }),
+    syncCall<Compare>('sync_compare', { id, path, before, after }),
   /** `before`: the `next` of the page of the newer ones. */
   syncVersions: (id: string, path: string, before: string | null) =>
-    call<SyncVersions>('sync_versions', { id, path, before }),
-  syncAffected: (id: string, token: string) => call<AffectedFile[]>('sync_affected', { id, token }),
+    syncCall<SyncVersions>('sync_versions', { id, path, before }),
+  syncAffected: (id: string, token: string) => syncCall<AffectedFile[]>('sync_affected', { id, token }),
   syncRestore: (id: string, path: string, version: string, currentVersion: string | null) =>
-    call<void>('sync_restore', { id, path, version, currentVersion }),
+    syncCall<void>('sync_restore', { id, path, version, currentVersion }),
 };
 
 /** The Android settings the setup needs (on the setup's Android step and in the settings). */

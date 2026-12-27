@@ -36,7 +36,7 @@ class CoreMethodsTest {
     fun theScreenDoesNotTouchTheCoresObjects() {
         // In the screen's process these are other, empty copies (or load the core's native library)
         val text = source("HubPlugin.kt")
-        for (name in listOf("TunnelService", "TunnelSettings", "PushClient", "Diagnostics", "Clips.", "Report.", "Libbox", "ShizukuShell.state", "ShizukuShell.exec")) {
+        for (name in listOf("TunnelService", "TunnelSettings", "PushClient", "Diagnostics", "Clips.", "Report.", "Libbox", "ShizukuShell.state", "ShizukuShell.exec", "SyncCore", "SyncNative")) {
             assertTrue("HubPlugin uses $name", !text.contains(name))
         }
         // The settings and the data folder are the core's: it moves them once, so the processes can start in any order

@@ -7,7 +7,12 @@ use tauri_plugin_diag::{DiagConfig, ExtraLog};
 use tauri_plugin_hub::diag as hub;
 
 /// Pinohub's notification channels, for the report's device state.
-const CHANNELS: [&str; 3] = ["pinohub-service", "pinohub-clips", "pinohub-display"];
+const CHANNELS: [&str; 4] = [
+    "pinohub-service",
+    "pinohub-clips",
+    "pinohub-display",
+    "pinohub-sync",
+];
 
 pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
     config
