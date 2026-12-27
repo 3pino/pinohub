@@ -24,6 +24,9 @@ class MainActivity : TauriActivity() {
   }
 
   override fun onNewIntent(intent: Intent) {
+    // Kept as the activity's intent: a tap on a permission notice after the process was ended arrives here before the
+    // plugins are loaded, and they read it later
+    setIntent(intent)
     super.onNewIntent(intent)
     returnToExtraScreen(intent)
   }
