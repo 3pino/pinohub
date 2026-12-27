@@ -291,7 +291,8 @@ impl Measurement<'_> {
                 }
             }
             Said::Visible(false) => self.stopped_by(saying),
-            Said::Visible(true) => {}
+            // `Again` is of a measurement before, whose capture the use had not started again yet: this one has its own
+            Said::Visible(true) | Said::Again => {}
         }
     }
 
