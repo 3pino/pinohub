@@ -477,7 +477,7 @@ class DataFolder(
             Item(Place.SECRETS, "adguardVpnPassword", "adguard_vpn_pw", Kind.TEXT, ""),
             Item(Place.DEVICE, "device_id", "device_id", Kind.TEXT, null) { (it as String).isNotEmpty() },
             Item(Place.DEVICE, "autostart", "start_on_boot", Kind.FLAG, false),
-            Item(Place.DEVICE, "sync_mobile", "sync_mobile", Kind.FLAG, false),
+            Item(Place.DEVICE, "sync_mobile", "sync_mobile", Kind.FLAG, null),
         )
 
         private val SECRET_KEYS = ITEMS.filter { it.place == Place.SECRETS }.map { it.key }

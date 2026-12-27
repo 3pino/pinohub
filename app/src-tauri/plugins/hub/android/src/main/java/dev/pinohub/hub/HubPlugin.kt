@@ -685,7 +685,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun grantWithShizuku(invoke: Invoke) = core(invoke, "grant_with_shizuku")
 
-    // Pinohub Sync: the engine is in the core (sync/SyncCore). Its answers are not always objects: `{ value }`.
+    // Pinohub Sync: the engine is in the core (its method "sync"). Its answers are not always objects: `{ value }`.
 
     private fun syncAsk(method: String, args: JSONObject): JSONObject =
         Core.call(activity, "sync", JSONObject().put("method", method).put("args", args))
