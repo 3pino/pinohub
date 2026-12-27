@@ -58,7 +58,12 @@ pub struct Settings {
     pub output_index: usize,
     pub width: u32,
     pub height: u32,
+    /// Pictures per second, at most (the user's choice).
     pub fps: u32,
+    /// How often ffmpeg looks for a new picture; `fps` except in the measurement.
+    pub capture_fps: u32,
+    /// The rate of the monitor: a new picture cannot come more often.
+    pub monitor_hz: u32,
 }
 
 /// The bitrate in kbit/s: a picture of this size and rate, with room for text to stay sharp. USB is far above it.
@@ -69,11 +74,15 @@ pub fn bitrate_kbps(width: u32, height: u32, fps: u32) -> u32 {
 
 /// The arguments of ffmpeg that capture the monitor and encode it to stdout.
 pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
-    let kbps = bitrate_kbps(settings.width, settings.height, settings.fps);
+    // The encoder gives each picture its share of the bitrate at the rate it is told, which is the rate of looking:
+    // where pictures come less often than that, each gets as much more
+    let comes = settings.monitor_hz.min(settings.capture_fps).max(1);
+    let kbps =
+        bitrate_kbps(settings.width, settings.height, settings.fps) * settings.capture_fps / comes;
     let gop = settings.fps * 2;
     let source = format!(
         "ddagrab=output_idx={}:framerate={}:draw_mouse=true:dup_frames=0",
-        settings.output_index, settings.fps
+        settings.output_index, settings.capture_fps
     );
     let mut args = strings(&["-hide_banner", "-loglevel", "warning", "-nostdin"]);
     if encoder == Encoder::QsvGpu {
@@ -353,7 +362,32 @@ mod tests {
             width: 2560,
             height: 1600,
             fps: 60,
+            capture_fps: 60,
+            monitor_hz: 60,
         }
+    }
+
+    #[test]
+    fn a_finer_look_keeps_the_share_of_a_picture() {
+        let bitrate = |capture_fps, monitor_hz| {
+            let args = capture_args(
+                Encoder::X264,
+                &Settings {
+                    capture_fps,
+                    monitor_hz,
+                    ..settings()
+                },
+            );
+            let at = args.iter().position(|a| a == "-b:v").unwrap();
+            args[at + 1].clone()
+        };
+        assert_eq!(bitrate(60, 60), "40960k");
+        // Twice as often a look, the same pictures: twice the number that the encoder shares out
+        assert_eq!(bitrate(120, 60), "81920k");
+        // The pictures come twice as often too: the number is the same
+        assert_eq!(bitrate(120, 120), "40960k");
+        // A rate below the monitor's (the user chose 30) stays as it is
+        assert_eq!(bitrate(30, 60), "40960k");
     }
 
     #[test]

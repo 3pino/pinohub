@@ -743,6 +743,10 @@ fn the_files_that_are_made_again_go_to_their_new_folders() {
     assert_eq!(layout.display_tools_dir(), root.join("tools/display"));
     assert_eq!(layout.display_log(), root.join("logs/display.log"));
     assert_eq!(
+        layout.display_measure_log(),
+        root.join("logs/display-measure.log")
+    );
+    assert_eq!(
         layout.display_last_error(),
         root.join("logs/display-last-error.txt")
     );

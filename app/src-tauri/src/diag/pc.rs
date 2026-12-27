@@ -12,6 +12,8 @@ use tauri_plugin_diag::{diag_log, DiagConfig, ExtraLog, ReportSection};
 const OVERLAP_BYTES: usize = 4 * 1024;
 const DISPLAY_LOG_BYTES: usize = 48 * 1024;
 const EARLIER_DISPLAY_LOG_BYTES: usize = 16 * 1024;
+/// The extra screen's measurement: its summary is at the end.
+const DISPLAY_MEASURE_BYTES: usize = 32 * 1024;
 #[cfg(windows)]
 const DRIVER_LOG_BYTES: usize = 16 * 1024;
 
@@ -144,6 +146,11 @@ fn sources() -> Vec<Source> {
             title: "display log",
             path: current,
             bytes: DISPLAY_LOG_BYTES,
+        });
+        sources.push(Source {
+            title: "display measurement",
+            path: layout.display_measure_log(),
+            bytes: DISPLAY_MEASURE_BYTES,
         });
     }
     sources

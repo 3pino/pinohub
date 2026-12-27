@@ -46,9 +46,73 @@ class DisplayProtocolTest {
     }
 
     @Test
-    fun helloCarriesTheVersionAndTheWayUpTheScreenIsHeld() {
-        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 3, 0), DisplayProtocol.hello(landscape = false))
-        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 2, 3, 1), DisplayProtocol.hello(landscape = true))
+    fun helloCarriesTheVersionTheWayUpTheScreenIsHeldAndThatItCanBeMeasured() {
+        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 3, 3, 0, 1), DisplayProtocol.hello(landscape = false))
+        assertArrayEquals(byteArrayOf(16, 0, 0, 0, 3, 3, 1, 1), DisplayProtocol.hello(landscape = true))
+    }
+
+    @Test
+    fun readsWhatTheMeasurementAsks() {
+        val tune = DisplayProtocol.parseMeasure(byteArrayOf(1, 0x0b, 2)) as DisplayProtocol.Measure.Tune
+        assertEquals(2, tune.generation)
+        assertTrue(tune.measuring)
+        assertTrue(tune.decoderKeys)
+        assertFalse(tune.maxRefresh)
+        assertTrue(tune.alternateUnbuffered)
+        assertEquals(
+            DisplayProtocol.Measure.Tap(0x8000, 0xffff),
+            DisplayProtocol.parseMeasure(byteArrayOf(2, 0x80.toByte(), 0, 0xff.toByte(), 0xff.toByte())),
+        )
+        assertNull(DisplayProtocol.parseMeasure(byteArrayOf(2, 0)))
+        assertNull(DisplayProtocol.parseMeasure(byteArrayOf(9, 0, 0)))
+        assertNull(DisplayProtocol.parseMeasure(byteArrayOf()))
+    }
+
+    @Test
+    fun thePongGivesTheQuestionBackWithTheDevicesTimes() {
+        val bytes = DisplayProtocol.pong(byteArrayOf(0, 0, 0, 0, 0, 0, 0, 7), 8, 9)
+        assertArrayEquals(byteArrayOf(23, 0, 0, 0, 24), bytes.copyOf(5))
+        assertArrayEquals(byteArrayOf(0, 0, 0, 0, 0, 0, 0, 7, 0, 0, 0, 0, 0, 0, 0, 8, 0, 0, 0, 0, 0, 0, 0, 9), bytes.copyOfRange(5, 29))
+    }
+
+    @Test
+    fun aMeasuredTouchCarriesItsTimesAfterThePosition() {
+        val bytes = DisplayProtocol.measuredTouch(DisplayProtocol.TOUCH_DOWN, 1, 2, 3, 4, 5, 2, 1f, 0.5f, true)
+        assertArrayEquals(
+            byteArrayOf(17, 0, 0, 0, 28, 0, 1, 0, 2, 0, 3, 0, 0, 0, 0, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 5, 2, 0xff.toByte(), 0xff.toByte(), 0x13, 0x88.toByte(), 1),
+            bytes,
+        )
+    }
+
+    @Test
+    fun thePicturesAreReportedWhenTheScreenHasShownThem() {
+        val sent = ArrayList<ByteArray>()
+        val records = PictureRecords { sent.add(it) }
+        records.begin(3)
+        records.fed(0, seq = 0, receivedNs = 10, queuedNs = 11)
+        records.fed(16, seq = 1, receivedNs = 20, queuedNs = 21)
+        records.output(0, nowNs = 1_000, held = 1)
+        // Neither shown nor out of the decoder for long
+        records.flush(nowNs = 2_000, all = false)
+        assertEquals(0, sent.size)
+        records.rendered(0, renderedNs = 1_500)
+        records.flush(nowNs = 2_000, all = false)
+        // type, length, [1, generation, count] and one record of 37 bytes
+        assertArrayEquals(byteArrayOf(22, 0, 0, 0, 41, 1, 3, 0, 1, 0, 0, 0, 0), sent.single().copyOf(13))
+        assertEquals(1, sent.single().last().toInt())
+        // The rest goes with the next generation's start, with the number it was made under
+        records.begin(4)
+        assertEquals(3, sent.last()[6].toInt())
+        assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun theLinesSpeedIsOfWhatCameAfterTheFirstPiece() {
+        val meter = BulkMeter()
+        assertNull(meter.take(ByteArray(100), nowNs = 50))
+        assertNull(meter.take(ByteArray(100), nowNs = 60))
+        val report = meter.take(ByteArray(100).also { it[0] = 1 }, nowNs = 70)!!
+        assertArrayEquals(DisplayProtocol.bulkReport(210, 50, 70), report)
     }
 
     @Test

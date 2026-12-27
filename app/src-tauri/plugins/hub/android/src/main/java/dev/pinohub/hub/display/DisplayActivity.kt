@@ -11,7 +11,9 @@ import android.graphics.Color
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
+import android.view.Display
 import android.view.Gravity
+import android.view.InputDevice
 import android.view.MotionEvent
 import android.view.SurfaceHolder
 import android.view.SurfaceView
@@ -48,6 +50,9 @@ import java.util.concurrent.TimeUnit
  * Another app in front does not end the use: the picture stops (the PC takes and sends none, the decoder is let go)
  * and comes again when this screen is shown. Back, the screen's lock and the PC's end still end it, and the PC takes
  * the extra screen away with it. With a PC that cannot keep a hidden screen, leaving ends it too.
+ *
+ * A PC that measures its delay (a beta, once) asks this screen for the times of the pictures and the touches, and to
+ * try ways that could be faster; nothing of it is done otherwise.
  */
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
@@ -270,36 +275,66 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val active = session ?: return true
         val width = view.width
         val height = view.height
+        fun send(action: Int, i: Int) = active.send(touch(active, action, event, i, width, height))
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
-                val i = event.actionIndex
-                active.send(touch(DisplayProtocol.TOUCH_DOWN, event, i, width, height))
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) active.stroke(view, event)
+                send(DisplayProtocol.TOUCH_DOWN, event.actionIndex)
             }
             MotionEvent.ACTION_MOVE -> {
-                for (i in 0 until event.pointerCount) {
-                    active.send(touch(DisplayProtocol.TOUCH_MOVE, event, i, width, height))
-                }
+                for (i in 0 until event.pointerCount) send(DisplayProtocol.TOUCH_MOVE, i)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
-                val i = event.actionIndex
-                active.send(touch(DisplayProtocol.TOUCH_UP, event, i, width, height))
-            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> send(DisplayProtocol.TOUCH_UP, event.actionIndex)
             MotionEvent.ACTION_CANCEL -> {
-                for (i in 0 until event.pointerCount) {
-                    active.send(touch(DisplayProtocol.TOUCH_CANCEL, event, i, width, height))
-                }
+                for (i in 0 until event.pointerCount) send(DisplayProtocol.TOUCH_CANCEL, i)
             }
         }
         return true
     }
 
-    private fun touch(action: Int, event: MotionEvent, index: Int, width: Int, height: Int): ByteArray =
-        DisplayProtocol.touch(
-            action,
-            event.getPointerId(index),
-            DisplayProtocol.normalize(event.getX(index), width),
-            DisplayProtocol.normalize(event.getY(index), height),
+    private fun touch(active: Session, action: Int, event: MotionEvent, index: Int, width: Int, height: Int): ByteArray {
+        val pointer = event.getPointerId(index)
+        val x = DisplayProtocol.normalize(event.getX(index), width)
+        val y = DisplayProtocol.normalize(event.getY(index), height)
+        if (active.tune?.measuring != true) return DisplayProtocol.touch(action, pointer, x, y)
+        // eventTime is on the clock of System.nanoTime, in milliseconds
+        return DisplayProtocol.measuredTouch(
+            action, pointer, x, y, event.eventTime * 1_000_000, System.nanoTime(), event.getToolType(index),
+            event.getPressure(index), event.getAxisValue(MotionEvent.AXIS_TILT, index), active.unbuffered,
         )
+    }
+
+    @Suppress("DEPRECATION")
+    private fun screen(): Display? = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
+
+    /** Asks for the screen's highest refresh rate in its resolution ([highest]), or lets Android choose. */
+    private fun preferRefresh(highest: Boolean) {
+        val screen = screen() ?: return
+        val now = screen.mode
+        val best = screen.supportedModes
+            .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
+            .maxByOrNull { it.refreshRate }
+        val wanted = if (highest) best?.modeId ?: 0 else 0
+        val attributes = window.attributes
+        if (attributes.preferredDisplayModeId != wanted) {
+            attributes.preferredDisplayModeId = wanted
+            window.attributes = attributes
+        }
+    }
+
+    /** What a log needs to know of this device, for the PC's too. */
+    private fun facts(): String {
+        val screen = screen()
+        val modes = screen?.supportedModes?.joinToString { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate.toInt()}" }
+        val chip = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
+        val pens = InputDevice.getDeviceIds().toList()
+            .mapNotNull { InputDevice.getDevice(it) }
+            .filter { it.supportsSource(InputDevice.SOURCE_STYLUS) }
+            .joinToString { it.name }
+        val version = packageManager.getPackageInfo(packageName, 0).versionName
+        return "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, chip $chip, Pinohub $version, " +
+            "screen ${screen?.refreshRate?.toInt()} Hz now of $modes, pen input: ${pens.ifEmpty { "none told" }}"
+    }
 
     @Suppress("DEPRECATION")
     private fun hideBars() {
@@ -337,6 +372,17 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private var key = false
         private var pts = 0L
         private var frameStep = 16_667L
+        /** The number of the picture that comes next, among those after the last size. */
+        private var number = 0
+        /** What the PC measures now (null: nothing). */
+        @Volatile var tune: DisplayProtocol.Measure.Tune? = null
+            private set
+        private val records = PictureRecords { send(it) }
+        private val bulk = BulkMeter()
+        /** The stroke that goes on was asked for without waiting for the screen's refresh (the screen's thread). */
+        var unbuffered = false
+            private set
+        private var strokes = 0
         /** What the last decoder did, for the log. */
         private var decoded = "no picture"
         @Volatile var hidden = false
@@ -356,6 +402,33 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             if (!closed) outgoing.offer(frame)
         }
 
+        /** A stroke starts: while the PC measures, every other one is taken at once. */
+        fun stroke(view: View, event: MotionEvent) {
+            unbuffered = tune?.alternateUnbuffered == true && ++strokes % 2 == 1
+            if (unbuffered) view.requestUnbufferedDispatch(event)
+        }
+
+        private fun measure(command: DisplayProtocol.Measure) {
+            when (command) {
+                is DisplayProtocol.Measure.Tune -> {
+                    records.begin(command.generation)
+                    tune = command.takeIf { it.flags != 0 }
+                    AppLog.i(TAG, "measurement: flags ${command.flags}", change = true)
+                    activity.runOnUiThread { activity.preferRefresh(command.maxRefresh) }
+                }
+                is DisplayProtocol.Measure.Tap -> {
+                    send(tap(DisplayProtocol.TOUCH_DOWN, command))
+                    activity.root.postDelayed({ send(tap(DisplayProtocol.TOUCH_UP, command)) }, TAP_MS)
+                }
+            }
+        }
+
+        /** A touch that no finger made: the PC times what comes of it. */
+        private fun tap(action: Int, at: DisplayProtocol.Measure.Tap): ByteArray {
+            val now = System.nanoTime()
+            return DisplayProtocol.measuredTouch(action, 0, at.x, at.y, now, now, DisplayProtocol.TOOL_TAP, 0f, 0f, false)
+        }
+
         // The way up the PC was told last, and whether it was greeted yet (an orientation before the hello would
         // be the first thing it reads). Both under the lock, so that a turn is never told before the hello nor lost.
         private val tellLock = Any()
@@ -369,6 +442,9 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 send(DisplayProtocol.hello(told))
                 greeted = true
             }
+            val facts = activity.facts()
+            AppLog.i(TAG, facts, change = true)
+            send(DisplayProtocol.info(facts))
         }
 
         /** The screen turned: the PC is told when it is another way up than it knows. */
@@ -420,24 +496,41 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 if (hidden) return
                 activity.fit(config.width, config.height)
                 activity.waitForPicture(true)
-                decoder = VideoDecoder(holder.surface, config.width, config.height) {
-                    activity.waitForPicture(false)
-                }
+                // What the decoder before this one still had will not be shown
+                records.flush(System.nanoTime(), all = true)
+                val measuring = tune?.takeIf { it.measuring }
+                val made = VideoDecoder(
+                    holder.surface, config.width, config.height,
+                    lowLatencyKeys = measuring?.decoderKeys == true,
+                    records = if (measuring != null) records else null,
+                ) { activity.waitForPicture(false) }
+                decoder = made
                 key = false
                 pts = 0
+                number = 0
                 frameStep = 1_000_000L / config.fps
+                val description = made.describe() + if (measuring?.decoderKeys == true) ", extra keys taken ${made.tookKeys}" else ""
+                AppLog.i(TAG, description, change = true)
+                send(DisplayProtocol.info(description))
+                if (measuring != null) {
+                    // The screen takes a moment to change its rate
+                    activity.root.postDelayed({
+                        send(DisplayProtocol.info("at flags ${measuring.flags}: the screen runs at ${activity.screen()?.refreshRate?.toInt()} Hz"))
+                    }, 1000)
+                }
             }
         }
 
-        private fun draw(picture: ByteArray) {
+        private fun draw(picture: ByteArray, receivedNs: Long) {
             synchronized(decoderLock) {
                 val active = decoder ?: return
+                val seq = number++
                 // A picture to start from first: what comes before it cannot be decoded
                 if (!key) {
                     if (!DisplayProtocol.isKeyFrame(picture)) return
                     key = true
                 }
-                active.feed(picture, pts)
+                active.feed(picture, pts, seq, receivedNs)
                 pictures++
                 pts += frameStep
             }
@@ -492,7 +585,14 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                             }
                             configure(config)
                         }
-                        DisplayProtocol.VIDEO -> draw(frame.payload)
+                        DisplayProtocol.VIDEO -> draw(frame.payload, System.nanoTime())
+                        DisplayProtocol.SYNC -> if (frame.payload.size >= 8) {
+                            val got = System.nanoTime()
+                            send(DisplayProtocol.pong(frame.payload, got, System.nanoTime()))
+                            records.flush(System.nanoTime(), all = false)
+                        }
+                        DisplayProtocol.MEASURE -> DisplayProtocol.parseMeasure(frame.payload)?.let { measure(it) }
+                        DisplayProtocol.BULK -> bulk.take(frame.payload, System.nanoTime())?.let { send(it) }
                     }
                 }
             } catch (_: SocketTimeoutException) {
@@ -535,5 +635,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         const val EXTRA_PORT = "port"
         private const val TAG = "DisplayActivity"
+
+        /** How long a tap of the measurement is down. */
+        private const val TAP_MS = 50L
     }
 }
