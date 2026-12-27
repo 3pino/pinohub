@@ -1,8 +1,10 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Modal from '@3pino/ui-kit-web/Modal.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
+  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../lib/errors';
   import { native, type DisplayStatus } from '../lib/native';
@@ -73,6 +75,20 @@
     await read();
   }
 
+  // The pen's permission, given once: it can be asked for while the screen is in use too
+  let permitting = $state(false);
+  async function permitPen() {
+    permitting = true;
+    try {
+      await native.displayPenPermit();
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      await read();
+      permitting = false;
+    }
+  }
+
   // Also while it connects: it stops what is going
   async function cancel() {
     if (busy) {
@@ -137,6 +153,13 @@
         <SegmentedButton label="拡張画面のフレームレート" options={RATES} bind:value={fps} />
       </div>
     </div>
+    {#if status?.penPermit}
+      <SettingRow name="管理者権限が必要" description="ペンの筆圧と傾きを使えません" icon={CircleAlert} class="check-warn">
+        {#snippet control()}
+          <Button busy={permitting} onclick={permitPen}>許可</Button>
+        {/snippet}
+      </SettingRow>
+    {/if}
     {#if busy}
       <div class="progress">
         <StatusLine busy>{phase === 'preparing' ? status?.message : '準備中'}</StatusLine>

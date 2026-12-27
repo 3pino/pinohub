@@ -510,12 +510,14 @@ where
     let _stop_touches = AbortOnDrop(touches.abort_handle());
 
     progress(96);
+    // What the device was told of the pen
+    let mut told_pen = input.takes_pen();
     writer
         .write_all(&protocol::config(
             mode.width as u16,
             mode.height as u16,
             options.fps as u8,
-            input.takes_pen(),
+            told_pen,
         ))
         .await
         .map_err(|e| e.to_string())?;
@@ -634,11 +636,12 @@ where
                         host.follow();
                         settle.0.reset();
                         since = Instant::now();
+                        told_pen = input.takes_pen();
                         let config = protocol::config(
                             mode.width as u16,
                             mode.height as u16,
                             options.fps as u8,
-                            input.takes_pen(),
+                            told_pen,
                         );
                         if writer.write_all(&config).await.is_err() {
                             break;
@@ -709,6 +712,11 @@ where
                 }
             }
             _ = silence.tick() => {
+                // The pen was allowed while the use goes (Linux): the device is told with a new picture
+                if capture.is_some() && input.takes_pen() != told_pen {
+                    told_pen = input.takes_pen();
+                    let _ = said.send(Said::Again);
+                }
                 let quiet = (epoch.elapsed().as_millis() as u64)
                     .saturating_sub(heard.load(Ordering::Relaxed));
                 if quiet > protocol::SILENCE.as_millis() as u64 || writer.stalled() {

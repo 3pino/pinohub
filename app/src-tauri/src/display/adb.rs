@@ -1,6 +1,10 @@
 //! adb: the way to the device over USB. The PC starts the display screen with `am start` and reaches it with
-//! `adb reverse`. Pinohub uses its own copy of adb on its own server port, so that the adb of an Android Studio
-//! (another version, on 5037) is neither restarted nor stopped by it.
+//! `adb reverse`. Pinohub uses its own copy of adb.
+//!
+//! - Windows: on its own server port, so that the adb of an Android Studio (another version, on 5037) is neither
+//!   restarted nor stopped by it.
+//! - Linux: a device's USB interface is opened by one server only, so the usual server (5037) is shared and is never
+//!   stopped by Pinohub.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -8,7 +12,8 @@ use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
 
-/// adb's server port for Pinohub (the usual one is 5037).
+/// adb's server port for Pinohub on Windows (the usual one is 5037).
+#[cfg(windows)]
 const SERVER_PORT: &str = "5038";
 
 /// What a command of adb may take. adb's server can stop answering (it did, after the USB connection of the device
@@ -58,14 +63,18 @@ impl Adb {
     }
 
     fn command(&self) -> Command {
-        let mut command = Command::new(&self.exe);
-        command.env("ANDROID_ADB_SERVER_PORT", SERVER_PORT);
         #[cfg(windows)]
         {
             use std::os::windows::process::CommandExt;
+            let mut command = Command::new(&self.exe);
+            command.env("ANDROID_ADB_SERVER_PORT", SERVER_PORT);
             command.creation_flags(super::CREATE_NO_WINDOW);
+            command
         }
-        command
+        #[cfg(not(windows))]
+        {
+            Command::new(&self.exe)
+        }
     }
 
     /// Runs adb; what it said (stdout, then stderr) when it succeeded.
@@ -192,9 +201,10 @@ impl Adb {
         Ok(())
     }
 
-    /// Ends adb's server (Pinohub's own). A server that does not answer `kill-server` is ended as a process.
+    /// Ends adb's server (Pinohub's own, on Windows). A server that does not answer `kill-server` is ended as a
+    /// process. On Linux the server is others' too, and stays.
     pub fn kill_server(&self) {
-        if self.run_within(&["kill-server"], LIMIT_CLEANUP).is_err() {
+        if cfg!(windows) && self.run_within(&["kill-server"], LIMIT_CLEANUP).is_err() {
             self.end_server_process();
         }
     }
@@ -280,7 +290,7 @@ fn end_processes_of(exe: &Path) {
     }
 }
 
-/// Only Windows runs this (the screen is not on another OS yet).
+/// On Linux the server is others' too: nothing of it is ended.
 #[cfg(not(windows))]
 fn end_processes_of(_exe: &Path) {}
 

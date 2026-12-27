@@ -249,8 +249,12 @@ export interface CatalogApp {
  * plugin's, which ask the PC over the line it offered). The same words on both.
  */
 export interface DisplayStatus {
-  /** This device can do it (a PC: Windows). */
+  /** This device can do it (a PC: Windows, or KDE Plasma 6 on Wayland). */
   supported: boolean;
+  /** A PC that cannot, with a device with USB debugging on the cable. */
+  cabled?: boolean;
+  /** A PC: the pen of the device can be a pen here once the user allows it (`displayPenPermit`). */
+  penPermit?: boolean;
   state: 'off' | 'preparing' | 'running' | 'error';
   /** `preparing`: the step; `running`: the device; `error`: why. */
   message: string;
@@ -460,6 +464,8 @@ export const native = {
   displayStart: (options?: DisplayOptions) => call<void>('display_start', { options }),
   /** Ends the use, or cancels the start that is going. */
   displayStop: () => call<void>('display_stop'),
+  /** A PC: the desktop asks for the administrator's password and gives the pen its permission. */
+  displayPenPermit: () => call<void>('display_pen_permit'),
   /** A PC: diagnoses the extra screen's delay, connecting first when it is not in use. */
   displayDiagnose: () => call<void>('display_diagnose'),
   displayDiagnoseStop: () => call<void>('display_diagnose_stop'),

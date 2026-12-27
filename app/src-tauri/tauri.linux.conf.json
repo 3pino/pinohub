@@ -20,13 +20,25 @@
     "externalBin": ["binaries/pinohub-core", "binaries/3pino-works"],
     "linux": {
       "deb": {
-        "depends": ["libcap2-bin"],
+        "depends": ["libcap2-bin", "libgstreamer1.0-0", "libgstreamer-plugins-base1.0-0"],
+        "recommends": [
+          "gstreamer1.0-pipewire",
+          "gstreamer1.0-plugins-base",
+          "gstreamer1.0-plugins-bad",
+          "gstreamer1.0-plugins-extra",
+          "va-driver-all"
+        ],
         "files": {
           "/usr/share/applications/pinohub-app.desktop": "linux/pinohub-app.desktop",
           "/usr/share/polkit-1/rules.d/50-pinohub.rules": "linux/50-pinohub.rules",
+          "/usr/lib/udev/rules.d/70-pinohub-android.rules": "linux/70-pinohub-android.rules",
+          "/usr/share/polkit-1/actions/dev.pinohub.app.policy": "linux/dev.pinohub.app.policy",
+          "/usr/lib/pinohub/permit-pen": "linux/permit-pen",
+          "/usr/lib/pinohub/install-display": "linux/install-display",
           "/usr/lib/pinohub/pinohub-core": "binaries/pinohub-core-x86_64-unknown-linux-gnu"
         },
-        "postInstallScript": "linux/postinst.sh"
+        "postInstallScript": "linux/postinst.sh",
+        "postRemoveScript": "linux/postrm.sh"
       }
     }
   }

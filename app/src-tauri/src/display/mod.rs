@@ -71,9 +71,13 @@ pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 /// Plasma 6 on Wayland).
 pub fn supported() -> bool {
     #[cfg(windows)]
-    return true;
+    {
+        true
+    }
     #[cfg(target_os = "linux")]
-    return linux::supported();
+    {
+        linux::supported()
+    }
 }
 
 /// What the session tells while it goes.
@@ -499,9 +503,13 @@ pub fn start_background(app: &AppHandle, display: Display) {
 #[tauri::command]
 pub async fn display_pen_permit() -> Result<(), String> {
     #[cfg(target_os = "linux")]
-    return session::blocking(linux::permit_pen).await?;
+    {
+        session::blocking(linux::permit_pen).await?
+    }
     #[cfg(windows)]
-    return Err("この OS では不要です".to_string());
+    {
+        Err("この OS では不要です".to_string())
+    }
 }
 
 #[tauri::command]
