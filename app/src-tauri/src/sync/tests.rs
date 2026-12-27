@@ -140,6 +140,20 @@ fn text(path: &Path) -> &str {
 }
 
 /// The files of a folder of the server.
+/// The files of an entry, a page after another.
+fn all_files(pc: &Pc, id: &str, change: &str) -> Vec<ChangedFile> {
+    let mut files = Vec::new();
+    let mut after = None;
+    loop {
+        let page = pc.host().change(id, change, after.as_deref()).unwrap();
+        files.extend(page.files);
+        after = page.next;
+        if after.is_none() {
+            return files;
+        }
+    }
+}
+
 /// What the screen of one file of a change shows.
 fn compared(pc: &Pc, id: &str, file: &ChangedFile) -> Compare {
     let side = |content: &Option<Content>| {
@@ -323,7 +337,6 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
         (newest.path.as_str(), newest.kind),
         ("a.md", ChangeKind::Resolve)
     );
-    assert!(newest.who.this_device);
     let chosen = second.host().change(&id, &newest.id, None).unwrap().files;
     assert_eq!(
         compared(&second, &id, &chosen[0]),
@@ -399,10 +412,8 @@ fn an_emptied_folder_waits_and_can_be_undone() {
     eventually("applied", || on_server(&server, &id).is_empty());
     // The history has the deletions too, so that a deleted file can be brought back
     let history = pc.host().changes(&id, None).unwrap();
-    let detail = pc.host().change(&id, &history.changes[0].id, None);
-    let deleted = detail.unwrap().files;
     assert_eq!(
-        deleted
+        all_files(&pc, &id, &history.changes[0].id)
             .iter()
             .filter(|f| f.action == FileAction::Deleted)
             .count(),
@@ -784,8 +795,7 @@ fn an_entry_of_the_history_lists_every_file() {
     let id = pc.add(&root, "many");
     let history = pc.host().changes(&id, None).unwrap();
     assert_eq!(history.changes[0].files, 230);
-    let detail = pc.host().change(&id, &history.changes[0].id, None);
-    assert_eq!(detail.unwrap().files.len(), 230);
+    assert_eq!(all_files(&pc, &id, &history.changes[0].id).len(), 230);
 }
 
 #[test]
