@@ -3201,7 +3201,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-app"
-version = "0.3.19-beta.2"
+version = "0.3.19-beta.3"
 dependencies = [
  "base64 0.22.1",
  "dirs 6.0.0",
@@ -3242,7 +3242,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.19-beta.2"
+version = "0.3.19-beta.3"
 dependencies = [
  "jiff 0.2.46",
  "libc",
@@ -3258,7 +3258,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.19-beta.2"
+version = "0.3.19-beta.3"
 dependencies = [
  "ignore",
  "serde",
