@@ -12,3 +12,5 @@ udevadm control --reload
 modprobe uinput
 udevadm trigger --action=change --sysname-match=uinput
 udevadm settle --timeout=10
+# A device closed before (chmod) keeps its mask, which udev does not open again: the permission would have no effect
+chmod g+rw /dev/uinput
