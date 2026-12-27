@@ -460,6 +460,7 @@ fn serve(
         ShowWindow(window, SW_SHOWNOACTIVATE);
         InvalidateRect(window, std::ptr::null(), 0);
     }
+    let _ = ready.send(Ok(()));
     // A wait that is as short as it says (the plain ones are rounded to 15.6 ms)
     // SAFETY: no attributes and no name
     let timer = unsafe {
@@ -576,6 +577,69 @@ fn serve(
             DeleteObject(state.font);
             DeleteObject(state.pen);
             DeleteObject(state.background);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+
+    fn next(canvas: &mut Canvas) -> Event {
+        let since = Instant::now();
+        loop {
+            if let Ok(event) = canvas.events.try_recv() {
+                return event;
+            }
+            assert!(since.elapsed() < Duration::from_secs(5), "nothing came");
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// A mouse message for the test screen at 400,300 of it.
+    fn post(message: u32, buttons: WPARAM) {
+        // SAFETY: the class name ends with 0; a window that is not there fails the assertion before the post
+        unsafe {
+            let window = FindWindowW(wide("PinohubMeasure").as_ptr(), std::ptr::null());
+            assert!(!window.is_null());
+            assert_ne!(PostMessageW(window, message, buttons, (300 << 16) | 400), 0);
+        }
+    }
+
+    /// What only runs on Windows: the window, its thread and its messages. It opens on the machine that tests.
+    #[test]
+    fn the_test_screen_opens_and_tells_what_happens_on_it() {
+        let mut canvas = Canvas::open((0, 0, 800, 600), Instant::now()).unwrap();
+        canvas.send(Command::Text("one".into(), "two".into()));
+        canvas.send(Command::Animate(true));
+        std::thread::sleep(Duration::from_millis(100));
+        canvas.send(Command::Animate(false));
+        canvas.send(Command::Pointer(Some((100, 300))));
+        assert!(matches!(next(&mut canvas), Event::Moved { .. }));
+        canvas.send(Command::Pointer(None));
+        std::thread::sleep(Duration::from_millis(100));
+
+        // A tap: the patch is painted when it goes down
+        post(WM_LBUTTONDOWN, 1);
+        assert!(matches!(
+            next(&mut canvas),
+            Event::Touched { down: true, .. }
+        ));
+        assert!(matches!(next(&mut canvas), Event::Painted { .. }));
+        post(WM_LBUTTONUP, 0);
+        assert!(matches!(
+            next(&mut canvas),
+            Event::Touched { down: false, .. }
+        ));
+
+        // A line: painted all the way
+        canvas.send(Command::Draw(true));
+        std::thread::sleep(Duration::from_millis(100));
+        for (message, buttons) in [(WM_LBUTTONDOWN, 1), (WM_MOUSEMOVE, 1), (WM_LBUTTONUP, 0)] {
+            post(message, buttons);
+            assert!(matches!(next(&mut canvas), Event::Touched { .. }));
+            assert!(matches!(next(&mut canvas), Event::Painted { .. }));
         }
     }
 }

@@ -350,6 +350,8 @@ pub struct TapTimes {
     pub send: Option<f64>,
     pub decode: Option<f64>,
     pub show: Option<f64>,
+    /// Sent by the device to decoded on it: what stands for the total on a device that does not tell of showing.
+    pub decoded: Option<f64>,
 }
 
 fn since_ms(later_ns: u64, earlier_ns: u64) -> Option<f64> {
@@ -402,6 +404,7 @@ impl Variant {
                     times.decode = since_ms(d.output_ns, d.recv_ns);
                     times.show = since_ms(d.rendered_ns, d.output_ns);
                     times.total = since_ms(d.rendered_ns, tap.sent_ns);
+                    times.decoded = since_ms(d.output_ns, tap.sent_ns);
                 }
                 times
             })
@@ -512,7 +515,7 @@ impl Variant {
         let taps = self.tap_times(clock);
         let part =
             |f: fn(&TapTimes) -> Option<f64>| -> Vec<f64> { taps.iter().filter_map(f).collect() };
-        let rows: [(&str, Vec<f64>); 7] = [
+        let rows: [(&str, Vec<f64>); 8] = [
             ("total: tap to shown  ", part(|t| t.total)),
             ("  up device->PC (USB)", part(|t| t.up)),
             ("  into Windows       ", part(|t| t.inject)),
@@ -520,6 +523,7 @@ impl Variant {
             ("  send PC->dev (USB) ", part(|t| t.send)),
             ("  decode             ", part(|t| t.decode)),
             ("  show               ", part(|t| t.show)),
+            ("tap to decoded       ", part(|t| t.decoded)),
         ];
         let _ = writeln!(out, "  {} taps", self.taps.len());
         for (name, values) in &rows {
@@ -611,6 +615,13 @@ pub struct Run {
 }
 
 impl Run {
+    /// A tap of the use as it is was followed to the device's decoder: what the measurement is for.
+    pub fn measured(&self) -> bool {
+        self.variants.iter().any(|v| {
+            v.setting.name == "now" && v.tap_times(&self.clock).iter().any(|t| t.decode.is_some())
+        })
+    }
+
     fn draw_summary(&self) -> String {
         let Some(draw) = &self.draw else {
             return String::new();

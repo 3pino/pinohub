@@ -247,14 +247,13 @@ impl Measurement<'_> {
                 _ => self.pongs.push(exchange),
             },
             Said::Report(DeviceReport::Frames { generation, frames }) => {
-                let variant = match &mut self.current {
-                    Some(variant) if variant.generation == generation => Some(variant),
-                    _ => self
-                        .run
-                        .variants
-                        .iter_mut()
-                        .find(|v| v.generation == generation),
-                };
+                // Records come late: the setting they are of may be over
+                let variant = self
+                    .current
+                    .iter_mut()
+                    .chain(&mut self.run.variants)
+                    .chain(&mut self.run.draw)
+                    .find(|v| v.generation == generation);
                 if let Some(variant) = variant {
                     variant
                         .device
@@ -385,6 +384,8 @@ impl Measurement<'_> {
         .await;
         self.seq = 0;
         self.cutter = Pictures::new();
+        // The window before the capture, whose first picture needs something that changed on the monitor
+        self.show(&monitor, title, line)?;
         let mut capture = start_capture(
             self.cx.ffmpeg,
             self.cx.encoder,
@@ -394,8 +395,8 @@ impl Measurement<'_> {
             monitor.output_index,
         )
         .await?;
-        // The window only now: Windows may make the monitor again after its mode changed, which is over once the
-        // capture runs, and a window that was on it then would be left on another screen
+        // And again: Windows may make the monitor again after its mode changed, which is over once the capture runs,
+        // and a window that was on it then is left on another screen
         let monitor = blocking(vdd::find_monitor).await?.unwrap_or(monitor);
         self.cx.input.follow(&monitor);
         self.show(&monitor, title, line)?;
@@ -534,7 +535,8 @@ impl Measurement<'_> {
         self.stop().await;
         self.run.draw = self.current.take();
         self.calibrate().await;
-        self.run.done = !self.over();
+        // Made again the next time when nothing of the use could be followed to the device
+        self.run.done = !self.over() && self.run.measured();
     }
 
     /// The use as it was: the monitor in its mode, and the device doing as it does.

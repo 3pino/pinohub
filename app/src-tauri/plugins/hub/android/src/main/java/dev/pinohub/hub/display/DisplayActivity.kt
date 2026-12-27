@@ -379,7 +379,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             private set
         private val records = PictureRecords { send(it) }
         private val bulk = BulkMeter()
-        /** The stroke that goes on was asked for without waiting for the screen's refresh (the screen's thread). */
+        /** The stroke that goes on is taken without waiting for the screen's refresh (the screen's thread). */
         var unbuffered = false
             private set
         private var strokes = 0
@@ -402,9 +402,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             if (!closed) outgoing.offer(frame)
         }
 
-        /** A stroke starts: while the PC measures, every other one is taken at once. */
+        /**
+         * A stroke starts: it is taken as it comes, without waiting for the screen's refresh. While the PC measures
+         * the two ways, only every other one.
+         */
         fun stroke(view: View, event: MotionEvent) {
-            unbuffered = tune?.alternateUnbuffered == true && ++strokes % 2 == 1
+            unbuffered = tune?.alternateUnbuffered != true || ++strokes % 2 == 1
             if (unbuffered) view.requestUnbufferedDispatch(event)
         }
 
