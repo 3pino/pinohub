@@ -373,6 +373,7 @@ impl Measurement<'_> {
             mode.width as u16,
             mode.height as u16,
             self.cx.fps as u8,
+            self.cx.input.takes_pen(),
         ))
         .await;
         self.seq = 0;

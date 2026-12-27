@@ -585,9 +585,116 @@ fn serve(
 mod tests {
     use super::*;
     use crate::display::inject::Input;
-    use crate::display::protocol::{Touch, TouchAction};
+    use crate::display::protocol::{Pen, PenAction, Touch, TouchAction};
     use crate::display::vdd::Monitor;
-    use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
+    use std::sync::atomic::{AtomicIsize, Ordering};
+    use std::sync::Mutex;
+    use windows_sys::Win32::UI::Input::Pointer::{GetPointerPenInfo, POINTER_PEN_INFO};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        CallWindowProcW, FindWindowW, PostMessageW, SetWindowLongPtrW, GWLP_WNDPROC,
+        PEN_FLAG_ERASER, PEN_FLAG_INVERTED, WNDPROC,
+    };
+
+    /// What the window got of a pen.
+    #[derive(Debug, Clone, Copy)]
+    struct PenSeen {
+        message: u32,
+        flags: u32,
+        pressure: u32,
+        tilt: (i32, i32),
+    }
+
+    static PEN_SEEN: Mutex<Vec<PenSeen>> = Mutex::new(Vec::new());
+    /// The window procedure of the test screen, behind the one that listens.
+    static BEFORE: AtomicIsize = AtomicIsize::new(0);
+
+    unsafe extern "system" fn listening(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if matches!(message, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+            // SAFETY: a zeroed POINTER_PEN_INFO is what the call fills; it fails for a pointer that is not a pen
+            unsafe {
+                let mut info: POINTER_PEN_INFO = std::mem::zeroed();
+                if GetPointerPenInfo((wparam & 0xffff) as u32, &mut info) != 0 {
+                    PEN_SEEN.lock().unwrap().push(PenSeen {
+                        message,
+                        flags: info.penFlags,
+                        pressure: info.pressure,
+                        tilt: (info.tiltX, info.tiltY),
+                    });
+                }
+            }
+        }
+        // SAFETY: the procedure the window had, which `SetWindowLongPtrW` gave, and the arguments of this one
+        unsafe {
+            let before = std::mem::transmute::<isize, WNDPROC>(BEFORE.load(Ordering::SeqCst));
+            CallWindowProcW(before, window, message, wparam, lparam)
+        }
+    }
+
+    /// The pen arrives as a pen with its pressure and tilt, and stays on the screen while the device is silent
+    /// (Windows ends a pen after about half a second).
+    fn a_pen_arrives_as_a_pen(input: &Input) {
+        assert!(input.takes_pen());
+        // SAFETY: the class name ends with 0; the window is of this process, and it lives until the test ends
+        unsafe {
+            let window = FindWindowW(wide("PinohubMeasure").as_ptr(), std::ptr::null());
+            assert!(!window.is_null());
+            let listener: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
+                listening;
+            let before = SetWindowLongPtrW(window, GWLP_WNDPROC, listener as *const () as isize);
+            assert_ne!(before, 0);
+            BEFORE.store(before, Ordering::SeqCst);
+        }
+        let pen = |action, eraser, pressure| Pen {
+            action,
+            eraser,
+            barrel: false,
+            barrel2: false,
+            x: 32768,
+            y: 32768,
+            pressure,
+            tilt_x: 30,
+            tilt_y: -20,
+        };
+        input.pen(pen(PenAction::Hover, false, 0));
+        input.pen(pen(PenAction::Down, false, 32768));
+        std::thread::sleep(Duration::from_millis(900));
+        input.pen(pen(PenAction::Move, false, 65535));
+        std::thread::sleep(Duration::from_millis(50));
+        input.pen(pen(PenAction::Up, false, 0));
+        // The other end, while the pen is still near
+        input.pen(pen(PenAction::Hover, true, 0));
+        input.pen(pen(PenAction::Down, true, 65535));
+        input.pen(pen(PenAction::Up, true, 0));
+        input.pen(pen(PenAction::Leave, true, 0));
+        std::thread::sleep(Duration::from_millis(500));
+
+        let seen = PEN_SEEN.lock().unwrap().clone();
+        let downs: Vec<&PenSeen> = seen
+            .iter()
+            .filter(|s| s.message == WM_POINTERDOWN)
+            .collect();
+        let ups = seen.iter().filter(|s| s.message == WM_POINTERUP).count();
+        // One contact of each end: none that Windows ended in the silence
+        assert_eq!((downs.len(), ups), (2, 2), "{seen:?}");
+        assert_eq!(
+            (downs[0].pressure, downs[0].tilt),
+            (512, (30, -20)),
+            "{seen:?}"
+        );
+        assert_eq!(downs[0].flags, 0, "{seen:?}");
+        let harder = |s: &PenSeen| s.message == WM_POINTERUPDATE && s.pressure == 1024;
+        assert!(seen.iter().any(harder), "{seen:?}");
+        assert_eq!(
+            downs[1].flags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER),
+            PEN_FLAG_INVERTED | PEN_FLAG_ERASER,
+            "{seen:?}"
+        );
+    }
 
     fn next(canvas: &mut Canvas) -> Event {
         let since = Instant::now();
@@ -672,5 +779,8 @@ mod tests {
         let took = down_at.elapsed();
         input.touch(finger(TouchAction::Up));
         assert!(took < Duration::from_millis(80), "the finger came after {took:?}");
+
+        std::thread::sleep(Duration::from_millis(500));
+        a_pen_arrives_as_a_pen(&input);
     }
 }

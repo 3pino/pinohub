@@ -21,7 +21,7 @@ use super::encoder::{self, Settings};
 use super::inject::Input;
 use super::measure::{self, DeviceReport, DrawTouch, Exchange};
 use super::options::Options;
-use super::protocol::{self, Pictures};
+use super::protocol::{self, PenAction, Pictures};
 use super::settle::Settle;
 use super::{measure_run, repaint, tools, vdd, Asking, Diagnosed, Update};
 use std::path::{Path, PathBuf};
@@ -488,6 +488,19 @@ pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, Stri
                             }
                         }
                     }
+                    Ok(Some((protocol::PEN, payload))) => {
+                        if let Some(pen) = protocol::parse_pen(&payload) {
+                            // What ends the pen is taken while the measurement touches by itself too: it must
+                            // not stay
+                            let ends = matches!(
+                                pen.action,
+                                PenAction::Up | PenAction::Cancel | PenAction::Leave
+                            );
+                            if ends || open.load(Ordering::Relaxed) {
+                                input.pen(pen);
+                            }
+                        }
+                    }
                     Ok(Some((protocol::PONG, payload))) => {
                         let back_us = epoch.elapsed().as_micros() as u64;
                         if let Some(exchange) = measure::parse_pong(&payload, back_us) {
@@ -520,7 +533,7 @@ pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, Stri
                     _ => break,
                 }
             }
-            // A finger must not stay down
+            // A finger or the pen must not stay down
             input.release();
         }
     });
@@ -533,6 +546,7 @@ pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, Stri
             mode.width as u16,
             mode.height as u16,
             options.fps as u8,
+            input.takes_pen(),
         ))
         .await
         .map_err(|e| e.to_string())?;
@@ -669,7 +683,12 @@ pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, Stri
                         cutter = Pictures::new();
                         settle.0.reset();
                         since = Instant::now();
-                        let config = protocol::config(mode.width as u16, mode.height as u16, options.fps as u8);
+                        let config = protocol::config(
+                            mode.width as u16,
+                            mode.height as u16,
+                            options.fps as u8,
+                            input.takes_pen(),
+                        );
                         if writer.write_all(&config).await.is_err() {
                             break;
                         }

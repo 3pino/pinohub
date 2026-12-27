@@ -34,6 +34,7 @@ mod measure;
 mod measure_run;
 mod offer;
 mod options;
+mod pen;
 mod protocol;
 #[cfg(windows)]
 mod repaint;

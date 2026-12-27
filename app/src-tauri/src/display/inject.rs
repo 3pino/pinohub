@@ -2,6 +2,7 @@
 //! administrator's window) does not take either way: Windows keeps input from a lower one out.
 //!
 //! - touch (`InjectTouchInput`): the PC gets them as the touches of a touch screen
+//! - pen (`InjectSyntheticPointerInput`, beside the touch): the device's pen as a pen, with its pressure and tilt
 //! - the mouse (`SendInput`): when the touch cannot be injected, the touches are the mouse (`touch::Gestures`)
 
 /// Where a place on the monitor (0..=65535 on each side) is on the desktop in pixels, as touch injection wants it.
@@ -41,13 +42,19 @@ pub use platform::Input;
 #[cfg(windows)]
 mod platform {
     use super::*;
-    use crate::display::protocol::Touch;
+    use crate::display::pen::{contact_pressure, PenFrame, PenPhase, PenState};
+    use crate::display::protocol::{Pen, Touch};
     use crate::display::touch::{Contact, Fingers, Gestures, Mouse, Phase};
     use crate::display::vdd::Monitor;
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_READY, POINT, RECT};
+    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::UI::Controls::{
+        HSYNTHETICPOINTERDEVICE, POINTER_FEEDBACK_DEFAULT, POINTER_FEEDBACK_MODE,
+        POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
+    };
     use windows_sys::Win32::UI::HiDpi::{
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
     };
@@ -58,12 +65,15 @@ mod platform {
     };
     use windows_sys::Win32::UI::Input::Pointer::{
         InitializeTouchInjection, InjectTouchInput, POINTER_FLAG_CANCELED, POINTER_FLAG_DOWN,
-        POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE, POINTER_FLAG_UP, POINTER_FLAG_UPDATE,
-        POINTER_INFO, POINTER_TOUCH_INFO, TOUCH_FEEDBACK_NONE,
+        POINTER_FLAG_FIRSTBUTTON, POINTER_FLAG_INCONTACT, POINTER_FLAG_INRANGE,
+        POINTER_FLAG_SECONDBUTTON, POINTER_FLAG_UP, POINTER_FLAG_UPDATE, POINTER_INFO,
+        POINTER_PEN_INFO, POINTER_TOUCH_INFO, TOUCH_FEEDBACK_NONE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, PT_TOUCH, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-        SM_YVIRTUALSCREEN, TOUCH_MASK_CONTACTAREA, TOUCH_MASK_ORIENTATION,
+        GetSystemMetrics, PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE,
+        PEN_MASK_TILT_X, PEN_MASK_TILT_Y, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, TOUCH_MASK_CONTACTAREA,
+        TOUCH_MASK_ORIENTATION,
     };
 
     /// The touches of the device, injected the way a touch screen's are, or (when Windows does not take that) as
@@ -115,6 +125,17 @@ mod platform {
             }
         }
 
+        /// Whether the pen is a pen on this PC (else the device is to send it as a finger).
+        pub fn takes_pen(&self) -> bool {
+            matches!(&self.how, How::Touch(screen) if screen.takes_pen)
+        }
+
+        pub fn pen(&self, pen: Pen) {
+            if let How::Touch(screen) = &self.how {
+                screen.send(Message::Pen(pen));
+            }
+        }
+
         /// The monitor is another size now (the device turned): the touches are put on it from now on.
         pub fn follow(&self, monitor: &Monitor) {
             match &self.how {
@@ -128,7 +149,7 @@ mod platform {
             }
         }
 
-        /// The device went away in the middle of a touch: the fingers must not stay down.
+        /// The device went away in the middle of a touch: the fingers and the pen must not stay down.
         pub fn release(&self) {
             match &self.how {
                 How::Touch(screen) => screen.send(Message::Release),
@@ -159,14 +180,17 @@ mod platform {
 
     enum Message {
         Touch(Touch),
+        Pen(Pen),
         Follow((i32, i32, i32, i32)),
         Release,
     }
 
-    /// Windows' touch injection, on a thread of its own: the fingers are kept alive from there, and what is set up
-    /// for injection (the thread's DPI, the injection itself) is in one place. Ends when this is dropped.
+    /// Windows' touch and pen injection, on a thread of its own: the fingers and the pen are kept alive from there,
+    /// what is set up for injection (the thread's DPI, the injection itself) is in one place, and what the device
+    /// says stays in order (a finger it cancels is gone before the pen comes down). Ends when this is dropped.
     struct TouchScreen {
         messages: mpsc::Sender<Message>,
+        takes_pen: bool,
     }
 
     impl TouchScreen {
@@ -179,7 +203,10 @@ mod platform {
                 .spawn(move || serve(incoming, ready, monitor))
                 .map_err(|e| e.to_string())?;
             match started.recv_timeout(Duration::from_secs(5)) {
-                Ok(Ok(())) => Ok(Self { messages }),
+                Ok(Ok(takes_pen)) => Ok(Self {
+                    messages,
+                    takes_pen,
+                }),
                 Ok(Err(why)) => Err(why),
                 Err(_) => Err("no answer".to_string()),
             }
@@ -192,7 +219,7 @@ mod platform {
 
     fn serve(
         incoming: mpsc::Receiver<Message>,
-        ready: mpsc::Sender<Result<(), String>>,
+        ready: mpsc::Sender<Result<bool, String>>,
         mut monitor: (i32, i32, i32, i32),
     ) {
         // SAFETY: both only set what is of this thread and this process. Pixels are the monitor's own, whatever the
@@ -207,35 +234,76 @@ mod platform {
             let _ = ready.send(Err(format!("error {error}")));
             return;
         }
-        let _ = ready.send(Ok(()));
+        // Looked up and tried now; the pen's device is made when a pen comes, so that a PC whose user has none does
+        // not get one
+        let functions = PenFunctions::find().and_then(|f| PenDevice::new(f).map(|_| f));
+        match &functions {
+            Ok(_) => crate::display::log::line("the pen is injected as a pen"),
+            Err(why) => crate::display::log::line(&format!(
+                "pen injection is not available ({why}): the pen is a finger"
+            )),
+        }
+        let _ = ready.send(Ok(functions.is_ok()));
+        let mut pen = Stylus {
+            functions: functions.ok(),
+            device: None,
+            state: PenState::default(),
+            failures: 0,
+        };
         let mut fingers = Fingers::default();
         let mut failures = 0u32;
         // When the fingers are to be told again because one came down
         let mut again: Vec<Instant> = Vec::new();
+        // When the fingers and the pen are to be told again because they are silent
+        let mut fingers_due = Instant::now() + KEEP_ALIVE;
+        let mut pen_due = fingers_due;
         loop {
-            let wait = again.first().map_or(KEEP_ALIVE, |at| {
-                at.saturating_duration_since(Instant::now())
-                    .min(KEEP_ALIVE)
-            });
-            let frame = match incoming.recv_timeout(wait) {
-                Ok(Message::Touch(touch)) => fingers.handle(touch),
+            let next = again
+                .first()
+                .map_or(fingers_due, |at| fingers_due.min(*at))
+                .min(pen_due);
+            let mut frame = Vec::new();
+            match incoming.recv_timeout(next.saturating_duration_since(Instant::now())) {
+                Ok(Message::Touch(touch)) => frame = fingers.handle(touch),
+                Ok(Message::Pen(sample)) => {
+                    pen.handle(sample, monitor);
+                    pen_due = Instant::now() + KEEP_ALIVE;
+                }
                 // The change of the monitor ends every touch (Windows does it); the state here follows
                 Ok(Message::Follow(now)) => {
                     monitor = now;
-                    let frame = fingers.release();
-                    let _ = inject(&frame, monitor);
+                    let _ = inject(&fingers.release(), monitor);
+                    pen.release(monitor);
                     continue;
                 }
-                Ok(Message::Release) => fingers.release(),
-                Err(RecvTimeoutError::Timeout) => fingers.keep_alive(),
+                Ok(Message::Release) => {
+                    frame = fingers.release();
+                    pen.release(monitor);
+                }
+                Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     let _ = inject(&fingers.release(), monitor);
+                    pen.release(monitor);
+                    if let Some(line) = pen.state.summary() {
+                        crate::display::log::line(&line);
+                    }
                     return;
                 }
-            };
-            // A frame sent now is late enough for the finger that came down before it
+            }
             let now = Instant::now();
-            again.retain(|at| *at > now);
+            if now >= pen_due {
+                pen.keep_alive(monitor);
+                pen_due = now + KEEP_ALIVE;
+            }
+            let due = now >= fingers_due || again.first().is_some_and(|at| now >= *at);
+            if frame.is_empty() && due {
+                frame = fingers.keep_alive();
+            }
+            if due || !frame.is_empty() {
+                fingers_due = now + KEEP_ALIVE;
+                // A frame sent now is late enough for the finger that came down before it
+                again.retain(|at| *at > now);
+            }
             if frame.iter().any(|c| c.phase == Phase::Down) {
                 again = AFTER_DOWN.iter().map(|after| now + *after).collect();
             }
@@ -252,6 +320,209 @@ mod platform {
                     ));
                 }
             }
+        }
+    }
+
+    type CreateDevice = unsafe extern "system" fn(
+        POINTER_INPUT_TYPE,
+        u32,
+        POINTER_FEEDBACK_MODE,
+    ) -> HSYNTHETICPOINTERDEVICE;
+    type InjectPointer =
+        unsafe extern "system" fn(HSYNTHETICPOINTERDEVICE, *const POINTER_TYPE_INFO, u32) -> i32;
+    type DestroyDevice = unsafe extern "system" fn(HSYNTHETICPOINTERDEVICE);
+    type Function = unsafe extern "system" fn() -> isize;
+
+    /// Windows' pen injection (Windows 10 1809 and later). Its functions are looked up when the app runs: an app
+    /// that imports them does not start on an older Windows.
+    #[derive(Clone, Copy)]
+    struct PenFunctions {
+        create: CreateDevice,
+        inject: InjectPointer,
+        destroy: DestroyDevice,
+    }
+
+    impl PenFunctions {
+        fn find() -> Result<Self, String> {
+            let library: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+            // SAFETY: the names end with 0, and user32 is in this process already (the app has windows). Each
+            // function is given the type Windows documents for its name
+            unsafe {
+                let module = GetModuleHandleW(library.as_ptr());
+                let find = |name: &'static [u8]| -> Result<Function, String> {
+                    GetProcAddress(module, name.as_ptr())
+                        .ok_or_else(|| "Windows is older than pen injection".to_string())
+                };
+                Ok(Self {
+                    create: std::mem::transmute::<Function, CreateDevice>(find(
+                        b"CreateSyntheticPointerDevice\0",
+                    )?),
+                    inject: std::mem::transmute::<Function, InjectPointer>(find(
+                        b"InjectSyntheticPointerInput\0",
+                    )?),
+                    destroy: std::mem::transmute::<Function, DestroyDevice>(find(
+                        b"DestroySyntheticPointerDevice\0",
+                    )?),
+                })
+            }
+        }
+    }
+
+    struct PenDevice {
+        functions: PenFunctions,
+        handle: HSYNTHETICPOINTERDEVICE,
+    }
+
+    impl PenDevice {
+        fn new(functions: PenFunctions) -> Result<Self, String> {
+            // The feedback the user set for a pen, as for a pen of this PC
+            // SAFETY: the arguments are values
+            let handle = unsafe { (functions.create)(PT_PEN, 1, POINTER_FEEDBACK_DEFAULT) };
+            if handle.is_null() {
+                // SAFETY: no arguments
+                return Err(format!("error {}", unsafe { GetLastError() }));
+            }
+            Ok(Self { functions, handle })
+        }
+
+        fn inject(&self, info: &POINTER_TYPE_INFO) -> Result<(), u32> {
+            let mut error = ERROR_NOT_READY;
+            for _ in 0..NOT_READY_TRIES {
+                // SAFETY: the device is open, and one pointer is given
+                if unsafe { (self.functions.inject)(self.handle, info, 1) } != 0 {
+                    return Ok(());
+                }
+                // SAFETY: no arguments
+                error = unsafe { GetLastError() };
+                if error != ERROR_NOT_READY {
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(1));
+            }
+            Err(error)
+        }
+    }
+
+    impl Drop for PenDevice {
+        fn drop(&mut self) {
+            // SAFETY: the device this opened, closed once
+            unsafe { (self.functions.destroy)(self.handle) }
+        }
+    }
+
+    /// The pen of the injection thread: what the device says of it, and Windows' device for it.
+    struct Stylus {
+        functions: Option<PenFunctions>,
+        device: Option<PenDevice>,
+        state: PenState,
+        failures: u32,
+    }
+
+    impl Stylus {
+        fn handle(&mut self, sample: Pen, monitor: (i32, i32, i32, i32)) {
+            let Some(functions) = self.functions else {
+                return;
+            };
+            if self.device.is_none() {
+                match PenDevice::new(functions) {
+                    Ok(device) => self.device = Some(device),
+                    Err(why) => {
+                        self.failed(&format!("the pen could not be made: {why}"));
+                        return;
+                    }
+                }
+            }
+            let frames = self.state.handle(sample);
+            self.tell(&frames, monitor);
+        }
+
+        fn release(&mut self, monitor: (i32, i32, i32, i32)) {
+            let frames = self.state.release();
+            self.tell(&frames, monitor);
+        }
+
+        fn keep_alive(&mut self, monitor: (i32, i32, i32, i32)) {
+            if let Some(frame) = self.state.keep_alive() {
+                self.tell(&[frame], monitor);
+            }
+        }
+
+        /// The frames to Windows, in order. What Windows refuses is forgotten: the next contact starts anew, and
+        /// Windows ends by itself what it still holds (it is silent then).
+        fn tell(&mut self, frames: &[PenFrame], monitor: (i32, i32, i32, i32)) {
+            for frame in frames {
+                let Some(device) = &self.device else {
+                    return;
+                };
+                if let Err(error) = device.inject(&pen_info(frame, monitor)) {
+                    self.state.release();
+                    self.failed(&format!("the pen could not be injected: error {error}"));
+                    return;
+                }
+            }
+        }
+
+        fn failed(&mut self, line: &str) {
+            self.failures += 1;
+            if self.failures <= FAILURES_LOGGED {
+                crate::display::log::line(line);
+            }
+        }
+    }
+
+    fn pen_info(frame: &PenFrame, monitor: (i32, i32, i32, i32)) -> POINTER_TYPE_INFO {
+        let (x, y) = monitor_pixel(frame.x, frame.y, monitor);
+        let contact = matches!(frame.phase, PenPhase::Down | PenPhase::Update);
+        // With the side button held the contact is the second button's: a right click
+        let button = if frame.barrel {
+            POINTER_FLAG_SECONDBUTTON
+        } else {
+            POINTER_FLAG_FIRSTBUTTON
+        };
+        let pointer_flags = match frame.phase {
+            PenPhase::Hover => POINTER_FLAG_INRANGE | POINTER_FLAG_UPDATE,
+            PenPhase::Down => {
+                POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_DOWN | button
+            }
+            PenPhase::Update => {
+                POINTER_FLAG_INRANGE | POINTER_FLAG_INCONTACT | POINTER_FLAG_UPDATE | button
+            }
+            PenPhase::Up => POINTER_FLAG_INRANGE | POINTER_FLAG_UP,
+            PenPhase::Cancel => POINTER_FLAG_UP | POINTER_FLAG_CANCELED,
+            PenPhase::Leave => POINTER_FLAG_UPDATE,
+        };
+        let mut pen_flags = 0;
+        if frame.barrel {
+            pen_flags |= PEN_FLAG_BARREL;
+        }
+        if frame.eraser {
+            pen_flags |= PEN_FLAG_INVERTED;
+            if contact {
+                pen_flags |= PEN_FLAG_ERASER;
+            }
+        }
+        POINTER_TYPE_INFO {
+            r#type: PT_PEN,
+            Anonymous: POINTER_TYPE_INFO_0 {
+                penInfo: POINTER_PEN_INFO {
+                    pointerInfo: POINTER_INFO {
+                        pointerType: PT_PEN,
+                        pointerFlags: pointer_flags,
+                        ptPixelLocation: POINT { x, y },
+                        ..Default::default()
+                    },
+                    penFlags: pen_flags,
+                    penMask: PEN_MASK_PRESSURE | PEN_MASK_TILT_X | PEN_MASK_TILT_Y,
+                    pressure: if contact {
+                        contact_pressure(frame.pressure, 1024)
+                    } else {
+                        0
+                    },
+                    rotation: 0,
+                    tiltX: i32::from(frame.tilt_x),
+                    tiltY: i32::from(frame.tilt_y),
+                },
+            },
         }
     }
 
