@@ -333,6 +333,9 @@ struct ServerSide {
     left_out: LeftOut,
 }
 
+/// The server's usable entries, the paths of those which cannot be used, and what is left out.
+type ServerView = (BTreeMap<String, Entry>, BTreeSet<String>, LeftOut);
+
 /// What the server has and this device leaves out.
 #[derive(Default)]
 struct LeftOut {
@@ -765,7 +768,7 @@ impl Engine {
         all: &Excludes,
         excludes: &Excludes,
         problems: &mut Vec<Problem>,
-    ) -> Result<(BTreeMap<String, Entry>, BTreeSet<String>, LeftOut), Stop> {
+    ) -> Result<ServerView, Stop> {
         let mut entries = self.db.remote_all()?;
         let mut unusable = BTreeSet::new();
         let mut left_out = LeftOut::default();
