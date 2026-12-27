@@ -5,10 +5,16 @@
 //! - device -> PC `HELLO` `[version, landscape: u8]` (landscape: 1 when the screen is wider than it is tall)
 //! - device -> PC `ORIENTATION` `[landscape: u8]` (the screen turned: the monitor is made that shape)
 //! - PC -> device `CONFIG` `[version, width: u16, height: u16, fps: u8, flags: u8]` (again when the monitor turned,
-//!   and when a hidden screen is shown again; flags bit 0: this PC keeps the use while the screen is hidden)
+//!   and when a hidden screen is shown again; flags bit 0: this PC keeps the use while the screen is hidden; bit 1:
+//!   this PC takes the pen as `PEN`)
 //! - device -> PC `VISIBILITY` `[visible: u8]` (another app came in front of the screen, or it is shown again)
 //! - PC -> device `VIDEO` one H.264 access unit (Annex B, starts with an access unit delimiter)
 //! - device -> PC `TOUCH` `[action: u8, pointer: u8, x: u16, y: u16]` (x and y: 0..=65535 over the picture)
+//! - device -> PC `PEN` `[action: u8, tool: u8, buttons: u8, x: u16, y: u16, pressure: u16, tilt_x: i8, tilt_y: i8]`
+//!   (only to a PC that takes it; action 0 down, 1 move, 2 up, 3 cancel, 4 hover, 5 out of range; tool 0 pen, 1
+//!   eraser; buttons bit 0 and 1 the side buttons; pressure 0..=65535; tilt in degrees from upright, x to the right
+//!   and y to the user). The device sends no finger that comes down while the pen is near, and cancels the ones
+//!   that are down when the pen comes down
 //! - both ways `PING` (no payload): sent every 2 seconds. A cable that broke can leave a connection that never says
 //!   it ended; the one that hears nothing for a few seconds ends it.
 //! - device -> PC `INFO` (UTF-8): facts about the device, for the log
@@ -32,6 +38,7 @@ pub const PONG: u8 = 23;
 pub const SYNC: u8 = 24;
 pub const MEASURE: u8 = 25;
 pub const BULK: u8 = 26;
+pub const PEN: u8 = 27;
 
 /// The commands of `MEASURE`.
 const MEASURE_TUNE: u8 = 1;
@@ -41,8 +48,6 @@ const MEASURE_TAP: u8 = 2;
 pub mod tune {
     /// Record the times of the pictures and put the times after the positions of the touches.
     pub const MEASURING: u8 = 1;
-    /// Ask the decoder for its low-latency modes.
-    pub const DECODER_KEYS: u8 = 2;
     /// Ask for the highest refresh rate of the screen.
     pub const MAX_REFRESH: u8 = 4;
     /// Take the touches at once in every other stroke, so that the two ways can be told apart.
@@ -52,6 +57,9 @@ pub mod tune {
 /// A flag of `CONFIG`. A device of before does not read the byte, and a PC of before does not send it: the device
 /// ends the use when it is hidden then, as it did.
 const KEEPS_HIDDEN: u8 = 1;
+/// A flag of `CONFIG`. A device of before does not look at it and a PC of before does not set it: the pen is a finger
+/// then, as it was.
+const TAKES_PEN: u8 = 2;
 
 /// How often each end sends a ping, and how long silence is borne before the connection is taken as gone.
 pub const PING_EVERY: std::time::Duration = std::time::Duration::from_secs(2);
@@ -68,12 +76,12 @@ pub fn frame(kind: u8, payload: &[u8]) -> Vec<u8> {
     out
 }
 
-pub fn config(width: u16, height: u16, fps: u8) -> Vec<u8> {
+pub fn config(width: u16, height: u16, fps: u8, takes_pen: bool) -> Vec<u8> {
     let mut payload = vec![VERSION];
     payload.extend_from_slice(&width.to_be_bytes());
     payload.extend_from_slice(&height.to_be_bytes());
     payload.push(fps);
-    payload.push(KEEPS_HIDDEN);
+    payload.push(KEEPS_HIDDEN | if takes_pen { TAKES_PEN } else { 0 });
     frame(CONFIG, &payload)
 }
 
@@ -198,13 +206,62 @@ pub fn parse_touch(payload: &[u8]) -> Option<Touch> {
     })
 }
 
-/// A picture of ffmpeg's output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picture {
-    /// The Annex B access unit.
-    pub data: Vec<u8>,
-    /// When it was taken from the screen, in milliseconds after the first one.
-    pub time_ms: u32,
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum PenAction {
+    Down,
+    Move,
+    Up,
+    Cancel,
+    /// Near the screen, not on it.
+    Hover,
+    /// Out of the screen's reach.
+    Leave,
+}
+
+/// A sample of the pen. `x` and `y` are 0..=65535 over the picture.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Pen {
+    pub action: PenAction,
+    /// The other end of the pen (or what the device takes as that).
+    pub eraser: bool,
+    /// The side buttons.
+    pub barrel: bool,
+    pub barrel2: bool,
+    pub x: u16,
+    pub y: u16,
+    /// 0..=65535.
+    pub pressure: u16,
+    /// Degrees from upright, -90..=90: to the right, and to the user.
+    pub tilt_x: i8,
+    pub tilt_y: i8,
+}
+
+pub fn parse_pen(payload: &[u8]) -> Option<Pen> {
+    if payload.len() < 11 {
+        return None;
+    }
+    let action = match payload[0] {
+        0 => PenAction::Down,
+        1 => PenAction::Move,
+        2 => PenAction::Up,
+        3 => PenAction::Cancel,
+        4 => PenAction::Hover,
+        5 => PenAction::Leave,
+        _ => return None,
+    };
+    let number = |at: usize| u16::from_be_bytes([payload[at], payload[at + 1]]);
+    let tilt = |at: usize| (payload[at] as i8).clamp(-90, 90);
+    Some(Pen {
+        action,
+        eraser: payload[1] == 1,
+        barrel: payload[2] & 1 != 0,
+        barrel2: payload[2] & 2 != 0,
+        x: number(3),
+        y: number(5),
+        pressure: number(7),
+        tilt_x: tilt(9),
+        tilt_y: tilt(10),
+    })
 }
 
 /// The pictures in ffmpeg's FLV output, each as an Annex B access unit. FLV says how long a picture is, so a
@@ -231,7 +288,7 @@ impl Pictures {
     }
 
     /// Takes the next bytes of the stream; the pictures that are complete now.
-    pub fn push(&mut self, data: &[u8]) -> Vec<Picture> {
+    pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         self.buffer.extend_from_slice(data);
         let mut at = 0;
         let mut pictures = Vec::new();
@@ -250,8 +307,6 @@ impl Pictures {
                 break;
             }
             let body = &self.buffer[start..start + size];
-            // The low 24 bits of the time, then the high 8
-            let time_ms = u32::from_be_bytes([head[7], head[4], head[5], head[6]]);
             // A video tag: the codec, what the packet is, the composition time, the packet
             if kind == TAG_VIDEO && body.len() > 5 {
                 let packet = &body[5..];
@@ -261,13 +316,8 @@ impl Pictures {
                     0 if packet.len() > 4 && packet[0] == 1 => {
                         self.length_size = usize::from(packet[4] & 3) + 1;
                     }
-                    1 => pictures.push(Picture {
-                        data: match self.length_size {
-                            0 => packet.to_vec(),
-                            n => annex_b(packet, n),
-                        },
-                        time_ms,
-                    }),
+                    1 if self.length_size == 0 => pictures.push(packet.to_vec()),
+                    1 => pictures.push(annex_b(packet, self.length_size)),
                     _ => {}
                 }
             }
@@ -335,9 +385,36 @@ mod tests {
     #[test]
     fn the_config_carries_the_version_the_size_and_the_rate() {
         assert_eq!(
-            config(2560, 1600, 60),
+            config(2560, 1600, 60, false),
             vec![1, 0, 0, 0, 7, 3, 0x0a, 0x00, 0x06, 0x40, 60, 1]
         );
+        assert_eq!(config(2560, 1600, 60, true).last(), Some(&3));
+    }
+
+    #[test]
+    fn a_pen_is_eleven_bytes() {
+        assert_eq!(PEN, 27);
+        assert_eq!(
+            parse_pen(&[0, 1, 2, 0x12, 0x34, 0x56, 0x78, 0xff, 0xff, 30, 0xec]),
+            Some(Pen {
+                action: PenAction::Down,
+                eraser: true,
+                barrel: false,
+                barrel2: true,
+                x: 0x1234,
+                y: 0x5678,
+                pressure: 65535,
+                tilt_x: 30,
+                tilt_y: -20,
+            })
+        );
+        let tilted = parse_pen(&[4, 0, 1, 0, 0, 0, 0, 0, 0, 127, 0x80]).unwrap();
+        assert_eq!(
+            (tilted.action, tilted.barrel, tilted.tilt_x, tilted.tilt_y),
+            (PenAction::Hover, true, 90, -90)
+        );
+        assert_eq!(parse_pen(&[6, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]), None);
+        assert_eq!(parse_pen(&[0; 10]), None);
     }
 
     #[test]
@@ -429,7 +506,7 @@ mod tests {
         stream.extend(picture(2));
         let mut pictures = Pictures::new();
         assert_eq!(
-            units(pictures.push(&stream)),
+            pictures.push(&stream),
             vec![expected(1), expected(2)]
         );
         // The end of the stream is not a picture
@@ -445,7 +522,7 @@ mod tests {
         let mut pictures = Pictures::new();
         let mut out = Vec::new();
         for piece in stream.chunks(3) {
-            out.extend(units(pictures.push(piece)));
+            out.extend(pictures.push(piece));
         }
         assert_eq!(out, vec![expected(1), expected(2)]);
     }
@@ -457,18 +534,7 @@ mod tests {
         body.extend_from_slice(&unit);
         let mut stream = flv_header();
         stream.extend(tag(9, &body));
-        assert_eq!(units(Pictures::new().push(&stream)), vec![unit.to_vec()]);
-    }
-
-    #[test]
-    fn the_time_of_a_picture_is_the_one_of_its_tag() {
-        let mut late = picture(1);
-        // 0x01020304 ms: the low 24 bits, then the high 8
-        late[4..8].copy_from_slice(&[0x02, 0x03, 0x04, 0x01]);
-        let mut stream = flv_header();
-        stream.extend(config_tag());
-        stream.extend(late);
-        assert_eq!(Pictures::new().push(&stream)[0].time_ms, 0x0102_0304);
+        assert_eq!(Pictures::new().push(&stream), vec![unit.to_vec()]);
     }
 
     #[test]
@@ -486,9 +552,5 @@ mod tests {
             vec![25, 0, 0, 0, 5, 2, 1, 2, 3, 4]
         );
         assert_eq!(bulk(3, true), vec![26, 0, 0, 0, 3, 1, 0, 0]);
-    }
-
-    fn units(pictures: Vec<Picture>) -> Vec<Vec<u8>> {
-        pictures.into_iter().map(|p| p.data).collect()
     }
 }

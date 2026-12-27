@@ -56,7 +56,7 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           sudo apt-get update
-          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf
+          sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
       # tailnet のコア（子プロセス）。deb・NSIS に同梱する（tauri.*.conf.json の externalBin）
       - name: コア（デスクトップ用のバイナリ）を取る
         shell: bash
@@ -86,6 +86,10 @@ jobs:
           test -z "$(getcap /usr/bin/pinohub-core)"
           sudo -u nobody test ! -x /usr/lib/pinohub/pinohub-core
           test -r /usr/share/polkit-1/rules.d/50-pinohub.rules
+          test -r /usr/share/polkit-1/actions/dev.pinohub.app.policy
+          test -r /usr/lib/udev/rules.d/70-pinohub-android.rules
+          test -x /usr/lib/pinohub/permit-pen
+          test -x /usr/lib/pinohub/install-display
           test -x /usr/bin/pinohub-app
           test -x /usr/bin/3pino-works
           test "$(stat -c %s /usr/bin/3pino-works)" -ge 100000

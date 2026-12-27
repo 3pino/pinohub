@@ -1,0 +1,16 @@
+#!/bin/sh
+# Pinohub の拡張画面の「許可」（ペン）。画面でログインしているユーザーに /dev/uinput を開く（udev の uaccess）。
+# 開くと、そのユーザーで動くアプリは、仮想のキーボード・マウス・ペンを作れる（入力の読み取りはできない）。
+# 取り消すには、下の 2 つのファイルを消して、PC を再起動する（アプリの削除でも消える）。
+set -e
+cat > /etc/udev/rules.d/70-pinohub-uinput.rules <<'EOF'
+# Pinohub: the pen of a device on USB becomes a pen of this PC. The logged-in user may make input devices.
+KERNEL=="uinput", SUBSYSTEM=="misc", TAG+="uaccess", OPTIONS+="static_node=uinput"
+EOF
+echo uinput > /etc/modules-load.d/pinohub-uinput.conf
+udevadm control --reload
+modprobe uinput
+udevadm trigger --action=change --sysname-match=uinput
+udevadm settle --timeout=10
+# A device closed before (chmod) keeps its mask, which udev does not open again: the permission would have no effect
+chmod g+rw /dev/uinput

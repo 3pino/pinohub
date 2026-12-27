@@ -1,44 +1,35 @@
-//! One use of the extra screen, from the start to the end (Windows). The steps:
+//! One use of the extra screen, from the start to the end. The steps:
 //!
-//! 1. adb and ffmpeg (taken when they are not there), the device on USB, the size of its screen
-//! 2. the driver (the approval, once) and the virtual monitor of that size
+//! 1. adb (taken when it is not there), the device on USB, the size of its screen
+//! 2. what the OS needs for the screen (`host`: programs, the driver) and the virtual monitor of that size
 //! 3. a port on this PC that the device reaches through `adb reverse`, and its screen, started with `am start`;
 //!    the monitor has the shape the screen says it is held in
-//! 4. ffmpeg takes the monitor and encodes it; the pictures go to the device, the touches come back as the mouse
+//! 4. the monitor's picture goes to the device (`host::Capture`), the touches and the pen come back as input
+//!    (`host::Input`)
 //!
-//! A beta measures its delay once, before step 4 (`measure`, `measure_run`).
+//! When the user asks for a diagnosis, the measurement of the delay (Windows) takes the place of step 4 for its time.
 //!
 //! When the device turns, it says so: the monitor takes the other shape and the capture starts again.
 //! When another app comes in front on the device, it says so: the capture stops, the monitor and the connection
 //! stay, and the capture starts again when the screen is shown.
 //!
 //! Whatever was set up is undone when it ends, however it ends, even when the future is dropped to stop it (`Undo`,
-//! and ffmpeg's `kill_on_drop`).
+//! and the capture's own drop).
 
 use super::adb::{Adb, Device};
-use super::encoder::{self, Settings};
-use super::inject::Input;
+use super::host::{Closer, Ended, Host};
 use super::measure::{self, DeviceReport, DrawTouch, Exchange};
 use super::options::Options;
-use super::protocol::{self, Pictures};
+use super::protocol::{self, PenAction};
 use super::settle::Settle;
-use super::{measure_run, repaint, tools, vdd, Update};
-use std::path::{Path, PathBuf};
-use std::process::Stdio;
+use super::{encoder, tools, vdd, Asking, Diagnosed, Update};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
-use tokio::io::{AsyncReadExt, AsyncWriteExt};
+use tokio::io::AsyncWriteExt;
 use tokio::net::TcpListener;
-use tokio::process::Command;
 
 pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
-
-/// How long ffmpeg may take to give the first picture.
-const FIRST_PICTURE: Duration = Duration::from_secs(15);
-
-/// How many times ffmpeg is started for the first picture.
-const CAPTURE_TRIES: u32 = 8;
 
 /// How many times in a row the capture is made again when it ends after it had started.
 const RECOVERIES: u32 = 3;
@@ -46,27 +37,13 @@ const RECOVERIES: u32 = 3;
 /// A capture that ran this long was well: what ends the next one is the first of a row again.
 const STEADY: Duration = Duration::from_secs(30);
 
-/// The last line of what ffmpeg said, without its `[in#0 @ 000001]` prefix.
-fn last_line(text: &str) -> String {
-    let line = text
-        .lines()
-        .rev()
-        .find(|l| !l.trim().is_empty())
-        .unwrap_or("")
-        .trim();
-    match (line.starts_with('['), line.find("] ")) {
-        (true, Some(end)) => line[end + 2..].to_string(),
-        _ => line.to_string(),
-    }
-}
-
 /// How the use ended, when it did not fail: the device went away (the cable, or its screen was closed).
 pub struct DeviceLeft;
 
 /// What is undone at the end.
 struct Undo {
     reverse: Option<(Adb, String, u16)>,
-    monitor: bool,
+    monitor: Option<Closer>,
 }
 
 /// How many uses are being undone now: the next use waits for them, so that it does not find its monitor taken
@@ -84,8 +61,8 @@ fn wait_until_undone() {
 impl Drop for Undo {
     fn drop(&mut self) {
         let reverse = self.reverse.take();
-        let monitor = std::mem::take(&mut self.monitor);
-        if reverse.is_none() && !monitor {
+        let monitor = self.monitor.take();
+        if reverse.is_none() && monitor.is_none() {
             return;
         }
         // On a thread of its own: adb is told to take the forward away, and when its server does not answer that
@@ -95,8 +72,8 @@ impl Drop for Undo {
             // The desktop is watched through the end: taking the monitor away is what froze it once
             let _watch = super::desktop::hold();
             let start = Instant::now();
-            if monitor {
-                vdd::close();
+            if let Some(close) = monitor {
+                close();
             }
             if let Some((adb, serial, port)) = reverse {
                 super::desktop::step("adb reverse --remove");
@@ -168,8 +145,31 @@ pub(super) async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// What the screen says when the check of the encoder does not end (the graphics driver does not answer).
-const GRAPHICS_NOT_ANSWERING: &str = "グラフィックスが応答しません";
+/// What the measurement of the delay is given by the use (`host::Host::measure`).
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) struct Measure<'a> {
+    pub fps: u32,
+    /// The monitor's mode as the use has it (60 Hz, the way up the device is held).
+    pub mode: vdd::Mode,
+    pub writer: &'a Writer,
+    pub sayings: &'a mut tokio::sync::mpsc::UnboundedReceiver<Said>,
+    /// Whether the user's touches are given to the PC (the test's taps always are).
+    pub open: &'a AtomicBool,
+    pub epoch: Instant,
+    /// When the device was last heard, in milliseconds after `epoch`.
+    pub heard: &'a AtomicU64,
+    /// The task that reads from the device.
+    pub reading: tokio::task::AbortHandle,
+    /// The user stopped it.
+    pub cancel: &'a AtomicBool,
+}
+
+pub(super) struct Measured {
+    pub outcome: Diagnosed,
+    /// The device turned or hid its screen, which ended the measurement (or turned it before the start): the use
+    /// is to act on it.
+    pub saying: Option<Said>,
+}
 
 /// When nothing is listed, adb's server is started again after this long: a server that has run for long may not
 /// list a device that is there. A server that is new takes seconds to see the device.
@@ -282,7 +282,24 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
     .to_string())
 }
 
-pub async fn run(report: Report) -> Result<DeviceLeft, String> {
+/// One use. `asking`: the user's asking for a diagnosis while it goes.
+pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, String> {
+    let adb = |progress: Box<dyn Fn(u8) + Send + Sync>| async move {
+        Ok(Adb::new(&tools::ensure_adb(progress).await?))
+    };
+    run_with(report, asking, adb).await
+}
+
+/// [run], with the adb that `make_adb` gives (told how far the download has come).
+pub(super) async fn run_with<F, Fut>(
+    report: Report,
+    asking: Arc<Asking>,
+    make_adb: F,
+) -> Result<DeviceLeft, String>
+where
+    F: FnOnce(Box<dyn Fn(u8) + Send + Sync>) -> Fut,
+    Fut: std::future::Future<Output = Result<Adb, String>>,
+{
     // The desktop is watched from the start to a minute after the end (`desktop.rs`)
     let _watch = super::desktop::hold();
     super::desktop::step("preparing");
@@ -300,7 +317,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
 
     step("adb を準備中");
     progress(2);
-    let adb = Adb::new(&tools::ensure_adb(downloading("adb", 2, 10)).await?);
+    let adb = make_adb(Box::new(downloading("adb", 2, 10))).await?;
     progress(10);
     let device = pick_device(&adb, &report).await?;
     progress(24);
@@ -329,50 +346,16 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         base.height
     ));
 
-    step("ffmpeg を準備中");
-    progress(26);
-    let ffmpeg: PathBuf = tools::ensure_ffmpeg(downloading("ffmpeg", 26, 60)).await?;
-    progress(60);
-    let encoder = {
-        let ffmpeg = ffmpeg.clone();
-        blocking(move || encoder::pick(&ffmpeg))
-            .await?
-            .map_err(|_| {
-                super::log::line(
-                    "the check of the encoder did not end: the graphics do not answer",
-                );
-                GRAPHICS_NOT_ANSWERING.to_string()
-            })?
-    };
-    super::log::line(&format!("the encoder is {encoder:?}"));
-    progress(64);
-
-    if !blocking(vdd::installed).await? {
-        step("ドライバーをインストール中");
-        blocking(vdd::install).await??;
-    }
-    progress(72);
+    let mut host = Host::prepare(&report).await?;
 
     step("仮想モニターを作成中");
     // The end of a use before this one may be going on: its taking the monitor away must be over first
     blocking(wait_until_undone).await?;
     let mut undo = Undo {
         reverse: None,
-        monitor: true,
+        monitor: Some(host.closer()),
     };
-    // A beta measures once; it compares the monitor at 120 Hz, which the driver reads when it starts
-    let earlier = crate::data::layout()
-        .and_then(|layout| std::fs::read_to_string(layout.display_measure_log()).ok())
-        .unwrap_or_default();
-    let attempt = measure::attempt_now(env!("CARGO_PKG_VERSION"), &earlier);
-    let extra = match attempt {
-        Some(_) => {
-            let fast = vdd::Mode { hz: 120, ..base };
-            vec![fast, fast.turned()]
-        }
-        None => Vec::new(),
-    };
-    let monitor = blocking(move || vdd::open_with(base, &extra)).await??;
+    let base = host.open(base, &device).await?;
     progress(82);
 
     // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
@@ -406,8 +389,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             Ok(Ok(Some((protocol::HELLO, payload)))) => protocol::parse_hello(&payload),
             _ => None,
         };
-    // A device that can be measured, and a PC that has not done it
-    let measuring = attempt.filter(|_| hello.is_some_and(|hello| hello.measures));
+    // A diagnosis needs a device that can be measured
+    let measures = hello.is_some_and(|hello| hello.measures);
     let landscape = match hello {
         Some(hello) if hello.version == protocol::VERSION => hello.landscape,
         Some(_) => return Err("デバイスの Pinohub を更新してください".to_string()),
@@ -439,16 +422,10 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         "hello: landscape={landscape}, monitor {}x{}",
         mode.width, mode.height
     ));
-    let monitor = if mode == base {
-        monitor
-    } else {
-        blocking(move || vdd::turn(mode)).await??
-    };
-    // The touches of the device go to the PC as a touch screen's (as the mouse when Windows does not take that)
-    let input = {
-        let monitor = monitor.clone();
-        Arc::new(blocking(move || Input::new(&monitor)).await?)
-    };
+    if mode != base {
+        host.turn(mode).await?;
+    }
+    let input = host.input().await?;
     // The device turning and hiding come along with the touches, and are for the loop below to act on; what it says
     // for a measurement too
     let (said, mut sayings) = tokio::sync::mpsc::unbounded_channel::<Said>();
@@ -477,6 +454,19 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                                     recv_us,
                                     action: payload[0],
                                 }));
+                            }
+                        }
+                    }
+                    Ok(Some((protocol::PEN, payload))) => {
+                        if let Some(pen) = protocol::parse_pen(&payload) {
+                            // What ends the pen is taken while the measurement touches by itself too: it must
+                            // not stay
+                            let ends = matches!(
+                                pen.action,
+                                PenAction::Up | PenAction::Cancel | PenAction::Leave
+                            );
+                            if ends || open.load(Ordering::Relaxed) {
+                                input.pen(pen);
                             }
                         }
                     }
@@ -512,7 +502,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     _ => break,
                 }
             }
-            // A finger must not stay down
+            // A finger or the pen must not stay down
             input.release();
         }
     });
@@ -520,58 +510,18 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let _stop_touches = AbortOnDrop(touches.abort_handle());
 
     progress(96);
-    let mut monitor = monitor;
-    if let Some(attempt) = measuring {
-        report(Update::Running(device.name()));
-        super::desktop::step("measuring");
-        let taken = measure_run::run(
-            measure_run::Context {
-                ffmpeg: &ffmpeg,
-                encoder,
-                fps: options.fps,
-                mode,
-                writer: &writer,
-                input: &input,
-                sayings: &mut sayings,
-                open: &open,
-                epoch,
-                heard: &heard,
-                reading: touches.abort_handle(),
-            },
-            attempt,
-        )
-        .await;
-        // The device turning or leaving ended it: the loop below acts on it
-        if let Some(saying) = taken.saying {
-            let _ = said.send(saying);
-        }
-        if let Some(restored) = taken.monitor {
-            monitor = restored;
-            input.follow(&monitor);
-        }
-        if touches.is_finished() {
-            super::log::line("the device left");
-            return Ok(DeviceLeft);
-        }
-    }
+    // What the device was told of the pen
+    let mut told_pen = input.takes_pen();
     writer
         .write_all(&protocol::config(
             mode.width as u16,
             mode.height as u16,
             options.fps as u8,
+            told_pen,
         ))
         .await
         .map_err(|e| e.to_string())?;
-    let capture = match start_capture(
-        &ffmpeg,
-        encoder,
-        mode,
-        options.fps,
-        options.fps,
-        monitor.output_index,
-    )
-    .await
-    {
+    let mut capture = match host.capture(mode, options.fps).await {
         Ok(capture) => capture,
         Err(why) => {
             touches.abort();
@@ -582,19 +532,16 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     super::desktop::step("running");
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut cutter = Pictures::new();
     let mut settle = Still(Settle::new(
         encoder::bitrate_kbps(mode.width, mode.height, options.fps),
         options.fps,
     ));
-    let mut corner = corner_of(&monitor);
     // The way the device is held, for when a hidden screen is shown again
     let mut held = landscape;
-    let mut chunk = vec![0u8; 1 << 16];
     let mut recoveries = 0u32;
     let mut since = Instant::now();
     // What came with the start goes first
-    send_pictures(&writer, &mut cutter, &capture.first, &mut settle.0).await;
+    send_pictures(&writer, capture.first(), &mut settle.0).await;
     // None while the screen is hidden on the device: nothing is taken or encoded
     let mut capture = Some(capture);
     loop {
@@ -602,42 +549,38 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         tokio::select! {
             read = async {
                 match capture.as_mut() {
-                    Some(capture) => capture.picture.read(&mut chunk).await,
+                    Some(capture) => capture.next().await,
                     None => std::future::pending().await,
                 }
             } => {
                 match read {
-                    Ok(n) if n > 0 => {
-                        send_pictures(&writer, &mut cutter, &chunk[..n], &mut settle.0).await;
-                    }
-                    _ => {
-                        let text = match capture.take() {
-                            Some(ended) => ended.said().await,
-                            None => String::new(),
+                    Ok(pictures) => send_pictures(&writer, pictures, &mut settle.0).await,
+                    Err(()) => {
+                        let ended = match capture.take() {
+                            Some(ended) => ended.ended().await,
+                            None => Ended::default(),
                         };
                         if since.elapsed() >= STEADY {
                             recoveries = 0;
                         }
-                        if !capture_lost(&text) || recoveries >= RECOVERIES {
+                        if !ended.lost || recoveries >= RECOVERIES {
                             touches.abort();
-                            return Err(capture_error(&text));
+                            return Err(ended.into_error());
                         }
                         recoveries += 1;
                         super::log::line(&format!(
                             "the capture was lost (again {recoveries}): {}",
-                            last_line(&text)
+                            ended.last_line()
                         ));
                         step("仮想モニターを作成中");
-                        match capture_again(&ffmpeg, encoder, mode, options.fps).await {
-                            Ok((mut next, monitor)) => {
-                                corner = corner_of(&monitor);
-                                cutter = Pictures::new();
+                        match host.capture_again(mode, options.fps).await {
+                            Ok(mut next) => {
                                 settle.0.reset();
                                 since = Instant::now();
                                 report(Update::Running(device.name()));
-                                let first = std::mem::take(&mut next.first);
+                                let first = next.first();
                                 capture = Some(next);
-                                send_pictures(&writer, &mut cutter, &first, &mut settle.0).await;
+                                send_pictures(&writer, first, &mut settle.0).await;
                             }
                             Err(why) => {
                                 touches.abort();
@@ -649,7 +592,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
             Some(saying) = sayings.recv() => {
                 let shown = match saying {
-                    // Of a measurement that is over
+                    // Of a measurement
                     Said::Pong(_) | Said::Report(_) | Said::Touched(_) | Said::Info(_) => continue,
                     Said::Turned(landscape) => {
                         held = landscape;
@@ -660,17 +603,17 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         false
                     }
                     Said::Visible(false) => {
-                        if let Some(mut hidden) = capture.take() {
-                            let _ = hidden.child.kill().await;
+                        if let Some(hidden) = capture.take() {
+                            hidden.stop().await;
                         }
                         settle.0.reset();
                         super::log::line("the screen is hidden on the device: the capture stops");
                         continue;
                     }
-                    Said::Visible(true) => true,
+                    Said::Visible(true) | Said::Again => true,
                 };
-                if let Some(mut old) = capture.take() {
-                    let _ = old.child.kill().await;
+                if let Some(old) = capture.take() {
+                    old.stop().await;
                 }
                 let wanted = vdd::shaped(base, held);
                 let next = if wanted != mode {
@@ -678,30 +621,34 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         "the monitor turns: {}x{} -> {}x{}",
                         mode.width, mode.height, wanted.width, wanted.height
                     ));
-                    turned_capture(&ffmpeg, encoder, wanted, options.fps).await
+                    host.turned_capture(wanted, options.fps).await
                 } else {
-                    capture_again(&ffmpeg, encoder, mode, options.fps).await
+                    host.capture_again(mode, options.fps).await
                 };
                 match next {
-                    Ok((mut next, monitor)) => {
+                    Ok(mut next) => {
                         super::log::line(if shown {
-                            "the screen is shown on the device: the capture started again"
+                            "the capture started again"
                         } else {
                             "the monitor turned"
                         });
                         mode = wanted;
-                        input.follow(&monitor);
-                        corner = corner_of(&monitor);
-                        cutter = Pictures::new();
+                        host.follow();
                         settle.0.reset();
                         since = Instant::now();
-                        let config = protocol::config(mode.width as u16, mode.height as u16, options.fps as u8);
+                        told_pen = input.takes_pen();
+                        let config = protocol::config(
+                            mode.width as u16,
+                            mode.height as u16,
+                            options.fps as u8,
+                            told_pen,
+                        );
                         if writer.write_all(&config).await.is_err() {
                             break;
                         }
-                        let first = std::mem::take(&mut next.first);
+                        let first = next.first();
                         capture = Some(next);
-                        send_pictures(&writer, &mut cutter, &first, &mut settle.0).await;
+                        send_pictures(&writer, first, &mut settle.0).await;
                     }
                     Err(why) => {
                         super::log::line(&format!("the capture could not start again: {why}"));
@@ -710,12 +657,66 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     }
                 }
             }
+            _ = asking.asked.notified() => {
+                // Stopped before it started
+                if asking.cancel.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let why_not = if !measures {
+                    Some("デバイスの Pinohub を更新してください")
+                } else if capture.is_none() {
+                    Some("デバイスの画面が表示されていません")
+                } else {
+                    None
+                };
+                if let Some(why) = why_not {
+                    report(Update::Diagnosis(Diagnosed::Failed(why)));
+                } else {
+                    if let Some(old) = capture.take() {
+                        old.stop().await;
+                    }
+                    settle.0.reset();
+                    report(Update::Diagnosis(Diagnosed::Running));
+                    super::desktop::step("measuring");
+                    let taken = host
+                        .measure(Measure {
+                            fps: options.fps,
+                            mode,
+                            writer: &writer,
+                            sayings: &mut sayings,
+                            open: &open,
+                            epoch,
+                            heard: &heard,
+                            reading: touches.abort_handle(),
+                            cancel: &asking.cancel,
+                        })
+                        .await;
+                    super::desktop::step("running");
+                    report(Update::Diagnosis(taken.outcome));
+                    // The capture of the use starts again, and then what the device did meanwhile is acted on
+                    let _ = said.send(Said::Again);
+                    if let Some(saying) = taken.saying {
+                        let _ = said.send(saying);
+                    }
+                }
+                if asking.own_use.load(Ordering::SeqCst) {
+                    super::log::line("the use was made for the diagnosis: it ends");
+                    break;
+                }
+            }
             _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
                 if settle.0.fire(Instant::now()) {
-                    repaint::burst(corner.0, corner.1);
+                    if let Some(capture) = &capture {
+                        capture.sharpen();
+                    }
                 }
             }
             _ = silence.tick() => {
+                // The pen was allowed while the use goes (Linux): the device is told with a new picture
+                if capture.is_some() && input.takes_pen() != told_pen {
+                    told_pen = input.takes_pen();
+                    let _ = said.send(Said::Again);
+                }
                 let quiet = (epoch.elapsed().as_millis() as u64)
                     .saturating_sub(heard.load(Ordering::Relaxed));
                 if quiet > protocol::SILENCE.as_millis() as u64 || writer.stalled() {
@@ -725,8 +726,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                     } else {
                         format!("nothing from the device for {quiet} ms{screen}")
                     });
-                    if let Some(mut capture) = capture.take() {
-                        let _ = capture.child.kill().await;
+                    if let Some(capture) = capture.take() {
+                        capture.stop().await;
                     }
                     return Err("デバイスとの接続が切れました".to_string());
                 }
@@ -737,11 +738,11 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
         }
     }
-    super::desktop::step("stopping ffmpeg");
-    if let Some(mut capture) = capture.take() {
-        let _ = capture.child.kill().await;
+    super::desktop::step("stopping the capture");
+    if let Some(capture) = capture.take() {
+        capture.stop().await;
     }
-    super::log::line("ffmpeg stopped");
+    super::log::line("the capture stopped");
     drop(writer);
     drop(undo);
     Ok(DeviceLeft)
@@ -751,6 +752,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
 pub(super) enum Said {
     Turned(bool),
     Visible(bool),
+    /// The capture of the use is to start again (the measurement had its own).
+    Again,
     // Of a measurement
     Pong(Exchange),
     Report(DeviceReport),
@@ -759,7 +762,7 @@ pub(super) enum Said {
 }
 
 /// [Settle] of one use: what it did is logged when the use ends, however it ends. No picture from the painting
-/// means that Windows did not compose the screen again, and the last picture stayed as it was.
+/// means that the screen was not made again, and the last picture stayed as it was.
 struct Still(Settle);
 
 impl Drop for Still {
@@ -771,176 +774,15 @@ impl Drop for Still {
     }
 }
 
-/// The place on the desktop where the screen is painted again: the lower right corner of the monitor.
-fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
-    (
-        monitor.left + monitor.width - 2,
-        monitor.top + monitor.height - 2,
-    )
-}
-
-/// Sends the pictures that are complete with `data`. A write that fails is left: the loop learns of the
-/// connection from the device's side, or from the writer being stalled.
-async fn send_pictures(writer: &Writer, cutter: &mut Pictures, data: &[u8], settle: &mut Settle) {
-    for picture in cutter.push(data) {
-        if writer
-            .write_all(&protocol::video(&picture.data))
-            .await
-            .is_err()
-        {
+/// Sends the pictures. A write that fails is left: the loop learns of the connection from the device's side, or
+/// from the writer being stalled.
+async fn send_pictures(writer: &Writer, pictures: Vec<Vec<u8>>, settle: &mut Settle) {
+    for picture in pictures {
+        if writer.write_all(&protocol::video(&picture)).await.is_err() {
             break;
         }
-        settle.picture(Instant::now(), picture.data.len());
+        settle.picture(Instant::now(), picture.len());
     }
-}
-
-/// ffmpeg, with the first bytes of its picture.
-pub(super) struct Capture {
-    pub(super) child: tokio::process::Child,
-    pub(super) picture: tokio::process::ChildStdout,
-    said: tokio::task::JoinHandle<String>,
-    pub(super) first: Vec<u8>,
-}
-
-impl Capture {
-    /// What ffmpeg said, now that it ended.
-    async fn said(self) -> String {
-        tokio::time::timeout(Duration::from_secs(1), self.said)
-            .await
-            .ok()
-            .and_then(Result::ok)
-            .unwrap_or_default()
-    }
-}
-
-/// The error for ffmpeg that ended: the screen shows the last line, and the whole of it is kept in a file.
-fn capture_error(text: &str) -> String {
-    if let Some(layout) = crate::data::layout() {
-        let path = layout.display_last_error();
-        if let Some(dir) = path.parent() {
-            let _ = std::fs::create_dir_all(dir);
-        }
-        let _ = std::fs::write(path, text);
-    }
-    let last = last_line(text);
-    if last.is_empty() {
-        "画面の取り込みが終了しました".to_string()
-    } else {
-        format!("画面を取り込めません（{last}）")
-    }
-}
-
-/// Whether ffmpeg ended because Windows took the picture of the desktop away (`DXGI_ERROR_ACCESS_LOST`). It does
-/// when the driver of the monitor starts again, and Microsoft documents it for the secure desktop too (a prompt for
-/// the administrator's approval, the lock screen). A new capture gets the picture back.
-fn capture_lost(text: &str) -> bool {
-    text.contains("AcquireNextFrame failed")
-}
-
-/// The monitor in the mode of the device that turned, and the capture of it.
-async fn turned_capture(
-    ffmpeg: &Path,
-    encoder: encoder::Encoder,
-    mode: vdd::Mode,
-    fps: u32,
-) -> Result<(Capture, vdd::Monitor), String> {
-    let monitor = blocking(move || vdd::turn(mode)).await??;
-    let capture = start_capture(ffmpeg, encoder, mode, fps, fps, monitor.output_index).await?;
-    Ok((capture, monitor))
-}
-
-/// The monitor again (it is there already when only the desktop was taken away), and the capture of it.
-async fn capture_again(
-    ffmpeg: &Path,
-    encoder: encoder::Encoder,
-    mode: vdd::Mode,
-    fps: u32,
-) -> Result<(Capture, vdd::Monitor), String> {
-    let monitor = blocking(move || vdd::open(mode)).await??;
-    let capture = start_capture(ffmpeg, encoder, mode, fps, fps, monitor.output_index).await?;
-    Ok((capture, monitor))
-}
-
-/// Starts ffmpeg and waits for its first picture. The capture fails when it starts while Windows makes the monitor
-/// again (it does after the mode changed, and the monitor's name changes with it): it is started again, with the
-/// monitor looked up again, a few times.
-pub(super) async fn start_capture(
-    ffmpeg: &Path,
-    encoder: encoder::Encoder,
-    mode: vdd::Mode,
-    fps: u32,
-    capture_fps: u32,
-    first_index: usize,
-) -> Result<Capture, String> {
-    let mut output_index = first_index;
-    for attempt in 1..=CAPTURE_TRIES {
-        if attempt > 1 {
-            tokio::time::sleep(Duration::from_secs(1)).await;
-            if let Some(monitor) = blocking(vdd::find_monitor).await? {
-                output_index = monitor.output_index;
-            }
-        }
-        let args = encoder::capture_args(
-            encoder,
-            &Settings {
-                output_index,
-                width: mode.width,
-                height: mode.height,
-                fps,
-                capture_fps,
-                monitor_hz: mode.hz,
-            },
-        );
-        let mut command = Command::new(ffmpeg);
-        command
-            .args(args)
-            .stdin(Stdio::null())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .kill_on_drop(true)
-            .creation_flags(super::CREATE_NO_WINDOW);
-        let mut child = command
-            .spawn()
-            .map_err(|e| format!("ffmpeg を起動できません（{e}）"))?;
-        let mut picture = child.stdout.take().ok_or("ffmpeg の出力を取得できません")?;
-        let mut stderr = child.stderr.take().ok_or("ffmpeg の出力を取得できません")?;
-        let said = tokio::spawn(async move {
-            let mut bytes = Vec::new();
-            let _ = stderr.read_to_end(&mut bytes).await;
-            String::from_utf8_lossy(&bytes).into_owned()
-        });
-        let mut first = vec![0u8; 1 << 16];
-        // The first picture comes within seconds, or the capture is stuck (a graphics driver can hang there)
-        match tokio::time::timeout(FIRST_PICTURE, picture.read(&mut first)).await {
-            Ok(Ok(n)) if n > 0 => {
-                first.truncate(n);
-                return Ok(Capture {
-                    child,
-                    picture,
-                    said,
-                    first,
-                });
-            }
-            Ok(_) => {
-                // It ended without a picture
-                let _ = child.kill().await;
-                let text = tokio::time::timeout(Duration::from_secs(1), said)
-                    .await
-                    .ok()
-                    .and_then(Result::ok)
-                    .unwrap_or_default();
-                if attempt == CAPTURE_TRIES {
-                    return Err(capture_error(&text));
-                }
-                super::log::line(&format!("ffmpeg ended at once (try {attempt}): {text}"));
-            }
-            Err(_) => {
-                let _ = child.kill().await;
-                return Err("画面を取り込めません（応答がありません）".to_string());
-            }
-        }
-    }
-    Err("画面の取り込みが終了しました".to_string())
 }
 
 #[cfg(test)]
@@ -963,7 +805,7 @@ mod tests {
     fn a_ready_device_is_used_at_once() {
         let ready = listed("device");
         assert_eq!(
-            next_step(&[ready.clone()], secs(0), false),
+            next_step(std::slice::from_ref(&ready), secs(0), false),
             Next::Use(ready)
         );
     }
@@ -1006,26 +848,5 @@ mod tests {
         let waiting = [listed("unauthorized")];
         assert_eq!(next_step(&waiting, secs(30), false), Next::Wait);
         assert_eq!(next_step(&waiting, secs(40), false), Next::GiveUp);
-    }
-
-    #[test]
-    fn a_lost_desktop_is_told_from_the_other_ends_of_ffmpeg() {
-        let lost = "[Parsed_ddagrab_0 @ 0000021fb0bbc740] AcquireNextFrame failed: 887a0026\n[Parsed_ddagrab_0 @ 0000021fb0bbc740] EOF timestamp not reliable\n[in#0/lavfi @ 0000021fbade6c80] Error during demuxing: Generic error in an external library\n";
-        assert!(capture_lost(lost));
-        assert!(!capture_lost(
-            "[Parsed_ddagrab_0 @ 0] Failed duplicating output\nError opening input file"
-        ));
-        assert!(!capture_lost(""));
-    }
-
-    #[test]
-    fn the_last_line_has_no_prefix() {
-        let said = "[a @ 0000] first\n[in#0/lavfi @ 000002258897fcc0] Error during demuxing: Function not implemented\n\n";
-        assert_eq!(
-            last_line(said),
-            "Error during demuxing: Function not implemented"
-        );
-        assert_eq!(last_line("plain\n"), "plain");
-        assert_eq!(last_line(""), "");
     }
 }

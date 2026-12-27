@@ -249,8 +249,12 @@ export interface CatalogApp {
  * plugin's, which ask the PC over the line it offered). The same words on both.
  */
 export interface DisplayStatus {
-  /** This device can do it (a PC: Windows). */
+  /** This device can do it (a PC: Windows, or KDE Plasma 6 on Wayland). */
   supported: boolean;
+  /** A PC that cannot, with a device with USB debugging on the cable. */
+  cabled?: boolean;
+  /** A PC: the pen of the device can be a pen here once the user allows it (`displayPenPermit`). */
+  penPermit?: boolean;
   state: 'off' | 'preparing' | 'running' | 'error';
   /** `preparing`: the step; `running`: the device; `error`: why. */
   message: string;
@@ -260,6 +264,12 @@ export interface DisplayStatus {
   linked?: boolean;
   /** The addresses, on the tailnet, of the devices on the cable (the ones whose line says who they are). */
   joined: string[];
+  /** A PC: the delay can be diagnosed here. */
+  diagnosable?: boolean;
+  /** A PC: the diagnosis of the delay (「拡張画面の診断」). `preparing`: the use is being made ready for it. */
+  diagnosis?: 'off' | 'preparing' | 'running' | 'done' | 'error';
+  /** `diagnosis` is `error`: why. */
+  diagnosisError?: string;
 }
 
 /** What the user chose for the extra screen's picture (`display_options`); read when a use starts. */
@@ -461,6 +471,11 @@ export const native = {
   displayStart: (options?: DisplayOptions) => call<void>('display_start', { options }),
   /** Ends the use, or cancels the start that is going. */
   displayStop: () => call<void>('display_stop'),
+  /** A PC: the desktop asks for the administrator's password and gives the pen its permission. */
+  displayPenPermit: () => call<void>('display_pen_permit'),
+  /** A PC: diagnoses the extra screen's delay, connecting first when it is not in use. */
+  displayDiagnose: () => call<void>('display_diagnose'),
+  displayDiagnoseStop: () => call<void>('display_diagnose_stop'),
   displayOptions: () => call<DisplayOptions>('display_options'),
   /** Whether the question "extra screen?" was answered with a tap since the last time (once). */
   displayDialogRequested: async () => (await call<{ requested: boolean }>('display_dialog_requested')).requested,

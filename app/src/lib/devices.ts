@@ -21,7 +21,8 @@ export function devices(selfName: string, selfIp: string, selfDns: string, peers
 
 /** What can be the other end of an extra screen: a PC has Android devices, an Android device has PCs. */
 const PARTNER_OF_PC = ['android'];
-const PARTNER_OF_ANDROID = ['windows'];
+// A Linux PC that cannot (not KDE) offers no line to the device, so it is never among the devices on the cable
+const PARTNER_OF_ANDROID = ['windows', 'linux'];
 
 /**
  * Whether the device is one this one makes an extra screen with (it gets the button for it): another device, of the

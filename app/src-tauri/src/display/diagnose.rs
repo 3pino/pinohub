@@ -1,6 +1,7 @@
 //! The diagnostic report's part about the extra screen (a PC's; `diag/pc.rs`): what is needed to see why a use failed
 //! or the PC froze, without a script on the PC.
 //!
+//! - Linux: the desktop, the GPU, GStreamer's encoders, the pen's permission, adb's devices (`linux::report`)
 //! - the state: the use, the options, the driver, the display devices and the monitors, adb's devices
 //! - Windows' word: the display adapters, the tasks On and Off, the System and Application logs (graphics, devices,
 //!   crashes of dwm and the like). A freeze of the graphics that was reset (`Win` + `Ctrl` + `Shift` + `B`, or by
@@ -104,14 +105,40 @@ pub fn report(display: &super::Display, out: &mut String) {
     platform(out);
 }
 
-#[cfg(not(windows))]
+#[cfg(target_os = "linux")]
 fn platform(out: &mut String) {
-    out.push_str("this OS has no extra screen yet\n");
+    super::linux::report(out);
+    adb_devices("shared, port 5037", out);
+}
+
+/// What adb lists, when it was taken.
+fn adb_devices(server: &str, out: &mut String) {
+    use super::{adb::Adb, tools};
+    use std::fmt::Write;
+    let _ = writeln!(out, "\n--- adb ({server})");
+    match tools::dir()
+        .map(|d| tools::adb_exe(&d))
+        .filter(|p| p.is_file())
+    {
+        Some(exe) => match within(Duration::from_secs(25), move || Adb::new(&exe).devices()) {
+            Some(Ok(devices)) if devices.is_empty() => out.push_str("no device\n"),
+            Some(Ok(devices)) => {
+                for d in devices {
+                    let _ = writeln!(out, "{} {} {}", d.serial, d.state, d.model);
+                }
+            }
+            Some(Err(why)) => {
+                let _ = writeln!(out, "adb: {why}");
+            }
+            None => out.push_str("adb does not answer (25 s)\n"),
+        },
+        None => out.push_str("adb is not taken yet\n"),
+    }
 }
 
 #[cfg(windows)]
 fn platform(out: &mut String) {
-    use super::{adb::Adb, tools, vdd};
+    use super::{tools, vdd};
     use std::fmt::Write;
     let _ = writeln!(
         out,
@@ -133,25 +160,7 @@ fn platform(out: &mut String) {
         None => out.push_str("the desktop does not answer (5 s)\n"),
     }
 
-    out.push_str("\n--- adb (Pinohub's own, port 5038)\n");
-    match tools::dir()
-        .map(|d| tools::adb_exe(&d))
-        .filter(|p| p.is_file())
-    {
-        Some(exe) => match within(Duration::from_secs(25), move || Adb::new(&exe).devices()) {
-            Some(Ok(devices)) if devices.is_empty() => out.push_str("no device\n"),
-            Some(Ok(devices)) => {
-                for d in devices {
-                    let _ = writeln!(out, "{} {} {}", d.serial, d.state, d.model);
-                }
-            }
-            Some(Err(why)) => {
-                let _ = writeln!(out, "adb: {why}");
-            }
-            None => out.push_str("adb does not answer (25 s)\n"),
-        },
-        None => out.push_str("adb is not taken yet\n"),
-    }
+    adb_devices("Pinohub's own, port 5038", out);
     let ffmpeg = tools::dir().map(|d| tools::ffmpeg_exe(&d).is_file());
     let _ = writeln!(
         out,

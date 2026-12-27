@@ -101,6 +101,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         surfaceView = SurfaceView(this)
         surfaceView.holder.addCallback(this)
         surfaceView.setOnTouchListener { view, event -> sendTouch(view, event) }
+        surfaceView.setOnHoverListener { view, event -> sendHover(view, event) }
         root.addView(surfaceView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT, Gravity.CENTER))
         // Over the picture, which has not come yet: a black screen says nothing
         spinner = ImageView(this).apply { setImageResource(R.drawable.pinohub_ic_loader) }
@@ -271,8 +272,22 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.layoutParams = params
     }
 
+    /** The pen is out of the screen's reach: told once nothing followed what may be its leaving. */
+    private val penGone = Runnable { session?.pens?.gone() }
+
+    private fun penMayBeGone(view: View) {
+        view.removeCallbacks(penGone)
+        view.post(penGone)
+    }
+
     private fun sendTouch(view: View, event: MotionEvent): Boolean {
         val active = session ?: return true
+        // How a gesture is told is chosen when it starts and kept to its end
+        if (event.actionMasked == MotionEvent.ACTION_DOWN) active.penGesture = active.sendsPen
+        if (active.penGesture) {
+            sendPenAndFingers(active, view, event)
+            return true
+        }
         val width = view.width
         val height = view.height
         fun send(action: Int, i: Int) = active.send(touch(active, action, event, i, width, height))
@@ -284,13 +299,92 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             MotionEvent.ACTION_MOVE -> {
                 for (i in 0 until event.pointerCount) send(DisplayProtocol.TOUCH_MOVE, i)
             }
-            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> send(DisplayProtocol.TOUCH_UP, event.actionIndex)
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP ->
+                send(if (canceled(event)) DisplayProtocol.TOUCH_CANCEL else DisplayProtocol.TOUCH_UP, event.actionIndex)
             MotionEvent.ACTION_CANCEL -> {
                 for (i in 0 until event.pointerCount) send(DisplayProtocol.TOUCH_CANCEL, i)
             }
         }
         return true
     }
+
+    private fun sendPenAndFingers(active: Session, view: View, event: MotionEvent) {
+        val pens = active.pens
+        fun finger(action: Int, i: Int) = pens.finger(
+            action, event.getPointerId(i),
+            DisplayProtocol.normalize(event.getX(i), view.width), DisplayProtocol.normalize(event.getY(i), view.height),
+        )
+        when (event.actionMasked) {
+            MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
+                if (event.actionMasked == MotionEvent.ACTION_DOWN) {
+                    active.stroke(view, event)
+                    pens.start()
+                }
+                val i = event.actionIndex
+                if (!isPen(event, i)) return finger(DisplayProtocol.TOUCH_DOWN, i)
+                view.removeCallbacks(penGone)
+                pens.penDown(penSample(view, event, i))
+            }
+            MotionEvent.ACTION_MOVE -> for (i in 0 until event.pointerCount) {
+                if (isPen(event, i)) {
+                    // Every sample of the pen, for the line it draws
+                    for (h in 0 until event.historySize) pens.penMove(penSample(view, event, i, h))
+                    pens.penMove(penSample(view, event, i))
+                } else {
+                    finger(DisplayProtocol.TOUCH_MOVE, i)
+                }
+            }
+            MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> {
+                val i = event.actionIndex
+                if (!isPen(event, i)) {
+                    return finger(if (canceled(event)) DisplayProtocol.TOUCH_CANCEL else DisplayProtocol.TOUCH_UP, i)
+                }
+                pens.penUp(penSample(view, event, i), canceled(event))
+                // Lifted out of reach at once, or with a pen that does not hover: no hover follows then
+                penMayBeGone(view)
+            }
+            MotionEvent.ACTION_CANCEL -> pens.cancel()
+        }
+    }
+
+    private fun sendHover(view: View, event: MotionEvent): Boolean {
+        val active = session ?: return false
+        if (!active.sendsPen || !isPen(event, 0)) return false
+        when (event.actionMasked) {
+            MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> {
+                view.removeCallbacks(penGone)
+                for (h in 0 until event.historySize) active.pens.hover(penSample(view, event, 0, h))
+                active.pens.hover(penSample(view, event, 0))
+            }
+            // Also just before the pen comes down, whose event removes this again
+            MotionEvent.ACTION_HOVER_EXIT -> penMayBeGone(view)
+            else -> return false
+        }
+        return true
+    }
+
+    private fun isPen(event: MotionEvent, i: Int): Boolean =
+        event.getToolType(i).let { it == MotionEvent.TOOL_TYPE_STYLUS || it == MotionEvent.TOOL_TYPE_ERASER }
+
+    /** Android says the pointer that goes up was not meant (a palm). */
+    private fun canceled(event: MotionEvent): Boolean =
+        Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0
+
+    /** What the pen at [i] of [event] says, now or in the sample [h] before. */
+    private fun penSample(view: View, event: MotionEvent, i: Int, h: Int? = null) = DisplayProtocol.PenSample(
+        x = DisplayProtocol.normalize(if (h == null) event.getX(i) else event.getHistoricalX(i, h), view.width),
+        y = DisplayProtocol.normalize(if (h == null) event.getY(i) else event.getHistoricalY(i, h), view.height),
+        pressure = if (h == null) event.getPressure(i) else event.getHistoricalPressure(i, h),
+        tilt = if (h == null) {
+            event.getAxisValue(MotionEvent.AXIS_TILT, i)
+        } else {
+            event.getHistoricalAxisValue(MotionEvent.AXIS_TILT, i, h)
+        },
+        orientation = if (h == null) event.getOrientation(i) else event.getHistoricalOrientation(i, h),
+        eraser = event.getToolType(i) == MotionEvent.TOOL_TYPE_ERASER,
+        button = event.buttonState and MotionEvent.BUTTON_STYLUS_PRIMARY != 0,
+        button2 = event.buttonState and MotionEvent.BUTTON_STYLUS_SECONDARY != 0,
+    )
 
     private fun touch(active: Session, action: Int, event: MotionEvent, index: Int, width: Int, height: Int): ByteArray {
         val pointer = event.getPointerId(index)
@@ -390,6 +484,14 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         /** The PC keeps the use while the screen is hidden (it says so with the picture's size). */
         @Volatile var keeps = false
             private set
+        /** The PC takes the pen as a pen (it says so with the picture's size). */
+        @Volatile private var takesPen = false
+        /** The pen is told as a pen: not while measured, where the times go with the touches. */
+        val sendsPen get() = takesPen && tune?.measuring != true
+        /** The gesture that goes on is told as pen and fingers (the screen's thread). */
+        var penGesture = false
+        /** What of the pen and the fingers the PC has (the screen's thread). */
+        val pens = PenAndFingers { send(it) }
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val reader = Thread({ readLoop() }, "display-read")
         private val writer = Thread({ writeLoop() }, "display-write")
@@ -417,7 +519,11 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                     records.begin(command.generation)
                     tune = command.takeIf { it.flags != 0 }
                     AppLog.i(TAG, "measurement: flags ${command.flags}", change = true)
-                    activity.runOnUiThread { activity.preferRefresh(command.maxRefresh) }
+                    activity.runOnUiThread {
+                        // While measured the pen is a finger: nothing of the pen stays on the PC
+                        if (command.measuring) pens.reset()
+                        activity.preferRefresh(command.maxRefresh)
+                    }
                 }
                 is DisplayProtocol.Measure.Tap -> {
                     send(tap(DisplayProtocol.TOUCH_DOWN, command))
@@ -462,6 +568,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
         /** Another app is in front: the decoder goes with the surface, and the PC is told to send no picture. */
         fun hide() {
+            pens.reset()
             synchronized(decoderLock) {
                 if (hidden || closed) return
                 hidden = true
@@ -493,6 +600,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private fun configure(config: DisplayProtocol.Config) {
             AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}", change = true)
             keeps = config.keepsHidden
+            takesPen = config.takesPen
             synchronized(decoderLock) {
                 releaseDecoder()
                 // What was on its way when the screen was hidden: the PC sends it again when it is shown
@@ -504,7 +612,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 val measuring = tune?.takeIf { it.measuring }
                 val made = VideoDecoder(
                     holder.surface, config.width, config.height,
-                    lowLatencyKeys = measuring?.decoderKeys == true,
+                    lowLatencyKeys = !keysFailed,
                     records = if (measuring != null) records else null,
                 ) { activity.waitForPicture(false) }
                 decoder = made
@@ -512,7 +620,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 pts = 0
                 number = 0
                 frameStep = 1_000_000L / config.fps
-                val description = made.describe() + if (measuring?.decoderKeys == true) ", extra keys taken ${made.tookKeys}" else ""
+                val description = "${made.describe()}, low latency keys taken ${made.tookKeys}"
                 AppLog.i(TAG, description, change = true)
                 send(DisplayProtocol.info(description))
                 if (measuring != null) {
@@ -535,8 +643,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 }
                 try {
                     active.feed(picture, pts, seq, receivedNs)
-                    // With the extra keys, which only a measurement tries, the use goes on without this decoder:
-                    // the next size starts another
                     if (active.tookKeys && active.stuck) return giveUp("it gives nothing back")
                 } catch (e: Exception) {
                     if (!active.tookKeys) throw e
@@ -547,11 +653,19 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
+        /**
+         * A decoder that took the low-latency keys and then failed: the next one is made without them. It needs a
+         * picture to start from, which the PC sends with the size when a hidden screen is shown again, so the PC is
+         * told that this one was hidden and is shown.
+         */
         private fun giveUp(why: String) {
+            keysFailed = true
             val line = "the decoder fails with the low-latency keys: $why"
             AppLog.w(TAG, line)
             send(DisplayProtocol.info(line))
             releaseDecoder()
+            send(DisplayProtocol.visibility(false))
+            send(DisplayProtocol.visibility(true))
         }
 
         /** Why this screen closed the session (empty: it did not). */
@@ -653,6 +767,9 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         const val EXTRA_PORT = "port"
         private const val TAG = "DisplayActivity"
+
+        /** A decoder here failed after it took the low-latency keys: the ones after it are made without them. */
+        @Volatile private var keysFailed = false
 
         /** How long a tap of the measurement is down. */
         private const val TAP_MS = 50L

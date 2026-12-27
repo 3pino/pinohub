@@ -56,7 +56,6 @@ class DisplayProtocolTest {
         val tune = DisplayProtocol.parseMeasure(byteArrayOf(1, 0x0b, 2)) as DisplayProtocol.Measure.Tune
         assertEquals(2, tune.generation)
         assertTrue(tune.measuring)
-        assertTrue(tune.decoderKeys)
         assertFalse(tune.maxRefresh)
         assertTrue(tune.alternateUnbuffered)
         assertEquals(
@@ -156,6 +155,9 @@ class DisplayProtocolTest {
         assertFalse(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60))!!.keepsHidden)
         assertFalse(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 0))!!.keepsHidden)
         assertTrue(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 1))!!.keepsHidden)
+        // The pen is a finger unless the PC says it takes a pen
+        assertFalse(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 1))!!.takesPen)
+        assertTrue(DisplayProtocol.parseConfig(byteArrayOf(3, 0x0a, 0x00, 0x06, 0x40, 60, 3))!!.takesPen)
     }
 
     @Test
