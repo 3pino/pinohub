@@ -155,6 +155,9 @@ class VideoDecoder(
         }
     }
 
+    /** It took no picture for long and has not drawn one. */
+    val stuck get() = dropped.get() > 0 && drawnCount.get() == 0
+
     /** For the log: `120 fed, 3 waited, 0 dropped, 118 drawn, the first after 850 ms`. */
     fun stats(): String =
         "${fed.get()} fed, ${waited.get()} waited, ${dropped.get()} dropped, ${drawnCount.get()} drawn, " +

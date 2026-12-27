@@ -533,10 +533,25 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                     if (!DisplayProtocol.isKeyFrame(picture)) return
                     key = true
                 }
-                active.feed(picture, pts, seq, receivedNs)
+                try {
+                    active.feed(picture, pts, seq, receivedNs)
+                    // With the extra keys, which only a measurement tries, the use goes on without this decoder:
+                    // the next size starts another
+                    if (active.tookKeys && active.stuck) return giveUp("it gives nothing back")
+                } catch (e: Exception) {
+                    if (!active.tookKeys) throw e
+                    return giveUp("${e.javaClass.simpleName}: ${e.message}")
+                }
                 pictures++
                 pts += frameStep
             }
+        }
+
+        private fun giveUp(why: String) {
+            val line = "the decoder fails with the low-latency keys: $why"
+            AppLog.w(TAG, line)
+            send(DisplayProtocol.info(line))
+            releaseDecoder()
         }
 
         /** Why this screen closed the session (empty: it did not). */
