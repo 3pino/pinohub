@@ -1468,6 +1468,9 @@ mod tests {
             reverting: false,
             added_ms: 0,
             last_synced_ms: None,
+            ignore: Vec::new(),
+            told_changes: Vec::new(),
+            closed_changes: Vec::new(),
         };
         // A cycle which left something: what fails every time does not look synchronised
         assert!(!note_cycle(&mut record, false, "http://s", 1_000_000));

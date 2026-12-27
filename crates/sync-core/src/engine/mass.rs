@@ -2,9 +2,9 @@
 //! change which would leave the folder without a file, and what an earlier state of the server
 //! would replace. However many files change otherwise, the history brings them back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use pinohub_sync_protocol::{hash, rules, Entry, MassCounts};
+use pinohub_sync_protocol::{hash, rules, MassCounts};
 use serde::{Deserialize, Serialize};
 
 use super::{Direction, Engine, Look, MassChange, Pending, ServerSide, Status, Stop};
