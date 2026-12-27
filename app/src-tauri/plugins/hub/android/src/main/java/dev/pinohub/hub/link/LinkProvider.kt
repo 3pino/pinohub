@@ -10,13 +10,14 @@ import android.os.Bundle
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.installer.AppUpdates
+import dev.pinohub.hub.permissions.PermissionNotices
 import dev.pinohub.hub.push.PushClient
 import org.json.JSONObject
 
 /**
  * `content://dev.pinohub.app.link/server`: the server's address, the login on it, the connection
  * state and the tailnet's, for the 3pino Works apps (development/link.md). Read only. Also takes an app's request to update
- * itself, and an app's message for its part of the server ([call]). Anyone but an installed catalog
+ * itself, an app's message for its part of the server, and its word that its permissions changed ([call]). Anyone but an installed catalog
  * app signed with the catalog's certificate gets a SecurityException.
  */
 class LinkProvider : ContentProvider() {
@@ -58,6 +59,8 @@ class LinkProvider : ContentProvider() {
             "update_install" -> AppUpdates.install(ctx, entry, arg)
             "update_status" -> AppUpdates.status(ctx, entry)
             "up" -> up(entry.id, arg)
+            // The app's permissions or what it needs changed (development/permissions.md)
+            "permissions" -> Bundle().also { PermissionNotices.check(ctx) }
             else -> null
         }
     }

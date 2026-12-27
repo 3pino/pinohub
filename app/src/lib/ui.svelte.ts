@@ -42,6 +42,8 @@ class Ui extends TabUi<Tab> {
   displayDialog = $state(false);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;
+  /** Asked to show the missing permissions; the settings page opens their rows and takes it back. */
+  permissionsRequested = $state(false);
 
   protected tabChanged(tab: Tab) {
     if (tab !== 'settings') this.settingsSub = null;
@@ -66,6 +68,13 @@ class Ui extends TabUi<Tab> {
   offerServer(server: string) {
     this.pendingServer = server;
     this.openSettings('server');
+  }
+
+  /** The settings' first page with the rows of the missing permissions. */
+  showPermissions() {
+    this.selectTab('settings');
+    this.settingsSub = null;
+    this.permissionsRequested = true;
   }
 
   openSettings(sub: SettingsSub) {

@@ -1,0 +1,52 @@
+package dev.pinohub.hub.permissions
+
+import android.content.Context
+import android.os.Build
+import dev.pinohub.hub.copy.CopyRules
+import dev.pinohub.hub.copy.CopySettings
+import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.shizuku.PermissionWatch.Watched
+
+/**
+ * The Android settings the features in use need (development/permissions.md). The names are the ones the settings
+ * screen calls them by and the notice lists.
+ */
+object PermissionNeeds {
+    data class State(
+        val onboarded: Boolean,
+        /** The service should run: started and not stopped, or started with the device. */
+        val serviceWanted: Boolean,
+        /** Pinohub is the VPN itself (no AdGuard in front of it) and the service should run. */
+        val vpn: Boolean,
+        /** Pinohub Clip's sending of what is copied. */
+        val copy: Boolean,
+        val sdk: Int,
+    )
+
+    fun of(state: State): List<Watched> = buildList {
+        // Android 12 and earlier have nothing to ask for; turned off by hand it is told all the same
+        if (state.onboarded) add(Watched("notifications", "通知"))
+        if (state.onboarded && state.serviceWanted) add(Watched("battery", "電池の最適化から除外"))
+        // The settings' copy in the shared storage (Android 11 and later)
+        if (state.onboarded && state.sdk >= 30) add(Watched("all_files", "すべてのファイルへのアクセス"))
+        if (state.vpn) add(Watched("vpn", "VPN の利用"))
+        if (state.copy) {
+            add(Watched(CopyRules.OVERLAY_ITEM, "他のアプリの上に重ねて表示"))
+            add(Watched("shizuku", "Shizuku の許可"))
+        }
+    }
+
+    fun items(ctx: Context): List<Watched> {
+        val s = TunnelSettings(ctx)
+        val serviceWanted = s.wantRunning || s.startOnBoot
+        return of(
+            State(
+                onboarded = s.onboarded,
+                serviceWanted = serviceWanted,
+                vpn = s.wantRunning && s.effectiveOptions.ownVpn,
+                copy = CopySettings(ctx).wanted,
+                sdk = Build.VERSION.SDK_INT,
+            ),
+        )
+    }
+}

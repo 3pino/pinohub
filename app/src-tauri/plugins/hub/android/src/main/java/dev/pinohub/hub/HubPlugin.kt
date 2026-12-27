@@ -20,6 +20,7 @@ import app.tauri.plugin.Plugin
 import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.diag.DiagBridge
 import dev.pinohub.hub.installer.Catalog
+import dev.threepino.shizuku.PermissionWatch
 import dev.threepino.shizuku.ShizukuShell
 import java.util.concurrent.Executors
 import org.json.JSONArray
@@ -131,6 +132,14 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     init {
         Hub.init(activity)
         DiagBridge.register(activity)
+    }
+
+    /** A permission notice opened the screen again, not yet taken by it. */
+    @Volatile
+    private var permissionRequested = false
+
+    override fun onNewIntent(intent: Intent) {
+        if (PermissionWatch.takeOpenRequest(intent)) permissionRequested = true
     }
 
     /** Calls into the core never run on the UI thread. */
@@ -382,6 +391,18 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     /** Whether the user tapped the notification that offers the extra screen (once): the screen opens its dialog. */
     @Command
     fun displayDialogRequested(invoke: Invoke) = core(invoke, "display_dialog_requested")
+
+    /** The permissions the features in use need, and the missing ones (permissions/PermissionNeeds.kt). */
+    @Command
+    fun permissions(invoke: Invoke) = core(invoke, "permissions")
+
+    /** Whether a permission notice opened the screen (once): `{ requested }`. */
+    @Command
+    fun takePermissionRequest(invoke: Invoke) {
+        val requested = PermissionWatch.takeOpenRequest(activity.intent) || permissionRequested
+        permissionRequested = false
+        invoke.resolve(JSObject().put("requested", requested))
+    }
 
     /** Offer pre-releases of the 3pino Works apps (the apps screen). */
     @Command

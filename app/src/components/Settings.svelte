@@ -1,5 +1,5 @@
 <script lang="ts">
-  import { onMount } from 'svelte';
+  import { onMount, untrack } from 'svelte';
   import ClipboardCopy from '@lucide/svelte/icons/clipboard-copy';
   import ListChecks from '@lucide/svelte/icons/list-checks';
   import Network from '@lucide/svelte/icons/network';
@@ -21,6 +21,7 @@
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { ANDROID_SETTINGS, hubSettings, isAndroid, native, SETTINGS_FILE_ACCESS, type CopyButtonStatus } from '../lib/native';
+  import { permissions } from '../lib/permissions.svelte';
   import { ui } from '../lib/ui.svelte';
   import AdGuardSettings from './AdGuardSettings.svelte';
   import AndroidDisplay from './AndroidDisplay.svelte';
@@ -74,6 +75,8 @@
       ui.toast(errorText(e), 'error');
     } finally {
       copySaving = false;
+      // Sending needs more permissions while it is on
+      void permissions.refresh();
     }
   }
 
@@ -101,9 +104,20 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
-  const androidSettings = $derived(
-    (status?.sdk ?? 0) >= 30 ? [...ANDROID_SETTINGS, SETTINGS_FILE_ACCESS] : ANDROID_SETTINGS,
-  );
+  // The list: what the setup asks for, and what the features in use need besides
+  const androidSettings = $derived.by(() => {
+    const base = (status?.sdk ?? 0) >= 30 ? [...ANDROID_SETTINGS, SETTINGS_FILE_ACCESS] : ANDROID_SETTINGS;
+    return [...base, ...permissions.needed.filter((p) => !base.some((b) => b.id === p.id))];
+  });
+  // Asked to show the missing permissions while this page is open already
+  let checks = $state<ReturnType<typeof SettingChecks>>();
+  $effect(() => {
+    if (!ui.permissionsRequested || !checks) return;
+    untrack(() => {
+      ui.permissionsRequested = false;
+      void checks?.show();
+    });
+  });
   // A PC: what is still to be allowed for the tailnet (said by its row, whose icon takes the error color)
   const approval = $derived.by(() => {
     const problem = pcTunProblem(hub.pcTunnel);
@@ -190,11 +204,14 @@
               {/snippet}
             </SettingRow>
             <SettingChecks
+              bind:this={checks}
               items={androidSettings}
               backend={hubSettings}
+              reveal={permissions.missing.length > 0}
               notify={(text, kind) => ui.toast(text, kind)}
               onchange={() => {
                 void hub.refresh();
+                void permissions.refresh();
                 // 全ファイルへのアクセスが付いたら、設定ファイルをすぐにそろえる
                 void settings.takeFileChanges();
               }}

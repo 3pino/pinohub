@@ -26,7 +26,7 @@ import type {
   AffectedFile,
   SyncView,
 } from './sync';
-import type { ChecksResult, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
+import type { ChecksResult, NamedSetting, SettingId, SettingsBackend } from '@3pino/app-kit-web/android';
 import { isAndroid as detectAndroid } from '@3pino/app-kit-web/core/platform';
 import { installOnAndroid, type InstallStep } from './androidInstall';
 
@@ -343,6 +343,10 @@ export const native = {
   companionApps: async () => (await call<{ apps: CompanionApp[] }>('companion_apps')).apps,
   openApp: async (id: CompanionApp['id']) => (await call<{ opened: boolean }>('open_app', { id })).opened,
   requestNotifications: () => call<void>('request_notifications'),
+  /** Android: the permissions the features in use need (`needed`), and those not in place (`missing`). */
+  permissions: () => call<{ needed: NamedSetting[]; missing: NamedSetting[] }>('permissions'),
+  /** Android: whether a permission notice opened the screen (true once). */
+  takePermissionRequest: async () => (await call<{ requested: boolean }>('take_permission_request')).requested,
   /** Android: notifications, the battery exception and start-on-boot at once, through Shizuku. */
   grantWithShizuku: () => call<{ notifications: boolean; battery: boolean }>('grant_with_shizuku'),
   /** The Android settings (tauri-kit's SettingChecks ids), checked in the core's process (Shizuku is there). */

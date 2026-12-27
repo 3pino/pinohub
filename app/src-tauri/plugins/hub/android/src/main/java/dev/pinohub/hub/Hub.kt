@@ -8,6 +8,7 @@ import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.installer.Installer
+import dev.pinohub.hub.permissions.PermissionNotices
 import java.io.File
 
 /**
@@ -59,6 +60,9 @@ object Hub {
                 .onFailure { AppLog.w("CopyFeature", "could not observe Shizuku", it) }
             // What was changed in the shared copy of the settings while the core was not running
             SharedCopy.sync(app)
+            // Permissions taken away while the core was not running (Android ends the process for some of them)
+            PermissionNotices.schedule(app)
+            PermissionNotices.check(app)
         }
     }
 

@@ -24,6 +24,8 @@ import dev.pinohub.hub.installer.SelfUpdate
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.link.ServerFinder
 import dev.pinohub.hub.link.SetupRequest
+import dev.pinohub.hub.permissions.PermissionNeeds
+import dev.pinohub.hub.permissions.PermissionNotices
 import dev.pinohub.hub.push.Clips
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
@@ -36,6 +38,7 @@ import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.shizuku.PermissionWatch
 import dev.threepino.shizuku.SettingChecks
 import dev.threepino.shizuku.ShizukuShell
 import okhttp3.RequestBody.Companion.toRequestBody
@@ -77,6 +80,8 @@ object CoreApi {
                 DataFolder.sync(ctx)
                 SharedCopy.sync(ctx)
             }
+            // What the features need, or what is given, may have changed
+            if (method in SAVES || method == "settings_fix") PermissionNotices.check(ctx)
         }
     }
 
@@ -159,7 +164,21 @@ object CoreApi {
         "grant_with_shizuku" -> grantWithShizuku(ctx)
         "settings_check" -> settingsJson(ctx, SettingChecks.check(ctx, items(a)))
         "settings_fix" -> SettingChecks.fix(ctx, items(a)).let { settingsJson(ctx, it.items, it.shizuku) }
+        "permissions" -> permissions(ctx)
         else -> throw IllegalArgumentException("unknown method: $method")
+    }
+
+    /**
+     * The settings the features in use need, and those of them not in place: `{ needed, missing }`, each
+     * `[{ id, name }]`. Asked when the screen comes to the front: the notices follow.
+     */
+    private fun permissions(ctx: Context): JSONObject {
+        val needed = PermissionNeeds.items(ctx)
+        val missing = PermissionWatch.missing(ctx, needed)
+        PermissionNotices.check(ctx)
+        return JSONObject()
+            .put("needed", JSONArray(PermissionWatch.encode(needed)))
+            .put("missing", JSONArray(PermissionWatch.encode(missing)))
     }
 
     private fun status(ctx: Context): JSONObject {
