@@ -533,10 +533,30 @@ pub fn a_held_folder_sends_and_deletes_nothing(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
-/// A device whose gate holds its folder back once a content is on its way: the first questions of
-/// the transfer are answered "go on", so that it stops in the middle.
-fn held_on_the_way(device: &mut Device, hold: Hold) -> Arc<Mutex<Option<u32>>> {
-    let left = Arc::new(Mutex::new(None::<u32>));
+/// A gate which holds a folder back once a content is on its way: the first questions of the
+/// transfer are answered "go on", so that it stops in the middle.
+struct OnTheWay {
+    /// The next content which is on its way is held back.
+    armed: Arc<AtomicBool>,
+    left: Arc<Mutex<Option<u32>>>,
+}
+
+impl OnTheWay {
+    fn hold_the_next(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    fn release(&self) {
+        *self.left.lock().expect("left") = None;
+    }
+}
+
+fn held_on_the_way(device: &mut Device, hold: Hold) -> OnTheWay {
+    let held = OnTheWay {
+        armed: Arc::new(AtomicBool::new(true)),
+        left: Arc::default(),
+    };
+    let (armed, left) = (held.armed.clone(), held.left.clone());
     let asked = left.clone();
     device.gate = Gate::new(move || match asked.lock().expect("left").as_mut() {
         None => None,
@@ -547,13 +567,14 @@ fn held_on_the_way(device: &mut Device, hold: Hold) -> Arc<Mutex<Option<u32>>> {
         }
     });
     device.reopen();
-    let arm = left.clone();
     device.observe(move |step: Step<'_>| {
-        if matches!(step, Step::Uploading(_) | Step::Downloading(_)) {
-            *arm.lock().expect("left") = Some(2);
+        if matches!(step, Step::Uploading(_) | Step::Downloading(_))
+            && armed.swap(false, Ordering::SeqCst)
+        {
+            *left.lock().expect("left") = Some(2);
         }
     });
-    left
+    held
 }
 
 /// 2: a folder which is held back while a content is sent or received stops there (a phone which
@@ -574,26 +595,27 @@ pub fn a_hold_ends_a_transfer(server: Server) {
     a.write("large.txt", &large);
     assert_eq!(a.sync().status, held);
     assert!(!rig.share().contains_key("large.txt"));
-    *waiting.lock().expect("left") = None;
+    waiting.release();
     a.sync_ok();
     assert_eq!(b.sync().status, Status::FolderMissing);
     assert!(!b.exists("large.txt"));
     assert_eq!(b.read("keep.md").as_deref(), Some("keep"));
-    *absent.lock().expect("left") = None;
+    absent.release();
     b.sync_ok();
     assert_eq!(b.read("large.txt").as_deref(), Some(large.as_str()));
 
     let other = "sent from the card\n".repeat(150_000);
     b.write("other.txt", &other);
+    absent.hold_the_next();
     assert_eq!(b.sync().status, Status::FolderMissing);
     assert!(!rig.share().contains_key("other.txt"));
     assert_eq!(rig.share()["keep.md"], "keep");
-    *absent.lock().expect("left") = None;
+    absent.release();
     b.sync_ok();
-    *waiting.lock().expect("left") = None;
+    waiting.hold_the_next();
     assert_eq!(a.sync().status, held);
     assert!(!a.exists("other.txt"));
-    *waiting.lock().expect("left") = None;
+    waiting.release();
     a.sync_ok();
     assert_eq!(a.read("other.txt").as_deref(), Some(other.as_str()));
     converge(&rig, &mut [&mut a, &mut b]);
