@@ -106,7 +106,6 @@ mod tests {
                 confirm: None,
                 large: Vec::new(),
                 policy: None,
-                excludes: Vec::new(),
                 last_synced_ms: None,
                 stale: false,
                 watch_failed: false,
