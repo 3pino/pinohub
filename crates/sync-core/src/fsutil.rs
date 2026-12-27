@@ -427,4 +427,33 @@ mod tests {
         assert!(free_space(&dir).unwrap() > 0);
         fs::remove_dir_all(&dir).unwrap();
     }
+
+    // Temporary: what reading the change time costs.
+    #[test]
+    fn measure_stat() {
+        use std::io::Write;
+        use std::time::Instant;
+        let dir = std::env::temp_dir().join(format!("pino-sync-measure-{}", unique()));
+        fs::create_dir(&dir).unwrap();
+        let count = 20_000u32;
+        for i in 0..count {
+            fs::write(dir.join(format!("f{i}")), b"x").unwrap();
+        }
+        for round in 0..3 {
+            let start = Instant::now();
+            for entry in fs::read_dir(&dir).unwrap() {
+                std::hint::black_box(fs::symlink_metadata(entry.unwrap().path()).unwrap());
+            }
+            let plain = start.elapsed();
+            let start = Instant::now();
+            for entry in fs::read_dir(&dir).unwrap() {
+                let path = entry.unwrap().path();
+                let meta = fs::symlink_metadata(&path).unwrap();
+                std::hint::black_box(stat_of(&path, &meta));
+            }
+            let with = start.elapsed();
+            writeln!(std::io::stderr(), "MEASURE round {round}: {count} files, stat {plain:?}, with change time {with:?}").unwrap();
+        }
+        fs::remove_dir_all(&dir).unwrap();
+    }
 }
