@@ -7,6 +7,8 @@
 //!   pipeline that started on a still screen ran about half a second late.
 //! - The encoder is fed by hand (`appsrc`): the last picture can be given to it again, which makes a still screen
 //!   sharp. A picture that the encoder is too slow for is dropped before it, never after.
+//! - Neither sink waits for a first picture to start (`async=false`): the second half gets its first one from the
+//!   first half, which would else hold it back until both have one.
 
 use super::super::encoder::bitrate_kbps;
 use super::super::settle::{BETWEEN, REPAINTS};
@@ -295,10 +297,10 @@ impl Capture {
         let failed = |e: &dyn std::fmt::Display| format!("画面を取り込めません（{e}）");
         let description = format!(
             "pipewiresrc path={node} do-timestamp=true ! video/x-raw(ANY),max-framerate={fps}/1 ! {} \
-             ! appsink name=taken sync=false max-buffers=1 \
+             ! appsink name=taken sync=false async=false max-buffers=1 \
              appsrc name=feed is-live=true format=time max-buffers=1 max-bytes=0 leaky-type=downstream \
              ! {} name=encoder ! video/x-h264,stream-format=byte-stream,alignment=au \
-             ! appsink name=encoded sync=false max-buffers=1",
+             ! appsink name=encoded sync=false async=false max-buffers=1",
             encoder.conversion(),
             encoder.element()
         );
