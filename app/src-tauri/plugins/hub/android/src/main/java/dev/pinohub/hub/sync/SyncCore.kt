@@ -6,6 +6,7 @@ import android.content.Intent
 import android.content.ServiceConnection
 import android.os.Build
 import android.os.IBinder
+import android.os.RemoteException
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.data.DataFolder
@@ -23,6 +24,8 @@ import java.util.concurrent.Executors
  */
 object SyncCore {
     private const val TAG = "Sync"
+
+    private const val UNAVAILABLE = "同期を開始できません"
 
     /** Android 11: 「すべてのファイルへのアクセス」, without which other apps' files cannot be seen. */
     const val MIN_SDK = 30
@@ -102,8 +105,12 @@ object SyncCore {
         keep(app, true)
         return try {
             tell(app, "call", JSONObject().put("method", method).put("args", args)).opt("value") ?: JSONObject.NULL
-        } catch (e: Exception) {
-            throw Refused(e.message ?: "同期を開始できません")
+        } catch (e: IllegalStateException) {
+            // the sync's answer: what the screen is to say
+            throw Refused(e.message ?: UNAVAILABLE)
+        } catch (e: RemoteException) {
+            // its process ended meanwhile (a card was taken out); it starts again
+            throw Refused(UNAVAILABLE)
         }
     }
 
