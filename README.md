@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.16-beta.8
+最終更新: v0.3.19-beta.2
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
