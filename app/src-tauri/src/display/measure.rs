@@ -372,6 +372,12 @@ impl Variant {
         }
     }
 
+    /// The device decoded at least half of the pictures.
+    pub fn shows(&self) -> bool {
+        let decoded = self.device.values().filter(|d| d.output_ns > 0).count();
+        !self.frames.is_empty() && decoded * 2 >= self.frames.len()
+    }
+
     pub fn tap_times(&self, clock: &Clock) -> Vec<TapTimes> {
         self.taps
             .iter()
@@ -1038,6 +1044,27 @@ mod tests {
                 out_us: out,
                 written_us: out,
             });
+            let device_ns = (out + 1_000_000) * 1000;
+            v.device.insert(
+                seq,
+                DeviceFrame {
+                    seq,
+                    recv_ns: device_ns + 2_000_000,
+                    queued_ns: device_ns + 2_000_000,
+                    output_ns: device_ns + 20_000_000,
+                    rendered_ns: device_ns + 25_000_000,
+                    held: 0,
+                },
+            );
+        }
+        assert!(v.shows());
+        v.device.remove(&0);
+        v.device.remove(&1);
+        assert!(!v.shows());
+        v.device.insert(1, DeviceFrame::default());
+        assert!(!v.shows());
+        for seq in 0..2u32 {
+            let out = 100_000 + u64::from(seq) * 10_000;
             let device_ns = (out + 1_000_000) * 1000;
             v.device.insert(
                 seq,

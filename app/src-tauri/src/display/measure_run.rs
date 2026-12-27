@@ -513,7 +513,14 @@ impl Measurement<'_> {
             return;
         }
         self.calibrate().await;
-        if let Err(why) = self.draw(settings[settings.len() - 1]).await {
+        // With all of them when that showed pictures, or the user would draw on a screen that stays still
+        let all = settings[settings.len() - 1];
+        let worked = self
+            .run
+            .variants
+            .iter()
+            .any(|v| v.setting == all && v.shows());
+        if let Err(why) = self.draw(if worked { all } else { settings[0] }).await {
             self.run.notes.push(format!("[draw] {why}"));
         }
         // Told while the capture still shows it on the device

@@ -56,24 +56,31 @@ class VideoDecoder(
             }
             return format
         }
+        val told = records?.let {
+            HandlerThread("display-rendered").also { thread ->
+                thread.start()
+                renderedThread = thread
+            }
+        }
+        fun begin(extra: Boolean) {
+            codec.configure(format(extra), surface, null, 0)
+            if (records != null && told != null) {
+                codec.setOnFrameRenderedListener({ _, presentationUs, nanoTime ->
+                    records.rendered(presentationUs, nanoTime)
+                }, Handler(told.looper))
+            }
+            codec.start()
+        }
         if (lowLatencyKeys) {
             try {
-                codec.configure(format(true), surface, null, 0)
+                begin(true)
                 tookKeys = true
             } catch (e: Exception) {
                 AppLog.w(TAG, "the decoder refuses the low-latency keys: ${e.javaClass.simpleName}: ${e.message}")
                 codec.reset()
             }
         }
-        if (!tookKeys) codec.configure(format(false), surface, null, 0)
-        if (records != null) {
-            val thread = HandlerThread("display-rendered").also { it.start() }
-            renderedThread = thread
-            codec.setOnFrameRenderedListener({ _, presentationUs, nanoTime ->
-                records.rendered(presentationUs, nanoTime)
-            }, Handler(thread.looper))
-        }
-        codec.start()
+        if (!tookKeys) begin(false)
         drain = Thread({ drainLoop() }, "display-decode")
         drain.start()
     }
