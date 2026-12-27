@@ -149,7 +149,7 @@ struct Folder {
     conflicts: Vec<Conflict>,
     changes: Vec<Record>,
     open: Option<Open>,
-    /// The id of the device which made the change at each position.
+    /// The id of the device which sent the change at each position: it has it.
     makers: BTreeMap<u64, String>,
     devices: BTreeMap<String, Reported>,
     /// Files written to the share which are not read yet.
@@ -289,7 +289,10 @@ impl Folder {
                 record.items.insert(entry.path.clone(), item);
             }
         }
-        self.makers.insert(entry.seq, open.device.clone());
+        // what a person chose or took back is not on the device which asked yet
+        if open.kind == ChangeKind::Sync {
+            self.makers.insert(entry.seq, open.device.clone());
+        }
         self.open = Some(open);
     }
 
