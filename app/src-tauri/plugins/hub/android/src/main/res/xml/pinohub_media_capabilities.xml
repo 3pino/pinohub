@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Android converts a camera's HEVC and HDR videos for apps which do not say that they read them: Pinohub Sync must
+     get each file as it is, or it would send the converted one. -->
+<media-capabilities xmlns:android="http://schemas.android.com/apk/res/android">
+    <format android:name="HEVC" supported="true" />
+    <format android:name="HDR10" supported="true" />
+    <format android:name="HDR10Plus" supported="true" />
+    <format android:name="HLG" supported="true" />
+    <format android:name="Dolby-Vision" supported="true" />
+</media-capabilities>

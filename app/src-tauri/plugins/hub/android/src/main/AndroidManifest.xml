@@ -40,6 +40,11 @@
     </queries>
 
     <application>
+        <!-- The files as they are (res/xml/pinohub_media_capabilities.xml) -->
+        <property
+            android:name="android.media.PROPERTY_MEDIA_CAPABILITIES"
+            android:resource="@xml/pinohub_media_capabilities" />
+
         <!-- Shizuku's queries and its provider (where it hands its binder: the core's process, the default one)
              come from tauri-kit's tauri-plugin-shizuku -->
 
