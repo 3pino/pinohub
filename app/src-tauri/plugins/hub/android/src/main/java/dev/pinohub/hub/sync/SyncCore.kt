@@ -25,7 +25,7 @@ import java.util.concurrent.TimeUnit
  * Pinohub Sync in the core's process (development/sync.md, 「Android の Pinohub」). The engine is the app's Rust, which
  * runs here and not in the screen's process, so that the folders stay in step while the screen is closed. It is loaded
  * only while there is a sync folder or one is being added, and then told of everything after which the folders may
- * differ: a push, a new connection to the server, another network, the screen coming on, and a job which the system
+ * differ: a push, a new connection to the server, another network, a card which was put in, and a job which the system
  * runs now and then.
  */
 object SyncCore {
@@ -169,11 +169,12 @@ object SyncCore {
             System.loadLibrary("pinohub_app_lib")
             network = SyncNetwork(Hub.connectivity) { wake(ctx) }.also { it.start() }
             SyncNative.start(config(ctx).toString(), SyncBridge(ctx))
+            // A card which was put back: its folders are there again
             ctx.registerReceiver(
                 object : BroadcastReceiver() {
                     override fun onReceive(context: Context, intent: Intent) = wake(context)
                 },
-                IntentFilter(Intent.ACTION_SCREEN_ON),
+                IntentFilter(Intent.ACTION_MEDIA_MOUNTED).apply { addDataScheme("file") },
             )
             started = true
             true
