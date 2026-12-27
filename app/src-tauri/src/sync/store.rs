@@ -27,13 +27,19 @@ pub(crate) struct Record {
     /// An 「元に戻す」 was asked and is not complete.
     #[serde(default)]
     pub reverting: bool,
-    /// It was asked right after the folder was added: 「このデバイスの内容にする」.
-    #[serde(default)]
-    pub keeping: bool,
     pub added_ms: i64,
     /// When a cycle last came through.
     #[serde(default)]
     pub last_synced_ms: Option<i64>,
+    /// What this device leaves out besides the folder's list (gitignore syntax).
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// The large changes of the history a notification was shown for, and those whose notice
+    /// was closed.
+    #[serde(default)]
+    pub told_changes: Vec<String>,
+    #[serde(default)]
+    pub closed_changes: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -145,9 +151,11 @@ mod tests {
             paused: true,
             removing: false,
             reverting: true,
-            keeping: true,
             added_ms: 1,
             last_synced_ms: None,
+            ignore: vec!["*.mp4".into()],
+            told_changes: vec!["c1".into()],
+            closed_changes: Vec::new(),
         };
         store.save(std::slice::from_ref(&record)).unwrap();
         assert_eq!(store.load().unwrap(), std::slice::from_ref(&record));

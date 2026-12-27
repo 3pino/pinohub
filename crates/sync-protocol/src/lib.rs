@@ -4,6 +4,7 @@
 pub mod api;
 pub mod exclude;
 pub mod hash;
+pub mod history;
 pub mod path;
 pub mod rules;
 mod types;

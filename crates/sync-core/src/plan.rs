@@ -98,6 +98,7 @@ struct Sides<'a> {
     scan: &'a Scan,
     remote: &'a BTreeMap<String, Entry>,
     kept: &'a BTreeSet<String>,
+    left_out: &'a BTreeSet<String>,
 }
 
 fn same_as_entry(here: Here<'_>, entry: Option<&Entry>) -> bool {
@@ -199,15 +200,24 @@ impl<'a> Sides<'a> {
             })
     }
 
+    /// Whether the server has something in a folder which this device leaves out.
+    fn holds_left_out(&self, dir: &str) -> bool {
+        self.left_out
+            .range(format!("{dir}/")..)
+            .next()
+            .is_some_and(|path| names::is_under(path, dir))
+    }
+
     /// Whether this device is deleting everything the server has in a folder.
     fn deleting_all(&self, dir: &str) -> bool {
-        below(self.remote, dir)
-            .filter(|(_, e)| e.is_live())
-            .all(|(path, e)| {
-                matches!(self.here(path), Here::Absent)
-                    && !self.scan.is_unknown(path)
-                    && self.base.get(path).is_some_and(|b| b.version == e.version)
-            })
+        !self.holds_left_out(dir)
+            && below(self.remote, dir)
+                .filter(|(_, e)| e.is_live())
+                .all(|(path, e)| {
+                    matches!(self.here(path), Here::Absent)
+                        && !self.scan.is_unknown(path)
+                        && self.base.get(path).is_some_and(|b| b.version == e.version)
+                })
     }
 
     fn decide(&self, path: &str, out: &mut Vec<Action>) {
@@ -292,6 +302,13 @@ impl<'a> Sides<'a> {
             },
             // Only this device changed: send it.
             (true, false) => match (here, live) {
+                // A folder which holds what this device leaves out stays on the server, and is
+                // not made here again: its record says that it was had. One which holds what is
+                // new here (also what was left out until now) is made again with it.
+                (Here::Absent, Some(e))
+                    if e.kind == EntryKind::Dir
+                        && (self.holds_left_out(path)
+                            || changed_at_or_below(path, self.base, self.remote)) => {}
                 (Here::Absent, Some(e)) => out.push(Action::DeleteRemote {
                     path: path_owned(),
                     base: e.version.clone(),
@@ -378,12 +395,14 @@ pub(crate) fn plan(
     scan: &Scan,
     remote: &BTreeMap<String, Entry>,
     kept: &BTreeSet<String>,
+    left_out: &BTreeSet<String>,
 ) -> Plan {
     let sides = Sides {
         base,
         scan,
         remote,
         kept,
+        left_out,
     };
     let paths: BTreeSet<&str> = base
         .keys()
@@ -563,6 +582,7 @@ mod tests {
             &here(local),
             &entry(server, version),
             &BTreeSet::new(),
+            &BTreeSet::new(),
         )
         .actions
         .iter()
@@ -637,7 +657,32 @@ mod tests {
         let mut scan = Scan::default();
         scan.unknown_under.insert("p".into());
         let remote = entry(Side::File("a"), "v1");
-        let p = plan(&base(Side::File("a")), &scan, &remote, &BTreeSet::new());
+        let none = BTreeSet::new();
+        let p = plan(&base(Side::File("a")), &scan, &remote, &none, &none);
         assert!(p.actions.is_empty());
+    }
+
+    #[test]
+    fn a_folder_which_holds_what_is_left_out_is_not_deleted() {
+        let none = BTreeSet::new();
+        let left = BTreeSet::from(["p/video.mp4".to_owned()]);
+        let server = entry(Side::Dir, "v1");
+        let p = plan(&base(Side::Dir), &Scan::default(), &server, &none, &left);
+        assert!(p.actions.is_empty());
+        // nor one which holds what this device never had: the file is received, with its folder
+        let mut news = server.clone();
+        let file = entry(Side::File("b"), "v1").remove("p").expect("entry");
+        news.insert("p/new.md".into(), file);
+        let p = plan(&base(Side::Dir), &Scan::default(), &news, &none, &none);
+        assert!(matches!(p.actions.as_slice(), [Action::Download { .. }]));
+        // a file which took the folder's place here does not take the server's folder with it
+        let p = plan(
+            &base(Side::Dir),
+            &here(Side::File("a")),
+            &server,
+            &none,
+            &left,
+        );
+        assert!(matches!(p.actions.as_slice(), [Action::SetAside { .. }]));
     }
 }

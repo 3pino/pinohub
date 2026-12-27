@@ -55,8 +55,45 @@ impl Stat {
     }
 }
 
+/// For the tests: on this thread, a stat tells only what two versions of a file can share on
+/// Windows, their size and time. There is no file id there, and a file which takes the place of
+/// another under its name gets that one's creation time ("file system tunneling").
+#[cfg(feature = "test-support")]
+pub(crate) mod as_windows {
+    use std::cell::Cell;
+
+    thread_local!(static SET: Cell<bool> = const { Cell::new(false) });
+
+    /// Ends when dropped.
+    pub(crate) struct AsWindows;
+
+    pub(crate) fn begin() -> AsWindows {
+        SET.set(true);
+        AsWindows
+    }
+
+    pub(super) fn is_set() -> bool {
+        SET.get()
+    }
+
+    impl Drop for AsWindows {
+        fn drop(&mut self) {
+            SET.set(false);
+        }
+    }
+}
+
 pub(crate) fn stat_of(meta: &Metadata) -> Stat {
     let mtime_ns = meta.modified().map(ns).unwrap_or_default();
+    #[cfg(feature = "test-support")]
+    if as_windows::is_set() {
+        return Stat {
+            size: meta.len(),
+            mtime_ns,
+            ctime_ns: 0,
+            file_id: 0,
+        };
+    }
     #[cfg(unix)]
     {
         use std::os::unix::fs::MetadataExt;

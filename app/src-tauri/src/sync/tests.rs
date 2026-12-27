@@ -9,14 +9,18 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pinohub_sync_core::protocol::api::{ChangesQuery, Choice};
-use pinohub_sync_core::protocol::{ConflictPolicy, EntryKind};
+use pinohub_sync_core::protocol::api::{ChangesQuery, Choice, RevertMode};
+use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
+use pinohub_sync_core::protocol::{
+    ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction,
+};
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
-use pinohub_sync_core::Triggers;
+use pinohub_sync_core::{JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{Options, SyncHost};
+use super::host::{Chosen, Compare, Options, SideRef, SyncHost};
 use super::remote::{lock, Server};
+use super::tree::Scope;
 use super::view::{FolderView, State};
 use super::{private_dirs, Picked};
 
@@ -118,7 +122,10 @@ impl Pc {
     fn add(&self, root: &Path, path: &str) -> String {
         let check = self.host().check(text(root), path).expect("check");
         let if_empty = !check.exists && check.local_files > 0;
-        assert!(self.host().add(text(root), path, if_empty).expect("add"));
+        assert!(self
+            .host()
+            .add(text(root), path, if_empty, None)
+            .expect("add"));
         self.until("added", |f| f.state == State::UpToDate).id
     }
 }
@@ -134,6 +141,33 @@ fn text(path: &Path) -> &str {
 }
 
 /// The files of a folder of the server.
+/// The files of an entry, a page after another.
+fn all_files(pc: &Pc, id: &str, change: &str) -> Vec<ChangedFile> {
+    let mut files = Vec::new();
+    let mut after = None;
+    loop {
+        let page = pc.host().change(id, change, after.as_deref()).unwrap();
+        files.extend(page.files);
+        after = page.next;
+        if after.is_none() {
+            return files;
+        }
+    }
+}
+
+/// What the screen of one file of a change shows.
+fn compared(pc: &Pc, id: &str, file: &ChangedFile) -> Compare {
+    let side = |content: &Option<Content>| {
+        content.as_ref().map(|c| SideRef {
+            hash: c.hash.clone(),
+            size: c.size,
+        })
+    };
+    pc.host()
+        .compare(id, &file.path, side(&file.before), side(&file.after))
+        .unwrap()
+}
+
 fn on_server(server: &Arc<dyn TestServer>, id: &str) -> Vec<(String, String)> {
     let remote = server.remote("observer");
     // The test server answers in small pages
@@ -181,7 +215,7 @@ fn a_folder_is_added_synchronised_and_left() {
     let pc = Pc::new("NucBox", &server.url());
     // Nothing runs and nothing is asked while there is no folder
     assert!(pc.host().view().folders.is_empty());
-    assert_eq!(pc.host().server_state(), "ok");
+    assert_eq!(pc.host().server().state, "ok");
 
     let root = pc.root("notes");
     fs::write(root.join("a.md"), "one").unwrap();
@@ -255,7 +289,9 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     let id = first.add(&a, "notes");
 
     let b = second.root("notes");
-    assert_eq!(second.host().server_folders().unwrap()[0].path, "notes");
+    let listed = second.host().server();
+    assert_eq!(listed.folders[0].path, "notes");
+    assert_eq!(listed.folders[0].devices[0].name, "NucBox");
     let check = second.host().check(text(&b), "notes").unwrap();
     assert!(check.exists);
     assert_eq!((check.local_files, check.remote_files), (0, 1));
@@ -294,9 +330,24 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     second.until("resolved", |f| f.conflicts == 0);
     eventually("chosen", || holds(&b.join("a.md"), "one\nMINI-S\n"));
 
-    // The history names both, and an earlier version comes back
-    let changes = second.host().history(&id).unwrap();
-    assert_eq!(changes[0].path, "a.md");
+    // The history has the choice, with what the file was before and after it
+    let history = second.host().changes(&id, None).unwrap();
+    assert_eq!(history.next, None);
+    let newest = &history.changes[0];
+    assert_eq!(
+        (newest.path.as_str(), newest.kind),
+        ("a.md", ChangeKind::Resolve)
+    );
+    let chosen = second.host().change(&id, &newest.id, None).unwrap().files;
+    assert_eq!(
+        compared(&second, &id, &chosen[0]),
+        Compare::Text {
+            before: Some("one\nNucBox\n".into()),
+            after: Some("one\nMINI-S\n".into()),
+        }
+    );
+
+    // An earlier version comes back
     let page = second.host().versions(&id, "a.md", None).unwrap();
     assert_eq!(page.next, None);
     let versions = page.versions;
@@ -319,7 +370,7 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
 }
 
 #[test]
-fn a_large_change_waits_and_can_be_undone() {
+fn an_emptied_folder_waits_and_can_be_undone() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("work");
@@ -327,21 +378,18 @@ fn a_large_change_waits_and_can_be_undone() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "work");
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
     let view = pc.until("asked", |f| f.state == State::Confirm);
     let confirm = view.confirm.clone().unwrap();
-    assert_eq!(
-        (confirm.source, confirm.deleted, confirm.joining),
-        ("this", 35, false)
-    );
+    assert_eq!((confirm.source, confirm.deleted), ("this", 40));
     assert_eq!(view.attention(), 1);
     assert_eq!(on_server(&server, &id).len(), 40);
     // What waits is listed by name
     let files = pc.host().affected(&id, &confirm.token).unwrap();
-    assert_eq!(files.len(), 35);
+    assert_eq!(files.len(), 40);
     assert!(files.iter().all(|f| f.deleted));
     assert!(pc.host().affected(&id, "not the one shown").is_err());
 
@@ -354,7 +402,7 @@ fn a_large_change_waits_and_can_be_undone() {
     assert_eq!(fs::read_to_string(root.join("0.txt")).unwrap(), "0");
     assert_eq!(on_server(&server, &id).len(), 40);
 
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
@@ -362,10 +410,111 @@ fn a_large_change_waits_and_can_be_undone() {
     pc.host()
         .approve(&id, &view.confirm.unwrap().token)
         .unwrap();
-    eventually("applied", || on_server(&server, &id).len() == 5);
+    eventually("applied", || on_server(&server, &id).is_empty());
     // The history has the deletions too, so that a deleted file can be brought back
-    let changes = pc.host().history(&id).unwrap();
-    assert_eq!(changes.iter().filter(|c| c.deleted).count(), 35);
+    let history = pc.host().changes(&id, None).unwrap();
+    assert_eq!(
+        all_files(&pc, &id, &history.changes[0].id)
+            .iter()
+            .filter(|f| f.action == FileAction::Deleted)
+            .count(),
+        40
+    );
+}
+
+#[test]
+fn a_large_change_is_listed_and_told_once() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    for n in 0..40 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "work");
+    // later than what is added to the entry of the files' own arrival
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
+    for n in 0..35 {
+        fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
+    }
+    pc.host().sync_now(None);
+    let view = pc.until("listed", |f| !f.large.is_empty());
+    let change = &view.large[0];
+    assert_eq!((change.deleted, change.changed), (35, 0));
+    assert!(change.who.this_device);
+    // deleting is not asked about
+    assert!(view.confirm.is_none());
+    assert_eq!(on_server(&server, &id).len(), 5);
+
+    let told = pc.host().take_large();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, "work");
+    assert!(pc.host().take_large().is_empty());
+    pc.end();
+    pc.start();
+    let view = pc.until("listed again", |f| !f.large.is_empty());
+    assert!(pc.host().take_large().is_empty());
+
+    // The notice is closed on this device, and the deletion is still taken back
+    let change = view.large[0].id.clone();
+    pc.host().close_large(&id, &change).unwrap();
+    assert!(pc.folder().large.is_empty());
+    let counted = pc
+        .host()
+        .revert_change(&id, &change, RevertMode::Undo, None, true)
+        .unwrap();
+    assert_eq!((counted.reverted, counted.skipped), (35, 0));
+    assert_eq!(on_server(&server, &id).len(), 5);
+    pc.host()
+        .revert_change(&id, &change, RevertMode::Undo, None, false)
+        .unwrap();
+    assert_eq!(on_server(&server, &id).len(), 40);
+    eventually("back", || holds(&root.join("0.txt"), "0"));
+}
+
+/// Also without the history of entries, the versions of every file are reached from the list of files.
+#[test]
+fn files_are_listed_by_their_last_change() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/a.txt"), "a").unwrap();
+    fs::write(root.join("b.txt"), "b").unwrap();
+    let id = pc.add(&root, "work");
+    fs::write(root.join("b.txt"), "b2").unwrap();
+    fs::remove_dir_all(root.join("dir")).unwrap();
+    pc.host().sync_now(None);
+    eventually("sent", || on_server(&server, &id).len() == 1);
+
+    let files = pc.host().listed_files(&id).unwrap();
+    let listed: Vec<(&str, bool)> = files.iter().map(|f| (f.path.as_str(), f.deleted)).collect();
+    // the deleted folder is not a file
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.contains(&("b.txt", false)) && listed.contains(&("dir/a.txt", true)));
+    assert!(files[0].at_ms >= files[1].at_ms);
+}
+
+/// A large change which goes in several sends is shown on the device which sent it, too.
+#[test]
+fn a_large_change_sent_in_parts_is_shown_to_the_sender() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    for n in 0..45 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "work");
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
+    for half in [0..20, 20..40] {
+        for n in half {
+            fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
+        }
+        let left = on_server(&server, &id).len() - 20;
+        pc.host().sync_now(None);
+        eventually("sent", || on_server(&server, &id).len() == left);
+    }
+    let view = pc.until("listed", |f| !f.large.is_empty());
+    assert_eq!(view.large[0].deleted, 40);
 }
 
 #[test]
@@ -407,7 +556,7 @@ fn pause_and_a_restart_keep_the_folder() {
 }
 
 #[test]
-fn right_after_adding_one_of_the_two_contents_is_chosen() {
+fn right_after_adding_differing_files_are_kept() {
     let server = HttpMemoryServer::start();
     let first = Pc::new("NucBox", &server.url());
     let theirs = first.root("work");
@@ -423,24 +572,12 @@ fn right_after_adding_one_of_the_two_contents_is_chosen() {
     }
     let check = second.host().check(text(&ours), "work").unwrap();
     assert_eq!((check.different, check.different_paths.len()), (40, 40));
-    assert!(second.host().add(text(&ours), "work", false).unwrap());
-    let asked = second.until("asked", |f| f.state == State::Confirm);
-    let confirm = asked.confirm.unwrap();
-    assert_eq!(
-        (confirm.source, confirm.changed, confirm.joining),
-        ("server", 40, true)
-    );
-    // Nothing is replaced before the choice
-    assert!(holds(&ours.join("0.txt"), "an old copy"));
-    let files = second.host().affected(&id, &confirm.token).unwrap();
-    assert_eq!(files.len(), 40);
-
-    // 「このデバイスの内容にする」
-    assert!(second.host().revert(&id, &confirm.token).unwrap());
-    second.until("chosen", |f| f.state == State::UpToDate);
+    assert!(second.host().add(text(&ours), "work", false, None).unwrap());
+    second.until("added", |f| f.state == State::UpToDate && f.conflicts == 40);
+    // The shared content stays, and this device's is kept as conflicts
     let shared = on_server(&server, &id);
-    assert!(shared.iter().all(|(_, content)| content == "an old copy"));
-    assert!(holds(&ours.join("0.txt"), "an old copy"));
+    assert!(shared.iter().all(|(_, content)| content == "shared"));
+    assert!(holds(&ours.join("0.txt"), "shared"));
 }
 
 #[test]
@@ -514,11 +651,11 @@ fn a_missing_folder_and_another_server_are_said() {
     *lock(&pc.address.0) = "http://127.0.0.1:1".into();
     pc.host().sync_now(None);
     pc.until("no connection", |f| f.state == State::Offline);
-    assert_eq!(pc.host().server_state(), "offline");
+    assert_eq!(pc.host().server().state, "offline");
 
     *lock(&pc.address.0) = String::new();
     assert_eq!(pc.folder().state, State::NoServer);
-    assert_eq!(pc.host().server_state(), "unset");
+    assert_eq!(pc.host().server().state, "unset");
 }
 
 /// A server of an earlier version: every request of the sync is 404 with no body.
@@ -552,13 +689,19 @@ fn a_server_without_sync_is_said_and_nothing_is_added() {
     pc.add(&root, "notes");
 
     *lock(&pc.address.0) = old_server();
-    assert_eq!(pc.host().server_state(), "unsupported");
+    assert_eq!(pc.host().server().state, "unsupported");
+    assert_eq!(
+        pc.host().share_entries("").unwrap_err(),
+        "サーバーが未対応です"
+    );
     pc.host().sync_now(None);
     pc.until("unsupported", |f| f.state == State::Unsupported);
     assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "one");
     let other = pc.root("other");
     assert_eq!(
-        pc.host().add(text(&other), "other", true).unwrap_err(),
+        pc.host()
+            .add(text(&other), "other", true, None)
+            .unwrap_err(),
         "サーバーが未対応です"
     );
     assert!(!other.join(".pino-sync").exists());
@@ -579,7 +722,7 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
     fs::write(theirs.join("a.md"), "there").unwrap();
     other.add(&theirs, "shared");
 
-    assert!(!pc.host().add(text(&root), "shared", true).unwrap());
+    assert!(!pc.host().add(text(&root), "shared", true, None).unwrap());
     assert!(pc.host().view().folders.is_empty());
     assert!(!root.join(".pino-sync").exists());
     let check = pc.host().check(text(&root), "shared").unwrap();
@@ -613,13 +756,13 @@ fn what_was_registered_and_not_added_is_taken_back() {
     let blocked = pc.dir.path().join("data/sync/state");
     fs::create_dir_all(blocked.parent().unwrap()).unwrap();
     fs::write(&blocked, "").unwrap();
-    assert!(pc.host().add(text(&root), "first", true).is_err());
+    assert!(pc.host().add(text(&root), "first", true, None).is_err());
     assert_eq!(registered(&server), ["first"]);
     assert!(!root.join(".pino-sync").join("folder.json").exists());
     fs::remove_file(&blocked).unwrap();
 
     // Another name is added: the first one goes, and the folder is not held by it
-    assert!(pc.host().add(text(&root), "second", true).unwrap());
+    assert!(pc.host().add(text(&root), "second", true, None).unwrap());
     assert_eq!(registered(&server), ["second"]);
     pc.host().cancel_add();
     assert_eq!(registered(&server), ["second"]);
@@ -666,7 +809,7 @@ fn an_undo_which_is_not_complete_is_said_until_it_is() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "work");
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
@@ -689,7 +832,7 @@ fn an_undo_which_is_not_complete_is_said_until_it_is() {
 }
 
 #[test]
-fn the_history_lists_every_file() {
+fn an_entry_of_the_history_lists_every_file() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("many");
@@ -697,7 +840,120 @@ fn the_history_lists_every_file() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "many");
-    assert_eq!(pc.host().history(&id).unwrap().len(), 230);
+    let history = pc.host().changes(&id, None).unwrap();
+    assert_eq!(history.changes[0].files, 230);
+    assert_eq!(all_files(&pc, &id, &history.changes[0].id).len(), 230);
+}
+
+#[test]
+fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(root.join("video").join("a.mp4"), "v").unwrap();
+    fs::write(root.join("a.md"), "a").unwrap();
+
+    // Chosen before the folder is added
+    let chosen = Chosen {
+        all: None,
+        here: vec!["/video/".into()],
+    };
+    let check = pc.host().check_with(text(&root), "work", &chosen).unwrap();
+    assert_eq!((check.local_files, check.excluded), (1, 1));
+    assert!(pc
+        .host()
+        .add_with(text(&root), "work", true, None, chosen)
+        .unwrap());
+    let id = pc.until("added", |f| f.state == State::UpToDate).id;
+    assert_eq!(
+        on_server(&server, &id),
+        [("a.md".to_owned(), "a".to_owned())]
+    );
+
+    assert_eq!(pc.host().excluded(&id).unwrap(), 1);
+    let lists = pc.host().excludes(Some(&id)).unwrap();
+    assert_eq!(lists.here, ["/video/"]);
+    assert_eq!(lists.all, lists.defaults);
+    let open = ["video".to_owned()];
+    let levels = pc
+        .host()
+        .tree(
+            Some(&id),
+            None,
+            &lists.all,
+            &lists.here,
+            Scope::Here,
+            &open,
+            true,
+        )
+        .unwrap();
+    let shown: Vec<Vec<(&str, bool)>> = levels
+        .iter()
+        .map(|l| {
+            l.rows
+                .iter()
+                .map(|r| (r.name.as_str(), r.excluded))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            vec![("video", true), ("a.md", false)],
+            vec![("a.mp4", true)]
+        ]
+    );
+
+    // The other way round: what was left out here is sent, and what all devices leave out now stays everywhere
+    let mut all = lists.all.clone();
+    all.push("/a.md".into());
+    pc.host()
+        .set_excludes(&id, Some(all.clone()), Some(Vec::new()))
+        .unwrap();
+    assert_eq!(pc.host().excludes(Some(&id)).unwrap().all, all);
+    eventually("sent", || {
+        on_server(&server, &id)
+            .iter()
+            .any(|(path, _)| path == "video/a.mp4")
+    });
+    fs::write(root.join("a.md"), "changed here only").unwrap();
+    pc.host().sync_now(None);
+    pc.until("nothing to send", |f| f.state == State::UpToDate);
+    assert!(holds(&root.join("a.md"), "changed here only"));
+}
+
+#[test]
+fn a_change_is_shown_as_far_as_it_can_be() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("mix");
+    fs::write(root.join("a.png"), b"\x89PNG\0").unwrap();
+    fs::write(root.join("b.bin"), b"\0\x01").unwrap();
+    fs::write(root.join("c.md"), "c\n").unwrap();
+    let id = pc.add(&root, "mix");
+    let history = pc.host().changes(&id, None).unwrap();
+    let detail = pc.host().change(&id, &history.changes[0].id, None);
+    let files = detail.unwrap().files;
+    let shown = |name: &str| {
+        let file = files.iter().find(|f| f.path == name).unwrap();
+        compared(&pc, &id, file)
+    };
+    assert_eq!(
+        shown("a.png"),
+        Compare::Image {
+            before: None,
+            after: Some("data:image/png;base64,iVBORwA=".into()),
+        }
+    );
+    assert_eq!(shown("b.bin"), Compare::Other);
+    assert_eq!(
+        shown("c.md"),
+        Compare::Text {
+            before: None,
+            after: Some("c\n".into()),
+        }
+    );
 }
 
 #[test]
@@ -719,7 +975,9 @@ fn a_list_of_folders_which_cannot_be_read_is_not_written_over() {
     assert!(view.unreadable && view.folders.is_empty());
     let other = pc.root("other");
     assert_eq!(
-        pc.host().add(text(&other), "other", true).unwrap_err(),
+        pc.host()
+            .add(text(&other), "other", true, None)
+            .unwrap_err(),
         "同期の設定を読み込めません"
     );
 
@@ -771,6 +1029,85 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
     let folder = home.join("notes");
     fs::create_dir_all(&folder).unwrap();
     host.check(text(&folder), "notes").unwrap();
+}
+
+#[test]
+fn a_download_makes_its_folder_and_takes_the_chosen_side() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::new("NucBox", &server.url());
+    let a = first.root("notes");
+    fs::write(a.join("a.md"), "there").unwrap();
+    fs::write(a.join("b.md"), "only there").unwrap();
+    let id = first.add(&a, "notes");
+
+    // The place offered may not be there yet
+    let second = Pc::new("MINI-S", &server.url());
+    let home = second.dir.path().join("home");
+    let missing = home.join("Documents").join("notes");
+    let check = second.host().check(text(&missing), "notes").unwrap();
+    assert!(check.exists && !missing.exists());
+    assert_eq!(
+        (
+            check.local_files,
+            check.remote_only,
+            check.remote_only_bytes
+        ),
+        (0, 2, 15)
+    );
+    // but only a download makes it
+    assert_eq!(
+        second
+            .host()
+            .add(text(&missing), "new", false, None)
+            .unwrap_err(),
+        "フォルダがありません"
+    );
+    assert!(!missing.exists());
+    second.add(&missing, "notes");
+    eventually("downloaded", || holds(&missing.join("a.md"), "there"));
+
+    // A third one has its own content of a file, which it chooses to send
+    let third = Pc::new("dynabook", &server.url());
+    let c = third.root("notes");
+    fs::write(c.join("a.md"), "here").unwrap();
+    let check = third.host().check(text(&c), "notes").unwrap();
+    assert_eq!(
+        (check.different, check.remote_only, check.local_only),
+        (1, 1, 0)
+    );
+    assert!(third
+        .host()
+        .add(text(&c), "notes", false, Some(JoinChoice::Upload))
+        .unwrap());
+    third.until("added", |f| f.state == State::UpToDate);
+    eventually("sent", || on_server(&server, &id)[0].1 == "here");
+    assert_eq!(fs::read_to_string(c.join("a.md")).unwrap(), "here");
+    assert!(third.folder().conflicts == 0);
+}
+
+#[test]
+fn a_folder_removed_for_all_devices_stops_everywhere_and_keeps_its_files() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::new("NucBox", &server.url());
+    let second = Pc::new("MINI-S", &server.url());
+    let a = first.root("notes");
+    fs::write(a.join("a.md"), "one").unwrap();
+    let id = first.add(&a, "notes");
+    let b = second.root("notes");
+    second.add(&b, "notes");
+
+    first.host().remove_all(&id).unwrap();
+    eventually("left", || first.host().view().folders.is_empty());
+    assert!(server.remote("observer").folders().unwrap().is_empty());
+
+    second.host().sync_now(None);
+    eventually("told", || second.host().view().folders.is_empty());
+    assert_eq!(second.host().take_removed(), ["notes"]);
+    assert!(second.host().take_removed().is_empty());
+    for root in [&a, &b] {
+        assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "one");
+        assert!(!root.join(".pino-sync").join("folder.json").exists());
+    }
 }
 
 #[test]

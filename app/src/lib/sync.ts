@@ -6,7 +6,6 @@ export type SyncState =
   | 'pausing'
   | 'paused'
   | 'reverting'
-  | 'keeping'
   | 'confirm'
   | 'offline'
   | 'no_server'
@@ -31,8 +30,16 @@ export interface Confirm {
   added: number;
   /** The server is in an earlier state than this device has seen. */
   rolledBack: boolean;
-  /** The folder has just been added: the files differ, and neither side is a change of the other. */
-  joining: boolean;
+}
+
+/** An entry of the history which deleted or rewrote many files. */
+export interface LargeChange {
+  id: string;
+  /** `device` is empty for a write to the share. */
+  who: { device: string; thisDevice: boolean };
+  atMs: number;
+  deleted: number;
+  changed: number;
 }
 
 export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
@@ -53,8 +60,9 @@ export interface SyncFolder {
   /** The files sent or received by the running cycle. */
   transferred: number;
   confirm: Confirm | null;
+  /** The large changes whose notice is not closed, the newest first. */
+  large: LargeChange[];
   policy: ConflictPolicy | null;
-  excludes: string[];
   lastSyncedMs: number | null;
   stale: boolean;
   /** Local changes are not watched (they are synchronised at the interval). */
@@ -81,16 +89,139 @@ export interface SyncCheck {
   differentPaths: string[];
   localOnly: number;
   remoteOnly: number;
+  localOnlyBytes: number;
+  remoteOnlyBytes: number;
   unsyncable: number;
+  /** The files of either side which are not synchronised. */
+  excluded: number;
   tools: string[];
-  /** How the folder of the share settles conflicts, when it is one already. */
+  /** The folder of the share when it is a sync folder already, and how it settles conflicts. */
+  id: string | null;
   policy: ConflictPolicy | null;
 }
 
+/** A list of what is not synchronised: the folder's for all devices, or this device's besides it. */
+export type ExcludeScope = 'all' | 'here';
+
+export interface ExcludeLists {
+  all: string[];
+  here: string[];
+  /** What the list for all devices starts as. */
+  defaults: string[];
+}
+
+/** A change of a list: every line which is `drop` leaves it, then `add` is put at its end. */
+export interface ExcludeEdit {
+  drop: string;
+  add: string | null;
+}
+
+export interface ExcludeRow {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  /** The files in a folder. */
+  files: number;
+  excluded: boolean;
+  /** Not to be chosen here: by a folder above it, or for this device by the list of all devices. */
+  locked: boolean;
+  /** What turns `excluded` round. */
+  toggle: ExcludeEdit;
+}
+
+/** The rows right under a folder ("": the top). */
+export interface ExcludeLevel {
+  dir: string;
+  rows: ExcludeRow[];
+}
+
+export const editedList = (list: string[], edit: ExcludeEdit) => [
+  ...list.filter((line) => line !== edit.drop),
+  ...(edit.add === null ? [] : [edit.add]),
+];
+
+/** The lines of a list written as text; the empty ones at the end are not lines. */
+export function listLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  while (lines.at(-1)?.trim() === '') lines.pop();
+  return lines;
+}
+
+/** The rows of the tree as shown: under each open folder its own, one step further in. */
+export function treeRows(levels: ExcludeLevel[], open: string[]): { row: ExcludeRow; depth: number }[] {
+  const byDir = new Map(levels.map((level) => [level.dir, level.rows]));
+  const under = (dir: string, depth: number): { row: ExcludeRow; depth: number }[] =>
+    (byDir.get(dir) ?? []).flatMap((row) => [
+      { row, depth },
+      ...(row.dir && open.includes(row.path) ? under(row.path, depth + 1) : []),
+    ]);
+  return under('', 0);
+}
+
+export type DeviceStatus = 'latest' | 'syncing' | 'behind' | 'paused' | 'unknown';
+
+/** A device which has a sync folder, as the server knows it. */
+export interface Device {
+  id: string;
+  name: string;
+  /** A phone or a tablet. */
+  mobile: boolean;
+  status: DeviceStatus;
+  /** The files changed on the server which it does not have yet. */
+  pending: number;
+  /** When it was last the same as the server. */
+  syncedMs?: number;
+}
+
+/** A sync folder of the server. */
 export interface ServerFolder {
+  id: string;
+  name: string;
+  /** Under the share's `public/`. */
   path: string;
   files: number;
   bytes: number;
+  devices: Device[];
+}
+
+/** What the server says of all sync folders. */
+export interface ServerView {
+  state: ServerSyncState;
+  /** This device's id. */
+  me: string;
+  folders: ServerFolder[];
+}
+
+/** A folder of this device: as the commands take it, and as it is shown. */
+export interface Place {
+  root: string;
+  shown: string;
+}
+
+/** A file or folder of the share. */
+export interface ShareEntry {
+  name: string;
+  dir: boolean;
+  size: number;
+  modifiedMs: number;
+}
+
+/** Whose content is taken where the two sides differ when a folder is added. */
+export type JoinChoice = 'download' | 'upload';
+
+export type RevertMode = 'undo' | 'point' | 'file';
+
+export interface RevertResult {
+  /** The files which were (for a preview: would be) put back. */
+  reverted: number;
+  /** Those left as they are because they changed since. */
+  skipped: number;
+  failed: number;
+  /** Files which are (would be) taken away. */
+  removed: number;
+  /** Of one file: 1 when it changed again after the entry. */
+  later: number;
 }
 
 export interface Who {
@@ -99,7 +230,66 @@ export interface Who {
   thisDevice: boolean;
 }
 
-export interface SyncChange extends Who {
+export type ChangeKind = 'sync' | 'share' | 'resolve' | 'version' | 'undo' | 'point' | 'file' | 'unknown';
+
+export interface ChangeCounts {
+  added: number;
+  changed: number;
+  deleted: number;
+  moved: number;
+}
+
+/** An entry of a folder's history. */
+export interface HistoryEntry extends Who {
+  id: string;
+  kind: ChangeKind;
+  atMs: number;
+  counts: ChangeCounts;
+  /** The first of its paths, and how many it has. */
+  path: string;
+  files: number;
+  /** For an undo and for putting back: when the entry which it took back was made. */
+  targetMs: number | null;
+  /** Later changes are in no entry: the folder cannot be put back to right after it. */
+  gapAfter: boolean;
+}
+
+export interface HistoryPage {
+  changes: HistoryEntry[];
+  /** What to ask the older ones with; null: there are no more. */
+  next: string | null;
+}
+
+export interface FileContent {
+  hash: string;
+  size: number;
+}
+
+export type FileAction = 'added' | 'changed' | 'deleted' | 'moved' | 'unknown';
+
+/** What one entry of the history did to one path. */
+export interface ChangedFile {
+  path: string;
+  action: FileAction;
+  dir: boolean;
+  /** The old path of a move. */
+  from?: string;
+  /** Absent: there was no file. */
+  before?: FileContent;
+  after?: FileContent;
+}
+
+export interface EntryFiles {
+  change: HistoryEntry;
+  files: ChangedFile[];
+  next: string | null;
+}
+
+/** The two sides of a changed file; null: there was no file. `image`: `data:` URLs. */
+export type Compare = { kind: 'text' | 'image'; before: string | null; after: string | null } | { kind: 'other' };
+
+/** A file of a folder, by when it last changed. */
+export interface ListedFile extends Who {
   path: string;
   atMs: number;
   deleted: boolean;
@@ -161,7 +351,6 @@ const STATE_TEXT: Record<SyncState, string> = {
   pausing: '停止処理中',
   paused: '一時停止中',
   reverting: '元に戻す処理中',
-  keeping: 'このデバイスの内容を反映中',
   confirm: '確認が必要',
   offline: '接続できません',
   no_server: 'サーバー未設定',
@@ -185,7 +374,7 @@ const STOPPED: readonly SyncState[] = [
   'failed',
 ];
 
-const WORKING: readonly SyncState[] = ['pausing', 'reverting', 'keeping'];
+const WORKING: readonly SyncState[] = ['pausing', 'reverting'];
 
 /** Nothing is synchronised until a person does something. */
 export const stopped = (state: SyncState) => STOPPED.includes(state);
@@ -230,8 +419,6 @@ const SOURCE_TEXT: Record<Confirm['source'], string> = {
 
 /** 「このデバイス → 共有　削除 240 件」 */
 export function confirmText(confirm: Confirm): string {
-  // Right after a folder was added nothing was changed by anyone: the two sides differ
-  if (confirm.joining) return `内容が違うファイル ${confirm.changed} 件`;
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
     confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',
@@ -270,7 +457,72 @@ export function dateTime(ms: number, now = Date.now()): string {
   return d.getFullYear() === new Date(now).getFullYear() ? day : `${d.getFullYear()}/${day}`;
 }
 
-export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `最終同期 ${dateTime(ms)}`);
+/** `3 日前`. */
+export function ago(ms: number, now = Date.now()): string {
+  const minutes = Math.max(1, Math.floor((now - ms) / 60_000));
+  if (minutes < 60) return `${minutes} 分前`;
+  const hours = Math.floor(minutes / 60);
+  return hours < 24 ? `${hours} 時間前` : `${Math.floor(hours / 24)} 日前`;
+}
+
+export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `${ago(ms)}に同期`);
+
+/** 「MINI-S が 312 件を削除」, as the notification says it (src-tauri/src/sync/news.rs). */
+export function largeText(change: LargeChange): string {
+  const what =
+    change.changed === 0
+      ? `${change.deleted} 件を削除`
+      : change.deleted === 0
+        ? `${change.changed} 件を変更`
+        : `${change.deleted} 件を削除、${change.changed} 件を変更`;
+  if (change.who.thisDevice) return `このデバイスが ${what}`;
+  return change.who.device ? `${change.who.device} が ${what}` : `共有で ${what}`;
+}
+
+/** How another device's folder stands. */
+export function deviceState(device: Device): { text: string; tone: Tone } {
+  switch (device.status) {
+    case 'latest':
+      return { text: '最新', tone: 'ok' };
+    case 'syncing':
+      return { text: '同期中', tone: 'busy' };
+    case 'paused':
+      return { text: '一時停止中', tone: 'muted' };
+    default:
+      return device.pending > 0 ? { text: `未反映 ${device.pending} 件`, tone: 'warn' } : { text: '未確認', tone: 'muted' };
+  }
+}
+
+export const joinPath = (folder: string, name: string) => (folder ? `${folder}/${name}` : name);
+
+export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
+
+/** What an entry of the history is listed as. */
+export function entryTitle(entry: HistoryEntry, now = Date.now()): string {
+  if (entry.targetMs !== null && entry.kind === 'undo') return `${dateTime(entry.targetMs, now)} の取り消し`;
+  if (entry.targetMs !== null && entry.kind === 'point') return `${dateTime(entry.targetMs, now)} の時点を復元`;
+  if (entry.kind === 'file' || entry.kind === 'version') return `${entry.path} の復元`;
+  if (entry.kind === 'resolve') return `${entry.path} の競合の解決`;
+  return entry.files > 1 ? `${entry.path} 他 ${entry.files - 1} 件` : entry.path;
+}
+
+/** Who made an entry: a device, or a write to the share. */
+export const entryWho = (who: Who) => who.device || '共有';
+
+/** `14:32`. */
+export function clockTime(ms: number): string {
+  const d = new Date(ms);
+  return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+}
+
+/** The day entries of the history are listed under: 「今日」, `12/26`, with the year when it is another one. */
+export function dayText(ms: number, now = Date.now()): string {
+  const d = new Date(ms);
+  const today = new Date(now);
+  if (d.toDateString() === today.toDateString()) return '今日';
+  const day = `${d.getMonth() + 1}/${d.getDate()}`;
+  return d.getFullYear() === today.getFullYear() ? day : `${d.getFullYear()}/${day}`;
+}
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
@@ -329,4 +581,43 @@ export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] 
   }
   const mark = (lines: string[], kept: boolean[]) => lines.map((text, i) => ({ text, diff: !kept[i] }));
   return { a: mark(left, same[0]), b: mark(right, same[1]) };
+}
+
+/** One line of a comparison shown in one column. `gap`: unchanged lines left out. */
+export interface DiffRow {
+  kind: 'same' | 'del' | 'add' | 'gap';
+  /** The line number on each side. */
+  before: number | null;
+  after: number | null;
+  text: string;
+}
+
+/** The unchanged lines shown around a change. */
+const CONTEXT = 3;
+
+/** The lines of a change, the removed ones before the added ones. null: there was no file on that side. */
+export function diffRows(before: string | null, after: string | null): DiffRow[] {
+  const marked = before !== null && after !== null ? diffLines(before, after) : null;
+  const whole = (text: string | null) => (text === null ? [] : diffLines(text, text).a.map((l) => ({ ...l, diff: true })));
+  const a = marked?.a ?? whole(before);
+  const b = marked?.b ?? whole(after);
+  const rows: DiffRow[] = [];
+  for (let i = 0, j = 0; i < a.length || j < b.length; ) {
+    // The unmarked lines of the two sides are each other's, in order
+    if (a[i]?.diff) rows.push({ kind: 'del', before: i + 1, after: null, text: a[i++]!.text });
+    else if (b[j]?.diff) rows.push({ kind: 'add', before: null, after: j + 1, text: b[j++]!.text });
+    else rows.push({ kind: 'same', before: ++i, after: j + 1, text: b[j++]!.text });
+  }
+  const near = new Array<boolean>(rows.length).fill(false);
+  rows.forEach((row, at) => {
+    if (row.kind === 'same') return;
+    near.fill(true, Math.max(0, at - CONTEXT), at + CONTEXT + 1);
+  });
+  if (!near.includes(true)) return rows;
+  const shown: DiffRow[] = [];
+  rows.forEach((row, at) => {
+    if (near[at]) shown.push(row);
+    else if (shown.at(-1)?.kind !== 'gap') shown.push({ kind: 'gap', before: null, after: null, text: '' });
+  });
+  return shown;
 }

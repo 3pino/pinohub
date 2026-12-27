@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use pinohub_sync_core::protocol::{ConflictPolicy, Failure, FolderInfo};
+use pinohub_sync_core::protocol::{Author, Change, ConflictPolicy, Failure, FolderInfo, Via};
 use pinohub_sync_core::{Direction, MassChange, Problem, ProblemKind, Status};
 use serde::Serialize;
 
@@ -22,9 +22,7 @@ pub(crate) enum State {
     Paused,
     /// An 「元に戻す」 is not complete.
     Reverting,
-    /// 「このデバイスの内容にする」 is not complete.
-    Keeping,
-    /// A large change waits for a person.
+    /// A change waits for a person.
     Confirm,
     Offline,
     NoServer,
@@ -84,8 +82,6 @@ pub(crate) struct Confirm {
     pub added: u64,
     /// The server is in an earlier state than this device has seen.
     pub rolled_back: bool,
-    /// The folder has just been added: the files differ, and neither side is a change of the other.
-    pub joining: bool,
 }
 
 impl From<&MassChange> for Confirm {
@@ -101,7 +97,50 @@ impl From<&MassChange> for Confirm {
             changed: change.counts.changed,
             added: change.counts.added,
             rolled_back: change.rolled_back,
-            joining: change.joining,
+        }
+    }
+}
+
+/// Who made a content, as the screen names it.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct Who {
+    /// Empty: a write to the share.
+    pub device: String,
+    pub this_device: bool,
+}
+
+pub(crate) fn who(author: &Author, device: &str) -> Who {
+    let share = author.via == Via::Share;
+    Who {
+        this_device: !share && author.device == device,
+        device: if share {
+            String::new()
+        } else {
+            author.device.clone()
+        },
+    }
+}
+
+/// An entry of the history which deleted or rewrote many files.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct LargeChange {
+    pub id: String,
+    pub who: Who,
+    pub at_ms: i64,
+    pub deleted: u64,
+    pub changed: u64,
+}
+
+impl LargeChange {
+    pub fn of(change: &Change, device: &str) -> Self {
+        Self {
+            id: change.id.clone(),
+            who: who(&change.author, device),
+            at_ms: change.at_ms,
+            deleted: change.counts.deleted,
+            changed: change.counts.changed,
         }
     }
 }
@@ -123,9 +162,10 @@ pub(crate) struct FolderView {
     pub problems: usize,
     pub transferred: u32,
     pub confirm: Option<Confirm>,
+    /// The large changes whose notice is not closed, the newest first.
+    pub large: Vec<LargeChange>,
     /// `manual` or `latest`; None until the server has said.
     pub policy: Option<ConflictPolicy>,
-    pub excludes: Vec<String>,
     pub last_synced_ms: Option<i64>,
     /// No cycle has come through for a day.
     pub stale: bool,
@@ -164,11 +204,7 @@ pub(crate) fn state_of(record: &Record, live: &Live, unsupported: bool, server_u
     let state = running_state(record, live, unsupported, server_url);
     // Until an 「元に戻す」 is complete, the files are not to be taken for brought back
     if record.reverting && !state.stopped() && state != State::Confirm {
-        return if record.keeping {
-            State::Keeping
-        } else {
-            State::Reverting
-        };
+        return State::Reverting;
     }
     state
 }
@@ -223,6 +259,8 @@ pub(crate) struct Parts<'a> {
     pub heard: Option<&'a FolderInfo>,
     pub unsupported: bool,
     pub watch_failed: bool,
+    /// This device's name.
+    pub device: &'a str,
 }
 
 pub(crate) fn folder_view(
@@ -238,6 +276,7 @@ pub(crate) fn folder_view(
         heard,
         unsupported,
         watch_failed,
+        device,
     } = parts;
     let state = state_of(record, live, unsupported, server_url);
     let confirm = match &live.status {
@@ -261,8 +300,13 @@ pub(crate) fn folder_view(
         problems: live.problems.len(),
         transferred: live.transferred,
         confirm,
+        large: heard
+            .map_or(&[][..], |f| &f.large_changes)
+            .iter()
+            .filter(|c| !record.closed_changes.contains(&c.id))
+            .map(|c| LargeChange::of(c, device))
+            .collect(),
         policy: heard.map(|f| f.settings.conflict),
-        excludes: heard.map_or_else(Vec::new, |f| f.settings.excludes.clone()),
         last_synced_ms: record.last_synced_ms,
         stale: is_stale(record, now_ms, started_ms.max(live.fresh_ms)),
         // A folder which is stopped or paused says that instead
@@ -314,9 +358,11 @@ mod tests {
             paused: false,
             removing: false,
             reverting: false,
-            keeping: false,
             added_ms: 0,
             last_synced_ms: None,
+            ignore: Vec::new(),
+            told_changes: Vec::new(),
+            closed_changes: Vec::new(),
         }
     }
 
@@ -389,14 +435,6 @@ mod tests {
             state(&reverting, &live(Status::DiskFull), false, "http://s"),
             State::DiskFull
         );
-        let keeping = Record {
-            keeping: true,
-            ..reverting
-        };
-        assert_eq!(
-            state(&keeping, &live(Status::Interrupted), false, "http://s"),
-            State::Keeping
-        );
     }
 
     #[test]
@@ -411,7 +449,6 @@ mod tests {
             },
             token: "t".into(),
             rolled_back: false,
-            joining: false,
         };
         let mut waiting = live(Status::NeedsConfirm(change));
         waiting.conflicts = 1;
@@ -422,6 +459,7 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
+                device: "pc",
             },
             "http://s",
             Some(Path::new("/home/u")),
@@ -443,6 +481,7 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
+                device: "pc",
             },
             "http://s",
             None,

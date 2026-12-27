@@ -66,7 +66,7 @@ impl Engine {
         server: &ServerSide,
         report: &mut SyncReport,
     ) -> Result<BTreeSet<String>, Stop> {
-        let look = self.look(&server.excludes, &server.entries)?;
+        let look = self.look(server)?;
         let mut items: BTreeMap<String, Key> = self.db.undo()?;
         let mut left = self.forget_removed(&items, &look, server)?;
         items.retain(|_, key| !key.deleted);

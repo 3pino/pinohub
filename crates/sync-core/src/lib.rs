@@ -23,8 +23,8 @@ mod scan;
 pub mod testing;
 
 pub use engine::{
-    check_new_root, preview, AddError, AffectedPath, Direction, Engine, EngineConfig, EngineError,
-    Interrupt, MassChange, Preview, Status, SyncReport,
+    check_new_root, preview, preview_listed, AddError, AffectedPath, Direction, Engine,
+    EngineConfig, EngineError, Interrupt, JoinChoice, MassChange, Preview, Status, SyncReport,
 };
 #[cfg(feature = "http")]
 pub use http::HttpRemote;

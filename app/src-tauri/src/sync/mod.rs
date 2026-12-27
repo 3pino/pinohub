@@ -7,6 +7,7 @@ mod host;
 mod news;
 mod remote;
 mod store;
+mod tree;
 mod view;
 
 #[cfg(test)]
@@ -17,19 +18,21 @@ use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 
-use pinohub_sync_core::protocol::api::Choice;
-use pinohub_sync_core::protocol::ConflictPolicy;
+use pinohub_sync_core::protocol::api::{Choice, RevertMode, RevertResponse};
+use pinohub_sync_core::protocol::{path as names, ConflictPolicy, ShareEntry};
+use pinohub_sync_core::JoinChoice;
 use reqwest::blocking::Client;
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
 use self::host::{
-    Affected, Change, Check, ConflictDetail, ConflictSummary, Options, ServerFolder, SyncHost,
-    Versions,
+    Affected, ChangeFiles, ChangePage, Check, Chosen, Compare, ConflictDetail, ConflictSummary,
+    ExcludeLists, ListedFile, Options, ServerView, SideRef, SyncHost, Versions,
 };
 use self::news::Told;
 use self::remote::{lock, Server};
+use self::tree::{Level, Scope};
 use self::view::{ProblemView, SyncView};
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
@@ -147,6 +150,12 @@ impl SyncApp {
         crate::tray::set_sync_attention(&self.app, view.attention);
         for body in told.0.news(&view) {
             self.notify(body);
+        }
+        for (folder, change) in self.host.take_large() {
+            self.notify(news::large_text(&folder, &change));
+        }
+        for folder in self.host.take_removed() {
+            self.notify(format!("{folder}: 全デバイスで解除されました"));
         }
         // Nothing is written for a PC which has never had a sync folder
         let nothing_yet = view.folders.is_empty() && told.1.is_none();
@@ -307,13 +316,43 @@ pub async fn sync_status(sync: State<'_, SyncApp>) -> Result<SyncView, String> {
 }
 
 #[tauri::command]
-pub async fn sync_server_state(sync: State<'_, SyncApp>) -> Result<&'static str, String> {
-    blocking(sync, |host| Ok(host.server_state())).await
+pub async fn sync_server(sync: State<'_, SyncApp>) -> Result<ServerView, String> {
+    blocking(sync, |host| Ok(host.server())).await
 }
 
 #[tauri::command]
-pub async fn sync_server_folders(sync: State<'_, SyncApp>) -> Result<Vec<ServerFolder>, String> {
-    blocking(sync, SyncHost::server_folders).await
+pub async fn sync_share_entries(
+    sync: State<'_, SyncApp>,
+    path: String,
+) -> Result<Vec<ShareEntry>, String> {
+    blocking(sync, move |host| host.share_entries(&path)).await
+}
+
+/// A folder of this device: as it is given back to the commands, and as it is shown.
+#[derive(Serialize)]
+pub(crate) struct Place {
+    root: String,
+    shown: String,
+}
+
+fn place(sync: &SyncApp, root: String) -> Place {
+    sync.picked.keep(&root);
+    Place {
+        shown: view::shown_root(Path::new(&root), dirs::home_dir().as_deref()),
+        root,
+    }
+}
+
+/// Where a sync folder is downloaded to unless another place is picked: in the documents.
+#[tauri::command]
+pub async fn sync_default_folder(
+    sync: State<'_, SyncApp>,
+    name: String,
+) -> Result<Option<Place>, String> {
+    if names::check_name(&name).is_err() {
+        return Ok(None);
+    }
+    Ok(dirs::document_dir().map(|dir| place(&sync, dir.join(name).display().to_string())))
 }
 
 /// The folder picker; None when it was cancelled.
@@ -321,7 +360,7 @@ pub async fn sync_server_folders(sync: State<'_, SyncApp>) -> Result<Vec<ServerF
 pub async fn sync_pick_folder(
     app: AppHandle,
     sync: State<'_, SyncApp>,
-) -> Result<Option<String>, String> {
+) -> Result<Option<Place>, String> {
     use tauri_plugin_dialog::DialogExt;
     let (picked, wait) = tokio::sync::oneshot::channel();
     app.dialog()
@@ -336,10 +375,7 @@ pub async fn sync_pick_folder(
         .flatten()
         .and_then(|folder| folder.into_path().ok())
         .map(|path| path.display().to_string());
-    if let Some(root) = &picked {
-        sync.picked.keep(root);
-    }
-    Ok(picked)
+    Ok(picked.map(|root| place(&sync, root)))
 }
 
 #[tauri::command]
@@ -347,9 +383,12 @@ pub async fn sync_check(
     sync: State<'_, SyncApp>,
     root: String,
     path: String,
+    all: Option<Vec<String>>,
+    here: Vec<String>,
 ) -> Result<Check, String> {
     sync.picked.check(&root)?;
-    blocking(sync, move |host| host.check(&root, &path)).await
+    let chosen = Chosen { all, here };
+    blocking(sync, move |host| host.check_with(&root, &path, &chosen)).await
 }
 
 #[tauri::command]
@@ -358,9 +397,68 @@ pub async fn sync_add(
     root: String,
     path: String,
     if_empty: bool,
+    choice: Option<JoinChoice>,
+    all: Option<Vec<String>>,
+    here: Vec<String>,
 ) -> Result<bool, String> {
     sync.picked.check(&root)?;
-    blocking(sync, move |host| host.add(&root, &path, if_empty)).await
+    let chosen = Chosen { all, here };
+    blocking(sync, move |host| {
+        host.add_with(&root, &path, if_empty, choice, chosen)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_excludes(
+    sync: State<'_, SyncApp>,
+    id: Option<String>,
+) -> Result<ExcludeLists, String> {
+    blocking(sync, move |host| host.excludes(id.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn sync_excluded(sync: State<'_, SyncApp>, id: String) -> Result<u64, String> {
+    blocking(sync, move |host| host.excluded(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_set_excludes(
+    sync: State<'_, SyncApp>,
+    id: String,
+    all: Option<Vec<String>>,
+    here: Option<Vec<String>>,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.set_excludes(&id, all, here)).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_tree(
+    sync: State<'_, SyncApp>,
+    id: Option<String>,
+    root: Option<String>,
+    all: Vec<String>,
+    here: Vec<String>,
+    scope: Scope,
+    open: Vec<String>,
+    fresh: bool,
+) -> Result<Vec<Level>, String> {
+    if let Some(root) = &root {
+        sync.picked.check(root)?;
+    }
+    blocking(sync, move |host| {
+        host.tree(
+            id.as_deref(),
+            root.as_deref(),
+            &all,
+            &here,
+            scope,
+            &open,
+            fresh,
+        )
+    })
+    .await
 }
 
 #[tauri::command]
@@ -436,6 +534,35 @@ pub async fn sync_remove(sync: State<'_, SyncApp>, id: String) -> Result<(), Str
 }
 
 #[tauri::command]
+pub async fn sync_remove_all(sync: State<'_, SyncApp>, id: String) -> Result<(), String> {
+    blocking(sync, move |host| host.remove_all(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_close_large(
+    sync: State<'_, SyncApp>,
+    id: String,
+    change: String,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.close_large(&id, &change)).await
+}
+
+#[tauri::command]
+pub async fn sync_revert_change(
+    sync: State<'_, SyncApp>,
+    id: String,
+    change: String,
+    mode: RevertMode,
+    path: Option<String>,
+    preview: bool,
+) -> Result<RevertResponse, String> {
+    blocking(sync, move |host| {
+        host.revert_change(&id, &change, mode, path, preview)
+    })
+    .await
+}
+
+#[tauri::command]
 pub async fn sync_problems(
     sync: State<'_, SyncApp>,
     id: String,
@@ -475,8 +602,41 @@ pub async fn sync_resolve(
 }
 
 #[tauri::command]
-pub async fn sync_history(sync: State<'_, SyncApp>, id: String) -> Result<Vec<Change>, String> {
-    blocking(sync, move |host| host.history(&id)).await
+pub async fn sync_files(sync: State<'_, SyncApp>, id: String) -> Result<Vec<ListedFile>, String> {
+    blocking(sync, move |host| host.listed_files(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_changes(
+    sync: State<'_, SyncApp>,
+    id: String,
+    before: Option<String>,
+) -> Result<ChangePage, String> {
+    blocking(sync, move |host| host.changes(&id, before.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn sync_change(
+    sync: State<'_, SyncApp>,
+    id: String,
+    change: String,
+    after: Option<String>,
+) -> Result<ChangeFiles, String> {
+    blocking(sync, move |host| {
+        host.change(&id, &change, after.as_deref())
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_compare(
+    sync: State<'_, SyncApp>,
+    id: String,
+    path: String,
+    before: Option<SideRef>,
+    after: Option<SideRef>,
+) -> Result<Compare, String> {
+    blocking(sync, move |host| host.compare(&id, &path, before, after)).await
 }
 
 #[tauri::command]

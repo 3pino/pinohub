@@ -6,9 +6,20 @@ import type {
   ConflictDetail,
   ConflictPolicy,
   ConflictSummary,
-  ServerFolder,
-  ServerSyncState,
-  SyncChange,
+  ExcludeLevel,
+  ExcludeLists,
+  ExcludeScope,
+  JoinChoice,
+  Place,
+  RevertMode,
+  RevertResult,
+  ServerView,
+  ShareEntry,
+  Compare,
+  EntryFiles,
+  FileContent,
+  HistoryPage,
+  ListedFile,
   SyncCheck,
   SyncProblem,
   SyncVersions,
@@ -456,18 +467,49 @@ export const native = {
   clipSendPaths: async (paths: string[], to: string[]) => (await call<{ clips: Clip[] }>('clip_send_paths', { paths, to })).clips,
   // Pinohub Sync (a PC): folders kept the same as folders of the share (src-tauri/src/sync).
   syncStatus: () => call<SyncView>('sync_status'),
-  /** Whether the server can synchronise (asks it). */
-  syncServerState: () => call<ServerSyncState>('sync_server_state'),
-  /** The sync folders of other devices which this one can add. */
-  syncServerFolders: () => call<ServerFolder[]>('sync_server_folders'),
+  /** Whether the server can synchronise, and every sync folder it has (asks it). */
+  syncServer: () => call<ServerView>('sync_server'),
+  /** What a folder of the share holds ("": `public/` itself). */
+  syncShareEntries: (path: string) => call<ShareEntry[]>('sync_share_entries', { path }),
+  /** Where a download goes unless another folder is picked; null: there is no such place. */
+  syncDefaultFolder: (name: string) => call<Place | null>('sync_default_folder', { name }),
   /** The folder picker; null when cancelled. */
-  syncPickFolder: () => call<string | null>('sync_pick_folder'),
-  /** What adding `root` as `path` of the share would do; changes nothing. */
-  syncCheck: (root: string, path: string) => call<SyncCheck>('sync_check', { root, path }),
+  syncPickFolder: () => call<Place | null>('sync_pick_folder'),
+  /**
+   * What adding `root` as `path` of the share would do; changes nothing. `all`: the list of what no device
+   * synchronises (null: as the folder has it); `here`: what this device leaves out besides.
+   */
+  syncCheck: (root: string, path: string, all: string[] | null, here: string[]) =>
+    call<SyncCheck>('sync_check', { root, path, all, here }),
   /** false: the folder of the share has files which the counts did not show; nothing was added. */
   /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
-  syncAdd: (root: string, path: string, ifEmpty: boolean) => call<boolean>('sync_add', { root, path, ifEmpty }),
+  /** `choice`: whose content is taken where the two sides differ. */
+  syncAdd: (
+    root: string,
+    path: string,
+    ifEmpty: boolean,
+    choice: JoinChoice | null,
+    all: string[] | null,
+    here: string[],
+  ) => call<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => call<void>('sync_cancel_add'),
+  /** The lists of what is not synchronised; `id` null: of a folder which is new. */
+  syncExcludes: (id: string | null) => call<ExcludeLists>('sync_excludes', { id }),
+  /** How many files a folder of this device does not synchronise. */
+  syncExcluded: (id: string) => call<number>('sync_excluded', { id }),
+  /** null: that list stays. */
+  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null) =>
+    call<void>('sync_set_excludes', { id, all, here }),
+  /** The files of a folder, for the folders `open` besides the top; `root`: the one of a folder being added. */
+  syncTree: (of: {
+    id: string | null;
+    root: string | null;
+    all: string[];
+    here: string[];
+    scope: ExcludeScope;
+    open: string[];
+    fresh: boolean;
+  }) => call<ExcludeLevel[]>('sync_tree', of),
   syncOpen: (id: string) => call<void>('sync_open', { id }),
   /** null: every folder. */
   syncNow: (id: string | null) => call<void>('sync_now', { id }),
@@ -481,12 +523,24 @@ export const native = {
   syncRevert: (id: string, token: string) => call<boolean>('sync_revert', { id, token }),
   /** Stops synchronising the folder; the files stay. */
   syncRemove: (id: string) => call<void>('sync_remove', { id }),
+  /** Unregisters the folder for every device; the files stay everywhere. */
+  syncRemoveAll: (id: string) => call<void>('sync_remove_all', { id }),
+  /** Closes the notice of a large change on this device. */
+  syncCloseLarge: (id: string, change: string) => call<void>('sync_close_large', { id, change }),
+  /** Puts back what an entry of the history changed; `preview`: only counts it. */
+  syncRevertChange: (id: string, change: string, mode: RevertMode, path: string | null, preview: boolean) =>
+    call<RevertResult>('sync_revert_change', { id, change, mode, path, preview }),
   syncProblems: (id: string) => call<SyncProblem[]>('sync_problems', { id }),
   syncConflicts: (id: string) => call<ConflictSummary[]>('sync_conflicts', { id }),
   syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),
   syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
     call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
-  syncHistory: (id: string) => call<SyncChange[]>('sync_history', { id }),
+  syncFiles: (id: string) => call<ListedFile[]>('sync_files', { id }),
+  syncChanges: (id: string, before: string | null) => call<HistoryPage>('sync_changes', { id, before }),
+  syncChange: (id: string, change: string, after: string | null) =>
+    call<EntryFiles>('sync_change', { id, change, after }),
+  syncCompare: (id: string, path: string, before: FileContent | null, after: FileContent | null) =>
+    call<Compare>('sync_compare', { id, path, before, after }),
   /** `before`: the `next` of the page of the newer ones. */
   syncVersions: (id: string, path: string, before: string | null) =>
     call<SyncVersions>('sync_versions', { id, path, before }),

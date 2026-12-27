@@ -2,9 +2,9 @@
 //!
 //! A cycle: check the folder and its marker, receive the server's changes, let names which differ
 //! by case only follow the server's, finish an "undo" which was asked for, read the local folder,
-//! compare the three states, stop if a large change waits for a person, send, then change local
-//! files, and record each path only after its files are done. A cycle can stop anywhere; the next
-//! one starts from what is on disk and comes to the same result.
+//! compare the three states, stop if the folder would be emptied, send, then change local files,
+//! and record each path only after its files are done. A cycle can stop anywhere; the next one
+//! starts from what is on disk and comes to the same result.
 
 mod mass;
 mod renames;
@@ -20,10 +20,10 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, Choice, CommitRequest, NewContent, Op, OpResult, PendingAction, PendingRequest,
-    ResolveRequest,
+    ChangesQuery, Choice, CommitRequest, DeviceReport, NewContent, Op, OpResult, PendingAction,
+    PendingRequest, ResolveRequest,
 };
-use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::exclude::{ExcludeError, Excludes};
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::{
     hash, rules, Author, Conflict, ConflictPolicy, Content, Entry, EntryKind, FolderInfo,
@@ -57,6 +57,9 @@ pub struct EngineConfig {
     pub reserve_bytes: u64,
     /// How long removed files stay in `.pino-sync/trash`.
     pub trash_keep: Duration,
+    /// What this device leaves out besides the folder's list for all devices (gitignore
+    /// syntax). See [`Engine::set_ignore_here`].
+    pub ignore_here: Vec<String>,
 }
 
 impl EngineConfig {
@@ -74,11 +77,23 @@ impl EngineConfig {
             quiet: Duration::from_secs(3),
             reserve_bytes: 1 << 30,
             trash_keep: Duration::from_secs(7 * 24 * 60 * 60),
+            ignore_here: Vec::new(),
         }
     }
 }
 
-/// Which way a large change goes.
+/// Whose content is taken where the two sides differ when a device is added to a sync folder.
+/// What it replaces is kept in the server's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JoinChoice {
+    /// The shared content.
+    Download,
+    /// This device's content.
+    Upload,
+}
+
+/// Which way a waiting change goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Direction {
     /// This device's files changed; "apply" sends it.
@@ -118,7 +133,7 @@ impl Interrupt {
     }
 }
 
-/// One path of a large change which waits for a person.
+/// One path of a change which waits for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AffectedPath {
     pub path: String,
@@ -126,7 +141,8 @@ pub struct AffectedPath {
     pub deleted: bool,
 }
 
-/// A large change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo").
+/// A change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo"): one
+/// which would leave the folder empty, or what an earlier state of the server would replace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MassChange {
     pub direction: Direction,
@@ -137,12 +153,6 @@ pub struct MassChange {
     /// it is asked about.
     #[serde(default)]
     pub rolled_back: bool,
-    /// This device has not synchronised the folder yet (it was just added, or its state was
-    /// lost): the files differ, and neither side is a change of the other. "Apply" takes the
-    /// shared content, "undo" makes this device's content the shared one. Either way, what is
-    /// replaced is kept in a conflict or in the history.
-    #[serde(default)]
-    pub joining: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -321,6 +331,19 @@ struct ServerSide {
     entries: BTreeMap<String, Entry>,
     /// The paths whose entries cannot be used: nothing is done with them.
     unusable: BTreeSet<String>,
+    left_out: LeftOut,
+}
+
+/// The server's usable entries, the paths of those which cannot be used, and what is left out.
+type ServerView = (BTreeMap<String, Entry>, BTreeSet<String>, LeftOut);
+
+/// What the server has and this device leaves out.
+#[derive(Default)]
+struct LeftOut {
+    /// The live paths: a folder which holds one is not deleted on the server from here.
+    paths: BTreeSet<String>,
+    /// The files which only this device leaves out: the sync folder is not empty with them.
+    files: u64,
 }
 
 struct Look {
@@ -414,7 +437,28 @@ impl Engine {
         Ok(self.db.meta("paused")?.is_some())
     }
 
-    /// The large change of this device which waits for a person, if any.
+    /// Chooses whose content is taken where the two sides differ, before the first cycle of a
+    /// folder which was just added. Without a choice the shared content stays, and this device's
+    /// is kept as a conflict (under "latest", in the history).
+    pub fn set_join_choice(&mut self, choice: JoinChoice) -> Result<(), EngineError> {
+        if self.db.meta("joined")?.is_none() {
+            self.db.set_meta_json("join_choice", &choice)?;
+        }
+        Ok(())
+    }
+
+    /// What this device leaves out besides the folder's list for all devices. Leaving out is not
+    /// deleting: what is left out stays here and on the server, and nothing is remembered of it,
+    /// so that taking it back in deletes nothing either.
+    pub fn set_ignore_here(&mut self, lines: Vec<String>) -> Result<(), EngineError> {
+        Excludes::new::<&str>(&[])
+            .and_then(|list| list.and_here(&lines))
+            .map_err(|e| EngineError::Config(e.to_string()))?;
+        self.config.ignore_here = lines;
+        Ok(())
+    }
+
+    /// The change which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
     }
@@ -425,7 +469,7 @@ impl Engine {
         Ok(self.undo_left()?)
     }
 
-    /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
+    /// The paths of the change shown with `token`, sorted. Empty for a change on the share
     /// ([`Direction::Share`]), of which the server tells only the numbers.
     pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
         let mut paths: Vec<AffectedPath> = self
@@ -441,7 +485,7 @@ impl Engine {
         Ok(paths)
     }
 
-    /// "Apply": the large change shown with `token` may happen. Call [`Engine::sync_once`] next.
+    /// "Apply": the change shown with `token` may happen. Call [`Engine::sync_once`] next.
     pub fn approve(&mut self, token: &str) -> Result<(), EngineError> {
         let pending = self.take_pending(token)?;
         if pending.change.direction == Direction::Share {
@@ -481,6 +525,13 @@ impl Engine {
             Err(Stop::Status(status)) => report.status = status,
             Err(Stop::Error(e)) => return Err(e),
         }
+        // not to a server which cannot be asked
+        if !matches!(
+            report.status,
+            Status::Offline(_) | Status::RemoteFolderMissing | Status::UpgradeRequired
+        ) {
+            self.tell_server(false, report.status == Status::Paused);
+        }
         Ok(report)
     }
 
@@ -510,6 +561,8 @@ impl Engine {
             self.local().recover(&mut Vec::new())?;
             marker::remove(&self.config.root)?;
         }
+        // It goes off the server's list of devices. One which is not reached keeps it for now.
+        let _ = self.remote.leave_folder(&self.config.folder_id);
         let db = self.config.state_db.clone();
         drop(self);
         for suffix in ["", "-wal", "-shm"] {
@@ -572,7 +625,7 @@ impl Engine {
         }
         // Until one cycle is complete, nothing says what this device's files are based on.
         let joining = self.db.meta("joined")?.is_none();
-        let mut look = self.look(&server.excludes, &server.entries)?;
+        let mut look = self.look(&server)?;
         if look
             .plan
             .actions
@@ -581,7 +634,7 @@ impl Engine {
         {
             // A second reading, so that a move which happened during the first one is not sent as
             // a deletion.
-            look = self.look(&server.excludes, &server.entries)?;
+            look = self.look(&server)?;
         }
         self.step(Step::Scanned);
         self.check_folder()?;
@@ -593,11 +646,22 @@ impl Engine {
         report.problems.append(&mut look.plan.problems);
         let allow_mass = self.check_mass(&look, &server, joining)?;
         self.db.remove_meta("pending")?;
+        let transfers = look
+            .plan
+            .actions
+            .iter()
+            .any(|a| !matches!(a, Action::Adopt { .. } | Action::Forget { .. }));
+        if transfers {
+            self.tell_server(true, false);
+        }
         self.execute(look, &server, joining, allow_mass, report)?;
         self.db.remove_meta("approved")?;
         if report.pending == 0 {
             self.db.set_meta("joined", "1")?;
             self.db.remove_meta("rolled_back")?;
+            self.db.remove_meta("join_choice")?;
+            // everything up to here is in the folder
+            self.db.set_meta_json("applied", &self.db.cursor()?)?;
         }
         if self
             .trash_cleaned
@@ -607,6 +671,20 @@ impl Engine {
             self.trash_cleaned = Some(Instant::now());
         }
         Ok(())
+    }
+
+    /// Tells the server how this device's folder stands, for the other devices to see. One which
+    /// does not hear it, or is older and has no place for it, changes nothing.
+    fn tell_server(&self, syncing: bool, paused: bool) {
+        let applied = self.db.meta_json::<u64>("applied");
+        let report = DeviceReport {
+            name: self.config.device.clone(),
+            mobile: cfg!(target_os = "android"),
+            seq: applied.ok().flatten().unwrap_or_default(),
+            syncing,
+            paused,
+        };
+        let _ = self.remote.report_device(&self.config.folder_id, &report);
     }
 
     /// Receives the server's changes and returns its side of the comparison.
@@ -622,7 +700,6 @@ impl Engine {
                     counts: *counts,
                     token: token.clone(),
                     rolled_back: false,
-                    joining: false,
                 };
                 self.db.set_meta_json(
                     "pending",
@@ -634,14 +711,19 @@ impl Engine {
                 return Err(Stop::Status(Status::NeedsConfirm(change)));
             }
         }
-        let excludes = Excludes::new(&folder.settings.excludes)
-            .map_err(|e| Stop::Status(Status::Failed(e.to_string())))?;
-        let (entries, unusable) = self.server_view(&excludes, problems)?;
+        let failed = |e: ExcludeError| Stop::Status(Status::Failed(e.to_string()));
+        let all = Excludes::of(&folder.settings).map_err(failed)?;
+        let excludes = all
+            .clone()
+            .and_here(&self.config.ignore_here)
+            .map_err(failed)?;
+        let (entries, unusable, left_out) = self.server_view(&all, &excludes, problems)?;
         Ok(ServerSide {
             folder,
             excludes,
             entries,
             unusable,
+            left_out,
         })
     }
 
@@ -681,14 +763,17 @@ impl Engine {
         }
     }
 
-    /// The server's entries which can be used here, and the paths of those which cannot.
+    /// The server's entries which can be used here, the paths of those which cannot, and what is
+    /// left out. `all`: the folder's list alone; `excludes`: with this device's.
     fn server_view(
         &self,
+        all: &Excludes,
         excludes: &Excludes,
         problems: &mut Vec<Problem>,
-    ) -> Result<(BTreeMap<String, Entry>, BTreeSet<String>), Stop> {
+    ) -> Result<ServerView, Stop> {
         let mut entries = self.db.remote_all()?;
         let mut unusable = BTreeSet::new();
+        let mut left_out = LeftOut::default();
         entries.retain(|path, entry| {
             let usable = names::check_path(path).is_ok()
                 && match entry.kind {
@@ -706,9 +791,16 @@ impl Engine {
                 });
                 unusable.insert(path.clone());
             }
-            usable && !excludes.is_excluded(path, entry.kind == EntryKind::Dir)
+            let is_dir = entry.kind == EntryKind::Dir;
+            let excluded = excludes.is_excluded(path, is_dir);
+            if excluded && entry.is_live() {
+                left_out.paths.insert(path.clone());
+                let here_only = entry.kind == EntryKind::File && !all.is_excluded(path, false);
+                left_out.files += u64::from(here_only);
+            }
+            usable && !excluded
         });
-        Ok((entries, unusable))
+        Ok((entries, unusable, left_out))
     }
 
     /// An excluded path is no longer followed; that is not a deletion.
@@ -783,17 +875,15 @@ impl Engine {
     }
 
     /// Reads the local folder and compares.
-    fn look(&self, excludes: &Excludes, server: &BTreeMap<String, Entry>) -> Result<Look, Stop> {
+    fn look(&self, server: &ServerSide) -> Result<Look, Stop> {
         let base = self.db.base_all()?;
-        let preferred: BTreeSet<String> = base
-            .keys()
-            .chain(server.iter().filter(|(_, e)| e.is_live()).map(|(p, _)| p))
-            .cloned()
-            .collect();
+        let live = server.entries.iter().filter(|(_, e)| e.is_live());
+        let preferred: BTreeSet<String> =
+            base.keys().chain(live.map(|(p, _)| p)).cloned().collect();
         let cache = self.db.cache_all()?;
         let scan = scan::scan(&scan::Options {
             root: &self.config.root,
-            excludes,
+            excludes: &server.excludes,
             quiet: self.config.quiet,
             preferred: &preferred,
             cache: &cache,
@@ -811,7 +901,7 @@ impl Engine {
                 kept.remove(&path);
             }
         }
-        let plan = plan::plan(&base, &scan, server, &kept);
+        let plan = plan::plan(&base, &scan, &server.entries, &kept, &server.left_out.paths);
         Ok(Look { base, scan, plan })
     }
 
@@ -925,6 +1015,10 @@ impl Engine {
         }));
         let now = fsutil::now_ms();
         let latest = server.folder.settings.conflict == ConflictPolicy::Latest;
+        let choice = match joining {
+            true => self.db.meta_json::<JoinChoice>("join_choice")?,
+            false => None,
+        };
         for (path, base, hash, size, executable, modified_ms, synced_ms) in &puts {
             let content = NewContent {
                 hash: (*hash).clone(),
@@ -934,20 +1028,28 @@ impl Engine {
                 edit_age_ms: rules::edit_age(*modified_ms, *synced_ms, look.scan.started_ms, now),
             };
             let path = (*path).clone();
-            let differs = server
+            let other = server
                 .entries
                 .get(&path)
-                .and_then(|e| e.content.as_ref())
-                .is_some_and(|c| c.hash != content.hash);
+                .filter(|e| e.content.as_ref().is_some_and(|c| c.hash != content.hash));
+            let unbased = joining && base.is_none() && other.is_some();
             // A joining device does not know what its content is based on, and an old copy may
-            // have a new time: under "latest" the current content stays, and this one goes into
-            // the history.
-            ops.push(if joining && latest && base.is_none() && differs {
+            // have a new time: the current content stays and this one goes into the history,
+            // when a person chose so, or under "latest" without a choice. Chosen the other way,
+            // this one takes the place of the current one, which the history keeps.
+            let keep_theirs = choice == Some(JoinChoice::Download) || (choice.is_none() && latest);
+            ops.push(if unbased && keep_theirs {
                 Op::Archive { path, content }
             } else {
+                let base = match other {
+                    Some(other) if unbased && choice == Some(JoinChoice::Upload) => {
+                        Some(other.version.clone())
+                    }
+                    _ => (*base).clone(),
+                };
                 Op::Put {
                     path,
-                    base: (*base).clone(),
+                    base,
                     content,
                 }
             });
@@ -974,13 +1076,12 @@ impl Engine {
         self.step(Step::Committed);
         if let Some(counts) = response.refused {
             // The server may count as deletions what is seen as moves here.
-            let keys = destructive(Direction::Outgoing, look, &server.entries, joining).all;
+            let keys = destructive(Direction::Outgoing, look, server, joining).all;
             let change = MassChange {
                 direction: Direction::Outgoing,
                 counts,
                 token: String::new(),
                 rolled_back: false,
-                joining: false,
             };
             return Err(self.wait_for_person(change, keys)?);
         }
@@ -1169,16 +1270,15 @@ impl Engine {
                 Action::DeleteLocalFile { path, hash } => {
                     self.check_interrupt()?;
                     self.check_folder()?;
+                    // before the file goes: see `receive`
+                    self.db.forget_cached(path)?;
                     match self.local().remove_file(path, hash) {
                         Ok(Some(trashed)) => {
                             self.db.remove_base(path)?;
                             report.deleted_local += 1;
                             sources.insert(hash.clone(), trashed);
                         }
-                        Ok(None) => {
-                            self.db.forget_cached(path)?;
-                            report.pending += 1;
-                        }
+                        Ok(None) => report.pending += 1,
                         Err(e) => self.refused(path, e, report)?,
                     }
                 }
@@ -1324,6 +1424,10 @@ impl Engine {
             discard_temporary();
             return Err(stop);
         }
+        // What was read here before is not of the file which comes: on Windows it can show the
+        // same size and times, as it gets the creation time of the one it replaces. Forgotten
+        // first, so that a process which stops in between does not keep it either.
+        self.db.forget_cached(path)?;
         let installed = match &wanted.expected {
             None => self.local().install_new(&temporary, path),
             Some(expected) => self.local().replace(&temporary, path, expected),
@@ -1338,7 +1442,6 @@ impl Engine {
             // Something else is there now: the next cycle compares again.
             Ok(false) => {
                 discard_temporary();
-                self.db.forget_cached(path)?;
                 report.pending += 1;
             }
             Err(e) => {
@@ -1385,10 +1488,22 @@ pub struct Preview {
     /// Files which only this device has, and files which only the share has.
     pub local_only: u64,
     pub remote_only: u64,
+    pub local_only_bytes: u64,
+    pub remote_only_bytes: u64,
 }
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
 pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, EngineError> {
+    preview_listed(config, remote, None)
+}
+
+/// [`preview`] with `list` as the folder's for all devices, where it is about to be written; None:
+/// as the folder has it.
+pub fn preview_listed(
+    config: &EngineConfig,
+    remote: &dyn Remote,
+    list: Option<&[String]>,
+) -> Result<Preview, EngineError> {
     let mut since = 0;
     let mut server = BTreeMap::new();
     let folder = loop {
@@ -1405,8 +1520,12 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         }
         since = response.next;
     };
-    let excludes =
-        Excludes::new(&folder.settings.excludes).map_err(|e| EngineError::Config(e.to_string()))?;
+    let excludes = match list {
+        Some(list) => Excludes::new(list),
+        None => Excludes::of(&folder.settings),
+    }
+    .and_then(|list| list.and_here(&config.ignore_here))
+    .map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()
             && e.kind != EntryKind::Unknown
@@ -1430,7 +1549,10 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
             preview.local_files += 1;
             preview.local_bytes += size;
             match server.get(path).and_then(|e| e.content.as_ref()) {
-                None => preview.local_only += 1,
+                None => {
+                    preview.local_only += 1;
+                    preview.local_only_bytes += size;
+                }
                 Some(other) if other.hash != *hash => {
                     preview.different += 1;
                     preview.different_paths.push(path.clone());
@@ -1445,8 +1567,10 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
-        let here = matches!(scan.files.get(path), Some(Found::File { .. }));
-        preview.remote_only += u64::from(!here);
+        if !matches!(scan.files.get(path), Some(Found::File { .. })) {
+            preview.remote_only += 1;
+            preview.remote_only_bytes += content.size;
+        }
     }
     Ok(preview)
 }

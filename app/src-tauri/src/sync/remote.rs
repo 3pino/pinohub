@@ -6,11 +6,12 @@ use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pinohub_sync_core::protocol::api::{
-    code, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder,
-    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
+    code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
+    CreateFolder, DeviceReport, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
+    RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_core::protocol::{
-    Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareSummary, Version,
+    Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareEntry, ShareSummary, Version,
 };
 use pinohub_sync_core::{HttpRemote, Remote, RemoteError};
 use reqwest::blocking::Client;
@@ -88,12 +89,7 @@ impl LinkRemote {
         &self,
         request: impl FnOnce(&HttpRemote) -> Result<T, RemoteError>,
     ) -> Result<T, RemoteError> {
-        let url = self.server.url();
-        if url.is_empty() {
-            return Err(RemoteError::Offline("no server is set".into()));
-        }
-        let client = self.server.client().map_err(RemoteError::Offline)?;
-        let result = request(&HttpRemote::new(&url, self.server.device_id(), client));
+        let result = self.send(request);
         match &result {
             Ok(_) => lock(&self.heard).unsupported = false,
             Err(e) if is_unsupported(e) => lock(&self.heard).unsupported = true,
@@ -101,11 +97,29 @@ impl LinkRemote {
         }
         result
     }
+
+    /// As [`Self::call`], for what an older server does not have: that it is missing says nothing
+    /// of whether the server can synchronise.
+    fn send<T>(
+        &self,
+        request: impl FnOnce(&HttpRemote) -> Result<T, RemoteError>,
+    ) -> Result<T, RemoteError> {
+        let url = self.server.url();
+        if url.is_empty() {
+            return Err(RemoteError::Offline("no server is set".into()));
+        }
+        let client = self.server.client().map_err(RemoteError::Offline)?;
+        request(&HttpRemote::new(&url, self.server.device_id(), client))
+    }
 }
 
 impl Remote for LinkRemote {
     fn folders(&self) -> Result<Vec<FolderInfo>, RemoteError> {
         self.call(|r| r.folders())
+    }
+
+    fn removed_folders(&self) -> Result<Vec<String>, RemoteError> {
+        self.call(|r| r.removed_folders())
     }
 
     fn create_folder(&self, request: &CreateFolder) -> Result<FolderInfo, RemoteError> {
@@ -191,6 +205,40 @@ impl Remote for LinkRemote {
     fn pending(&self, folder: &str, request: &PendingRequest) -> Result<(), RemoteError> {
         self.call(|r| r.pending(folder, request))
     }
+
+    fn share_entries(&self, path: &str) -> Result<Vec<ShareEntry>, RemoteError> {
+        self.send(|r| r.share_entries(path))
+    }
+
+    fn history(&self, folder: &str, before: Option<&str>) -> Result<ChangeList, RemoteError> {
+        self.send(|r| r.history(folder, before))
+    }
+
+    fn change(
+        &self,
+        folder: &str,
+        change: &str,
+        after: Option<&str>,
+    ) -> Result<ChangeDetail, RemoteError> {
+        self.send(|r| r.change(folder, change, after))
+    }
+
+    fn revert_change(
+        &self,
+        folder: &str,
+        change: &str,
+        request: &RevertRequest,
+    ) -> Result<RevertResponse, RemoteError> {
+        self.send(|r| r.revert_change(folder, change, request))
+    }
+
+    fn report_device(&self, folder: &str, report: &DeviceReport) -> Result<(), RemoteError> {
+        self.send(|r| r.report_device(folder, report))
+    }
+
+    fn leave_folder(&self, folder: &str) -> Result<(), RemoteError> {
+        self.send(|r| r.leave_folder(folder))
+    }
 }
 
 /// A sync folder which is not registered yet, for the counts before it is added: the server's side is empty.
@@ -207,6 +255,8 @@ impl Remote for NewFolder {
                 files: 0,
                 bytes: 0,
                 conflicts: 0,
+                devices: Vec::new(),
+                large_changes: Vec::new(),
             },
             reset: false,
             changes: Vec::new(),
@@ -259,6 +309,29 @@ impl Remote for NewFolder {
         Err(RemoteError::NotFound)
     }
     fn pending(&self, _: &str, _: &PendingRequest) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn share_entries(&self, _: &str) -> Result<Vec<ShareEntry>, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn history(&self, _: &str, _: Option<&str>) -> Result<ChangeList, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn change(&self, _: &str, _: &str, _: Option<&str>) -> Result<ChangeDetail, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn revert_change(
+        &self,
+        _: &str,
+        _: &str,
+        _: &RevertRequest,
+    ) -> Result<RevertResponse, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn report_device(&self, _: &str, _: &DeviceReport) -> Result<(), RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn leave_folder(&self, _: &str) -> Result<(), RemoteError> {
         Err(RemoteError::NotFound)
     }
 }

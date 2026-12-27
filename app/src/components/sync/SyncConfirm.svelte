@@ -1,7 +1,7 @@
 <!--
-  A large change which waits: 「反映」 lets it happen, 「元に戻す」 brings back what it would remove or replace, and takes
-  off the share the files a change of the share added. Right after a folder was added the two sides only differ, and one
-  of the two contents is chosen.
+  A change which waits, as it would leave the folder empty or the server is in an earlier state: 「反映」 lets it
+  happen, 「元に戻す」 brings back what it would remove or replace, and takes off the share the files a change of the share
+  added.
 -->
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -46,13 +46,6 @@
 
   /** What is asked before 「元に戻す」 replaces or removes files. Bringing back deleted ones takes nothing away: not asked. */
   function question(confirm: Confirm) {
-    if (confirm.joining) {
-      return {
-        title: 'このデバイスの内容にしますか？',
-        body: `内容が違うファイル ${confirm.changed} 件が、他のデバイスにも反映されます。`,
-        okLabel: 'このデバイスの内容にする',
-      };
-    }
     const { changed, added } = confirm;
     if (changed === 0 && added === 0) return null;
     return {
@@ -72,9 +65,7 @@
     if (ask && (!(await ui.confirm({ ...ask, danger: true })) || busy)) return;
     await run('revert', async () => {
       // Not complete: the folder's state says so until it is
-      if (await native.syncRevert(folder.id, confirm.token)) {
-        ui.toast(confirm.joining ? 'このデバイスの内容にしました' : '元に戻しました');
-      }
+      if (await native.syncRevert(folder.id, confirm.token)) ui.toast('元に戻しました');
     });
   }
 </script>
@@ -90,15 +81,8 @@
       </div>
       <!-- The one on the right loses nothing on other devices -->
       <div class="row row-wrap actions">
-        {#if folder.confirm.joining}
-          <Button variant="ghost" class="replace" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}
-            >このデバイスの内容にする</Button
-          >
-          <Button variant="primary" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>共有の内容にする</Button>
-        {:else}
-          <Button variant="ghost" class="replace" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>反映</Button>
-          <Button variant="primary" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}>元に戻す</Button>
-        {/if}
+        <Button variant="ghost" class="replace" busy={busy === 'apply'} disabled={busy !== null} onclick={apply}>反映</Button>
+        <Button variant="primary" busy={busy === 'revert'} disabled={busy !== null} onclick={revert}>元に戻す</Button>
       </div>
     </div>
     <!-- Of a change of the share itself the server tells the numbers only -->

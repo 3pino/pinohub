@@ -8,16 +8,19 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard};
 
 use pinohub_sync_protocol::api::{
-    code, ChangesQuery, ChangesResponse, Choice, CommitRequest, CommitResponse, CreateFolder,
-    NewContent, Op, OpResult, PendingAction, PendingRequest, ResolveRequest, RestoreRequest,
+    code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, Choice, CommitRequest,
+    CommitResponse, CreateFolder, DeviceReport, NewContent, Op, OpResult, PendingAction,
+    PendingRequest, ResolveRequest, RestoreRequest, RevertMode, RevertRequest, RevertResponse,
     UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::exclude::{Excludes, DEFAULT_EXCLUDES};
+use pinohub_sync_protocol::history::{self, Item, Step};
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
 use pinohub_sync_protocol::{
-    hash, Author, Conflict, ConflictPolicy, Content, Cursor, Entry, EntryKind, FolderInfo,
-    FolderSettings, FolderState, MassCounts, ShareSummary, Version, Via,
+    hash, Author, Change, ChangeKind, Conflict, ConflictPolicy, Content, Cursor, Device, Entry,
+    EntryKind, FolderInfo, FolderSettings, FolderState, MassCounts, ShareEntry, ShareSummary,
+    Version, Via,
 };
 
 use crate::fsutil::now_ms;
@@ -26,6 +29,8 @@ use crate::remote::{Remote, RemoteError, RemoteResult};
 /// Small, so that the engine's reading of several pages is exercised.
 const PAGE: usize = 7;
 const VERSION_PAGE: usize = 10;
+const HISTORY_PAGE: usize = 5;
+const FILES_PAGE: usize = 7;
 
 fn nonce() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
@@ -50,11 +55,104 @@ fn author(device: &str, via: Via) -> Author {
 
 fn check_settings(settings: &FolderSettings) -> RemoteResult<()> {
     let known = settings.conflict != ConflictPolicy::Unknown;
-    if known && Excludes::new(&settings.excludes).is_ok() {
+    if known && Excludes::of(settings).is_ok() {
         Ok(())
     } else {
         Err(refuse(400, code::BAD_REQUEST))
     }
+}
+
+/// The settings to keep for those sent: a list which is not sent stays.
+fn settings_of(old: Option<&FolderSettings>, sent: &FolderSettings) -> FolderSettings {
+    let ignore = sent
+        .ignore
+        .clone()
+        .or_else(|| old.and_then(|old| old.ignore.clone()));
+    let excludes = match &ignore {
+        Some(list) => list
+            .iter()
+            .filter(|line| !DEFAULT_EXCLUDES.contains(&line.as_str()))
+            .cloned()
+            .collect(),
+        None => sent.excludes.clone(),
+    };
+    FolderSettings {
+        conflict: sent.conflict,
+        excludes,
+        ignore,
+    }
+}
+
+/// One entry of the history, or one send of a device within an entry.
+#[derive(Clone)]
+struct Record {
+    id: String,
+    /// The order of creation.
+    n: usize,
+    /// For a send: the entry which holds it.
+    part_of: Option<usize>,
+    kind: ChangeKind,
+    /// The id of the device.
+    device: String,
+    author: Author,
+    at_ms: i64,
+    target_ms: Option<i64>,
+    reverted: bool,
+    items: BTreeMap<String, Item>,
+}
+
+impl Record {
+    fn items(&self) -> Vec<Item> {
+        self.items.values().cloned().collect()
+    }
+
+    /// A new state of a path. `was`: what was there.
+    fn add(&mut self, was: Option<Entry>, entry: &Entry) {
+        match self.items.get_mut(&entry.path) {
+            Some(item) => item.then(entry.clone()),
+            None => {
+                let item = Item::new(was, entry.clone());
+                self.items.insert(entry.path.clone(), item);
+            }
+        }
+    }
+
+    /// None: it did nothing in the end.
+    fn change(&self) -> Option<Change> {
+        let summary = history::summary(&self.items());
+        (summary.files > 0).then(|| Change {
+            id: self.id.clone(),
+            kind: self.kind,
+            author: self.author.clone(),
+            at_ms: self.at_ms,
+            counts: summary.counts,
+            path: summary.path,
+            files: summary.files,
+            target_ms: self.target_ms,
+            gap_after: false,
+        })
+    }
+}
+
+/// What the request being served records its changes as.
+#[derive(Clone)]
+struct Open {
+    kind: ChangeKind,
+    device: String,
+    author: Author,
+    target_ms: Option<i64>,
+    /// The entry of the history, once something was recorded.
+    at: Option<usize>,
+    /// What this send of a device did, by itself.
+    send: Option<usize>,
+}
+
+/// What a device last said.
+#[derive(Clone)]
+struct Reported {
+    report: DeviceReport,
+    at_ms: i64,
+    synced_ms: Option<i64>,
 }
 
 #[derive(Clone)]
@@ -67,8 +165,17 @@ struct Folder {
     nonces: Vec<String>,
     history: Vec<(String, Version)>,
     conflicts: Vec<Conflict>,
+    changes: Vec<Record>,
+    /// What each send of a device did.
+    sends: Vec<Record>,
+    open: Option<Open>,
+    /// The id of the device which sent the change at each position: it has it.
+    makers: BTreeMap<u64, String>,
+    devices: BTreeMap<String, Reported>,
     /// Files written to the share which are not read yet.
     unread: BTreeMap<String, Content>,
+    /// Files and folders removed from the share which are not read yet.
+    gone: BTreeSet<String>,
     /// The large change which those make, while it waits for a person.
     waiting: Option<(MassCounts, String)>,
     /// The new files which were unread when it began to wait, and their hashes.
@@ -137,7 +244,8 @@ impl Folder {
             author: by.clone(),
         };
         self.nonces.push(nonce);
-        self.entries.insert(path.to_owned(), entry.clone());
+        let was = self.entries.insert(path.to_owned(), entry.clone());
+        self.note(was.filter(Entry::is_live), &entry);
         self.history.push((
             path.to_owned(),
             Version {
@@ -149,6 +257,127 @@ impl Folder {
             },
         ));
         entry
+    }
+
+    /// What follows is recorded as a change of this kind.
+    fn begin(&mut self, kind: ChangeKind, device: &str, author: Author) {
+        self.open = Some(Open {
+            kind,
+            device: device.to_owned(),
+            author,
+            target_ms: None,
+            at: None,
+            send: None,
+        });
+    }
+
+    fn begin_share(&mut self) {
+        self.begin(ChangeKind::Share, "", author("", Via::Share));
+    }
+
+    /// Adds a new state of a path to the history.
+    fn note(&mut self, was: Option<Entry>, entry: &Entry) {
+        let Some(mut open) = self.open.take() else {
+            return;
+        };
+        let now = now_ms();
+        let at = open.at.unwrap_or_else(|| {
+            let appends = self.changes.last().is_some_and(|last| {
+                let same = last.device == open.device;
+                history::appends(open.kind, last.kind, same, now - last.at_ms, last.reverted)
+            });
+            if !appends {
+                let record = self.new_record("h", &open, now, None);
+                self.changes.push(record);
+            }
+            self.changes.len() - 1
+        });
+        open.at = Some(at);
+        self.changes[at].at_ms = now;
+        self.changes[at].add(was.clone(), entry);
+        if open.kind == ChangeKind::Sync {
+            let send = open.send.unwrap_or_else(|| {
+                let record = self.new_record("s", &open, now, Some(at));
+                self.sends.push(record);
+                self.sends.len() - 1
+            });
+            open.send = Some(send);
+            self.sends[send].at_ms = now;
+            self.sends[send].add(was, entry);
+            // what a person chose or took back is not on the device which asked yet
+            self.makers.insert(entry.seq, open.device.clone());
+        }
+        self.open = Some(open);
+    }
+
+    fn new_record(&self, prefix: &str, open: &Open, at_ms: i64, part_of: Option<usize>) -> Record {
+        Record {
+            id: format!("{prefix}{}", nonce().replace('.', "-")),
+            n: self.changes.len() + self.sends.len(),
+            part_of,
+            kind: open.kind,
+            device: open.device.clone(),
+            author: open.author.clone(),
+            at_ms,
+            target_ms: open.target_ms,
+            reverted: false,
+            items: BTreeMap::new(),
+        }
+    }
+
+    /// An entry or a send.
+    fn record_of(&self, id: &str) -> Option<&Record> {
+        self.changes.iter().chain(&self.sends).find(|r| r.id == id)
+    }
+
+    /// The files changed since a position by others than a device.
+    fn pending_of(&self, device: &str, seq: u64) -> u64 {
+        self.entries
+            .values()
+            .filter(|e| e.seq > seq && e.kind != EntryKind::Dir)
+            .filter(|e| self.makers.get(&e.seq).map(String::as_str) != Some(device))
+            .count() as u64
+    }
+
+    fn devices(&self) -> Vec<Device> {
+        let now = now_ms();
+        self.devices
+            .iter()
+            .map(|(id, said)| {
+                let pending = self.pending_of(id, said.report.seq);
+                let report = &said.report;
+                Device {
+                    id: id.clone(),
+                    name: report.name.clone(),
+                    mobile: report.mobile,
+                    status: rules::device_status(
+                        report.paused,
+                        report.syncing,
+                        now - said.at_ms,
+                        pending,
+                    ),
+                    pending,
+                    synced_ms: said.synced_ms,
+                }
+            })
+            .collect()
+    }
+
+    fn large_changes(&self) -> Vec<Change> {
+        let since = now_ms() - history::NOTICE_MS;
+        let large = |r: &Record| history::summary(&r.items()).large;
+        let entries = self.changes.iter().enumerate().filter(|(at, r)| {
+            let mut sends = self.sends.iter().filter(|s| s.part_of == Some(*at));
+            history::told(r.kind, sends.any(large))
+        });
+        let mut told: Vec<&Record> = entries
+            .map(|(_, r)| r)
+            .chain(&self.sends)
+            .filter(|r| !r.reverted && r.at_ms >= since)
+            .filter(|r| large(r))
+            .collect();
+        told.sort_by_key(|r| std::cmp::Reverse(r.n));
+        told.into_iter().filter_map(Record::change).collect()
     }
 
     /// Records content in the history without making it current.
@@ -180,6 +409,7 @@ impl Folder {
     fn unread_at(&self, path: &str) -> bool {
         self.unread
             .keys()
+            .chain(&self.gone)
             .any(|p| p == path || names::is_under(p, path) || names::is_under(path, p))
     }
 
@@ -256,6 +486,8 @@ impl Folder {
             files: files.len() as u64,
             bytes: files.iter().map(|c| c.size).sum(),
             conflicts: self.conflicts.len() as u64,
+            devices: self.devices(),
+            large_changes: self.large_changes(),
         }
     }
 
@@ -268,14 +500,27 @@ impl Folder {
         possible
     }
 
-    /// The numbers and the name of the change which the unread writes make, if it is large.
-    fn unread_mass_change(&self) -> Option<(MassCounts, String)> {
-        let total = self
-            .entries
+    /// The files which the folder synchronises.
+    fn file_count(&self) -> u64 {
+        let excludes = Excludes::of(&self.settings).expect("a checked list");
+        self.entries
             .values()
-            .filter(|e| e.kind == EntryKind::File)
-            .count() as u64;
-        let (mut changed, mut added, mut lines) = (0, 0, String::new());
+            .filter(|e| e.kind == EntryKind::File && !excludes.is_excluded(&e.path, false))
+            .count() as u64
+    }
+
+    /// The numbers and the name of the change which what is not read yet makes, if it waits for
+    /// a person.
+    fn unread_mass_change(&self) -> Option<(MassCounts, String)> {
+        let total = self.file_count();
+        let (mut changed, mut added, mut deleted) = (0, 0, 0);
+        let mut lines = String::new();
+        for path in &self.gone {
+            if self.live(path).is_some_and(|e| e.kind == EntryKind::File) {
+                deleted += 1;
+                lines.push_str(&format!("{path}\n"));
+            }
+        }
         for (path, new) in &self.unread {
             match self.live(path) {
                 Some(e) => {
@@ -289,12 +534,12 @@ impl Folder {
             lines.push_str(&format!("{path}\t{}\n", new.hash));
         }
         let counts = MassCounts {
-            deleted: 0,
+            deleted,
             changed,
             total,
             added,
         };
-        rules::is_mass_change(&counts, false).then(|| (counts, hash::hash_bytes(lines.as_bytes())))
+        rules::empties(total, added, deleted).then(|| (counts, hash::hash_bytes(lines.as_bytes())))
     }
 
     fn added_with_the_change(&self, path: &str, content: &Content) -> bool {
@@ -304,21 +549,32 @@ impl Folder {
     }
 
     fn read_share(&mut self) {
+        self.begin_share();
+        let by = author("", Via::Share);
+        // the deepest first
+        for path in std::mem::take(&mut self.gone).into_iter().rev() {
+            if self.live(&path).is_some() {
+                self.record(&path, EntryKind::Deleted, None, by.clone());
+            }
+        }
         for (path, content) in std::mem::take(&mut self.unread) {
-            assert!(
-                self.put_file(&path, content, author("", Via::Share)),
-                "cannot read {path}"
-            );
+            // written again as it was
+            let same = self.live(&path).is_some_and(|e| {
+                let data = |c: &Content| (c.hash.clone(), c.executable);
+                e.content.as_ref().map(data) == Some(data(&content))
+            });
+            if !same {
+                assert!(
+                    self.put_file(&path, content, author("", Via::Share)),
+                    "cannot read {path}"
+                );
+            }
         }
     }
 
-    /// The numbers of the change these operations make, if it is large.
+    /// The numbers of the change these operations make, if it waits for a person.
     fn mass_change(&self, ops: &[Op]) -> Option<MassCounts> {
-        let total = self
-            .entries
-            .values()
-            .filter(|e| e.kind == EntryKind::File)
-            .count() as u64;
+        let total = self.file_count();
         let (mut deleted, mut added, mut changed) = (Vec::new(), Vec::new(), 0);
         for op in ops {
             let live = self.live(op.path()).filter(|e| e.kind == EntryKind::File);
@@ -334,21 +590,132 @@ impl Folder {
                 _ => {}
             }
         }
-        let empties = !deleted.is_empty() && total + added.len() as u64 <= deleted.len() as u64;
-        let moved = rules::moved(deleted.iter().copied(), added);
+        let empties = rules::empties(total, added.len() as u64, deleted.len() as u64);
+        let moves = rules::moves(deleted.iter().copied(), added);
         let counts = MassCounts {
-            deleted: moved.iter().filter(|m| !**m).count() as u64,
+            deleted: moves.iter().filter(|m| m.is_none()).count() as u64,
             changed,
             total,
             added: 0,
         };
-        rules::is_mass_change(&counts, empties).then_some(counts)
+        empties.then_some(counts)
+    }
+
+    /// What taking an entry of the history back does, or would do.
+    fn revert(
+        &mut self,
+        change: &str,
+        request: &RevertRequest,
+        device: &str,
+    ) -> RemoteResult<RevertResponse> {
+        let entry = self.changes.iter().position(|r| r.id == change);
+        let send = self.sends.iter().position(|r| r.id == change);
+        // a send is only taken back
+        let send = send.filter(|_| request.mode == RevertMode::Undo);
+        let record = self.record_of(change).filter(|_| entry.or(send).is_some());
+        let record = record.ok_or(RemoteError::NotFound)?;
+        let (target, own) = (record.at_ms, record.items());
+        if request.mode == RevertMode::File && request.path.is_none() {
+            return Err(refuse(400, code::BAD_REQUEST));
+        }
+        let items: Vec<Item> = match (request.mode, entry) {
+            // for each path, its state right after the entry
+            (RevertMode::Point, Some(at)) => {
+                let mut first: BTreeMap<String, Item> = BTreeMap::new();
+                for record in &self.changes[at + 1..] {
+                    for (path, item) in &record.items {
+                        first.entry(path.clone()).or_insert_with(|| item.clone());
+                    }
+                }
+                first.into_values().collect()
+            }
+            _ => own,
+        };
+        let current: BTreeMap<String, Entry> = self
+            .entries
+            .iter()
+            .filter(|(_, e)| e.is_live())
+            .map(|(p, e)| (p.clone(), e.clone()))
+            .collect();
+        let excludes = Excludes::of(&self.settings).expect("a checked list");
+        let mode = request.mode;
+        let only = request.path.as_deref();
+        let plan = history::plan(mode, only, &items, &current, &excludes);
+        let mut response = RevertResponse {
+            reverted: plan.reverted,
+            skipped: plan.skipped,
+            failed: 0,
+            removed: plan.removed,
+            later: plan.later,
+        };
+        if request.preview {
+            return Ok(response);
+        }
+        let by = author(device, Via::Device);
+        let kind = match request.mode {
+            RevertMode::Undo => ChangeKind::Undo,
+            RevertMode::Point => ChangeKind::Point,
+            RevertMode::File => ChangeKind::File,
+        };
+        self.begin(kind, device, by.clone());
+        if let Some(open) = &mut self.open {
+            open.target_ms = Some(target);
+        }
+        for step in plan.steps {
+            let done = match step {
+                Step::RemoveFile(current) => {
+                    let same = self
+                        .live(&current.path)
+                        .is_some_and(|e| e.version == current.version);
+                    let possible = same && !self.unread_at(&current.path);
+                    if possible {
+                        self.record(&current.path, EntryKind::Deleted, None, by.clone());
+                    }
+                    possible
+                }
+                // one which holds something stays
+                Step::RemoveDir(current) => {
+                    if !self.has_children(&current.path) && !self.unread_at(&current.path) {
+                        self.record(&current.path, EntryKind::Deleted, None, by.clone());
+                    }
+                    true
+                }
+                Step::MakeDir(path) => {
+                    let possible = !self.unread_at(&path)
+                        && !(self.live(&path).is_none() && self.clashes(&path))
+                        && self.make_parents(&path, &by);
+                    if possible && self.live(&path).is_none() {
+                        self.record(&path, EntryKind::Dir, None, by.clone());
+                    }
+                    possible
+                }
+                Step::Write(path, content) => {
+                    self.check_name(&path).is_ok() && self.put_file(&path, content, by.clone())
+                }
+            };
+            response.failed += u64::from(!done);
+        }
+        response.reverted = response.reverted.saturating_sub(response.failed);
+        if request.mode == RevertMode::Undo && response.failed == 0 {
+            if let Some(at) = send {
+                self.sends[at].reverted = true;
+            }
+            if let Some(at) = entry {
+                self.changes[at].reverted = true;
+                // what it holds is taken back with it
+                for send in self.sends.iter_mut().filter(|s| s.part_of == Some(at)) {
+                    send.reverted = true;
+                }
+            }
+        }
+        Ok(response)
     }
 }
 
 #[derive(Clone, Default)]
 struct State {
     folders: BTreeMap<String, Folder>,
+    removed: Vec<String>,
     objects: HashMap<String, Arc<Vec<u8>>>,
     away: bool,
     next_id: u64,
@@ -403,7 +770,7 @@ impl State {
             return Ok(rejected(code::INVALID_PATH));
         }
         let excludes =
-            Excludes::new(&folder.settings.excludes).map_err(|_| refuse(400, code::BAD_REQUEST))?;
+            Excludes::of(&folder.settings).map_err(|_| refuse(400, code::BAD_REQUEST))?;
         if excludes.is_excluded(path, matches!(op, Op::Mkdir { .. })) {
             return Ok(rejected(code::EXCLUDED));
         }
@@ -564,7 +931,25 @@ impl MemoryServer {
         let mut state = lock(&self.state);
         let content = state.written(bytes);
         let folder = state.folder(folder).expect("folder");
+        for there in names::ancestors(path).chain([path]) {
+            folder.gone.remove(there);
+        }
         folder.unread.insert(path.to_owned(), content);
+    }
+
+    pub fn share_delete_unnoticed(&self, folder: &str, path: &str) {
+        let mut state = lock(&self.state);
+        let folder = state.folder(folder).expect("folder");
+        folder
+            .unread
+            .retain(|p, _| p != path && !names::is_under(p, path));
+        let gone: Vec<String> = folder
+            .entries
+            .iter()
+            .filter(|(p, e)| e.is_live() && (*p == path || names::is_under(p, path)))
+            .map(|(p, _)| p.clone())
+            .collect();
+        folder.gone.extend(gone);
     }
 
     pub fn share_notice(&self, folder: &str) {
@@ -590,10 +975,14 @@ impl MemoryServer {
         let content = state.written(bytes);
         let folder = state.folder(folder).expect("folder");
         let by = author("", Via::Share);
+        folder.begin_share();
         // over SMB, this write replaces whatever was written there before
         folder
             .unread
             .retain(|p, _| p != path && !names::is_under(p, path) && !names::is_under(path, p));
+        for there in names::ancestors(path).chain([path]) {
+            folder.gone.remove(there);
+        }
         // as over SMB: what is in the way is removed first
         for dir in names::ancestors(path) {
             if folder.live(dir).is_some_and(|e| e.kind == EntryKind::File) {
@@ -612,7 +1001,17 @@ impl MemoryServer {
         folder
             .unread
             .retain(|p, _| p != path && !names::is_under(p, path));
+        folder.begin_share();
         folder.delete_tree(path, &author("", Via::Share));
+    }
+
+    /// Makes the history older, as if so long had passed.
+    pub fn age_history(&self, folder: &str, by_ms: i64) {
+        let mut state = lock(&self.state);
+        let folder = state.folder(folder).expect("folder");
+        for record in folder.changes.iter_mut().chain(&mut folder.sends) {
+            record.at_ms -= by_ms;
+        }
     }
 
     pub fn snapshot(&self) -> Box<dyn Any> {
@@ -650,6 +1049,7 @@ impl Remote for MemoryRemote {
             return Err(refuse(400, code::INVALID_PATH));
         }
         check_settings(&request.settings)?;
+        let settings = settings_of(None, &request.settings);
         let mut state = lock(&self.state);
         if let Some((id, f)) = state.folders.iter().find(|(_, f)| f.path == request.path) {
             return Ok(f.info(id));
@@ -664,12 +1064,18 @@ impl Remote for MemoryRemote {
         let id = format!("f{}", state.next_id);
         let folder = Folder {
             path: request.path.clone(),
-            settings: request.settings.clone(),
+            settings,
             entries: BTreeMap::new(),
             nonces: vec![nonce()],
             history: Vec::new(),
             conflicts: Vec::new(),
+            changes: Vec::new(),
+            sends: Vec::new(),
+            open: None,
+            makers: BTreeMap::new(),
+            devices: BTreeMap::new(),
             unread: BTreeMap::new(),
+            gone: BTreeSet::new(),
             waiting: None,
             raised: None,
         };
@@ -682,8 +1088,12 @@ impl Remote for MemoryRemote {
         check_settings(&request.settings)?;
         let mut state = lock(&self.state);
         let folder = state.folder(id)?;
-        folder.settings = request.settings.clone();
+        folder.settings = settings_of(Some(&folder.settings), &request.settings);
         Ok(folder.info(id))
+    }
+
+    fn removed_folders(&self) -> RemoteResult<Vec<String>> {
+        Ok(lock(&self.state).removed.clone())
     }
 
     fn delete_folder(&self, id: &str) -> RemoteResult<()> {
@@ -691,8 +1101,9 @@ impl Remote for MemoryRemote {
         state
             .folders
             .remove(id)
-            .map(drop)
-            .ok_or(RemoteError::FolderNotFound)
+            .ok_or(RemoteError::FolderNotFound)?;
+        state.removed.push(id.to_owned());
+        Ok(())
     }
 
     fn changes(&self, id: &str, query: &ChangesQuery) -> RemoteResult<ChangesResponse> {
@@ -790,6 +1201,8 @@ impl Remote for MemoryRemote {
                 });
             }
         }
+        let by = author(&request.device, Via::Device);
+        folder.begin(ChangeKind::Sync, &self.device, by);
         let results = request
             .ops
             .iter()
@@ -829,6 +1242,7 @@ impl Remote for MemoryRemote {
             return Err(RemoteError::Stale);
         }
         let by = author(&self.device, Via::Device);
+        folder.begin(ChangeKind::Resolve, &self.device, by.clone());
         match request.choice {
             Choice::Current => {}
             Choice::Conflict => {
@@ -934,6 +1348,7 @@ impl Remote for MemoryRemote {
             .ok_or(RemoteError::NotFound)?;
         folder.check_name(&request.path)?;
         let by = author(&self.device, Via::Device);
+        folder.begin(ChangeKind::Version, &self.device, by.clone());
         if !folder.put_file(&request.path, content, by) {
             return Err(RemoteError::Stale);
         }
@@ -958,6 +1373,8 @@ impl Remote for MemoryRemote {
             // The share becomes as the index says. What was written there goes into the
             // history first. Files added since the change began to wait are taken in.
             PendingAction::Restore => {
+                folder.begin_share();
+                folder.gone.clear();
                 for (path, content) in std::mem::take(&mut folder.unread) {
                     let by = author("", Via::Share);
                     if folder.live(&path).is_some() {
@@ -973,6 +1390,118 @@ impl Remote for MemoryRemote {
         }
         folder.waiting = None;
         folder.raised = None;
+        Ok(())
+    }
+
+    fn share_entries(&self, path: &str) -> RemoteResult<Vec<ShareEntry>> {
+        if !path.is_empty() && names::check_path(path).is_err() {
+            return Err(refuse(400, code::INVALID_PATH));
+        }
+        let state = lock(&self.state);
+        let mut found: BTreeMap<String, ShareEntry> = BTreeMap::new();
+        let mut add = |full: &str, dir: bool, size: u64, modified_ms: i64| {
+            if names::parent(full).unwrap_or_default() == path {
+                let name = names::file_name(full).to_owned();
+                let entry = ShareEntry {
+                    name: name.clone(),
+                    dir,
+                    size,
+                    modified_ms,
+                };
+                found.insert(name, entry);
+            }
+        };
+        // The share of this server holds the registered folders only.
+        for folder in state.folders.values() {
+            for dir in names::ancestors(&folder.path).chain([folder.path.as_str()]) {
+                add(dir, true, 0, 0);
+            }
+            for entry in folder.entries.values().filter(|e| e.is_live()) {
+                let full = names::join(Some(folder.path.as_str()), &entry.path);
+                let content = entry.content.as_ref();
+                add(
+                    &full,
+                    entry.kind == EntryKind::Dir,
+                    content.map_or(0, |c| c.size),
+                    content.map_or(entry.at_ms, |c| c.modified_ms),
+                );
+            }
+        }
+        let mut entries: Vec<ShareEntry> = found.into_values().collect();
+        entries.sort_by_key(|e| !e.dir);
+        Ok(entries)
+    }
+
+    fn history(&self, id: &str, before: Option<&str>) -> RemoteResult<ChangeList> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let all: Vec<Change> = folder
+            .changes
+            .iter()
+            .rev()
+            .filter_map(Record::change)
+            .collect();
+        let from = match before {
+            None => 0,
+            Some(before) => {
+                let at = all.iter().position(|c| c.id == before);
+                at.ok_or(RemoteError::NotFound)? + 1
+            }
+        };
+        let changes: Vec<Change> = all[from..].iter().take(HISTORY_PAGE).cloned().collect();
+        let more = from + changes.len() < all.len();
+        let next = changes.last().filter(|_| more).map(|c| c.id.clone());
+        Ok(ChangeList { changes, next })
+    }
+
+    fn change(&self, id: &str, change: &str, after: Option<&str>) -> RemoteResult<ChangeDetail> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let record = folder.record_of(change).ok_or(RemoteError::NotFound)?;
+        let change = record.change().ok_or(RemoteError::NotFound)?;
+        let mut files = history::files(&record.items());
+        files.retain(|f| after.is_none_or(|after| f.path.as_str() > after));
+        let more = files.len() > FILES_PAGE;
+        files.truncate(FILES_PAGE);
+        let next = files.last().filter(|_| more).map(|f| f.path.clone());
+        Ok(ChangeDetail {
+            change,
+            files,
+            next,
+        })
+    }
+
+    fn revert_change(
+        &self,
+        id: &str,
+        change: &str,
+        request: &RevertRequest,
+    ) -> RemoteResult<RevertResponse> {
+        let mut state = lock(&self.state);
+        state.folder(id)?.revert(change, request, &self.device)
+    }
+
+    fn report_device(&self, id: &str, report: &DeviceReport) -> RemoteResult<()> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        let done =
+            !report.paused && !report.syncing && folder.pending_of(&self.device, report.seq) == 0;
+        let before = folder.devices.get(&self.device);
+        let said = Reported {
+            report: report.clone(),
+            at_ms: now_ms(),
+            synced_ms: match before {
+                _ if done => Some(now_ms()),
+                before => before.and_then(|b| b.synced_ms),
+            },
+        };
+        folder.devices.insert(self.device.clone(), said);
+        Ok(())
+    }
+
+    fn leave_folder(&self, id: &str) -> RemoteResult<()> {
+        let mut state = lock(&self.state);
+        state.folder(id)?.devices.remove(&self.device);
         Ok(())
     }
 }

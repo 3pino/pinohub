@@ -3,7 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{Conflict, Cursor, Entry, Failure, FolderInfo, FolderSettings, MassCounts, Version};
+use crate::{
+    Change, ChangedFile, Conflict, Cursor, Entry, Failure, FolderInfo, FolderSettings, MassCounts,
+    ShareEntry, Version,
+};
 
 pub const BASE: &str = "/pinohub/api/sync";
 /// The sending device's pinohub id.
@@ -73,6 +76,10 @@ pub struct ErrorBody {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct FolderList {
     pub folders: Vec<FolderInfo>,
+    /// The ids of the folders which were removed for all devices. A device which still has one
+    /// stops synchronising it; an id which is in neither list says nothing of that.
+    #[serde(default)]
+    pub removed: Vec<String>,
 }
 
 /// `POST /folders` → [`FolderInfo`]. The folder is made on the share if it is not there, and what
@@ -294,6 +301,91 @@ pub struct VersionList {
 
 // `GET /share?path=` answers [`crate::ShareSummary`] for a folder of the share, registered or
 // not. It changes nothing.
+
+/// `GET /share/entries?path=`: what a folder of the share holds (`path` empty: `public/`), the
+/// folders first, each by name.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ShareEntries {
+    pub entries: Vec<ShareEntry>,
+}
+
+/// `GET /folders/{id}/history?before=`: a page of the history, the newest first.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeList {
+    pub changes: Vec<Change>,
+    /// The `before` of the request for the older ones; None: there are no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+/// `GET /folders/{id}/history/{change}?after=`: one entry and a page of its files, by path.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct ChangeDetail {
+    pub change: Change,
+    pub files: Vec<ChangedFile>,
+    /// The `after` of the request for the following files; None: there are no more.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub next: Option<String>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum RevertMode {
+    /// Take the entry back: its files become as they were before it. Those changed since stay.
+    Undo,
+    /// The whole folder becomes as it was right after the entry.
+    Point,
+    /// One file of the entry becomes as it was before it, whatever happened since.
+    File,
+}
+
+/// `POST /folders/{id}/history/{change}/revert` → [`RevertResponse`]. What it does is a new entry
+/// of the history, so it can be undone too. `change` may also be the id of a send of a device in
+/// [`crate::FolderInfo::large_changes`], with [`RevertMode::Undo`] only.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevertRequest {
+    pub mode: RevertMode,
+    /// For [`RevertMode::File`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub path: Option<String>,
+    /// Only count: nothing is changed.
+    #[serde(default)]
+    pub preview: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct RevertResponse {
+    /// The files which were (for a preview: would be) put back.
+    pub reverted: u64,
+    /// Those left as they are because they changed since.
+    pub skipped: u64,
+    /// Those which could not be changed now (being written, or the server failed).
+    pub failed: u64,
+    /// Files which are (for a preview: would be) taken away, their content at no other path.
+    #[serde(default)]
+    pub removed: u64,
+    /// Of one file: it changed again after the entry, and that goes too.
+    #[serde(default)]
+    pub later: u64,
+}
+
+/// `PUT /folders/{id}/devices/me` (204): how this device's folder stands. `DELETE` on the same
+/// path (204): the device does not have the folder any more.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+pub struct DeviceReport {
+    pub name: String,
+    /// A phone or a tablet.
+    #[serde(default)]
+    pub mobile: bool,
+    /// The position up to which the device's folder has the server's changes.
+    pub seq: u64,
+    /// Changes are being sent or received.
+    pub syncing: bool,
+    pub paused: bool,
+}
 
 /// `POST /folders/{id}/restore` → [`Entry`]: makes an earlier version current.
 #[derive(Debug, Clone, Serialize, Deserialize)]

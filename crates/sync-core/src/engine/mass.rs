@@ -1,8 +1,10 @@
-//! What a cycle would remove or replace, and whether a person has to confirm it first.
+//! What a cycle would remove or replace, and whether a person has to confirm it first: only a
+//! change which would leave the folder without a file, and what an earlier state of the server
+//! would replace. However many files change otherwise, the history brings them back.
 
-use std::collections::{BTreeMap, BTreeSet};
+use std::collections::BTreeSet;
 
-use pinohub_sync_protocol::{hash, rules, Entry, MassCounts};
+use pinohub_sync_protocol::{hash, rules, MassCounts};
 use serde::{Deserialize, Serialize};
 
 use super::{Direction, Engine, Look, MassChange, Pending, ServerSide, Status, Stop};
@@ -10,7 +12,7 @@ use crate::db::DbError;
 use crate::plan::Action;
 use crate::scan::Found;
 
-/// One path of a large change, as it was shown. An approval covers exactly this: another content,
+/// One path of a waiting change, as it was shown. An approval covers exactly this: another content,
 /// or another state on the server, is asked about again.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) struct Key {
@@ -32,15 +34,13 @@ pub(super) struct Destructive {
     pub counts: MassCounts,
     /// Whether no file is left.
     pub empties: bool,
-    /// Some of it is a difference found while the device joins, not a change of the others.
-    pub joining: bool,
 }
 
 /// `joining`: no cycle has been completed with what the server has now.
 pub(super) fn destructive(
     direction: Direction,
     look: &Look,
-    server: &BTreeMap<String, Entry>,
+    server: &ServerSide,
     joining: bool,
 ) -> Destructive {
     let mut deleted: Vec<(&str, &str)> = Vec::new();
@@ -71,6 +71,7 @@ pub(super) fn destructive(
                 // takes the other's place. While the device joins that is counted as what
                 // arrives, afterwards as what it sends.
                 let other = server
+                    .entries
                     .get(path)
                     .and_then(|e| e.content.as_ref().map(|c| (e, c)))
                     .filter(|(_, c)| c.hash != *hash);
@@ -118,7 +119,9 @@ pub(super) fn destructive(
             _ => {}
         }
     }
+    // What only this device leaves out stays in the sync folder.
     let empties = !deleted.is_empty()
+        && server.left_out.files == 0
         && match direction {
             Direction::Outgoing => look.scan.file_count() == 0 && look.scan.pending == 0,
             _ => look.scan.file_count() + new_files <= deleted.len() as u64,
@@ -130,13 +133,13 @@ pub(super) fn destructive(
         hash: hash.to_owned(),
         version: version.map(str::to_owned),
     };
-    let moved = rules::moved(deleted.iter().map(|d| d.1), added);
+    let moves = rules::moves(deleted.iter().map(|d| d.1), added);
     let mut keys = BTreeSet::new();
     let mut all = BTreeSet::new();
-    for ((path, hash), moved) in deleted.iter().zip(moved) {
+    for ((path, hash), moved) in deleted.iter().zip(moves) {
         let gone = key(true, path, hash, None);
         // In a folder which would be left without a file, moves count too.
-        if !moved || empties {
+        if moved.is_none() || empties {
             keys.insert(gone.clone());
         }
         all.insert(gone);
@@ -165,13 +168,12 @@ pub(super) fn destructive(
         all,
         counts,
         empties,
-        joining: unbased && direction == Direction::Incoming,
     }
 }
 
 impl Engine {
-    /// Stops on a large change which is not approved. Returns whether this device's own large
-    /// change is approved.
+    /// Stops on a change which waits for a person and is not approved. Returns whether this
+    /// device's own change which empties the folder is approved.
     pub(super) fn check_mass(
         &self,
         look: &Look,
@@ -182,7 +184,7 @@ impl Engine {
         let rolled_back = self.db.meta("rolled_back")?.is_some();
         let mut allow = false;
         for direction in [Direction::Outgoing, Direction::Incoming] {
-            let found = destructive(direction, look, &server.entries, joining);
+            let found = destructive(direction, look, server, joining);
             let approves = |keys: &BTreeSet<Key>| !keys.is_empty() && keys.is_subset(&approved);
             let covered = approves(&found.keys);
             if direction == Direction::Outgoing {
@@ -190,14 +192,12 @@ impl Engine {
             }
             // After the server went back, nothing here is replaced unasked, however little.
             let back = rolled_back && direction == Direction::Incoming && found.counts.changed > 0;
-            if (back || rules::is_mass_change(&found.counts, found.empties)) && !covered {
+            if (back || found.empties) && !covered {
                 let change = MassChange {
                     direction,
                     counts: found.counts,
                     token: String::new(),
                     rolled_back: back,
-                    // after a rollback the server is the odd one, not this device
-                    joining: found.joining && !rolled_back,
                 };
                 return Err(self.wait_for_person(change, found.keys)?);
             }
