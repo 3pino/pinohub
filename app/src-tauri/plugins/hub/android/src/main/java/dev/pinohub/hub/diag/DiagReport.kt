@@ -106,7 +106,7 @@ object DiagReport {
         sb.append(runCatching { recoveryState(context) }.getOrElse { "recovery job: failed (${it.javaClass.simpleName})" }).append('\n')
         sb.append("server (push): ${serverState(settings.serverUrl)}")
         // Pinohub Sync: states and counts, no names and no paths
-        SyncCore.diagnose()?.takeIf { it.isNotBlank() }?.let {
+        SyncCore.diagnose(context)?.takeIf { it.isNotBlank() }?.let {
             sb.append("\nsync (mobile data: ${settings.syncMobile}):\n").append(it.trimEnd())
         }
         return mask(context, sb.toString())

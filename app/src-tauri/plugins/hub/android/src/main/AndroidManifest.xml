@@ -153,11 +153,23 @@
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Every 15 minutes while there is a sync folder: what no push or watcher told of (sync/SyncCore.kt) -->
+        <!-- Pinohub Sync has a process of its own, ":sync" (sync/SyncEngine.kt): Android ends a process which has a file
+             open on a card that is taken out, and the VPN must live on. The core's way into it, what keeps it while
+             there is a sync folder, and the job every 15 minutes: what no push or watcher told of -->
+        <provider
+            android:name="dev.pinohub.hub.sync.SyncProvider"
+            android:authorities="${applicationId}.sync"
+            android:exported="false"
+            android:process=":sync" />
+        <service
+            android:name="dev.pinohub.hub.sync.SyncService"
+            android:exported="false"
+            android:process=":sync" />
         <service
             android:name="dev.pinohub.hub.sync.SyncJob"
             android:exported="false"
-            android:permission="android.permission.BIND_JOB_SERVICE" />
+            android:permission="android.permission.BIND_JOB_SERVICE"
+            android:process=":sync" />
 
         <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver

@@ -10,8 +10,6 @@ import android.os.Process
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import org.json.JSONObject
-import java.io.File
-import java.util.UUID
 
 /**
  * The screen's way into the core: `call(method, args)` runs [CoreApi] in the core's process and
@@ -19,8 +17,8 @@ import java.util.UUID
  * process of its own, so it lives with the service; a call starts the core's process when it is not
  * running (without starting the service).
  *
- * An answer over [INLINE_CHARS] (the diagnostic log's parts, a list of large text clips) goes through a file in
- * the cache instead of the binder, whose transactions are limited to 1 MB.
+ * A large answer (the diagnostic log's parts, a list of large text clips) goes through a file in the cache instead
+ * of the binder, whose transactions are limited to 1 MB ([Core.put]).
  */
 class CoreProvider : ContentProvider() {
     override fun onCreate(): Boolean {
@@ -34,15 +32,7 @@ class CoreProvider : ContentProvider() {
         val out = Bundle()
         try {
             val args = if (arg.isNullOrEmpty()) JSONObject() else JSONObject(arg)
-            val json = CoreApi.call(ctx, method, args).toString()
-            if (json.length <= INLINE_CHARS) {
-                out.putString(Core.KEY_JSON, json)
-            } else {
-                val dir = File(ctx.cacheDir, Core.RESULT_DIR).apply { mkdirs() }
-                val file = File(dir, "${UUID.randomUUID()}.json")
-                file.writeText(json)
-                out.putString(Core.KEY_FILE, file.path)
-            }
+            Core.put(ctx, out, CoreApi.call(ctx, method, args).toString())
         } catch (t: Throwable) {
             // The message only where it cannot hold what the user sent or a setting's value
             if (t !is CoreApi.Refusal) AppLog.e(TAG, "$method failed", t, withMessage = method in MESSAGE_LOGGED)
@@ -59,9 +49,6 @@ class CoreProvider : ContentProvider() {
 
     private companion object {
         const val TAG = "CoreProvider"
-
-        /** Characters (UTF-16) kept in the binder answer: well under its 1 MB. */
-        const val INLINE_CHARS = 100_000
 
         /** Methods whose failures say nothing of the user's clips, files or settings. */
         val MESSAGE_LOGGED = setOf(

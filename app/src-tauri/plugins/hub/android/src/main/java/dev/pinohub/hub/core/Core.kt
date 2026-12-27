@@ -3,8 +3,10 @@ package dev.pinohub.hub.core
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.os.Bundle
 import org.json.JSONObject
 import java.io.File
+import java.util.UUID
 
 /**
  * The screen's side of [CoreProvider]: asks the core's process and waits for its answer. Blocks
@@ -27,14 +29,50 @@ object Core {
 
     fun authority(ctx: Context) = "${ctx.packageName}.core"
 
+    /** The sync's process (sync/SyncProvider.kt). */
+    fun syncAuthority(ctx: Context) = "${ctx.packageName}.sync"
+
+    /** Characters (UTF-16) kept in a binder answer: well under its 1 MB. */
+    private const val INLINE_CHARS = 100_000
+
+    private const val NO_ANSWER = "Pinohub の常駐部分が応答しません"
+
     /** Runs [method] in the core; throws with the core's message when it failed. */
     fun call(ctx: Context, method: String, args: JSONObject = JSONObject()): JSONObject {
         val uri = Uri.parse("content://${authority(ctx)}")
-        val answer = ctx.contentResolver.call(uri, method, args.toString(), null)
-            ?: error("Pinohub の常駐部分が応答しません")
+        return read(ctx.contentResolver.call(uri, method, args.toString(), null))
+    }
+
+    /**
+     * [call] between the core's process and the sync's, with an unstable reference to the provider: the system ends
+     * the sync's process for a card which is taken out, and must not end the caller with it.
+     */
+    fun ask(ctx: Context, authority: String, method: String, args: JSONObject = JSONObject()): JSONObject {
+        val client = ctx.contentResolver.acquireUnstableContentProviderClient(authority) ?: error(NO_ANSWER)
+        try {
+            return read(client.call(method, args.toString(), null))
+        } finally {
+            client.close()
+        }
+    }
+
+    /** Puts a provider's answer into [out]; a large one goes through a file in the cache instead of the binder. */
+    fun put(ctx: Context, out: Bundle, json: String) {
+        if (json.length <= INLINE_CHARS) {
+            out.putString(KEY_JSON, json)
+            return
+        }
+        val dir = File(ctx.cacheDir, RESULT_DIR).apply { mkdirs() }
+        val file = File(dir, "${UUID.randomUUID()}.json")
+        file.writeText(json)
+        out.putString(KEY_FILE, file.path)
+    }
+
+    private fun read(answer: Bundle?): JSONObject {
+        if (answer == null) error(NO_ANSWER)
         answer.getString(KEY_ERROR)?.let { error(it) }
         answer.getString(KEY_JSON)?.let { return JSONObject(it) }
-        val path = answer.getString(KEY_FILE) ?: error("Pinohub の常駐部分が応答しません")
+        val path = answer.getString(KEY_FILE) ?: error(NO_ANSWER)
         val file = File(path)
         try {
             return JSONObject(file.readText())

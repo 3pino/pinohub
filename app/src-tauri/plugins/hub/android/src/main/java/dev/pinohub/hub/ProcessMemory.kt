@@ -51,6 +51,7 @@ object ProcessMemory {
             val role = when {
                 e.name == packageName -> "core"
                 e.name.endsWith(":ui") -> "screen"
+                e.name.endsWith(":sync") -> "sync"
                 else -> "other"
             }
             "${e.name} ($role, pid ${e.pid}, ${importanceName(e.importance)}): pss ${mb(e.pssKb)}" +

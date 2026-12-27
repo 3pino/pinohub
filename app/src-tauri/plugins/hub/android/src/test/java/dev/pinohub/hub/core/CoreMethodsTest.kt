@@ -52,7 +52,24 @@ class CoreMethodsTest {
         // CoreProvider runs Hub.init (and the data folder's move) before the service and the receivers there
         val manifest = File("src/main/AndroidManifest.xml").readText()
         assertTrue(manifest.contains("dev.pinohub.hub.core.CoreProvider"))
-        assertTrue(!manifest.contains("android:process="))
+        // Only Pinohub Sync's components have a process of their own
+        val apart = Regex("""<[a-z]+\s[^<>]*android:process="([^"]*)"[^<>]*/?>""").findAll(manifest).toList()
+        assertEquals(manifest.split("android:process=").size - 1, apart.size)
+        for (component in apart) {
+            assertEquals(":sync", component.groupValues[1])
+            assertTrue(component.value, component.value.contains("dev.pinohub.hub.sync."))
+        }
+    }
+
+    @Test
+    fun theSyncsProcessDoesNotTouchTheCoresObjects() {
+        // In the sync's process they are other, empty copies, and SharedPreferences are not shared between processes
+        val names = listOf("TunnelSettings", "TunnelService", "DiagReport", "PushClient", "getSharedPreferences", "SyncCore.env(", "SyncCore.keep(")
+        for (file in listOf("SyncEngine", "SyncBridge", "SyncProvider", "SyncService", "SyncJob", "SyncNetwork")) {
+            for (name in names) {
+                assertTrue("$file uses $name", !source("sync/$file.kt").contains(name))
+            }
+        }
     }
 
     @Test

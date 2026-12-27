@@ -8,23 +8,21 @@ import android.content.Context
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
-import dev.pinohub.hub.diag.DiagReport
-import org.json.JSONObject
 
 /** What the Rust asks of Android. Called by name from its threads (src-tauri/src/sync/android.rs): must not throw. */
 internal class SyncBridge(private val context: Context) {
     /** The server's address and the proxy to reach it through (the service's, while it runs). */
-    fun route(): String = runCatching {
-        val (url, proxy, _) = DiagReport.route(context)
-        JSONObject().put("url", url).put("proxy", proxy ?: JSONObject.NULL).toString()
-    }.getOrDefault("{}")
+    fun route(): String = runCatching { SyncEngine.env(context).toString() }.getOrDefault("{}")
 
     /** 0: synchronise; 1: the access to all files is not granted; 2: wait (a metered network). */
-    fun gate(): Int = runCatching { SyncCore.gate(context) }.getOrDefault(SyncCore.WAIT)
+    fun gate(): Int = runCatching { SyncEngine.gate() }.getOrDefault(SyncEngine.WAIT)
+
+    /** Whether the storage of [path] is there and not being taken out. */
+    fun mounted(path: String): Boolean = runCatching { SyncEngine.mounted(path) }.getOrDefault(false)
 
     /** Something the screen shows changed; [folders]: how many sync folders there are. */
     fun changed(folders: Int) {
-        runCatching { SyncCore.folders(context, folders) }
+        runCatching { SyncEngine.folders(context, folders) }
     }
 
     fun tell(body: String) {
