@@ -12,7 +12,7 @@ pub const ROUND: u32 = 1;
 /// A measurement that did not finish is taken again at the next use, this many times in all.
 pub const ATTEMPTS: u32 = 3;
 /// A picture of at least this many bytes is one of the patch that the test screen paints, not one of the pointer.
-pub const PATCH_BYTES: usize = 4096;
+pub const PATCH_BYTES: usize = 2048;
 
 fn round_line() -> String {
     format!("round {ROUND} attempt ")

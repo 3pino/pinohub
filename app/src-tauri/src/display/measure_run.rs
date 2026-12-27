@@ -373,8 +373,6 @@ impl Measurement<'_> {
         };
         self.canvas = None;
         let monitor = blocking(move || vdd::turn(mode)).await??;
-        self.cx.input.follow(&monitor);
-        self.show(&monitor, title, line)?;
         self.generation += 1;
         self.current = Some(Variant::new(setting, self.generation));
         self.write(&protocol::measure_tune(setting.flags, self.generation))
@@ -396,6 +394,11 @@ impl Measurement<'_> {
             monitor.output_index,
         )
         .await?;
+        // The window only now: Windows may make the monitor again after its mode changed, which is over once the
+        // capture runs, and a window that was on it then would be left on another screen
+        let monitor = blocking(vdd::find_monitor).await?.unwrap_or(monitor);
+        self.cx.input.follow(&monitor);
+        self.show(&monitor, title, line)?;
         let first = std::mem::take(&mut capture.first);
         self.capture = Some(capture);
         let pictures = self.cutter.push(&first);
@@ -513,18 +516,18 @@ impl Measurement<'_> {
         if let Err(why) = self.draw(settings[settings.len() - 1]).await {
             self.run.notes.push(format!("[draw] {why}"));
         }
+        // Told while the capture still shows it on the device
+        self.phase = Phase::Settle;
+        self.paint(Paint::Draw(false));
+        self.paint(Paint::Text(
+            "測定が完了しました".into(),
+            "PC の「診断ログ」を送ってください".into(),
+        ));
+        self.pump(Duration::from_secs(6)).await;
         self.stop().await;
         self.run.draw = self.current.take();
         self.calibrate().await;
-        if !self.over() {
-            self.run.done = true;
-            self.paint(Paint::Draw(false));
-            self.paint(Paint::Text(
-                "測定が完了しました".into(),
-                "PC の「診断ログ」を送ってください".into(),
-            ));
-            self.pump(Duration::from_secs(6)).await;
-        }
+        self.run.done = !self.over();
     }
 
     /// The use as it was: the monitor in its mode, and the device doing as it does.

@@ -23,11 +23,14 @@ use windows_sys::Win32::System::Threading::{
 use windows_sys::Win32::UI::HiDpi::{
     SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
 };
+use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+    SendInput, INPUT, INPUT_0, INPUT_MOUSE, MOUSEEVENTF_MOVE, MOUSEINPUT,
+};
 use windows_sys::Win32::UI::Input::Pointer::{GetPointerInfo, POINTER_INFO};
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
-    MsgWaitForMultipleObjects, PeekMessageW, RegisterClassExW, SetCursorPos, ShowWindow, MSG,
-    PA_NOACTIVATE, PM_REMOVE, QS_ALLINPUT, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_LBUTTONDOWN,
+    CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos, LoadCursorW,
+    MsgWaitForMultipleObjects, PeekMessageW, RegisterClassExW, SetCursorPos, ShowWindow, IDC_ARROW,
+    MSG, PA_NOACTIVATE, PM_REMOVE, QS_ALLINPUT, SW_SHOWNOACTIVATE, WM_ERASEBKGND, WM_LBUTTONDOWN,
     WM_LBUTTONUP, WM_MOUSEMOVE, WM_PAINT, WM_POINTERACTIVATE, WM_POINTERDOWN, WM_POINTERUP,
     WM_POINTERUPDATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
@@ -114,6 +117,27 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+}
+
+/// A step of the mouse of no account: Windows hides the pointer after touches, until the mouse moves again.
+fn show_pointer() {
+    for dx in [1, -1] {
+        let input = INPUT {
+            r#type: INPUT_MOUSE,
+            Anonymous: INPUT_0 {
+                mi: MOUSEINPUT {
+                    dx,
+                    dy: 0,
+                    mouseData: 0,
+                    dwFlags: MOUSEEVENTF_MOVE,
+                    time: 0,
+                    dwExtraInfo: 0,
+                },
+            },
+        };
+        // SAFETY: one INPUT of the size given
+        unsafe { SendInput(1, &input, std::mem::size_of::<INPUT>() as i32) };
+    }
 }
 
 fn wide(s: &str) -> Vec<u16> {
@@ -367,6 +391,8 @@ fn serve(
     description.lpfnWndProc = Some(procedure);
     description.hInstance = instance;
     description.lpszClassName = class.as_ptr();
+    // SAFETY: a system cursor
+    description.hCursor = unsafe { LoadCursorW(std::ptr::null_mut(), IDC_ARROW) };
     // SAFETY: the description and the name are valid; a class that is there already stays
     unsafe { RegisterClassExW(&description) };
     // SAFETY: the class is registered; no parent, menu or data
@@ -493,6 +519,9 @@ fn serve(
                         None => s.saved_pointer.take(),
                     };
                     if let Some(p) = target {
+                        if to.is_some() {
+                            show_pointer();
+                        }
                         let at = s.now();
                         // SAFETY: two numbers
                         unsafe { SetCursorPos(p.x, p.y) };
