@@ -56,7 +56,6 @@ class DisplayProtocolTest {
         val tune = DisplayProtocol.parseMeasure(byteArrayOf(1, 0x0b, 2)) as DisplayProtocol.Measure.Tune
         assertEquals(2, tune.generation)
         assertTrue(tune.measuring)
-        assertTrue(tune.decoderKeys)
         assertFalse(tune.maxRefresh)
         assertTrue(tune.alternateUnbuffered)
         assertEquals(

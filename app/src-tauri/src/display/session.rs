@@ -6,7 +6,8 @@
 //!    the monitor has the shape the screen says it is held in
 //! 4. ffmpeg takes the monitor and encodes it; the pictures go to the device, the touches come back as the mouse
 //!
-//! A beta measures its delay once, before step 4 (`measure`, `measure_run`).
+//! When the user asks for a diagnosis, the measurement of the delay (`measure`, `measure_run`) takes the place of
+//! step 4 for its time.
 //!
 //! When the device turns, it says so: the monitor takes the other shape and the capture starts again.
 //! When another app comes in front on the device, it says so: the capture stops, the monitor and the connection
@@ -22,7 +23,7 @@ use super::measure::{self, DeviceReport, DrawTouch, Exchange};
 use super::options::Options;
 use super::protocol::{self, Pictures};
 use super::settle::Settle;
-use super::{measure_run, repaint, tools, vdd, Update};
+use super::{measure_run, repaint, tools, vdd, Asking, Diagnosed, Update};
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
@@ -33,6 +34,10 @@ use tokio::net::TcpListener;
 use tokio::process::Command;
 
 pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
+
+/// The refresh rate of the virtual monitor: Windows puts the desktop together twice as often as at 60 Hz, which
+/// takes about 6 ms off what the device shows (measured). 60 Hz where the driver does not take it.
+const MONITOR_HZ: u32 = 120;
 
 /// How long ffmpeg may take to give the first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(15);
@@ -282,7 +287,8 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
     .to_string())
 }
 
-pub async fn run(report: Report) -> Result<DeviceLeft, String> {
+/// One use. `asking`: the user's asking for a diagnosis while it goes.
+pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, String> {
     // The desktop is watched from the start to a minute after the end (`desktop.rs`)
     let _watch = super::desktop::hold();
     super::desktop::step("preparing");
@@ -360,19 +366,21 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
         reverse: None,
         monitor: true,
     };
-    // A beta measures once; it compares the monitor at 120 Hz, which the driver reads when it starts
-    let earlier = crate::data::layout()
-        .and_then(|layout| std::fs::read_to_string(layout.display_measure_log()).ok())
-        .unwrap_or_default();
-    let attempt = measure::attempt_now(env!("CARGO_PKG_VERSION"), &earlier);
-    let extra = match attempt {
-        Some(_) => {
-            let fast = vdd::Mode { hz: 120, ..base };
-            vec![fast, fast.turned()]
-        }
-        None => Vec::new(),
+    // The modes of 60 Hz are in the driver's settings too, for when 120 Hz is not taken
+    let fast = vdd::Mode {
+        hz: MONITOR_HZ,
+        ..base
     };
-    let monitor = blocking(move || vdd::open_with(base, &extra)).await??;
+    let opened = blocking(move || vdd::open_with(fast, &[base, base.turned()])).await?;
+    let (base, monitor) = match opened {
+        Ok(monitor) => (fast, monitor),
+        Err(why) => {
+            super::log::line(&format!(
+                "the monitor does not take {MONITOR_HZ} Hz: {why}"
+            ));
+            (base, blocking(move || vdd::open(base)).await??)
+        }
+    };
     progress(82);
 
     // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
@@ -406,8 +414,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             Ok(Ok(Some((protocol::HELLO, payload)))) => protocol::parse_hello(&payload),
             _ => None,
         };
-    // A device that can be measured, and a PC that has not done it
-    let measuring = attempt.filter(|_| hello.is_some_and(|hello| hello.measures));
+    // A diagnosis needs a device that can be measured
+    let measures = hello.is_some_and(|hello| hello.measures);
     let landscape = match hello {
         Some(hello) if hello.version == protocol::VERSION => hello.landscape,
         Some(_) => return Err("デバイスの Pinohub を更新してください".to_string()),
@@ -520,40 +528,6 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
     let _stop_touches = AbortOnDrop(touches.abort_handle());
 
     progress(96);
-    let mut monitor = monitor;
-    if let Some(attempt) = measuring {
-        report(Update::Running(device.name()));
-        super::desktop::step("measuring");
-        let taken = measure_run::run(
-            measure_run::Context {
-                ffmpeg: &ffmpeg,
-                encoder,
-                fps: options.fps,
-                mode,
-                writer: &writer,
-                input: &input,
-                sayings: &mut sayings,
-                open: &open,
-                epoch,
-                heard: &heard,
-                reading: touches.abort_handle(),
-            },
-            attempt,
-        )
-        .await;
-        // The device turning or leaving ended it: the loop below acts on it
-        if let Some(saying) = taken.saying {
-            let _ = said.send(saying);
-        }
-        if let Some(restored) = taken.monitor {
-            monitor = restored;
-            input.follow(&monitor);
-        }
-        if touches.is_finished() {
-            super::log::line("the device left");
-            return Ok(DeviceLeft);
-        }
-    }
     writer
         .write_all(&protocol::config(
             mode.width as u16,
@@ -649,7 +623,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
             }
             Some(saying) = sayings.recv() => {
                 let shown = match saying {
-                    // Of a measurement that is over
+                    // Of a measurement
                     Said::Pong(_) | Said::Report(_) | Said::Touched(_) | Said::Info(_) => continue,
                     Said::Turned(landscape) => {
                         held = landscape;
@@ -667,7 +641,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         super::log::line("the screen is hidden on the device: the capture stops");
                         continue;
                     }
-                    Said::Visible(true) => true,
+                    Said::Visible(true) | Said::Again => true,
                 };
                 if let Some(mut old) = capture.take() {
                     let _ = old.child.kill().await;
@@ -685,7 +659,7 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                 match next {
                     Ok((mut next, monitor)) => {
                         super::log::line(if shown {
-                            "the screen is shown on the device: the capture started again"
+                            "the capture started again"
                         } else {
                             "the monitor turned"
                         });
@@ -708,6 +682,55 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
                         touches.abort();
                         return Err(why);
                     }
+                }
+            }
+            _ = asking.asked.notified() => {
+                // Stopped before it started
+                if asking.cancel.load(Ordering::SeqCst) {
+                    continue;
+                }
+                let why_not = if !measures {
+                    Some("デバイスの Pinohub を更新してください")
+                } else if capture.is_none() {
+                    Some("デバイスの画面が表示されていません")
+                } else {
+                    None
+                };
+                if let Some(why) = why_not {
+                    report(Update::Diagnosis(Diagnosed::Failed(why)));
+                } else {
+                    if let Some(mut old) = capture.take() {
+                        let _ = old.child.kill().await;
+                    }
+                    settle.0.reset();
+                    report(Update::Diagnosis(Diagnosed::Running));
+                    super::desktop::step("measuring");
+                    let taken = measure_run::run(measure_run::Context {
+                        ffmpeg: &ffmpeg,
+                        encoder,
+                        fps: options.fps,
+                        mode,
+                        writer: &writer,
+                        input: &input,
+                        sayings: &mut sayings,
+                        open: &open,
+                        epoch,
+                        heard: &heard,
+                        reading: touches.abort_handle(),
+                        cancel: &asking.cancel,
+                    })
+                    .await;
+                    super::desktop::step("running");
+                    report(Update::Diagnosis(taken.outcome));
+                    // The capture of the use starts again, and then what the device did meanwhile is acted on
+                    let _ = said.send(Said::Again);
+                    if let Some(saying) = taken.saying {
+                        let _ = said.send(saying);
+                    }
+                }
+                if asking.own_use.load(Ordering::SeqCst) {
+                    super::log::line("the use was made for the diagnosis: it ends");
+                    break;
                 }
             }
             _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
@@ -751,6 +774,8 @@ pub async fn run(report: Report) -> Result<DeviceLeft, String> {
 pub(super) enum Said {
     Turned(bool),
     Visible(bool),
+    /// The capture of the use is to start again (the measurement had its own).
+    Again,
     // Of a measurement
     Pong(Exchange),
     Report(DeviceReport),
@@ -784,13 +809,13 @@ fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
 async fn send_pictures(writer: &Writer, cutter: &mut Pictures, data: &[u8], settle: &mut Settle) {
     for picture in cutter.push(data) {
         if writer
-            .write_all(&protocol::video(&picture.data))
+            .write_all(&protocol::video(&picture))
             .await
             .is_err()
         {
             break;
         }
-        settle.picture(Instant::now(), picture.data.len());
+        settle.picture(Instant::now(), picture.len());
     }
 }
 

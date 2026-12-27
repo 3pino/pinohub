@@ -504,7 +504,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 val measuring = tune?.takeIf { it.measuring }
                 val made = VideoDecoder(
                     holder.surface, config.width, config.height,
-                    lowLatencyKeys = measuring?.decoderKeys == true,
+                    lowLatencyKeys = !keysFailed,
                     records = if (measuring != null) records else null,
                 ) { activity.waitForPicture(false) }
                 decoder = made
@@ -512,7 +512,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 pts = 0
                 number = 0
                 frameStep = 1_000_000L / config.fps
-                val description = made.describe() + if (measuring?.decoderKeys == true) ", extra keys taken ${made.tookKeys}" else ""
+                val description = "${made.describe()}, low latency keys taken ${made.tookKeys}"
                 AppLog.i(TAG, description, change = true)
                 send(DisplayProtocol.info(description))
                 if (measuring != null) {
@@ -535,8 +535,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 }
                 try {
                     active.feed(picture, pts, seq, receivedNs)
-                    // With the extra keys, which only a measurement tries, the use goes on without this decoder:
-                    // the next size starts another
                     if (active.tookKeys && active.stuck) return giveUp("it gives nothing back")
                 } catch (e: Exception) {
                     if (!active.tookKeys) throw e
@@ -547,11 +545,19 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
+        /**
+         * A decoder that took the low-latency keys and then failed: the next one is made without them. It needs a
+         * picture to start from, which the PC sends with the size when a hidden screen is shown again, so the PC is
+         * told that this one was hidden and is shown.
+         */
         private fun giveUp(why: String) {
+            keysFailed = true
             val line = "the decoder fails with the low-latency keys: $why"
             AppLog.w(TAG, line)
             send(DisplayProtocol.info(line))
             releaseDecoder()
+            send(DisplayProtocol.visibility(false))
+            send(DisplayProtocol.visibility(true))
         }
 
         /** Why this screen closed the session (empty: it did not). */
@@ -653,6 +659,9 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     companion object {
         const val EXTRA_PORT = "port"
         private const val TAG = "DisplayActivity"
+
+        /** A decoder here failed after it took the low-latency keys: the ones after it are made without them. */
+        @Volatile private var keysFailed = false
 
         /** How long a tap of the measurement is down. */
         private const val TAP_MS = 50L

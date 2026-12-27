@@ -41,8 +41,6 @@ const MEASURE_TAP: u8 = 2;
 pub mod tune {
     /// Record the times of the pictures and put the times after the positions of the touches.
     pub const MEASURING: u8 = 1;
-    /// Ask the decoder for its low-latency modes.
-    pub const DECODER_KEYS: u8 = 2;
     /// Ask for the highest refresh rate of the screen.
     pub const MAX_REFRESH: u8 = 4;
     /// Take the touches at once in every other stroke, so that the two ways can be told apart.
@@ -198,15 +196,6 @@ pub fn parse_touch(payload: &[u8]) -> Option<Touch> {
     })
 }
 
-/// A picture of ffmpeg's output.
-#[derive(Debug, Clone, PartialEq, Eq)]
-pub struct Picture {
-    /// The Annex B access unit.
-    pub data: Vec<u8>,
-    /// When it was taken from the screen, in milliseconds after the first one.
-    pub time_ms: u32,
-}
-
 /// The pictures in ffmpeg's FLV output, each as an Annex B access unit. FLV says how long a picture is, so a
 /// picture goes out as soon as it is whole, and never before: a raw H.264 stream only shows where the next one
 /// starts, and ffmpeg writes a large picture in pieces that can be far apart on a busy PC.
@@ -231,7 +220,7 @@ impl Pictures {
     }
 
     /// Takes the next bytes of the stream; the pictures that are complete now.
-    pub fn push(&mut self, data: &[u8]) -> Vec<Picture> {
+    pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         self.buffer.extend_from_slice(data);
         let mut at = 0;
         let mut pictures = Vec::new();
@@ -250,8 +239,6 @@ impl Pictures {
                 break;
             }
             let body = &self.buffer[start..start + size];
-            // The low 24 bits of the time, then the high 8
-            let time_ms = u32::from_be_bytes([head[7], head[4], head[5], head[6]]);
             // A video tag: the codec, what the packet is, the composition time, the packet
             if kind == TAG_VIDEO && body.len() > 5 {
                 let packet = &body[5..];
@@ -261,13 +248,8 @@ impl Pictures {
                     0 if packet.len() > 4 && packet[0] == 1 => {
                         self.length_size = usize::from(packet[4] & 3) + 1;
                     }
-                    1 => pictures.push(Picture {
-                        data: match self.length_size {
-                            0 => packet.to_vec(),
-                            n => annex_b(packet, n),
-                        },
-                        time_ms,
-                    }),
+                    1 if self.length_size == 0 => pictures.push(packet.to_vec()),
+                    1 => pictures.push(annex_b(packet, self.length_size)),
                     _ => {}
                 }
             }
@@ -429,7 +411,7 @@ mod tests {
         stream.extend(picture(2));
         let mut pictures = Pictures::new();
         assert_eq!(
-            units(pictures.push(&stream)),
+            pictures.push(&stream),
             vec![expected(1), expected(2)]
         );
         // The end of the stream is not a picture
@@ -445,7 +427,7 @@ mod tests {
         let mut pictures = Pictures::new();
         let mut out = Vec::new();
         for piece in stream.chunks(3) {
-            out.extend(units(pictures.push(piece)));
+            out.extend(pictures.push(piece));
         }
         assert_eq!(out, vec![expected(1), expected(2)]);
     }
@@ -457,18 +439,7 @@ mod tests {
         body.extend_from_slice(&unit);
         let mut stream = flv_header();
         stream.extend(tag(9, &body));
-        assert_eq!(units(Pictures::new().push(&stream)), vec![unit.to_vec()]);
-    }
-
-    #[test]
-    fn the_time_of_a_picture_is_the_one_of_its_tag() {
-        let mut late = picture(1);
-        // 0x01020304 ms: the low 24 bits, then the high 8
-        late[4..8].copy_from_slice(&[0x02, 0x03, 0x04, 0x01]);
-        let mut stream = flv_header();
-        stream.extend(config_tag());
-        stream.extend(late);
-        assert_eq!(Pictures::new().push(&stream)[0].time_ms, 0x0102_0304);
+        assert_eq!(Pictures::new().push(&stream), vec![unit.to_vec()]);
     }
 
     #[test]
@@ -486,9 +457,5 @@ mod tests {
             vec![25, 0, 0, 0, 5, 2, 1, 2, 3, 4]
         );
         assert_eq!(bulk(3, true), vec![26, 0, 0, 0, 3, 1, 0, 0]);
-    }
-
-    fn units(pictures: Vec<Picture>) -> Vec<Vec<u8>> {
-        pictures.into_iter().map(|p| p.data).collect()
     }
 }

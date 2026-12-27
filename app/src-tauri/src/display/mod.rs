@@ -1,13 +1,14 @@
 //! A device on USB as an extra screen of this PC (development/display.md). Windows now; Wayland after.
 //!
 //! The steps are in `session` (Windows). This module keeps the state the screen shows and the commands:
-//! `display_status`, `display_start`, `display_stop`, `display_options`, `display_dialog_requested`.
+//! `display_status`, `display_start`, `display_stop`, `display_diagnose`, `display_diagnose_stop`, `display_options`,
+//! `display_dialog_requested`.
 //!
 //! - `protocol`: what goes over the USB cable (the Kotlin side is `display/DisplayProtocol.kt`)
 //! - `options`: the size and the rate of the picture, as the user chose them
 //! - `touch`, `inject`: the touches of the device as the PC's mouse
 //! - `settle`, `repaint`: the last picture of a change is made again until it is sharp
-//! - `measure`, `measure_run`, `canvas`: the measurement of the delay that a beta takes by itself
+//! - `measure`, `measure_run`, `canvas`: the measurement of the delay, when the user asks for a diagnosis
 //! - `encoder`: ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
 //! - `vdd`: the virtual monitor (the Virtual Display Driver)
 //! - `usb`, `offer`, `toast`: the question, when a device with USB debugging is joined, whether it is to be the
@@ -63,6 +64,27 @@ pub enum Update {
     Progress(u8),
     /// The device is the PC's screen now.
     Running(String),
+    /// Where the diagnosis that was asked for is.
+    Diagnosis(Diagnosed),
+}
+
+/// The diagnosis of the delay that the user asked for, as the session says it.
+pub enum Diagnosed {
+    Running,
+    Done,
+    Cancelled,
+    /// Why there is no result.
+    Failed(&'static str),
+}
+
+/// The user's asking for a diagnosis, from the commands to the session that goes.
+#[derive(Default)]
+pub struct Asking {
+    pub asked: tokio::sync::Notify,
+    /// The user stopped it.
+    pub cancel: AtomicBool,
+    /// The use was made for the diagnosis: it ends with it.
+    pub own_use: AtomicBool,
 }
 
 /// What the screen shows.
@@ -80,6 +102,13 @@ pub struct Status {
     /// The addresses, on the tailnet, of the devices that are on the cable and have said who they are: the lists of
     /// devices show the button for an extra screen on those only.
     pub joined: Vec<String>,
+    /// The delay can be diagnosed on this PC.
+    pub diagnosable: bool,
+    /// The diagnosis of the delay (「拡張画面の診断」): `off`, `preparing` (the use is being made ready for it),
+    /// `running`, `done`, `error`.
+    pub diagnosis: &'static str,
+    /// `diagnosis` is `error`: why.
+    pub diagnosis_error: String,
 }
 
 impl Status {
@@ -90,6 +119,10 @@ impl Status {
             message: message.into(),
             progress: if state == "running" { 100 } else { 0 },
             joined: Vec::new(),
+            // The measurement is made of Windows parts (`measure_run`, `canvas`)
+            diagnosable: cfg!(windows),
+            diagnosis: "off",
+            diagnosis_error: String::new(),
         }
     }
 }
@@ -100,6 +133,20 @@ struct Inner {
     stop: Option<watch::Sender<bool>>,
     /// Which session the status belongs to: a late end of an old one does not overwrite a new one.
     generation: u64,
+    /// The state of the diagnosis and why it failed (apart from `status`, which the session replaces as it goes).
+    diagnosis: (&'static str, String),
+    /// Of the session that is going.
+    asking: Arc<Asking>,
+}
+
+impl Inner {
+    fn diagnosing(&self) -> bool {
+        matches!(self.diagnosis.0, "preparing" | "running")
+    }
+
+    fn diagnosed(&mut self, state: &'static str, why: impl Into<String>) {
+        self.diagnosis = (state, why.into());
+    }
 }
 
 #[derive(Clone)]
@@ -123,6 +170,8 @@ impl Display {
                 status: Status::new("off", ""),
                 stop: None,
                 generation: 0,
+                diagnosis: ("off", String::new()),
+                asking: Arc::default(),
             })),
             joined: control::Joined::default(),
             app: Arc::default(),
@@ -130,7 +179,13 @@ impl Display {
     }
 
     pub fn status(&self) -> Status {
-        let mut status = self.inner.lock().unwrap().status.clone();
+        let mut status = {
+            let inner = self.inner.lock().unwrap();
+            let mut status = inner.status.clone();
+            status.diagnosis = inner.diagnosis.0;
+            status.diagnosis_error.clone_from(&inner.diagnosis.1);
+            status
+        };
         status.joined = self.joined.addresses();
         status
     }
@@ -153,6 +208,15 @@ impl Display {
         if inner.generation != generation {
             return;
         }
+        if let Update::Diagnosis(diagnosed) = update {
+            match diagnosed {
+                Diagnosed::Running => inner.diagnosed("running", ""),
+                Diagnosed::Done => inner.diagnosed("done", ""),
+                Diagnosed::Cancelled => inner.diagnosed("off", ""),
+                Diagnosed::Failed(why) => inner.diagnosed("error", why),
+            }
+            return;
+        }
         let status = &mut inner.status;
         match update {
             Update::Step(text) => {
@@ -165,6 +229,50 @@ impl Display {
                 }
             }
             Update::Running(device) => *status = Status::new("running", device),
+            // Taken above
+            Update::Diagnosis(_) => {}
+        }
+    }
+
+    /// Diagnoses the delay, making the use first when none goes (it ends with the diagnosis then).
+    pub fn diagnose(&self) {
+        let own = self.inner.lock().unwrap().stop.is_none();
+        if own {
+            self.start();
+        }
+        let mut inner = self.inner.lock().unwrap();
+        if inner.diagnosing() {
+            return;
+        }
+        if inner.stop.is_none() {
+            // It could not even start
+            let why = inner.status.message.clone();
+            inner.diagnosed("error", why);
+            return;
+        }
+        inner.diagnosed("preparing", "");
+        inner.asking.cancel.store(false, Ordering::SeqCst);
+        inner.asking.own_use.store(own, Ordering::SeqCst);
+        inner.asking.asked.notify_one();
+    }
+
+    /// The user stops the diagnosis. The use that was made for it ends too.
+    pub fn diagnose_stop(&self) {
+        let end_use = {
+            let mut inner = self.inner.lock().unwrap();
+            if !inner.diagnosing() {
+                return;
+            }
+            inner.asking.cancel.store(true, Ordering::SeqCst);
+            // While it runs, the session says when it has stopped
+            let waiting = inner.diagnosis.0 == "preparing";
+            if waiting {
+                inner.diagnosed("off", "");
+            }
+            waiting && inner.asking.own_use.load(Ordering::SeqCst)
+        };
+        if end_use {
+            self.stop();
         }
     }
 
@@ -182,7 +290,7 @@ impl Display {
         // The question whether to start is answered
         toast::hide();
         let (stop, mut stopped) = watch::channel(false);
-        let generation = {
+        let (generation, asking) = {
             let mut inner = self.inner.lock().unwrap();
             if inner.stop.is_some() {
                 return;
@@ -190,7 +298,9 @@ impl Display {
             inner.generation += 1;
             inner.stop = Some(stop);
             inner.status = Status::new("preparing", "準備中");
-            inner.generation
+            inner.diagnosed("off", "");
+            inner.asking = Arc::default();
+            (inner.generation, inner.asking.clone())
         };
         let display = self.clone();
         // An update asks before it ends the use
@@ -206,7 +316,7 @@ impl Display {
             };
             // Stopping drops the session, which undoes what it set up
             let result = tokio::select! {
-                result = session::run(report) => Some(result),
+                result = session::run(report, asking) => Some(result),
                 _ = stopped.changed() => {
                     log::line("stopped on this PC (the dialog, or the app ends)");
                     None
@@ -219,12 +329,27 @@ impl Display {
                 }
                 _ => Status::new("off", ""),
             };
-            let mut inner = display.inner.lock().unwrap();
-            if inner.generation == generation {
-                inner.status = status;
-                inner.stop = None;
-            }
+            display.ended(generation, status);
         });
+    }
+
+    /// The session `generation` ended by itself, which leaves `status`.
+    fn ended(&self, generation: u64, status: Status) {
+        let mut inner = self.inner.lock().unwrap();
+        if inner.generation != generation {
+            return;
+        }
+        // A diagnosis that the session did not finish
+        if inner.diagnosing() {
+            let why = if status.state == "error" {
+                status.message.clone()
+            } else {
+                "デバイスとの接続が切れました".to_string()
+            };
+            inner.diagnosed("error", why);
+        }
+        inner.status = status;
+        inner.stop = None;
     }
 
     #[cfg(not(windows))]
@@ -241,6 +366,9 @@ impl Display {
             // The status is final now: the session's end must not bring the old one back
             inner.generation += 1;
             inner.status = Status::new("off", "");
+            if inner.diagnosing() {
+                inner.diagnosed("off", "");
+            }
         }
     }
 
@@ -272,6 +400,16 @@ pub fn display_start(display: State<'_, Display>, options: Option<Chosen>) -> Re
             Ok(())
         }
     }
+}
+
+#[tauri::command]
+pub fn display_diagnose(display: State<'_, Display>) {
+    display.diagnose();
+}
+
+#[tauri::command]
+pub fn display_diagnose_stop(display: State<'_, Display>) {
+    display.diagnose_stop();
 }
 
 /// The user answered the toast: the dialog is to be opened. The window may not be there yet (it is made again
@@ -391,6 +529,88 @@ mod tests {
         assert_eq!(display.status().state, "off");
         display.set(2, Status::new("running", "device"));
         assert_eq!(display.status().state, "running");
+    }
+
+    /// A use that goes, without its session.
+    fn going() -> (Display, watch::Receiver<bool>) {
+        let display = Display::new();
+        let (stop, stopped) = watch::channel(false);
+        {
+            let mut inner = display.inner.lock().unwrap();
+            inner.stop = Some(stop);
+            inner.generation = 1;
+            inner.status = Status::new("running", "device");
+        }
+        (display, stopped)
+    }
+
+    #[test]
+    fn the_diagnosis_is_told_apart_from_the_use() {
+        let (display, stopped) = going();
+        display.diagnose();
+        assert_eq!(display.status().diagnosis, "preparing");
+        display.apply(1, Update::Diagnosis(Diagnosed::Running));
+        display.apply(1, Update::Running("device".into()));
+        let status = display.status();
+        assert_eq!((status.state, status.diagnosis), ("running", "running"));
+        display.apply(1, Update::Diagnosis(Diagnosed::Failed("why")));
+        let status = display.status();
+        assert_eq!(
+            (status.diagnosis, status.diagnosis_error.as_str()),
+            ("error", "why")
+        );
+        display.diagnose();
+        display.apply(1, Update::Diagnosis(Diagnosed::Done));
+        assert_eq!(display.status().diagnosis, "done");
+        // The use that was there before it stays
+        assert!(!*stopped.borrow());
+    }
+
+    #[test]
+    fn stopping_a_diagnosis_ends_the_use_only_when_it_was_made_for_it() {
+        let (display, stopped) = going();
+        display.diagnose();
+        display.diagnose_stop();
+        assert_eq!(display.status().diagnosis, "off");
+        assert!(!*stopped.borrow());
+
+        display.diagnose();
+        display.apply(1, Update::Diagnosis(Diagnosed::Running));
+        display.diagnose_stop();
+        // The session says when it has stopped
+        assert_eq!(display.status().diagnosis, "running");
+        display.apply(1, Update::Diagnosis(Diagnosed::Cancelled));
+        assert_eq!(display.status().diagnosis, "off");
+        assert!(!*stopped.borrow());
+
+        let (display, stopped) = going();
+        display.diagnose();
+        display
+            .inner
+            .lock()
+            .unwrap()
+            .asking
+            .own_use
+            .store(true, Ordering::SeqCst);
+        display.diagnose_stop();
+        assert!(*stopped.borrow());
+        assert_eq!(display.status().state, "off");
+    }
+
+    #[test]
+    fn a_use_that_ends_takes_the_diagnosis_with_it() {
+        let (display, _stopped) = going();
+        display.diagnose();
+        display.ended(1, Status::new("off", ""));
+        let status = display.status();
+        assert_eq!(
+            (status.diagnosis, status.diagnosis_error.as_str()),
+            ("error", "デバイスとの接続が切れました")
+        );
+        let (display, _stopped) = going();
+        display.diagnose();
+        display.stop();
+        assert_eq!(display.status().diagnosis, "off");
     }
 
     #[test]
