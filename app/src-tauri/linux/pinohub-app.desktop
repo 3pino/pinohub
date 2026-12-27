@@ -1,12 +1,15 @@
 [Desktop Entry]
 # KDE（Wayland）は、ウィンドウの app_id（実行ファイル名 pinohub-app）と同じ名前の .desktop から、ウィンドウのアイコンを引く。
 # 本体の pinohub.desktop（Tauri が作る）は名前が違うため、同じ中身の項目を、メニューには出さずに足す。
+# 拡張画面（src/display/linux）: KWin は、実行ファイルが同じ .desktop の X-KDE-Wayland-Interfaces を見て、仮想モニターと
+# 指の入力を、この画面を出さない形で許す。Exec は絶対パスで書く（名前だけの Exec とは照合されない）。
 Categories=Utility;
 Comment=pinohub
-Exec=pinohub-app
+Exec=/usr/bin/pinohub-app
 StartupWMClass=pinohub-app
 Icon=pinohub-app
 Name=pinohub
 NoDisplay=true
 Terminal=false
 Type=Application
+X-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_kwin_fake_input

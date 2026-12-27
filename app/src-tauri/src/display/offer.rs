@@ -1,7 +1,8 @@
 //! Asking whether a device that was just joined is to be the extra screen. When a device with USB debugging is
-//! joined to this PC (Windows gives it an ADB interface: [`super::usb`]):
+//! joined to this PC (it has an ADB interface: [`super::usb`]):
 //!
-//! - this PC shows a toast ([`super::toast`]); a click opens the dialog ([`super::request_dialog`])
+//! - this PC shows a toast ([`super::toast`]; a notification on Linux); a click opens the dialog
+//!   ([`super::request_dialog`])
 //! - the device gets a notification: this PC makes its control port ([`super::control`]) reachable on the device with
 //!   `adb reverse` and tells Pinohub there with `adb shell am broadcast`; Pinohub posts the notification, and the
 //!   dialog of the device asks this PC over that port
@@ -12,6 +13,11 @@
 //! The toast goes when the cable is taken out, or when a use starts. The device's notification goes with the line
 //! to this PC (the device sees it end).
 
+#[cfg(target_os = "linux")]
+use super::linux::notify as question;
+#[cfg(windows)]
+use super::toast as question;
+
 use super::adb::Adb;
 use super::{tools, usb, Display};
 use std::time::{Duration, Instant};
@@ -20,7 +26,7 @@ use tauri::{AppHandle, Manager};
 /// How often the interfaces are looked at.
 const LOOK: Duration = Duration::from_millis(1500);
 
-/// How long the device may take to be ready (adb sees it a moment after Windows does; it may ask to allow this PC).
+/// How long the device may take to be ready (adb sees it a moment after the OS does; it may ask to allow this PC).
 const DEVICE_READY: Duration = Duration::from_secs(25);
 
 /// Watches for devices joined and taken out.
@@ -55,15 +61,18 @@ fn arrived(app: &AppHandle, control_port: Option<u16>) {
     if busy {
         return;
     }
-    #[cfg(windows)]
-    super::toast::show(app);
+    question::show(app);
     tell_in_background(control_port, true, true);
 }
 
 fn gone() {
     super::log::line("the last device with USB debugging was taken out");
-    #[cfg(windows)]
-    super::toast::hide();
+    answered();
+}
+
+/// The question is answered (or there is nothing to ask of): what asked goes.
+pub fn answered() {
+    question::hide();
 }
 
 fn tell_in_background(control_port: Option<u16>, notify: bool, take_adb: bool) {

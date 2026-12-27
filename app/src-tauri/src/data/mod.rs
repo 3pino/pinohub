@@ -161,7 +161,7 @@ impl Layout {
     }
 
     /// Why the last use of the extra screen ended in an error.
-    #[cfg(any(windows, test))]
+    #[cfg(any(windows, target_os = "linux", test))]
     pub fn display_last_error(&self) -> PathBuf {
         match &self.unified {
             Some(app) => app.logs_dir().join("display-last-error.txt"),

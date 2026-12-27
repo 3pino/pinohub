@@ -1,5 +1,5 @@
-//! Whether a device with USB debugging is joined to this PC. Windows gives such a device an "ADB interface" (the
-//! one adb itself looks for), and it is there only while the cable is in and debugging is on. Asking for it needs
+//! Whether a device with USB debugging is joined to this PC. Such a device has an "ADB interface" (the one adb
+//! itself looks for), and it is there only while the cable is in and debugging is on. Asking the OS for it needs
 //! neither adb nor its server.
 
 /// What the look at the interfaces found, compared with the look before.
@@ -62,9 +62,38 @@ pub fn adb_interfaces() -> Vec<String> {
     }
 }
 
+/// The ADB interfaces that are there now (`1-2:1.1 HA2PPYVH`: where it is plugged in, and the device's number).
 #[cfg(not(windows))]
 pub fn adb_interfaces() -> Vec<String> {
-    Vec::new()
+    interfaces_in(std::path::Path::new("/sys/bus/usb/devices"))
+}
+
+/// [adb_interfaces] of the devices that `root` lists, as sysfs does.
+#[cfg(not(windows))]
+fn interfaces_in(root: &std::path::Path) -> Vec<String> {
+    let read = |path: std::path::PathBuf| {
+        std::fs::read_to_string(path)
+            .map(|text| text.trim().to_string())
+            .unwrap_or_default()
+    };
+    let Ok(entries) = std::fs::read_dir(root) else {
+        return Vec::new();
+    };
+    let mut found: Vec<String> = entries
+        .filter_map(|entry| {
+            let name = entry.ok()?.file_name().into_string().ok()?;
+            // An interface is `<device>:<configuration>.<interface>`
+            let (device, _) = name.split_once(':')?;
+            let is = |file: &str, value: &str| read(root.join(&name).join(file)) == value;
+            // adb's class, subclass and protocol (adb.h: ADB_CLASS, ADB_SUBCLASS, ADB_PROTOCOL)
+            let adb = is("bInterfaceClass", "ff")
+                && is("bInterfaceSubClass", "42")
+                && is("bInterfaceProtocol", "01");
+            adb.then(|| format!("{name} {}", read(root.join(device).join("serial"))))
+        })
+        .collect();
+    found.sort();
+    found
 }
 
 /// The strings of a list that ends each with a 0 and the whole with another.
@@ -95,6 +124,32 @@ mod tests {
         assert_eq!(change(&[], &[]), Change::Nothing);
         // A device that left and another that came in the same moment is an arrival
         assert_eq!(change(&list(&["a"]), &list(&["b"])), Change::Arrived);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn the_adb_interfaces_are_found_by_their_class() {
+        let root = std::env::temp_dir().join(format!("pinohub-usb-{}", std::process::id()));
+        let put = |dir: &str, files: &[(&str, &str)]| {
+            std::fs::create_dir_all(root.join(dir)).unwrap();
+            for (name, value) in files {
+                std::fs::write(root.join(dir).join(name), format!("{value}\n")).unwrap();
+            }
+        };
+        let interface = |class: &'static str, subclass: &'static str| {
+            [
+                ("bInterfaceClass", class),
+                ("bInterfaceSubClass", subclass),
+                ("bInterfaceProtocol", "01"),
+            ]
+        };
+        put("1-2", &[("serial", "HA2PPYVH")]);
+        put("1-2:1.0", &interface("ff", "ff"));
+        put("1-2:1.1", &interface("ff", "42"));
+        put("1-3:1.0", &interface("08", "06"));
+        assert_eq!(interfaces_in(&root), list(&["1-2:1.1 HA2PPYVH"]));
+        std::fs::remove_dir_all(&root).unwrap();
+        assert!(interfaces_in(&root).is_empty());
     }
 
     #[test]

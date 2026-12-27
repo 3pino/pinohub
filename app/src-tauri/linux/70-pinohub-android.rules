@@ -1,0 +1,3 @@
+# Pinohub: 拡張画面の adb が、USB デバッグを有効にした Android デバイスを開けるようにする。付けるのは、画面でログインしている
+# ユーザー（uaccess）。開けるのは ADB のインターフェース（class ff, subclass 42, protocol 01）を持つデバイスのみ。
+SUBSYSTEM=="usb", ENV{DEVTYPE}=="usb_device", ENV{ID_USB_INTERFACES}=="*:ff4201:*", TAG+="uaccess"

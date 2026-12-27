@@ -75,6 +75,20 @@ tempfile = "3"
 # Linux: 仕組みの無い版のアプリを SIGTERM で終了し、自分のプロセスを見分ける（src/apps/linux.rs）
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# 拡張画面（KDE の Wayland、src/display/linux）。ビルドには libgstreamer1.0-dev と libgstreamer-plugins-base1.0-dev が要る
+# KWin の仮想モニターとタッチ
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+# 画面の取り込みとエンコード
+gstreamer = "0.24"
+gstreamer-app = "0.24"
+# ペン（uinput の仮想ペンタブレット）
+evdev = "0.13"
+# KWin の入力デバイスの設定と、通知
+zbus = "5"
+# adb（Google の platform-tools の zip）の展開
+zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
 
 # 起動しているアプリとの受け渡し（名前付きパイプを、この利用者だけに開く）
 # Win32_System_RemoteDesktop: 起動中のアプリが、この利用者のセッションのものかの確認（src/apps/windows.rs）

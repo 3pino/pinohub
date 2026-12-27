@@ -7,7 +7,7 @@ mod data;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
-// A device on USB as an extra screen of this PC (Windows now; the device side is the Kotlin plugin's display/).
+// A device on USB as an extra screen of this PC (Windows and KDE; the device side is the Kotlin plugin's display/).
 #[cfg(any(windows, target_os = "linux"))]
 mod display;
 // Pinohub Sync: folders of this PC kept the same as folders of the server's share (development/sync.md).
@@ -159,6 +159,7 @@ pub fn run() {
             display::display_diagnose_stop,
             display::display_options,
             display::display_dialog_requested,
+            display::display_pen_permit,
             server::server_status,
             server::set_server,
             server::server_test,

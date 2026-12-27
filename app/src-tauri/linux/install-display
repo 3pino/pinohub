@@ -1,0 +1,10 @@
+#!/bin/sh
+# Pinohub の拡張画面が使うソフトで、足りないものを入れる（src/display/linux/setup.rs）。パッケージの「推奨」と同じ
+# もの。アプリ内の更新（dpkg -i）は「推奨」を入れないので、使うときに呼ぶ。
+export DEBIAN_FRONTEND=noninteractive
+apt="apt-get -o DPkg::Lock::Timeout=120 install -y"
+packages="gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-bad va-driver-all"
+# 古いインストールのパッケージの一覧には、今の版が無いことがある
+$apt $packages || { apt-get update && $apt $packages; } || exit 1
+# VA の部品は、新しい Ubuntu では別のパッケージ。古い版には無い
+$apt gstreamer1.0-plugins-extra || true

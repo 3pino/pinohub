@@ -1,5 +1,5 @@
-//! The two programs the display uses, taken at the first use: adb (Google's platform-tools) and ffmpeg (BtbN's
-//! builds). They are not in the installer: ffmpeg alone is about 90 MB. Each is checked and put in
+//! The programs the display uses, taken at the first use: adb (Google's platform-tools) and, on Windows, ffmpeg
+//! (BtbN's builds). They are not in the installer: ffmpeg alone is about 90 MB. Each is checked and put in
 //! `~/.3pino-works/pinohub/tools/display/` (development/data.md).
 //!
 //! - adb: Google's download has no checksum to check against, so it is taken over HTTPS from Google as it is.
@@ -11,7 +11,12 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 use tokio::io::AsyncWriteExt;
 
+#[cfg(windows)]
 const ADB_URL: &str = "https://dl.google.com/android/repository/platform-tools-latest-windows.zip";
+#[cfg(not(windows))]
+const ADB_URL: &str = "https://dl.google.com/android/repository/platform-tools-latest-linux.zip";
+
+const ADB_EXE: &str = if cfg!(windows) { "adb.exe" } else { "adb" };
 const FFMPEG_NAME: &str = "ffmpeg-n8.1-latest-win64-gpl-shared-8.1.zip";
 const FFMPEG_BASE: &str = "https://github.com/BtbN/FFmpeg-Builds/releases/download/latest";
 
@@ -20,7 +25,7 @@ pub fn dir() -> Option<PathBuf> {
 }
 
 pub fn adb_exe(dir: &Path) -> PathBuf {
-    dir.join("adb").join("adb.exe")
+    dir.join("adb").join(ADB_EXE)
 }
 
 pub fn ffmpeg_exe(dir: &Path) -> PathBuf {
@@ -100,8 +105,21 @@ async fn text(url: &str) -> Result<String, String> {
         .map_err(|e| format!("ダウンロードできません（{e}）"))
 }
 
+/// Unpacks a zip into [to], without its top folder. The programs stay ones that can be run.
+#[cfg(not(windows))]
+fn extract(zip: &Path, to: &Path) -> Result<(), String> {
+    let failed = |e: &dyn std::fmt::Display| format!("zip を展開できません（{e}）");
+    let file = std::fs::File::open(zip).map_err(|e| failed(&e))?;
+    zip::ZipArchive::new(file)
+        .and_then(|mut archive| {
+            archive.extract_unwrapped_root_dir(to, zip::read::root_dir_common_filter)
+        })
+        .map_err(|e| failed(&e))
+}
+
 /// Unpacks a zip into [to], without its top folder (Windows 10 and later have `tar`, which reads zip and is far
 /// quicker than PowerShell's `Expand-Archive`).
+#[cfg(windows)]
 fn extract(zip: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("フォルダを作成できません（{e}）"))?;
     let system = std::env::var_os("SystemRoot").map(PathBuf::from);
@@ -118,7 +136,6 @@ fn extract(zip: &Path, to: &Path) -> Result<(), String> {
         .arg("--strip-components")
         .arg("1")
         .stdin(std::process::Stdio::null());
-    #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
         command.creation_flags(super::CREATE_NO_WINDOW);
@@ -213,7 +230,7 @@ mod tests {
     #[test]
     fn the_programs_are_where_the_unpack_leaves_them() {
         let dir = Path::new("base");
-        assert_eq!(adb_exe(dir), Path::new("base").join("adb").join("adb.exe"));
+        assert_eq!(adb_exe(dir), Path::new("base").join("adb").join(ADB_EXE));
         assert_eq!(
             ffmpeg_exe(dir),
             Path::new("base")

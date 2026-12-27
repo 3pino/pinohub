@@ -9,7 +9,8 @@ use super::measure::{
     self, DeviceReport, Exchange, Frame, Phase, Run, Setting, Tap, Variant, TOOL_TAP,
 };
 use super::protocol::{self, tune, Pictures};
-use super::session::{blocking, start_capture, Capture, Said, Writer};
+use super::session::{blocking, Said, Writer};
+use super::windows::{start_capture, Capture};
 use super::{vdd, Diagnosed};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};

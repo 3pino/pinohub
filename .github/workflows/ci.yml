@@ -211,7 +211,8 @@ jobs:
           rust-workspaces: |
             crates/cli -> target
             app/src-tauri -> target
-          linux-packages: libayatana-appindicator3-dev
+          # GStreamer: 拡張画面の取り込み（src/display/linux）
+          linux-packages: libayatana-appindicator3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           rust-components: clippy
       # 他のアプリのインストール・更新（src-tauri/src/apps）の試験。GitHub に触れるものは --ignored なので走らない
       - run: cargo test --locked

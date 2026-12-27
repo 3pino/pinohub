@@ -17,11 +17,13 @@
   // The devices of the tailnet, this one first, all shown. Each has a copy menu. The pencil opens Tailscale's
   // admin console (asks first: it leaves the app); not offered with another control server. The device that is on
   // the USB cable (a PC: an Android device; an Android device: a PC) has a button for an extra screen left of copy.
+  // A PC that cannot have an extra screen says so under the list while an Android device is on its cable.
   let { devices, console: consoleLink = true }: { devices: Device[]; console?: boolean } = $props();
 
-  // Whether this one can do it (a PC: Windows), and the addresses of the devices on the cable; looked at now and then
+  // Whether this one can do it, and the addresses of the devices on the cable; looked at now and then
   let screenSupported = $state(false);
   let onCable = $state<string[]>([]);
+  let cabled = $state(false);
   onMount(() => {
     const look = () =>
       native
@@ -29,6 +31,7 @@
         .then((s) => {
           screenSupported = s.supported;
           onCable = s.joined ?? [];
+          cabled = s.cabled ?? false;
         })
         .catch(() => {});
     void look();
@@ -98,6 +101,9 @@
       </tbody>
     </table>
   </div>
+  {#if cabled}
+    <SettingRow name="拡張画面" description="未対応" icon={MonitorSmartphone} />
+  {/if}
 {/if}
 
 <style>
