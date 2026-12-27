@@ -377,7 +377,7 @@ pub fn converge(rig: &Rig, devices: &mut [&mut Device]) {
                 .collect();
             for device in devices.iter() {
                 let (files, dirs) = tree(&device.root);
-                assert_eq!(files, share, "files of {}", device.name);
+                assert_eq!(files, share, "files of {}: {last:#?}", device.name);
                 assert_eq!(dirs, folders, "folders of {}", device.name);
             }
             return;
