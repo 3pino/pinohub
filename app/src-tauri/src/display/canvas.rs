@@ -584,6 +584,9 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::display::inject::Input;
+    use crate::display::protocol::{Touch, TouchAction};
+    use crate::display::vdd::Monitor;
     use windows_sys::Win32::UI::WindowsAndMessaging::{FindWindowW, PostMessageW};
 
     fn next(canvas: &mut Canvas) -> Event {
@@ -641,5 +644,33 @@ mod tests {
             assert!(matches!(next(&mut canvas), Event::Touched { .. }));
             assert!(matches!(next(&mut canvas), Event::Painted { .. }));
         }
+
+        // A finger that comes down and does not move is there before the first `KEEP_ALIVE` (100 ms): Windows
+        // holds it back until a frame follows (`inject`). Here, not in a test of its own: one test screen at a time
+        let input = Input::new(&Monitor {
+            name: String::new(),
+            output_index: 0,
+            left: 0,
+            top: 0,
+            width: 800,
+            height: 600,
+        });
+        std::thread::sleep(Duration::from_millis(200));
+        while canvas.events.try_recv().is_ok() {}
+        let finger = |action| Touch {
+            action,
+            pointer: 0,
+            x: 32768,
+            y: 32768,
+        };
+        let down_at = Instant::now();
+        input.touch(finger(TouchAction::Down));
+        assert!(matches!(
+            next(&mut canvas),
+            Event::Touched { down: true, .. }
+        ));
+        let took = down_at.elapsed();
+        input.touch(finger(TouchAction::Up));
+        assert!(took < Duration::from_millis(80), "the finger came after {took:?}");
     }
 }
