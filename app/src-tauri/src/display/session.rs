@@ -805,7 +805,7 @@ mod tests {
     fn a_ready_device_is_used_at_once() {
         let ready = listed("device");
         assert_eq!(
-            next_step(&[ready.clone()], secs(0), false),
+            next_step(std::slice::from_ref(&ready), secs(0), false),
             Next::Use(ready)
         );
     }

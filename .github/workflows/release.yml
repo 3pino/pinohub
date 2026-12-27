@@ -86,6 +86,10 @@ jobs:
           test -z "$(getcap /usr/bin/pinohub-core)"
           sudo -u nobody test ! -x /usr/lib/pinohub/pinohub-core
           test -r /usr/share/polkit-1/rules.d/50-pinohub.rules
+          test -r /usr/share/polkit-1/actions/dev.pinohub.app.policy
+          test -r /usr/lib/udev/rules.d/70-pinohub-android.rules
+          test -x /usr/lib/pinohub/permit-pen
+          test -x /usr/lib/pinohub/install-display
           test -x /usr/bin/pinohub-app
           test -x /usr/bin/3pino-works
           test "$(stat -c %s /usr/bin/3pino-works)" -ge 100000
