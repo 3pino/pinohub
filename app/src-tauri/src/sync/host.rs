@@ -22,8 +22,9 @@ use pinohub_sync_core::protocol::{
     Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
-    check_new_root, preview_listed, AddError, Engine, EngineConfig, EngineError, Interrupt,
-    JoinChoice, Observer, Preview, Remote, RemoteError, Runner, Status, Step, SyncReport, Triggers,
+    check_new_root, preview_listed, AddError, Engine, EngineConfig, EngineError, Gate, Hold,
+    Interrupt, JoinChoice, Observer, Preview, Remote, RemoteError, Runner, Status, Step,
+    SyncReport, Triggers,
 };
 use serde::{Deserialize, Serialize};
 
@@ -50,6 +51,7 @@ const REFUSED_FOLDER: &str = "このフォルダは同期できません";
 const BAD_PATTERN: &str = "指定が正しくありません";
 const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
+const NO_ACCESS: &str = "権限が必要";
 const UNREADABLE: &str = "同期の設定を読み込めません";
 
 /// Told after anything the view shows may have changed. Called from the engines' threads.
@@ -69,6 +71,10 @@ pub(crate) struct Options {
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
     pub changed: Changed,
+    /// What holds the cycles back (Android: the permission and the network).
+    pub gate: Gate,
+    /// Synchronise after the computer slept (a PC; Android has its own triggers).
+    pub after_sleep: bool,
 }
 
 struct Folder {
@@ -87,7 +93,6 @@ struct Folder {
 struct Inner {
     options: Options,
     store: Store,
-    started_ms: i64,
     folders: Mutex<Vec<Arc<Folder>>>,
     /// Adding, one at a time.
     editing: Mutex<()>,
@@ -383,7 +388,7 @@ fn apply(live: &mut Live, result: &Result<SyncReport, EngineError>) -> bool {
 }
 
 /// What a cycle which came through changes of a folder's record; whether it is to be saved. 「最終同期」 is that of a
-/// cycle which left nothing to do (`complete`), so that what fails every time is noticed after a day.
+/// cycle which left nothing to do (`complete`), so that it does not say so while something fails every time.
 fn note_cycle(record: &mut Record, complete: bool, server: &str, now: i64) -> bool {
     // The same server under another address: it has the folder
     let moved = !server.is_empty() && record.server != server;
@@ -416,6 +421,7 @@ fn log_line(status: &Status) -> Option<&'static str> {
         Status::RemoteFolderMissing => Some("a folder is missing on the server"),
         Status::DiskFull => Some("not enough space"),
         Status::UpgradeRequired => Some("the server speaks another version of the protocol"),
+        Status::Held(Hold::NoAccess) => Some("the access to all files is not granted"),
         Status::Failed(_) => Some("a cycle failed"),
         Status::NeedsConfirm(_) => Some("a large change waits for a person"),
         _ => None,
@@ -640,6 +646,7 @@ impl Inner {
     fn config(&self, id: &str, root: &Path) -> EngineConfig {
         let mut config = EngineConfig::new(id, root, self.store.state_db(id), &self.options.device);
         config.quiet = self.options.quiet;
+        config.gate = self.options.gate.clone();
         config
     }
 
@@ -863,9 +870,9 @@ impl Inner {
         self.changed();
     }
 
-    /// Notices that the PC slept, and tells now and then that a folder may have become stale.
+    /// Notices that the PC slept.
     fn tick(self: &Arc<Self>) {
-        if self.ticking.swap(true, Ordering::SeqCst) {
+        if !self.options.after_sleep || self.ticking.swap(true, Ordering::SeqCst) {
             return;
         }
         let weak = Arc::downgrade(self);
@@ -879,12 +886,8 @@ impl Inner {
                 let now = SystemTime::now();
                 let woke = slept(now.duration_since(wall).unwrap_or_default());
                 wall = now;
-                let host = SyncHost { inner };
                 if woke {
-                    host.woke();
-                }
-                if !host.inner.all().is_empty() {
-                    host.inner.changed();
+                    SyncHost { inner }.sync_now(None);
                 }
             }
         });
@@ -900,7 +903,6 @@ impl SyncHost {
         let inner = Arc::new(Inner {
             options,
             store,
-            started_ms: now_ms(),
             folders: Mutex::default(),
             editing: Mutex::default(),
             registered: Mutex::default(),
@@ -914,18 +916,9 @@ impl SyncHost {
         Self { inner }
     }
 
-    /// The PC woke: the folders are synchronised, and are not called stale before that had its time.
-    pub fn woke(&self) {
-        for folder in self.inner.all() {
-            lock(&folder.live).fresh_ms = now_ms();
-        }
-        self.sync_now(None);
-    }
-
     pub fn view(&self) -> SyncView {
         self.inner.retry_load();
         let url = self.inner.options.server.url();
-        let now = now_ms();
         let folders: Vec<_> = self
             .inner
             .all()
@@ -948,8 +941,6 @@ impl SyncHost {
                     },
                     &url,
                     self.inner.options.home.as_deref(),
-                    now,
-                    self.inner.started_ms,
                 )
             })
             .collect();
@@ -979,18 +970,38 @@ impl SyncHost {
                     |at| format!("{} s ago", (now - at) / 1000),
                 );
                 format!(
-                    "folder {n}: {:?}, conflicts {}, problems {}, waiting {}, last complete cycle {last}, stale {}\n",
+                    "folder {n}: {:?}, conflicts {}, problems {}, waiting {}, last complete cycle {last}\n",
                     f.state,
                     f.conflicts,
                     f.problems,
                     f.confirm.is_some(),
-                    f.stale,
                 )
             })
             .collect()
     }
 
     /// Asks for a cycle of one folder, or of all. An engine which could not be opened is tried again.
+    /// [`Self::sync_now`], and waits until the cycles which it asked for have ended (Android: the system keeps the
+    /// device awake for that long).
+    #[cfg(any(target_os = "android", test))]
+    pub fn sync_and_wait(&self, id: Option<&str>) {
+        self.sync_now(id);
+        for folder in self.inner.all() {
+            if id.is_none_or(|id| id == folder.id) {
+                // a runner takes this up after the cycle which was asked for
+                let _ = self.ask(&folder, |_| ());
+            }
+        }
+    }
+
+    /// Whether every file of a folder can be seen: without that, what is listed or compared is not what is there.
+    fn check_access(&self) -> Result<(), String> {
+        match self.inner.options.gate.held() {
+            Some(Hold::NoAccess) => Err(NO_ACCESS.into()),
+            _ => Ok(()),
+        }
+    }
+
     pub fn sync_now(&self, id: Option<&str>) {
         for folder in self.inner.all() {
             if id.is_some_and(|id| id != folder.id) {
@@ -1022,13 +1033,7 @@ impl SyncHost {
         lock(&folder.record).paused = paused;
         self.inner.save()?;
         if let Some(runner) = &*lock(&folder.runner) {
-            {
-                let mut live = lock(&folder.live);
-                live.pausing = paused;
-                if !paused {
-                    live.fresh_ms = now_ms();
-                }
-            }
+            lock(&folder.live).pausing = paused;
             let (live, changed) = (folder.live.clone(), self.inner.options.changed.clone());
             let task = move |engine: &mut Engine| {
                 if let Err(e) = engine.set_paused(paused) {
@@ -1328,6 +1333,7 @@ impl SyncHost {
 
     /// The counts to show before a folder is added; changes nothing, here or on the server.
     pub fn check_with(&self, root: &str, path: &str, chosen: &Chosen) -> Result<Check, String> {
+        self.check_access()?;
         let root = self.check_root(root)?;
         let remote = LinkRemote::new(self.inner.options.server.clone());
         let existing = self.server_folder(&remote, path)?;
@@ -1432,6 +1438,7 @@ impl SyncHost {
         }
         // Another name was tried before this one
         self.inner.unregister(Some(path));
+        self.check_access()?;
         let root = self.check_root(root)?;
         let remote = LinkRemote::new(self.inner.options.server.clone());
         let existing = self.server_folder(&remote, path)?;

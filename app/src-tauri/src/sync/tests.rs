@@ -15,14 +15,15 @@ use pinohub_sync_core::protocol::{
     ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction,
 };
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
-use pinohub_sync_core::{JoinChoice, Triggers};
+use pinohub_sync_core::{Gate, Hold, JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
 use super::host::{Chosen, Compare, Options, SideRef, SyncHost};
+use super::pc::private_dirs;
 use super::remote::{lock, Server};
 use super::tree::Scope;
 use super::view::{FolderView, State};
-use super::{private_dirs, Picked};
+use super::Picked;
 
 /// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
 /// go on.
@@ -50,6 +51,8 @@ struct Pc {
     name: &'static str,
     dir: tempfile::TempDir,
     address: Arc<Address>,
+    /// What holds the cycles back.
+    held: Arc<Mutex<Option<Hold>>>,
     host: Option<SyncHost>,
 }
 
@@ -63,6 +66,7 @@ impl Pc {
                 Mutex::default(),
                 AtomicUsize::default(),
             )),
+            held: Arc::default(),
             host: None,
         };
         pc.start();
@@ -72,6 +76,7 @@ impl Pc {
     /// Starts Pinohub's sync, again after [`Pc::end`].
     fn start(&mut self) {
         fs::create_dir_all(self.dir.path().join("home")).unwrap();
+        let held = self.held.clone();
         self.host = Some(SyncHost::start(Options {
             dir: self.dir.path().join("data").join("sync"),
             server: self.address.clone(),
@@ -82,7 +87,13 @@ impl Pc {
             triggers: Triggers::default(),
             quiet: Duration::ZERO,
             changed: Arc::new(|| {}),
+            gate: Gate::new(move || *held.lock().unwrap()),
+            after_sleep: false,
         }));
+    }
+
+    fn hold(&self, hold: Option<Hold>) {
+        *self.held.lock().unwrap() = hold;
     }
 
     fn end(&mut self) {
@@ -477,6 +488,35 @@ fn files_are_listed_by_their_last_change() {
     assert_eq!(listed.len(), 2, "{listed:?}");
     assert!(listed.contains(&("b.txt", false)) && listed.contains(&("dir/a.txt", true)));
     assert!(files[0].at_ms >= files[1].at_ms);
+}
+
+#[test]
+fn a_held_folder_says_so_and_goes_on_later() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("Pixel", &server.url());
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "one").unwrap();
+    let id = pc.add(&root, "notes");
+
+    pc.hold(Some(Hold::Waiting));
+    fs::write(root.join("b.md"), "two").unwrap();
+    pc.host().sync_and_wait(None);
+    assert_eq!(pc.folder().state, State::Waiting);
+    assert_eq!(on_server(&server, &id).len(), 1);
+
+    // without the access nothing is compared or added
+    pc.hold(Some(Hold::NoAccess));
+    pc.host().sync_and_wait(Some(&id));
+    assert_eq!(pc.folder().state, State::NoAccess);
+    assert_eq!(
+        pc.host().check(text(&root), "other").unwrap_err(),
+        "権限が必要"
+    );
+
+    pc.hold(None);
+    pc.host().sync_and_wait(None);
+    assert_eq!(pc.folder().state, State::UpToDate);
+    assert_eq!(on_server(&server, &id).len(), 2);
 }
 
 #[test]
@@ -970,6 +1010,8 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
         triggers: Triggers::default(),
         quiet: Duration::ZERO,
         changed: Arc::new(|| {}),
+        gate: Gate::default(),
+        after_sleep: false,
     });
     // The unified folder, the old ones (the tailnet's keys were there) and a folder which holds them
     for refused in [

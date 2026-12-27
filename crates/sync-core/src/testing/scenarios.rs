@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 pub use super::random::random_operations;
 use super::{converge, Device, Rig, TestServer, Wrapped, CHILD_ENV};
 use crate::{
-    preview, Direction, Engine, EngineConfig, EngineError, JoinChoice, MassChange, ProblemKind,
-    Remote, Runner, Status, Step, SyncReport, Triggers,
+    preview, Direction, Engine, EngineConfig, EngineError, Gate, Hold, JoinChoice, MassChange,
+    ProblemKind, Remote, Runner, Status, Step, SyncReport, Triggers,
 };
 
 type Server = Arc<dyn TestServer>;
@@ -452,6 +452,85 @@ pub fn a_received_file_is_read_again(server: Server) {
     a.sync_ok();
     assert_eq!(a.read("n.md").as_deref(), Some("new"));
     assert_eq!(rig.share().get("n.md").map(String::as_str), Some("new"));
+}
+
+/// 1: a file which is rewritten with its size and time put back is sent: the change time of the
+/// file system still tells of it.
+pub fn a_rewrite_with_the_same_time_is_sent(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("now");
+    let time = UNIX_EPOCH + Duration::from_secs(now.as_secs() - 3600);
+    a.write("n.md", "one");
+    a.set_modified("n.md", time);
+    // past the time in which a reading is not trusted, so that the next one is kept
+    thread::sleep(Duration::from_millis(2500));
+    a.sync_ok();
+    a.write("n.md", "two");
+    a.set_modified("n.md", time);
+    assert_eq!(a.sync_ok().uploaded, 1);
+    b.sync_ok();
+    assert_eq!(b.read("n.md").as_deref(), Some("two"));
+}
+
+/// 2: while the host holds a folder back nothing is sent or changed, also when it starts to do so
+/// in the middle of a cycle: a system which hides files makes them look removed.
+pub fn a_held_folder_sends_and_deletes_nothing(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.write("hidden.md", "hidden");
+    a.sync_ok();
+    b.sync_ok();
+    let hold = Arc::new(Mutex::new(None));
+    let asked = hold.clone();
+    a.gate = Gate::new(move || *asked.lock().expect("hold"));
+    a.reopen();
+    let set = |to: Option<Hold>| *hold.lock().expect("hold") = to;
+
+    // held from the start
+    set(Some(Hold::NoAccess));
+    a.remove("hidden.md");
+    b.write("new.md", "new");
+    b.sync_ok();
+    assert_eq!(a.sync().status, Status::Held(Hold::NoAccess));
+    assert!(!a.exists("new.md"));
+    assert_eq!(rig.share()["hidden.md"], "hidden");
+    a.write("hidden.md", "hidden");
+    set(None);
+    a.sync_ok();
+    assert_eq!(a.read("new.md").as_deref(), Some("new"));
+
+    // held while the folder was read: nothing of that reading is used
+    a.remove("hidden.md");
+    let close = hold.clone();
+    a.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Scanned) {
+            *close.lock().expect("hold") = Some(Hold::NoAccess);
+        }
+    });
+    assert_eq!(a.sync().status, Status::Held(Hold::NoAccess));
+    assert_eq!(rig.share()["hidden.md"], "hidden");
+
+    // and before a change on this device
+    a.write("hidden.md", "hidden");
+    set(None);
+    a.reopen();
+    b.remove("keep.md");
+    b.sync_ok();
+    let close = hold.clone();
+    a.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Scanned) {
+            *close.lock().expect("hold") = Some(Hold::Waiting);
+        }
+    });
+    assert_eq!(a.sync().status, Status::Held(Hold::Waiting));
+    assert!(a.exists("keep.md"));
+    set(None);
+    a.reopen();
+    a.sync_ok();
+    assert!(!a.exists("keep.md"));
+    converge(&rig, &mut [&mut a, &mut b]);
 }
 
 /// 2: emptying the whole folder waits for a person; "apply" sends it, and the other devices ask

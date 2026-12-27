@@ -198,7 +198,7 @@ fn read_file(
     meta: &fs::Metadata,
     scan: &mut Scan,
 ) {
-    let stat = fsutil::stat_of(meta);
+    let stat = fsutil::stat_of(full, meta);
     let modified_ms = stat.modified_ms();
     // A time far in the future is a wrong clock, not a file being written.
     let quiet_ms = options.quiet.as_millis() as u64;
@@ -216,18 +216,14 @@ fn read_file(
             };
             // Changed while it was read?
             match fs::symlink_metadata(full) {
-                Ok(after) if fsutil::stat_of(&after) == stat => {}
+                Ok(after) if fsutil::stat_of(full, &after) == stat => {}
                 _ => {
                     scan.wait(&path);
                     return;
                 }
             }
             let now_ns = scan.started_ms.saturating_mul(1_000_000);
-            let changed_ns = if cfg!(unix) {
-                stat.mtime_ns.max(stat.ctime_ns)
-            } else {
-                stat.mtime_ns
-            };
+            let changed_ns = stat.mtime_ns.max(stat.ctime_ns);
             (hash, now_ns.abs_diff(changed_ns) < RACY_NS as u64)
         }
     };

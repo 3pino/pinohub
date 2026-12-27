@@ -2,6 +2,8 @@
 
 use std::collections::{HashMap, HashSet};
 
+use serde::{Deserialize, Serialize};
+
 use super::view::{State, SyncView};
 
 fn stopped_text(state: State) -> &'static str {
@@ -15,7 +17,9 @@ fn stopped_text(state: State) -> &'static str {
     }
 }
 
-#[derive(Default)]
+/// What was told. Android keeps it: the core's process starts again far more often than a PC's Pinohub.
+#[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
 pub(crate) struct Told {
     /// (folder, what) which was told and still holds.
     keys: HashSet<(String, String)>,
@@ -27,9 +31,13 @@ impl Told {
     pub fn news(&mut self, view: &SyncView) -> Vec<String> {
         let mut news = Vec::new();
         for folder in &view.folders {
-            let known = self.conflicts.insert(folder.id.clone(), folder.conflicts);
-            if folder.conflicts > known.unwrap_or(0) {
+            let known = self.conflicts.get(&folder.id).copied().unwrap_or(0);
+            if folder.conflicts > known {
                 news.push(format!("{}: 競合 {} 件", folder.name, folder.conflicts));
+            }
+            // none is also what is known before the first cycle: not a count to go by
+            if folder.conflicts > 0 || folder.state == State::UpToDate {
+                self.conflicts.insert(folder.id.clone(), folder.conflicts);
             }
             // A state which was told is told again only after the folder was well meanwhile: a folder which is
             // tried again passes through other states
@@ -37,11 +45,7 @@ impl Told {
                 folder.state,
                 State::UpToDate | State::Pausing | State::Paused | State::Removing
             ) {
-                self.keys
-                    .retain(|(id, what)| id != &folder.id || what == "stale");
-            }
-            if !folder.stale {
-                self.keys.remove(&(folder.id.clone(), "stale".into()));
+                self.keys.retain(|(id, _)| id != &folder.id);
             }
             let mut tell = |what: String, body: &str| {
                 if self.keys.insert((folder.id.clone(), what)) {
@@ -54,11 +58,9 @@ impl Told {
                     "確認が必要な変更があります",
                 );
             }
-            if folder.state.stopped() {
+            // a missing permission has its own notification (Android)
+            if folder.state.stopped() && folder.state != State::NoAccess {
                 tell(format!("{:?}", folder.state), stopped_text(folder.state));
-            }
-            if folder.stale {
-                tell("stale".into(), "1 日以上同期していません");
             }
         }
         news
@@ -88,7 +90,6 @@ mod tests {
                 confirm: None,
                 policy: None,
                 last_synced_ms: None,
-                stale: false,
                 watch_failed: false,
             }],
         }
@@ -102,6 +103,9 @@ mod tests {
         assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
         assert_eq!(told.news(&folder(State::UpToDate, 2)), ["notes: 競合 2 件"]);
         assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
+        // before the first cycle after a start, nothing is known of the conflicts
+        assert!(told.news(&folder(State::Syncing, 0)).is_empty());
+        assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
 
         assert_eq!(
             told.news(&folder(State::LocalMissing, 1)),
@@ -113,5 +117,6 @@ mod tests {
         assert_eq!(told.news(&folder(State::LocalMissing, 1)).len(), 1);
         // Offline is not news: it passes
         assert!(told.news(&folder(State::Offline, 1)).is_empty());
+        assert!(told.news(&folder(State::NoAccess, 1)).is_empty());
     }
 }

@@ -36,7 +36,7 @@ pub fn as_on_windows() -> impl Drop {
 }
 
 use crate::remote::{Remote, RemoteResult};
-use crate::{Engine, EngineConfig, HttpRemote, Status, Step, SyncReport};
+use crate::{Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
 
 /// A server the scenarios run against.
 pub trait TestServer: Send + Sync {
@@ -112,6 +112,7 @@ impl Rig {
             quiet: Duration::ZERO,
             reserve_bytes: 0,
             ignore_here: Vec::new(),
+            gate: Gate::default(),
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -201,6 +202,7 @@ pub struct Device {
     pub quiet: Duration,
     pub reserve_bytes: u64,
     pub ignore_here: Vec<String>,
+    pub gate: Gate,
     engine: Option<Engine>,
 }
 
@@ -244,6 +246,7 @@ impl Device {
         config.quiet = self.quiet;
         config.reserve_bytes = self.reserve_bytes;
         config.ignore_here = self.ignore_here.clone();
+        config.gate = self.gate.clone();
         config
     }
 
@@ -667,6 +670,8 @@ macro_rules! sync_scenarios {
             choices_keep_names_apart,
             permissions_are_kept,
             a_received_file_is_read_again,
+            a_rewrite_with_the_same_time_is_sent,
+            a_held_folder_sends_and_deletes_nothing,
             taking_back_leaves_what_is_excluded,
             an_emptied_folder_with_left_out_files_waits,
             join_choice_decides_what_differs,

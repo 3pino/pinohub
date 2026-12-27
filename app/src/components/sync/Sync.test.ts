@@ -68,7 +68,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   confirm: null,
   policy: 'manual',
   lastSyncedMs: 0,
-  stale: false,
   watchFailed: false,
   ...over,
 });

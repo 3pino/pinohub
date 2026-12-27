@@ -30,7 +30,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   confirm: null,
   policy: 'manual',
   lastSyncedMs: 0,
-  stale: false,
   watchFailed: false,
   ...over,
 });
@@ -51,10 +50,12 @@ describe('a folder row', () => {
     expect(rowStatus(folder({ state: 'local_missing', conflicts: 2 })).text).toBe('フォルダが見つかりません');
     expect(rowStatus(folder({ state: 'syncing', transferred: 128 })).text).toBe('同期中 128 件');
     expect(rowStatus(folder({ state: 'offline' }))).toEqual({ text: '接続できません', tone: 'muted' });
-    expect(rowStatus(folder({ state: 'offline', stale: true })).tone).toBe('warn');
+    // Android
+    expect(rowStatus(folder({ state: 'no_access' }))).toEqual({ text: '権限が必要', tone: 'warn' });
+    expect(rowStatus(folder({ state: 'waiting' }))).toEqual({ text: 'Wi-Fi 接続待ち', tone: 'muted' });
     // What runs and is to be waited for comes before the rest
     expect(rowStatus(folder({ state: 'pausing', conflicts: 2 })).text).toBe('停止処理中');
-    expect(rowStatus(folder({ state: 'reverting', stale: true }))).toEqual({ text: '元に戻す処理中', tone: 'busy' });
+    expect(rowStatus(folder({ state: 'reverting', conflicts: 2 }))).toEqual({ text: '元に戻す処理中', tone: 'busy' });
   });
 
   it('marks files which cannot be synchronised while the folder is up to date', () => {

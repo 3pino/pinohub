@@ -4,6 +4,7 @@
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
+use std::time::Duration;
 
 use pinohub_sync_core::protocol::api::{
     code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
@@ -23,6 +24,36 @@ pub(crate) trait Server: Send + Sync + 'static {
     fn client(&self) -> Result<Client, String>;
     /// This device's Pinohub id.
     fn device_id(&self) -> String;
+}
+
+/// The HTTP client for the way the server is reached, made again when that changes. A blocking one: made, used and
+/// dropped outside an async runtime only.
+#[derive(Default)]
+pub(crate) struct Clients(Mutex<Option<(Option<String>, Client)>>);
+
+impl Clients {
+    /// `proxy`: the URL of the proxy to go through; None: direct.
+    pub fn get(&self, proxy: Option<String>) -> Result<Client, String> {
+        let mut cached = lock(&self.0);
+        if let Some((made_for, client)) = &*cached {
+            if *made_for == proxy {
+                return Ok(client.clone());
+            }
+        }
+        let mut builder = Client::builder()
+            .connect_timeout(Duration::from_secs(15))
+            // A connection which died while the device slept is noticed
+            .tcp_keepalive(Duration::from_secs(60));
+        if let Some(url) = &proxy {
+            builder =
+                builder.proxy(reqwest::Proxy::all(url).map_err(|e| format!("bad proxy: {e}"))?);
+        }
+        let client = builder
+            .build()
+            .map_err(|e| format!("no HTTP client: {e}"))?;
+        *cached = Some((proxy, client.clone()));
+        Ok(client)
+    }
 }
 
 /// What was last heard from the server.

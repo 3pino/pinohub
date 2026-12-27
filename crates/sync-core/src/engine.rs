@@ -60,6 +60,55 @@ pub struct EngineConfig {
     /// What this device leaves out besides the folder's list for all devices (gitignore
     /// syntax). See [`Engine::set_ignore_here`].
     pub ignore_here: Vec<String>,
+    /// Asked before the folder is read and before each change: what holds the cycles back now.
+    pub gate: Gate,
+}
+
+/// Why the host holds a folder's cycles back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Hold {
+    /// The system does not let the app see every file (Android without its access to all files):
+    /// what is hidden must not be taken as deleted.
+    NoAccess,
+    /// The host waits (a phone on a metered network).
+    Waiting,
+}
+
+/// The host's answer to whether a cycle may run. The default: always.
+#[derive(Clone, Default)]
+pub struct Gate(Option<Arc<dyn Fn() -> Option<Hold> + Send + Sync>>);
+
+impl Gate {
+    pub fn new(ask: impl Fn() -> Option<Hold> + Send + Sync + 'static) -> Self {
+        Gate(Some(Arc::new(ask)))
+    }
+
+    pub fn held(&self) -> Option<Hold> {
+        self.0.as_ref().and_then(|ask| ask())
+    }
+}
+
+impl fmt::Debug for Gate {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Gate")
+    }
+}
+
+/// What Android's media store names a file which is being written or which was moved to its bin:
+/// neither is a file of the folder.
+const PLATFORM_EXCLUDES: &[&str] = if cfg!(target_os = "android") {
+    &[".pending-*", ".trashed-*"]
+} else {
+    &[]
+};
+
+/// What this device leaves out besides the folder's list.
+fn left_out_here(config: &EngineConfig) -> Vec<&str> {
+    PLATFORM_EXCLUDES
+        .iter()
+        .copied()
+        .chain(config.ignore_here.iter().map(String::as_str))
+        .collect()
 }
 
 impl EngineConfig {
@@ -78,6 +127,7 @@ impl EngineConfig {
             reserve_bytes: 1 << 30,
             trash_keep: Duration::from_secs(7 * 24 * 60 * 60),
             ignore_here: Vec::new(),
+            gate: Gate::default(),
         }
     }
 }
@@ -182,6 +232,9 @@ pub enum Status {
     /// The server speaks another version of the protocol, or is in a state which this version does
     /// not know. Nothing is synchronised until one of the two is updated.
     UpgradeRequired,
+    /// The host's [`Gate`] is closed. Nothing is read, sent or changed, and nothing is taken as
+    /// deleted.
+    Held(Hold),
     Failed(String),
 }
 
@@ -525,10 +578,13 @@ impl Engine {
             Err(Stop::Status(status)) => report.status = status,
             Err(Stop::Error(e)) => return Err(e),
         }
-        // not to a server which cannot be asked
+        // not to a server which cannot be asked, or is not to be
         if !matches!(
             report.status,
-            Status::Offline(_) | Status::RemoteFolderMissing | Status::UpgradeRequired
+            Status::Offline(_)
+                | Status::RemoteFolderMissing
+                | Status::UpgradeRequired
+                | Status::Held(_)
         ) {
             self.tell_server(false, report.status == Status::Paused);
         }
@@ -558,7 +614,10 @@ impl Engine {
     /// Stops synchronising the folder. Its files stay, here and on the server.
     pub fn remove(self) -> Result<(), EngineError> {
         if marker::check(&self.config.root, &self.config.folder_id) == MarkerState::Ok {
-            self.local().recover(&mut Vec::new())?;
+            // without seeing every file, what was set aside stays where it is
+            if self.config.gate.held() != Some(Hold::NoAccess) {
+                self.local().recover(&mut Vec::new())?;
+            }
             marker::remove(&self.config.root)?;
         }
         // It goes off the server's list of devices. One which is not reached keeps it for now.
@@ -599,7 +658,12 @@ impl Engine {
         }
     }
 
+    /// That the folder may be read and changed now: the host lets it, and it is the folder which
+    /// was added.
     fn check_folder(&self) -> Result<(), Stop> {
+        if let Some(hold) = self.config.gate.held() {
+            return Err(Stop::Status(Status::Held(hold)));
+        }
         match marker::check(&self.config.root, &self.config.folder_id) {
             MarkerState::Ok => Ok(()),
             MarkerState::Missing | MarkerState::Other => Err(Stop::Status(Status::FolderMissing)),
@@ -715,7 +779,7 @@ impl Engine {
         let all = Excludes::of(&folder.settings).map_err(failed)?;
         let excludes = all
             .clone()
-            .and_here(&self.config.ignore_here)
+            .and_here(&left_out_here(&self.config))
             .map_err(failed)?;
         let (entries, unusable, left_out) = self.server_view(&all, &excludes, problems)?;
         Ok(ServerSide {
@@ -1524,7 +1588,7 @@ pub fn preview_listed(
         Some(list) => Excludes::new(list),
         None => Excludes::of(&folder.settings),
     }
-    .and_then(|list| list.and_here(&config.ignore_here))
+    .and_then(|list| list.and_here(&left_out_here(config)))
     .map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()
