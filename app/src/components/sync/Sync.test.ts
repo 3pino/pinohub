@@ -423,7 +423,7 @@ describe('the sync screen', () => {
     await vi.waitFor(() => expect(text()).toContain('b.md'));
     expect(native.syncChanges).toHaveBeenLastCalledWith('f', 'c1');
     expect(text()).toContain('2000/12/26');
-    expect(text()).toContain('19:18　共有');
+    expect(text()).toContain('19:18 共有');
     expect(text()).not.toContain('続きを表示');
   });
 
