@@ -57,50 +57,6 @@ jobs:
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           gradle-tests: :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
 
-  # temporary: an x86_64 APK for the emulator checks (the core for amd64, which releases do not have)
-  emulator-apk:
-    runs-on: ubuntu-26.04
-    steps:
-      - uses: actions/checkout@v7
-      - name: Resolve Go version
-        id: go_pin
-        run: |
-          . core/core.pin
-          v=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${SING_BOX_LX_TAG}/go.version" | tr -d '[:space:]' | sed 's/^go//')
-          echo "version=$v" >> "$GITHUB_OUTPUT"
-      - uses: actions/setup-go@v7
-        with:
-          go-version: ${{ steps.go_pin.outputs.version }}
-      - name: Setup Android NDK
-        id: setup-ndk
-        uses: nttld/setup-ndk@v1
-        with:
-          ndk-version: r28c
-      - uses: actions/setup-java@v6
-        with:
-          distribution: temurin
-          java-version: 17  # check-pins:ignore（sing-box の gomobile は openjdk 17 だけ）
-      - name: Build libbox.aar for amd64
-        env:
-          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
-        run: |
-          sed -i 's#-platform android/arm64#-platform android/amd64#' core/build.sh
-          core/build.sh android
-          mkdir -p app/src-tauri/libs
-          cp core/out/libbox.aar app/src-tauri/libs/libbox.aar
-      - uses: 3pino/works/.github/actions/tauri-build@v0.28.0
-        with:
-          job: android-debug
-          app: pinohub
-          project-path: app
-          android-target: x86_64
-          sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
-      - uses: actions/upload-artifact@v7
-        with:
-          name: apk-for-emulator
-          path: app/src-tauri/gen/android/app/build/outputs/apk/**/*.apk
-          retention-days: 3
-
   # Pinohub Sync（デバイスのエンジンと、サーバーと共通の型）。詳しくは development/sync.md
   sync:
     strategy:
