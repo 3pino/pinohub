@@ -274,7 +274,12 @@ impl Capture {
         height: u32,
         fps: u32,
     ) -> Result<Self, String> {
-        let mut capture = Self::launch(encoder, node, width, height, fps)?;
+        // Starting a pipeline waits for PipeWire, for as long as 30 s when the stream does not come
+        let mut capture = tokio::task::spawn_blocking(move || {
+            Self::launch(encoder, node, width, height, fps)
+        })
+        .await
+        .map_err(|e| format!("画面を取り込めません（{e}）"))??;
         let first = tokio::time::timeout(FIRST_PICTURE, capture.picture())
             .await
             .map_err(|_| "画面を取り込めません（応答がありません）".to_string())?;
@@ -395,10 +400,10 @@ impl Capture {
             first: None,
             error: String::new(),
         };
-        capture
-            .pipeline
-            .set_state(gst::State::Playing)
-            .map_err(|e| failed(&e))?;
+        if let Err(e) = capture.pipeline.set_state(gst::State::Playing) {
+            crate::display::log::line(&format!("the capture did not start: {e}"));
+            return Err("画面を取り込めません（応答がありません）".to_string());
+        }
         Ok(capture)
     }
 
