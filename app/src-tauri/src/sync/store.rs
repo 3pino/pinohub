@@ -31,6 +31,15 @@ pub(crate) struct Record {
     /// When a cycle last came through.
     #[serde(default)]
     pub last_synced_ms: Option<i64>,
+    /// What this device leaves out besides the folder's list (gitignore syntax).
+    #[serde(default)]
+    pub ignore: Vec<String>,
+    /// The large changes of the history a notification was shown for, and those whose notice
+    /// was closed.
+    #[serde(default)]
+    pub told_changes: Vec<String>,
+    #[serde(default)]
+    pub closed_changes: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -144,6 +153,9 @@ mod tests {
             reverting: true,
             added_ms: 1,
             last_synced_ms: None,
+            ignore: vec!["*.mp4".into()],
+            told_changes: vec!["c1".into()],
+            closed_changes: Vec::new(),
         };
         store.save(std::slice::from_ref(&record)).unwrap();
         assert_eq!(store.load().unwrap(), std::slice::from_ref(&record));

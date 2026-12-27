@@ -106,6 +106,7 @@ impl Rig {
             remote: self.server.remote(name),
             quiet: Duration::ZERO,
             reserve_bytes: 0,
+            ignore_here: Vec::new(),
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -194,6 +195,7 @@ pub struct Device {
     pub remote: Arc<dyn Remote>,
     pub quiet: Duration,
     pub reserve_bytes: u64,
+    pub ignore_here: Vec<String>,
     engine: Option<Engine>,
 }
 
@@ -236,7 +238,15 @@ impl Device {
         let mut config = EngineConfig::new(&self.folder, &self.root, &self.state_db, &self.name);
         config.quiet = self.quiet;
         config.reserve_bytes = self.reserve_bytes;
+        config.ignore_here = self.ignore_here.clone();
         config
+    }
+
+    /// What this device leaves out besides the folder's list.
+    pub fn leave_out(&mut self, lines: &[&str]) {
+        let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
+        self.ignore_here.clone_from(&lines);
+        self.engine().set_ignore_here(lines).expect("exclude here");
     }
 
     pub fn engine(&mut self) -> &mut Engine {
@@ -631,6 +641,7 @@ macro_rules! sync_scenarios {
             conflicts_can_be_resolved,
             obsidian_settings_do_not_conflict,
             excluding_does_not_delete,
+            excluding_on_a_device_does_not_delete,
             pause_and_preview,
             confirmation_covers_only_what_was_shown,
             runner_follows_its_triggers,

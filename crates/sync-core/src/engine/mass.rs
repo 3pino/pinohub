@@ -40,7 +40,7 @@ pub(super) struct Destructive {
 pub(super) fn destructive(
     direction: Direction,
     look: &Look,
-    server: &BTreeMap<String, Entry>,
+    server: &ServerSide,
     joining: bool,
 ) -> Destructive {
     let mut deleted: Vec<(&str, &str)> = Vec::new();
@@ -71,6 +71,7 @@ pub(super) fn destructive(
                 // takes the other's place. While the device joins that is counted as what
                 // arrives, afterwards as what it sends.
                 let other = server
+                    .entries
                     .get(path)
                     .and_then(|e| e.content.as_ref().map(|c| (e, c)))
                     .filter(|(_, c)| c.hash != *hash);
@@ -118,7 +119,9 @@ pub(super) fn destructive(
             _ => {}
         }
     }
+    // What only this device leaves out stays in the sync folder.
     let empties = !deleted.is_empty()
+        && server.left_out.files == 0
         && match direction {
             Direction::Outgoing => look.scan.file_count() == 0 && look.scan.pending == 0,
             _ => look.scan.file_count() + new_files <= deleted.len() as u64,
@@ -181,7 +184,7 @@ impl Engine {
         let rolled_back = self.db.meta("rolled_back")?.is_some();
         let mut allow = false;
         for direction in [Direction::Outgoing, Direction::Incoming] {
-            let found = destructive(direction, look, &server.entries, joining);
+            let found = destructive(direction, look, server, joining);
             let approves = |keys: &BTreeSet<Key>| !keys.is_empty() && keys.is_subset(&approved);
             let covered = approves(&found.keys);
             if direction == Direction::Outgoing {

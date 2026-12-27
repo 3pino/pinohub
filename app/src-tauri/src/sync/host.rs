@@ -15,7 +15,7 @@ use pinohub_sync_core::protocol::api::{
     ChangesQuery, Choice, CreateFolder, ResolveRequest, RestoreRequest, UpdateFolder,
 };
 use pinohub_sync_core::protocol::{
-    path as names, Author, ConflictPolicy, Content, EntryKind, FolderInfo, FolderSettings, Via,
+    path as names, rules, Author, ConflictPolicy, Content, EntryKind, FolderInfo, FolderSettings,
 };
 use pinohub_sync_core::{
     check_new_root, preview, AddError, Engine, EngineConfig, EngineError, Interrupt, Observer,
@@ -26,7 +26,7 @@ use serde::Serialize;
 use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
-use super::view::{folder_view, Live, Parts, ProblemView, SyncView};
+use super::view::{folder_view, who, LargeChange, Live, Parts, ProblemView, SyncView, Who};
 
 /// When a PC synchronises by itself: at an interval, and once local files have been still for a moment. A push and a
 /// new connection ask for a cycle besides these.
@@ -127,15 +127,6 @@ pub(crate) struct ServerFolder {
     pub path: String,
     pub files: u64,
     pub bytes: u64,
-}
-
-/// Who made a content, as the screen names it.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Who {
-    /// Empty: a write to the share.
-    pub device: String,
-    pub this_device: bool,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -319,18 +310,6 @@ fn overlaps(a: &str, b: &str) -> bool {
     a == b || names::is_under(&a, &b) || names::is_under(&b, &a)
 }
 
-fn who(author: &Author, device: &str) -> Who {
-    let share = author.via == Via::Share;
-    Who {
-        this_device: !share && author.device == device,
-        device: if share {
-            String::new()
-        } else {
-            author.device.clone()
-        },
-    }
-}
-
 /// Keeps what is downloaded up to a limit.
 struct Capped(Vec<u8>);
 
@@ -451,8 +430,13 @@ impl Inner {
         if slot.is_some() || lock(&folder.record).removing {
             return;
         }
-        let root = lock(&folder.record).root.clone();
-        match Engine::open(self.config(&folder.id, &root), folder.remote.clone()) {
+        let (root, ignore) = {
+            let record = lock(&folder.record);
+            (record.root.clone(), record.ignore.clone())
+        };
+        let mut config = self.config(&folder.id, &root);
+        config.ignore_here = ignore;
+        match Engine::open(config, folder.remote.clone()) {
             Ok(engine) => *slot = Some(self.run(folder, engine)),
             Err(e) => {
                 crate::diag::warn(
@@ -552,6 +536,17 @@ impl Inner {
             if due {
                 if let Err(e) = self.save() {
                     crate::diag::warn("sync", &e);
+                }
+            }
+        }
+        // The server tells the other devices of a large change; this one asks, to show it too
+        let sent_much = result.as_ref().is_ok_and(|r| {
+            u64::from(r.uploaded) + u64::from(r.deleted_remote) >= rules::LARGE_CHANGE
+        });
+        if sent_much {
+            if let Ok(folders) = folder.remote.folders() {
+                if let Some(info) = folders.into_iter().find(|f| f.id == folder.id) {
+                    lock(&folder.remote.heard).folder = Some(info);
                 }
             }
         }
@@ -703,6 +698,7 @@ impl SyncHost {
                         heard: heard.folder.as_ref(),
                         unsupported: heard.unsupported,
                         watch_failed,
+                        device: &self.inner.options.device,
                     },
                     &url,
                     self.inner.options.home.as_deref(),
@@ -716,6 +712,48 @@ impl SyncHost {
             folders,
             unreadable: self.inner.unreadable.load(Ordering::SeqCst),
         }
+    }
+
+    /// The large changes which no notification was shown for yet, with each folder's name; they
+    /// are noted as told, and those which the server lists no more are forgotten.
+    pub fn take_large(&self) -> Vec<(String, LargeChange)> {
+        let mut news = Vec::new();
+        let mut noted = false;
+        for folder in self.inner.all() {
+            let Some(large) = lock(&folder.remote.heard)
+                .folder
+                .as_ref()
+                .map(|f| f.large_changes.clone())
+            else {
+                continue;
+            };
+            let listed = |id: &String| large.iter().any(|c| c.id == *id);
+            let mut record = lock(&folder.record);
+            let before = (record.told_changes.len(), record.closed_changes.len());
+            record.told_changes.retain(listed);
+            record.closed_changes.retain(listed);
+            noted |= before != (record.told_changes.len(), record.closed_changes.len());
+            let name = record
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned();
+            for change in &large {
+                if !record.told_changes.contains(&change.id) {
+                    record.told_changes.push(change.id.clone());
+                    let change = LargeChange::of(change, &self.inner.options.device);
+                    news.push((name.clone(), change));
+                    noted = true;
+                }
+            }
+        }
+        if noted {
+            if let Err(e) = self.inner.save() {
+                crate::diag::warn("sync", &e);
+            }
+        }
+        news
     }
 
     /// Lines for the diagnostic log: states and counts, no names and no paths.
@@ -1115,6 +1153,9 @@ impl SyncHost {
             reverting: false,
             added_ms: now_ms(),
             last_synced_ms: None,
+            ignore: Vec::new(),
+            told_changes: Vec::new(),
+            closed_changes: Vec::new(),
         });
         let engine = Engine::add(self.inner.config(&info.id, &root), folder.remote.clone())
             .map_err(|e| {

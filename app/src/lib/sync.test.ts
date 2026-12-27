@@ -13,6 +13,7 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   problems: 0,
   transferred: 0,
   confirm: null,
+  large: [],
   policy: 'manual',
   excludes: [],
   lastSyncedMs: 0,

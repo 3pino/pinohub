@@ -32,6 +32,16 @@ export interface Confirm {
   rolledBack: boolean;
 }
 
+/** An entry of the history which deleted or rewrote many files. */
+export interface LargeChange {
+  id: string;
+  /** `device` is empty for a write to the share. */
+  who: { device: string; thisDevice: boolean };
+  atMs: number;
+  deleted: number;
+  changed: number;
+}
+
 export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
 
 export interface SyncFolder {
@@ -50,6 +60,8 @@ export interface SyncFolder {
   /** The files sent or received by the running cycle. */
   transferred: number;
   confirm: Confirm | null;
+  /** The large changes whose notice is not closed, the newest first. */
+  large: LargeChange[];
   policy: ConflictPolicy | null;
   excludes: string[];
   lastSyncedMs: number | null;

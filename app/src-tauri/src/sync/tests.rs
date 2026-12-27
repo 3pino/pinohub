@@ -10,6 +10,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use pinohub_sync_core::protocol::api::{ChangesQuery, Choice};
+use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_core::protocol::{ConflictPolicy, EntryKind};
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::Triggers;
@@ -363,6 +364,39 @@ fn an_emptied_folder_waits_and_can_be_undone() {
     // The history has the deletions too, so that a deleted file can be brought back
     let changes = pc.host().history(&id).unwrap();
     assert_eq!(changes.iter().filter(|c| c.deleted).count(), 40);
+}
+
+#[test]
+fn a_large_change_is_listed_and_told_once() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    for n in 0..40 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "work");
+    // later than what is added to the entry of the files' own arrival
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
+    for n in 0..35 {
+        fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
+    }
+    pc.host().sync_now(None);
+    let view = pc.until("listed", |f| !f.large.is_empty());
+    let change = &view.large[0];
+    assert_eq!((change.deleted, change.changed), (35, 0));
+    assert!(change.who.this_device);
+    // deleting is not asked about
+    assert!(view.confirm.is_none());
+    assert_eq!(on_server(&server, &id).len(), 5);
+
+    let told = pc.host().take_large();
+    assert_eq!(told.len(), 1);
+    assert_eq!(told[0].0, "work");
+    assert!(pc.host().take_large().is_empty());
+    pc.end();
+    pc.start();
+    pc.until("listed again", |f| !f.large.is_empty());
+    assert!(pc.host().take_large().is_empty());
 }
 
 #[test]

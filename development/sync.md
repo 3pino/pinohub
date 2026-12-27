@@ -206,7 +206,10 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 - 全デバイスの一覧は、`FolderSettings.ignore`。無ければ `DEFAULT_EXCLUDES` と `excludes` の和（`exclude::patterns`）。`.pino-sync` は常に対象外で、一覧に出さない。
 - `ignore` が無い `PATCH` は、一覧を変えない。`ignore` がある場合は、初期値に無い行を `excludes` にも入れる（`ignore` を知らないアプリ用）。
+- このデバイスの一覧は、デバイスが持ち、全デバイスの一覧に足す（`EngineConfig::ignore_here`・`Engine::set_ignore_here`）。全デバイスの対象外は、戻せない。
 - **対象外にしても、どこからも削除しない。** 対象外になったパスは、デバイスが前回そろえた記録を捨てる。戻した後は、新しいファイルとして扱う。
+- サーバーの対象外のファイルがあるフォルダを、このデバイスで削除しても、サーバーのフォルダは残し、このデバイスには作り直さない。このデバイスが持ったことの無いファイルがサーバーにある場合は、フォルダごと受け取る。
+- このデバイスの対象外のファイルがサーバーに残る場合は、フォルダが空になる扱いにしない。
 
 ### 版と競合
 
@@ -295,7 +298,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 `SyncReport::status`: `UpToDate`（最新）、`Syncing`（残りがある）、`Interrupted`（中断した）、`Paused`、`NeedsConfirm`（確認が必要）、`Offline`、`FolderMissing`・`RemoteFolderMissing`（フォルダが見つかりません）、`DiskFull`（空き容量不足）、`UpgradeRequired`（アプリかサーバーの更新が必要）、`Failed`。競合は `conflicts`（その回の開始時の件数）と `new_conflicts`、同期できないファイルは `problems`。
 
-いつ同期するかは、エンジンの外で決める。`Runner` は別スレッドでエンジンを動かし、`Triggers`（定期の間隔、ファイルの監視）はいつでも変えられる。`sync_now` で 1 回実行し、`set_paused` は `run` から呼ぶ。監視を作れなかった場合は `watch_failed` で分かる。`Triggers::default()` は、指示があるまで何もしない。監視は、除外の初期値に当たる変化を無視し、作れなかった場合は次の回の前に作り直す。監視がある場合、残りのある回の後は間隔を延ばしながら（最長 5 分）再試行する。接続できない回などは、次のきっかけまで待つので、アプリは定期の間隔も指定する。
+いつ同期するかは、エンジンの外で決める。`Runner` は別スレッドでエンジンを動かし、`Triggers`（定期の間隔、ファイルの監視）はいつでも変えられる。`sync_now` で 1 回実行し、`set_paused` は `run` から呼ぶ。監視を作れなかった場合は `watch_failed` で分かる。`Triggers::default()` は、指示があるまで何もしない。監視は、除外の初期値に当たる変化を無視し（回では一覧のとおりに扱う）、作れなかった場合は次の回の前に作り直す。監視がある場合、残りのある回の後は間隔を延ばしながら（最長 5 分）再試行する。接続できない回などは、次のきっかけまで待つので、アプリは定期の間隔も指定する。
 
 `HttpRemote` は同期の（blocking の）クライアントを使う。非同期のランタイムの中では作らない・呼ばない。
 
@@ -307,7 +310,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | --- | --- |
 | `host.rs` | フォルダごとの `Runner`。追加、解除、一時停止、確認待ち、競合、履歴 |
 | `remote.rs` | 要求ごとに、今のサーバーのアドレスと経路で `HttpRemote` を作ります |
-| `store.rs` | `local/sync/` の読み書き（[data.md](data.md)） |
+| `store.rs` | `local/sync/` の読み書き（[data.md](data.md)）。このデバイスの対象外、通知した大量の変化 |
 | `view.rs`・`news.rs` | 画面に出す状態と、通知すること |
 | `mod.rs` | コマンド、トレイ、通知、push、接続、更新と終了 |
 
@@ -319,6 +322,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - **サーバーが未対応**: 同期の API が空の 404 の場合は「サーバーが未対応です」を出します。
 - **サーバーの切り替え**: フォルダは追加したサーバーを記録します。別のサーバーに共有のフォルダが無い場合は「サーバーが変更されました」を出し、何も変えません。
 - **気付くための表示**: ナビの数字（競合、確認待ち、停止したフォルダ）、トレイの点、通知（1 回）。1 日以上同期していないフォルダも含めます（再開とスリープ復帰の直後は除く）。
+- **大量の変化**: サーバーの `large_changes` を 1 件につき 1 回通知し、閉じるまで画面に渡します。多く送った回の後は、フォルダの情報を取り直します（送った本人には push が届きません）。
 - **追加できない場所**: ドライブ全体、ホームとその外側、Pinohub と 3pino Works のフォルダ（以前の設定フォルダを含む）とその外側、同期中のフォルダの内側と外側。画面からは、選択画面が返したフォルダのみを受け付けます。
 - **他の同期ツール**: Syncthing・Dropbox・Nextcloud・Resilio Sync の印のファイルと OneDrive のフォルダを見つけた場合は、追加の画面で警告します。
 - **開発者 CLI**: `3pino-works dev pinohub sync`（[dev-cli.md](../docs/dev-cli.md)）。
@@ -341,7 +345,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | 大量の削除・書き換え | `large_changes_are_applied_and_can_be_undone`、`share_rewrites_are_applied_and_can_be_undone` |
 | 全体が空になる削除 | `emptied_folder_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown`、`an_emptied_share_waits_and_keeps_what_is_added` |
 | 履歴と戻す操作 | `changes_close_in_time_are_one_entry`、`an_entry_is_taken_back`、`a_folder_is_put_back_to_a_point` |
-| デバイスの状態、共有の一覧、対象外 | `devices_report_how_they_stand`、`share_entries_are_listed`、`an_edited_exclude_list_is_used`、`excluding_does_not_delete` |
+| デバイスの状態、共有の一覧 | `devices_report_how_they_stand`、`share_entries_are_listed` |
+| 対象外 | `an_edited_exclude_list_is_used`、`excluding_does_not_delete`、`excluding_on_a_device_does_not_delete` |
 | 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits`、`undo_leaves_later_edits` |
 | 実行中の回の中断 | `cycles_end_between_files` |
 | サーバーの内部のエラー | `server_failures_have_a_reason` |

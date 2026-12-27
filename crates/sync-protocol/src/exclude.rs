@@ -56,12 +56,14 @@ pub fn patterns(settings: &FolderSettings) -> Vec<String> {
     }
 }
 
-/// The fixed exclusions and a list. The two are separate, so that no `!` pattern of a list brings
-/// back what is fixed. A default pattern is matched without case, as Windows does.
+/// The fixed exclusions and a list, and what one device leaves out besides. They are separate, so
+/// that no `!` pattern of one brings back what another excludes. A default pattern is matched
+/// without case, as Windows does.
 #[derive(Debug, Clone)]
 pub struct Excludes {
     fixed: Gitignore,
     list: Gitignore,
+    here: Option<Gitignore>,
 }
 
 /// `plain`: whether a line is matched without case.
@@ -85,7 +87,15 @@ impl Excludes {
         Ok(Self {
             fixed: build(FIXED, |_| true)?,
             list: build(list, |line| DEFAULT_EXCLUDES.contains(&line))?,
+            here: None,
         })
+    }
+
+    /// With what one device leaves out too.
+    pub fn and_here<S: AsRef<str>>(mut self, lines: &[S]) -> Result<Self, ExcludeError> {
+        let plain = |line: &str| DEFAULT_EXCLUDES.contains(&line);
+        self.here = Some(build(lines, plain)?);
+        Ok(self)
     }
 
     /// What a sync folder excludes on all devices.
@@ -99,7 +109,10 @@ impl Excludes {
     }
 
     fn matches(&self, path: &str, is_dir: bool) -> bool {
-        self.fixed.matched(path, is_dir).is_ignore() || self.list.matched(path, is_dir).is_ignore()
+        [Some(&self.fixed), Some(&self.list), self.here.as_ref()]
+            .into_iter()
+            .flatten()
+            .any(|list| list.matched(path, is_dir).is_ignore())
     }
 }
 
@@ -191,5 +204,19 @@ mod tests {
         let nothing = Excludes::of(&settings(&[], Some(&[]))).unwrap();
         assert!(!excluded(&nothing, "a.tmp"));
         assert!(excluded(&nothing, ".pino-sync/folder.json"));
+    }
+
+    #[test]
+    fn what_a_device_leaves_out_adds_to_the_folders_list() {
+        let e = Excludes::of(&FolderSettings::default())
+            .unwrap()
+            .and_here(&["*.mp4", "/videos/", "!x.tmp"])
+            .unwrap();
+        assert!(excluded(&e, "a/b.mp4"));
+        assert!(excluded(&e, "videos/a.md"));
+        assert!(!excluded(&e, "a/videos/a.md"));
+        // a device brings back nothing of what the folder excludes
+        assert!(excluded(&e, "x.tmp"));
+        assert!(!excluded(&e, "a.md"));
     }
 }

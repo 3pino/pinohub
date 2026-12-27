@@ -148,6 +148,9 @@ impl SyncApp {
         for body in told.0.news(&view) {
             self.notify(body);
         }
+        for (folder, change) in self.host.take_large() {
+            self.notify(news::large_text(&folder, &change));
+        }
         // Nothing is written for a PC which has never had a sync folder
         let nothing_yet = view.folders.is_empty() && told.1.is_none();
         if !nothing_yet && told.1.as_ref() != Some(&view) {

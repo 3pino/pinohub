@@ -2,7 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 
-use super::view::{State, SyncView};
+use super::view::{LargeChange, State, SyncView};
 
 fn stopped_text(state: State) -> &'static str {
     match state {
@@ -12,6 +12,24 @@ fn stopped_text(state: State) -> &'static str {
         State::UpdateRequired => "更新が必要です",
         State::Unsupported => "サーバーが未対応です",
         _ => "同期に失敗しました",
+    }
+}
+
+/// The notification of a change which deleted or rewrote many files.
+pub(crate) fn large_text(folder: &str, change: &LargeChange) -> String {
+    let who = match (&change.who.device, change.who.this_device) {
+        (_, true) => "このデバイスが",
+        (device, false) if device.is_empty() => "共有で",
+        (device, false) => return format!("{folder}: {device} が {}", what(change)),
+    };
+    format!("{folder}: {who} {}", what(change))
+}
+
+fn what(change: &LargeChange) -> String {
+    match (change.deleted, change.changed) {
+        (deleted, 0) => format!("{deleted} 件を削除"),
+        (0, changed) => format!("{changed} 件を変更"),
+        (deleted, changed) => format!("{deleted} 件を削除、{changed} 件を変更"),
     }
 }
 
@@ -67,7 +85,7 @@ impl Told {
 
 #[cfg(test)]
 mod tests {
-    use super::super::view::FolderView;
+    use super::super::view::{FolderView, Who};
     use super::*;
 
     fn folder(state: State, conflicts: u64) -> SyncView {
@@ -86,6 +104,7 @@ mod tests {
                 problems: 0,
                 transferred: 0,
                 confirm: None,
+                large: Vec::new(),
                 policy: None,
                 excludes: Vec::new(),
                 last_synced_ms: None,
@@ -93,6 +112,33 @@ mod tests {
                 watch_failed: false,
             }],
         }
+    }
+
+    #[test]
+    fn a_large_change_names_who_and_what() {
+        let change = |device: &str, this_device, deleted, changed| LargeChange {
+            id: "c".into(),
+            who: Who {
+                device: device.into(),
+                this_device,
+            },
+            at_ms: 0,
+            deleted,
+            changed,
+        };
+        let text = |c: LargeChange| large_text("notes", &c);
+        assert_eq!(
+            text(change("MINI-S", false, 312, 0)),
+            "notes: MINI-S が 312 件を削除"
+        );
+        assert_eq!(
+            text(change("PC", true, 0, 40)),
+            "notes: このデバイスが 40 件を変更"
+        );
+        assert_eq!(
+            text(change("", false, 30, 2)),
+            "notes: 共有で 30 件を削除、2 件を変更"
+        );
     }
 
     #[test]

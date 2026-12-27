@@ -1629,6 +1629,100 @@ pub fn excluding_does_not_delete(server: Server) {
     assert_eq!(a.read("private/p.md").as_deref(), Some("p"));
 }
 
+/// What one device leaves out stays where it is, on the others and on the server, however the
+/// device changes what it leaves out.
+pub fn excluding_on_a_device_does_not_delete(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    let on_share = |path: &str| rig.share().get(path).cloned();
+    a.write("videos/v.mp4", "v");
+    a.write("x.md", "x");
+    a.sync_ok();
+    b.sync_ok();
+
+    // changed and deleted here while it is left out: nothing of that is sent
+    a.leave_out(&["*.mp4"]);
+    a.sync_ok();
+    assert!(a.exists("videos/v.mp4"));
+    a.write("videos/v.mp4", "changed on a only");
+    a.sync_ok();
+    assert_eq!(on_share("videos/v.mp4").as_deref(), Some("v"));
+    a.remove("videos/v.mp4");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(on_share("videos/v.mp4").as_deref(), Some("v"));
+    assert_eq!(b.read("videos/v.mp4").as_deref(), Some("v"));
+    // changed elsewhere: not received
+    b.write("videos/v.mp4", "changed on b");
+    b.sync_ok();
+    a.reopen();
+    a.sync_ok();
+    assert!(!a.exists("videos/v.mp4"));
+    a.leave_out(&[]);
+    a.sync_ok();
+    assert_eq!(a.read("videos/v.mp4").as_deref(), Some("changed on b"));
+    converge(&rig, &mut [&mut a, &mut b]);
+
+    // deleted elsewhere while it is left out: this device keeps its file, and taking it back in
+    // sends it again
+    a.leave_out(&["*.mp4"]);
+    a.sync_ok();
+    b.remove("videos/v.mp4");
+    b.sync_ok();
+    a.sync_ok();
+    assert!(a.exists("videos/v.mp4"));
+    a.leave_out(&[]);
+    converge(&rig, &mut [&mut a, &mut b]);
+    assert_eq!(b.read("videos/v.mp4").as_deref(), Some("changed on b"));
+
+    // a folder deleted here which holds what is left out: what is synchronised in it goes, the
+    // folder and the rest stay, and this device does not make it again
+    a.leave_out(&["*.mp4"]);
+    a.sync_ok();
+    b.write("clips/c.mp4", "clip");
+    b.write("clips/c.md", "about it");
+    b.sync_ok();
+    a.sync_ok();
+    assert!(a.exists("clips/c.md") && !a.exists("clips/c.mp4"));
+    a.remove("clips");
+    a.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    assert!(!a.exists("clips"));
+    assert_eq!(on_share("clips/c.md"), None);
+    assert_eq!(on_share("clips/c.mp4").as_deref(), Some("clip"));
+    assert_eq!(b.read("clips/c.mp4").as_deref(), Some("clip"));
+    a.leave_out(&[]);
+    a.sync_ok();
+    assert_eq!(a.read("clips/c.mp4").as_deref(), Some("clip"));
+    converge(&rig, &mut [&mut a, &mut b]);
+
+    // a folder deleted elsewhere which holds what is left out here: it stays here only
+    a.leave_out(&["*.mp4"]);
+    a.write("docs/d.md", "d");
+    a.write("docs/local.mp4", "here only");
+    a.sync_ok();
+    b.sync_ok();
+    assert!(!b.exists("docs/local.mp4"));
+    b.remove("docs");
+    b.sync_ok();
+    a.sync_ok();
+    a.sync_ok();
+    b.sync_ok();
+    assert!(!a.exists("docs/d.md"));
+    assert_eq!(a.read("docs/local.mp4").as_deref(), Some("here only"));
+    assert!(!b.exists("docs"));
+
+    // all that is synchronised deleted: the sync folder is not empty with what is left out
+    let synced: Vec<String> = a.files().into_keys().collect();
+    for path in synced.iter().filter(|p| !p.ends_with(".mp4")) {
+        a.remove(path);
+    }
+    a.sync_ok();
+    assert_eq!(on_share("x.md"), None);
+    assert!(on_share("videos/v.mp4").is_some());
+}
+
 pub fn pause_and_preview(server: Server) {
     let rig = Rig::new(server);
     let mut a = rig.device("a");
