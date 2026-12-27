@@ -114,6 +114,8 @@ impl Rig {
             permissions: true,
             ignore_here: Vec::new(),
             gate: Gate::default(),
+            removable: false,
+            media_store: false,
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -205,6 +207,8 @@ pub struct Device {
     pub permissions: bool,
     pub ignore_here: Vec<String>,
     pub gate: Gate,
+    pub removable: bool,
+    pub media_store: bool,
     engine: Option<Engine>,
 }
 
@@ -250,6 +254,8 @@ impl Device {
         config.permissions = self.permissions;
         config.ignore_here = self.ignore_here.clone();
         config.gate = self.gate.clone();
+        config.removable = self.removable;
+        config.media_store = self.media_store;
         config
     }
 
@@ -676,6 +682,8 @@ macro_rules! sync_scenarios {
             a_received_file_is_read_again,
             a_rewrite_with_the_same_time_is_sent,
             a_held_folder_sends_and_deletes_nothing,
+            a_hold_ends_a_transfer,
+            a_file_being_written_is_not_deleted,
             taking_back_leaves_what_is_excluded,
             an_emptied_folder_with_left_out_files_waits,
             join_choice_decides_what_differs,

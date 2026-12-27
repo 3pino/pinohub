@@ -172,6 +172,7 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
             }
         }),
         gate: Gate::default(),
+        mounted: None,
         after_sleep: true,
         system: None,
     });

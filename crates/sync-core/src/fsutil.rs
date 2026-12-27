@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::hash;
 
+use crate::transfer::While;
+
 pub(crate) fn now_ms() -> i64 {
     ns(SystemTime::now()) / 1_000_000
 }
@@ -208,8 +210,9 @@ pub(crate) fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-pub(crate) fn hash_file(path: &Path) -> io::Result<(String, u64)> {
-    hash::hash_reader(File::open(path)?)
+/// The hash and the size of a file; ended with an error once `go` says no (the storage of a large one is going).
+pub(crate) fn hash_file_while(path: &Path, go: impl Fn() -> bool) -> io::Result<(String, u64)> {
+    hash::hash_reader(While::new(File::open(path)?, go))
 }
 
 /// Whether something is at a path, without following a link.

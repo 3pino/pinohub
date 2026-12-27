@@ -21,6 +21,7 @@ mod runner;
 mod scan;
 #[cfg(feature = "test-support")]
 pub mod testing;
+mod transfer;
 
 pub use engine::{
     check_new_root, preview, preview_listed, AddError, AffectedPath, Direction, Engine,

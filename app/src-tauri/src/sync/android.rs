@@ -1,12 +1,13 @@
-//! Pinohub Sync on Android (development/sync.md, 「Android の Pinohub」): `host` runs in the core's process
-//! (`dev.pinohub.app`), which holds the connection to the server. Kotlin (`plugins/hub`, `sync/`) loads this library
-//! there, calls in through JNI (`SyncNative`) and is asked for what only Android knows: the route to the server, the
-//! permission, the network, and the notifications. The screen, in another process, reaches it through the core's
-//! provider.
+//! Pinohub Sync on Android (development/sync.md, 「Android の Pinohub」): `host` runs in a process of its own
+//! (`dev.pinohub.app:sync`), so that what Android does to it (it ends a process which holds a file of a card that is
+//! taken out) leaves the VPN and the connection to the server alone. Kotlin (`plugins/hub`, `sync/`) loads this
+//! library there, calls in through JNI (`SyncNative`) and is asked for what only Android knows: the route to the
+//! server (from the core's process), the permission, the network, the storages and the notifications. The screen
+//! reaches it through the core's provider.
 
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
@@ -78,6 +79,21 @@ impl Bridge {
             Some(1) => Some(Hold::NoAccess),
             _ => Some(Hold::Waiting),
         }
+    }
+
+    /// Without an answer the storage is taken as away.
+    fn mounted(&self, path: &Path) -> bool {
+        self.ask(|env, object| {
+            let path = env.new_string(path.to_string_lossy())?;
+            env.call_method(
+                object,
+                "mounted",
+                "(Ljava/lang/String;)Z",
+                &[JValue::Object(&path)],
+            )?
+            .z()
+        })
+        .unwrap_or(false)
     }
 
     fn changed(&self, folders: usize) {
@@ -180,6 +196,7 @@ pub(crate) fn log(warn: bool, scope: &str, message: &str) {
 
 fn start(config: Config, bridge: Arc<Bridge>) {
     let gate = bridge.clone();
+    let storages = bridge.clone();
     let host = SyncHost::start(Options {
         dir: config.dir.clone(),
         server: Arc::new(AndroidServer {
@@ -198,6 +215,7 @@ fn start(config: Config, bridge: Arc<Bridge>) {
             }
         }),
         gate: Gate::new(move || gate.gate()),
+        mounted: Some(Arc::new(move |path: &Path| storages.mounted(path))),
         after_sleep: false,
         system: Some(config.home.clone()),
     });

@@ -197,7 +197,7 @@ fn running_state(record: &Record, live: &Live, unsupported: bool, server_url: &s
         Some(Status::Syncing | Status::Paused | Status::Interrupted) => State::Syncing,
         Some(Status::NeedsConfirm(_)) => State::Confirm,
         Some(Status::Offline(_)) => State::Offline,
-        Some(Status::FolderMissing) => State::LocalMissing,
+        Some(Status::FolderMissing | Status::Held(Hold::Absent)) => State::LocalMissing,
         Some(Status::RemoteFolderMissing) if record.server != server_url => State::ServerChanged,
         Some(Status::RemoteFolderMissing) => State::RemoteMissing,
         Some(Status::DiskFull) => State::DiskFull,

@@ -533,6 +533,112 @@ pub fn a_held_folder_sends_and_deletes_nothing(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
+/// A device whose gate holds its folder back once a content is on its way: the first questions of
+/// the transfer are answered "go on", so that it stops in the middle.
+fn held_on_the_way(device: &mut Device, hold: Hold) -> Arc<Mutex<Option<u32>>> {
+    let left = Arc::new(Mutex::new(None::<u32>));
+    let asked = left.clone();
+    device.gate = Gate::new(move || match asked.lock().expect("left").as_mut() {
+        None => None,
+        Some(0) => Some(hold),
+        Some(left) => {
+            *left -= 1;
+            None
+        }
+    });
+    device.reopen();
+    let arm = left.clone();
+    device.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Uploading(_) | Step::Downloading(_)) {
+            *arm.lock().expect("left") = Some(2);
+        }
+    });
+    left
+}
+
+/// 2: a folder which is held back while a content is sent or received stops there (a phone which
+/// left its Wi-Fi), and the same goes on once it may. A storage which is taken out meanwhile (a
+/// card, whose files are sent and received in parts) is taken as a folder which is not found.
+pub fn a_hold_ends_a_transfer(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.sync_ok();
+    b.sync_ok();
+    b.removable = true;
+    let waiting = held_on_the_way(&mut a, Hold::Waiting);
+    let absent = held_on_the_way(&mut b, Hold::Absent);
+    let held = Status::Held(Hold::Waiting);
+
+    let large = "sent by a, then received\n".repeat(150_000);
+    a.write("large.txt", &large);
+    assert_eq!(a.sync().status, held);
+    assert!(!rig.share().contains_key("large.txt"));
+    *waiting.lock().expect("left") = None;
+    a.sync_ok();
+    assert_eq!(b.sync().status, Status::FolderMissing);
+    assert!(!b.exists("large.txt"));
+    assert_eq!(b.read("keep.md").as_deref(), Some("keep"));
+    *absent.lock().expect("left") = None;
+    b.sync_ok();
+    assert_eq!(b.read("large.txt").as_deref(), Some(large.as_str()));
+
+    let other = "sent from the card\n".repeat(150_000);
+    b.write("other.txt", &other);
+    assert_eq!(b.sync().status, Status::FolderMissing);
+    assert!(!rig.share().contains_key("other.txt"));
+    assert_eq!(rig.share()["keep.md"], "keep");
+    *absent.lock().expect("left") = None;
+    b.sync_ok();
+    *waiting.lock().expect("left") = None;
+    assert_eq!(a.sync().status, held);
+    assert!(!a.exists("other.txt"));
+    *waiting.lock().expect("left") = None;
+    a.sync_ok();
+    assert_eq!(a.read("other.txt").as_deref(), Some(other.as_str()));
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// Android's media store renames a file which another app is writing to
+/// `.pending-<digits>-NAME`: meanwhile NAME is neither deleted nor received over.
+pub fn a_file_being_written_is_not_deleted(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.media_store = true;
+    a.reopen();
+    a.write("dcim/photo.jpg", "one");
+    a.write("dcim/other.jpg", "other");
+    a.sync_ok();
+    b.sync_ok();
+
+    let pending = "dcim/.pending-1800000000-photo.jpg";
+    a.rename("dcim/photo.jpg", pending);
+    a.write(pending, "half");
+    a.sync_ok();
+    assert_eq!(rig.share()["dcim/photo.jpg"], "one");
+    b.write("dcim/photo.jpg", "from b");
+    b.sync_ok();
+    a.sync_ok();
+    assert!(!a.exists("dcim/photo.jpg"));
+    assert_eq!(rig.share()["dcim/photo.jpg"], "from b");
+
+    // written: it has its name again, with what it had before
+    a.write(pending, "one");
+    a.rename(pending, "dcim/photo.jpg");
+    a.sync_ok();
+    assert_eq!(a.read("dcim/photo.jpg").as_deref(), Some("from b"));
+
+    // and one which is removed while it is written is removed
+    a.rename("dcim/photo.jpg", pending);
+    a.sync_ok();
+    a.remove(pending);
+    a.sync_ok();
+    assert!(!rig.share().contains_key("dcim/photo.jpg"));
+    b.sync_ok();
+    assert!(!b.exists("dcim/photo.jpg"));
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
 /// 2: emptying the whole folder waits for a person; "apply" sends it, and the other devices ask
 /// in turn.
 pub fn emptied_folder_can_be_applied(server: Server) {

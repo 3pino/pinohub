@@ -73,12 +73,16 @@ pub(crate) struct Options {
     pub changed: Changed,
     /// What holds the cycles back (Android: the permission and the network).
     pub gate: Gate,
+    /// Whether the storage of a path is there and not being taken out. None (a PC): not asked.
+    pub mounted: Option<Mounted>,
     /// Synchronise after the computer slept (a PC; Android has its own triggers).
     pub after_sleep: bool,
-    /// Android: the storage the system runs from. A sync leaves room free there, and may fill a card which is
-    /// not it. None (a PC): room is left free wherever a folder is.
+    /// Android: the storage the system runs from. A folder which is not on it is on a card: a sync may fill the
+    /// card, and it can be taken out. None (a PC): room is left free wherever a folder is.
     pub system: Option<PathBuf>,
 }
+
+pub(crate) type Mounted = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 struct Folder {
     id: String,
@@ -652,6 +656,17 @@ impl Inner {
         config.gate = self.options.gate.clone();
         if self.options.system.as_ref().is_some_and(|system| !root.starts_with(system)) {
             config.reserve_bytes = 0;
+            config.removable = true;
+            if let Some(mounted) = self.options.mounted.clone() {
+                let (gate, root) = (config.gate.clone(), root.to_owned());
+                config.gate = Gate::new(move || {
+                    if mounted(&root) {
+                        gate.held()
+                    } else {
+                        Some(Hold::Absent)
+                    }
+                });
+            }
         }
         config
     }

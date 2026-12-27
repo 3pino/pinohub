@@ -39,6 +39,7 @@ use crate::marker::{self, MarkerState};
 use crate::plan::{self, base_of, Action, Plan};
 use crate::remote::{Remote, RemoteError};
 use crate::scan::{self, Found, Problem, ProblemKind, Scan};
+use crate::transfer::{Parts, Sink, While};
 use crate::{Observer, Step};
 
 #[derive(Debug, Clone)]
@@ -63,8 +64,15 @@ pub struct EngineConfig {
     /// What this device leaves out besides the folder's list for all devices (gitignore
     /// syntax). See [`Engine::set_ignore_here`].
     pub ignore_here: Vec<String>,
-    /// Asked before the folder is read and before each change: what holds the cycles back now.
+    /// Asked before the folder is read, before each change and while a content is sent or received: what holds the
+    /// cycles back now.
     pub gate: Gate,
+    /// The folder's storage can be taken out (Android's cards): no file of it is held open while the server is
+    /// waited for, and the reading of a large one ends once the storage goes ([`Hold::Absent`]).
+    pub removable: bool,
+    /// Android's media store names the files here. It renames a file which is being written to
+    /// `.pending-<digits>-NAME`: while that is there, NAME is not taken as deleted.
+    pub media_store: bool,
 }
 
 /// Why the host holds a folder's cycles back.
@@ -75,6 +83,8 @@ pub enum Hold {
     NoAccess,
     /// The host waits (a phone on a metered network).
     Waiting,
+    /// The storage of the folder is not there, or is being taken out: nothing of it is opened.
+    Absent,
 }
 
 /// The host's answer to whether a cycle may run. The default: always.
@@ -99,15 +109,16 @@ impl fmt::Debug for Gate {
 
 /// What Android's media store names a file which is being written or which was moved to its bin:
 /// neither is a file of the folder.
-const PLATFORM_EXCLUDES: &[&str] = if cfg!(target_os = "android") {
-    &[".pending-*", ".trashed-*"]
-} else {
-    &[]
-};
+const MEDIA_STORE_EXCLUDES: &[&str] = &[".pending-*", ".trashed-*"];
 
 /// What this device leaves out besides the folder's list.
 fn left_out_here(config: &EngineConfig) -> Vec<&str> {
-    PLATFORM_EXCLUDES
+    let platform = if config.media_store {
+        MEDIA_STORE_EXCLUDES
+    } else {
+        &[]
+    };
+    platform
         .iter()
         .copied()
         .chain(config.ignore_here.iter().map(String::as_str))
@@ -132,6 +143,8 @@ impl EngineConfig {
             trash_keep: Duration::from_secs(7 * 24 * 60 * 60),
             ignore_here: Vec::new(),
             gate: Gate::default(),
+            removable: false,
+            media_store: cfg!(target_os = "android"),
         }
     }
 }
@@ -361,22 +374,29 @@ struct Wanted {
 }
 
 /// Remembers why writing a download failed.
-struct Recording<'a> {
-    file: &'a mut File,
+struct Recording<W> {
+    into: W,
     disk_full: bool,
 }
 
-impl Write for Recording<'_> {
-    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
-        let written = self.file.write(bytes);
-        if let Err(e) = &written {
+impl<W> Recording<W> {
+    fn note<T>(&mut self, done: io::Result<T>) -> io::Result<T> {
+        if let Err(e) = &done {
             self.disk_full |= fsutil::is_disk_full(e);
         }
-        written
+        done
+    }
+}
+
+impl<W: Write> Write for Recording<W> {
+    fn write(&mut self, bytes: &[u8]) -> io::Result<usize> {
+        let written = self.into.write(bytes);
+        self.note(written)
     }
 
     fn flush(&mut self) -> io::Result<()> {
-        self.file.flush()
+        let flushed = self.into.flush();
+        self.note(flushed)
     }
 }
 
@@ -617,7 +637,9 @@ impl Engine {
 
     /// Stops synchronising the folder. Its files stay, here and on the server.
     pub fn remove(self) -> Result<(), EngineError> {
-        if marker::check(&self.config.root, &self.config.folder_id) == MarkerState::Ok {
+        if self.config.gate.held() != Some(Hold::Absent)
+            && marker::check(&self.config.root, &self.config.folder_id) == MarkerState::Ok
+        {
             // without seeing every file, what was set aside stays where it is
             if self.config.gate.held() != Some(Hold::NoAccess) {
                 self.local().recover(&mut Vec::new())?;
@@ -644,6 +666,22 @@ impl Engine {
             root: &self.config.root,
             device: &self.config.device,
             observer: self.observer.as_ref(),
+            gate: self.config.removable.then_some(&self.config.gate),
+        }
+    }
+
+    /// Asked while a content is sent or received: whether the cycles may go on.
+    fn not_held(&self) -> impl Fn() -> bool + Send + 'static {
+        let gate = self.config.gate.clone();
+        move || gate.held().is_none()
+    }
+
+    /// Asked while a large file is read on this device: whether its storage is still there.
+    fn present(&self) -> impl Fn() -> bool + Send + 'static {
+        let gate = self.config.removable.then(|| self.config.gate.clone());
+        move || {
+            gate.as_ref()
+                .is_none_or(|gate| gate.held() != Some(Hold::Absent))
         }
     }
 
@@ -665,8 +703,11 @@ impl Engine {
     /// That the folder may be read and changed now: the host lets it, and it is the folder which
     /// was added.
     fn check_folder(&self) -> Result<(), Stop> {
-        if let Some(hold) = self.config.gate.held() {
-            return Err(Stop::Status(Status::Held(hold)));
+        match self.config.gate.held() {
+            // the same as a folder which is not found: it is where the storage was
+            Some(Hold::Absent) => return Err(Stop::Status(Status::FolderMissing)),
+            Some(hold) => return Err(Stop::Status(Status::Held(hold))),
+            None => {}
         }
         match marker::check(&self.config.root, &self.config.folder_id) {
             MarkerState::Ok => Ok(()),
@@ -957,6 +998,8 @@ impl Engine {
             preferred: &preferred,
             cache: &cache,
             interrupt: &self.interrupt,
+            present: &self.present(),
+            media_store: self.config.media_store,
         });
         // a reading which was cut short says nothing about what is not there
         self.check_interrupt()?;
@@ -1284,20 +1327,31 @@ impl Engine {
                 continue;
             };
             self.check_interrupt()?;
+            self.check_folder()?;
             self.step(Step::Uploading(path));
-            let opened = self
-                .local()
-                .target(path)
-                .ok()
-                .and_then(|full| File::open(full).ok())
+            let opened = self.local().target(path).ok().and_then(|full| {
+                let file = File::open(&full).ok()?;
                 // a folder can be opened on Linux, but not read
-                .filter(|file| file.metadata().is_ok_and(|m| m.is_file()));
+                let is_file = file.metadata().is_ok_and(|m| m.is_file());
+                is_file.then_some((full, file))
+            });
             let sent = match opened {
-                Some(file) => self
-                    .remote
-                    .upload(folder, &hash, size, Box::new(file.take(size))),
+                Some((full, file)) => {
+                    let content: Box<dyn Read + Send> = if self.config.removable {
+                        drop(file);
+                        Box::new(Parts::new(full))
+                    } else {
+                        Box::new(file)
+                    };
+                    let content = While::new(content.take(size), self.not_held());
+                    self.remote.upload(folder, &hash, size, Box::new(content))
+                }
                 None => Err(RemoteError::HashMismatch),
             };
+            if sent.is_err() {
+                // the sending may have been ended because the folder is held back now
+                self.check_folder()?;
+            }
             match sent {
                 Ok(()) => {}
                 // The file changed while it was read: the next cycle reads it again.
@@ -1459,35 +1513,37 @@ impl Engine {
         if fsutil::free_space(&self.config.root)? < needed {
             return Err(Stop::Status(Status::DiskFull));
         }
-        let (temporary, mut file) = match self.local().temporary() {
+        let (temporary, file) = match self.local().temporary() {
             Ok(temporary) => temporary,
             Err(e) => return self.refused(path, e.into(), report).map(|()| false),
         };
+        let mut into = Sink::new(temporary.clone(), file, self.config.removable);
         self.step(Step::Downloading(path));
-        let fetched = self.fetch(&content.hash, sources.get(&content.hash), &mut file);
+        let fetched = self.fetch(&content.hash, sources.get(&content.hash), &mut into);
         let discard_temporary = || {
             let _ = fs::remove_file(&temporary);
         };
         if let Err(stop) = fetched {
-            drop(file);
+            drop(into);
             discard_temporary();
             return Err(stop);
         }
-        let complete = fsutil::hash_file(&temporary)
+        let complete = fsutil::hash_file_while(&temporary, self.present())
             .is_ok_and(|(h, size)| h == content.hash && size == content.size);
         if !complete {
-            drop(file);
+            drop(into);
             discard_temporary();
             report.pending += 1;
             return Ok(false);
         }
         let executable = content.executable && self.config.permissions;
-        if let Err(e) = fsutil::finish_file(&file, executable, content.modified_ms) {
-            drop(file);
+        let finished = into.into_file().and_then(|file| {
+            fsutil::finish_file(&file, executable, content.modified_ms)
+        });
+        if let Err(e) = finished {
             discard_temporary();
             return self.refused(path, e.into(), report).map(|()| false);
         }
-        drop(file);
         self.step(Step::Downloaded(path));
         // the folder may have gone while the content was received
         if let Err(stop) = self.check_folder() {
@@ -1522,23 +1578,36 @@ impl Engine {
         Ok(false)
     }
 
-    fn fetch(&self, hash: &str, source: Option<&PathBuf>, file: &mut File) -> Result<(), Stop> {
+    fn fetch(&self, hash: &str, source: Option<&PathBuf>, into: &mut Sink) -> Result<(), Stop> {
         // The result is checked against the hash afterwards either way.
-        if let Some(source) = source.filter(|s| fsutil::hash_file(s).is_ok_and(|h| h.0 == hash)) {
-            io::copy(&mut File::open(source)?, file)?;
-            return Ok(());
+        let same = |s: &&PathBuf| {
+            fsutil::hash_file_while(s, self.present()).is_ok_and(|h| h.0 == hash)
+        };
+        if let Some(source) = source.filter(same) {
+            let mut from = While::new(File::open(source)?, self.present());
+            let copied = io::copy(&mut from, into).and_then(|_| into.flush());
+            if copied.is_err() {
+                self.check_folder()?;
+            }
+            return Ok(copied?);
         }
         let mut recording = Recording {
-            file,
+            into: While::new(into, self.not_held()),
             disk_full: false,
         };
         let received = self
             .remote
             .download(&self.config.folder_id, hash, &mut recording);
+        let written = recording.flush();
         if recording.disk_full {
             return Err(Stop::Status(Status::DiskFull));
         }
-        Ok(received?)
+        if received.is_err() || written.is_err() {
+            // the receiving may have been ended because the folder is held back now
+            self.check_folder()?;
+        }
+        received?;
+        Ok(written?)
     }
 }
 
@@ -1610,6 +1679,8 @@ pub fn preview_listed(
         preferred: &preferred,
         cache: &HashMap::new(),
         interrupt: &Interrupt::default(),
+        present: &|| true,
+        media_store: config.media_store,
     })?;
     let mut preview = Preview {
         unsyncable: scan.problems.clone(),

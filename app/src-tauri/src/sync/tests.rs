@@ -4,7 +4,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
@@ -18,7 +18,7 @@ use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{Gate, Hold, JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{Chosen, Compare, Options, SideRef, SyncHost};
+use super::host::{Chosen, Compare, Mounted, Options, SideRef, SyncHost};
 use super::pc::private_dirs;
 use super::remote::{lock, Server};
 use super::tree::Scope;
@@ -53,6 +53,8 @@ struct Pc {
     address: Arc<Address>,
     /// What holds the cycles back.
     held: Arc<Mutex<Option<Hold>>>,
+    /// Its folders are on a card (a phone's); true: the card is taken out.
+    card: Option<Arc<AtomicBool>>,
     host: Option<SyncHost>,
 }
 
@@ -67,6 +69,7 @@ impl Pc {
                 AtomicUsize::default(),
             )),
             held: Arc::default(),
+            card: None,
             host: None,
         };
         pc.start();
@@ -77,6 +80,11 @@ impl Pc {
     fn start(&mut self) {
         fs::create_dir_all(self.dir.path().join("home")).unwrap();
         let held = self.held.clone();
+        let card = self.card.clone();
+        let system = card.is_some().then(|| self.dir.path().join("system"));
+        let mounted = card.map(|out| {
+            Arc::new(move |_: &Path| !out.load(Ordering::SeqCst)) as Mounted
+        });
         self.host = Some(SyncHost::start(Options {
             dir: self.dir.path().join("data").join("sync"),
             server: self.address.clone(),
@@ -88,9 +96,19 @@ impl Pc {
             quiet: Duration::ZERO,
             changed: Arc::new(|| {}),
             gate: Gate::new(move || *held.lock().unwrap()),
+            mounted,
             after_sleep: false,
-            system: None,
+            system,
         }));
+    }
+
+    /// Before a folder is added: its folders are on a card. Returns what takes the card out.
+    fn with_card(&mut self) -> Arc<AtomicBool> {
+        let out = Arc::new(AtomicBool::new(false));
+        self.end();
+        self.card = Some(out.clone());
+        self.start();
+        out
     }
 
     fn hold(&self, hold: Option<Hold>) {
@@ -518,6 +536,28 @@ fn a_held_folder_says_so_and_goes_on_later() {
     pc.host().sync_and_wait(None);
     assert_eq!(pc.folder().state, State::UpToDate);
     assert_eq!(on_server(&server, &id).len(), 2);
+}
+
+#[test]
+fn a_card_which_is_taken_out_is_a_folder_which_is_not_found() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::new("Pixel", &server.url());
+    let out = pc.with_card();
+    let root = pc.root("photos");
+    fs::write(root.join("a.jpg"), "one").unwrap();
+    let id = pc.add(&root, "photos");
+
+    out.store(true, Ordering::SeqCst);
+    // what cannot be seen now is not deleted
+    fs::remove_file(root.join("a.jpg")).unwrap();
+    pc.host().sync_and_wait(None);
+    assert_eq!(pc.folder().state, State::LocalMissing);
+    assert_eq!(on_server(&server, &id).len(), 1);
+
+    fs::write(root.join("a.jpg"), "one").unwrap();
+    out.store(false, Ordering::SeqCst);
+    pc.host().sync_and_wait(None);
+    assert_eq!(pc.folder().state, State::UpToDate);
 }
 
 #[test]
@@ -1012,6 +1052,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
         quiet: Duration::ZERO,
         changed: Arc::new(|| {}),
         gate: Gate::default(),
+        mounted: None,
         after_sleep: false,
         system: None,
     });

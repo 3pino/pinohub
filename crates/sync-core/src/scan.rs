@@ -118,6 +118,18 @@ pub(crate) struct Options<'a> {
     pub cache: &'a HashMap<String, Cached>,
     /// The reading fails when it is asked to end.
     pub interrupt: &'a Interrupt,
+    /// Asked while a file is read: whether the storage of the folder is still there.
+    pub present: &'a dyn Fn() -> bool,
+    /// Android's media store names the files here: see [`pending_of`].
+    pub media_store: bool,
+}
+
+/// NAME of `.pending-<digits>-NAME`: Android's media store renames a file so while another app writes it, and back
+/// when it is done.
+fn pending_of(name: &str) -> Option<&str> {
+    let (expires, of) = name.strip_prefix(".pending-")?.split_once('-')?;
+    let pending = !expires.is_empty() && expires.bytes().all(|b| b.is_ascii_digit());
+    (pending && !of.is_empty()).then_some(of)
 }
 
 /// Fails only when the folder itself cannot be read.
@@ -141,6 +153,8 @@ fn walk(
 ) -> io::Result<()> {
     let mut entries = fs::read_dir(dir)?.collect::<io::Result<Vec<_>>>()?;
     entries.sort_by_key(|e| e.file_name());
+    // the files of this folder which are being written now, by the name they have otherwise
+    let mut written = Vec::new();
     for entry in entries {
         if options.interrupt.is_requested() {
             return Err(io::Error::other("asked to end"));
@@ -157,6 +171,11 @@ fn walk(
             }
         };
         let path = names::join(rel, &name);
+        if options.media_store {
+            if let Some(of) = pending_of(&name) {
+                written.push(names::join(rel, of));
+            }
+        }
         let full = entry.path();
         let meta = match fs::symlink_metadata(&full) {
             Ok(meta) => meta,
@@ -190,6 +209,12 @@ fn walk(
             scan.problem(&path, ProblemKind::Special);
         }
     }
+    // not there, but not deleted either
+    for path in written {
+        if !scan.files.contains_key(&path) {
+            scan.unknown.insert(path);
+        }
+    }
     Ok(())
 }
 
@@ -212,7 +237,7 @@ fn read_file(
     let (hash, racy) = match cached {
         Some(c) if c.stat == stat && !c.racy => (c.hash.clone(), false),
         _ => {
-            let Ok((hash, _)) = fsutil::hash_file(full) else {
+            let Ok((hash, _)) = fsutil::hash_file_while(full, options.present) else {
                 scan.problem(&path, ProblemKind::Unreadable);
                 return;
             };
