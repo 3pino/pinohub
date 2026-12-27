@@ -90,12 +90,12 @@ class DisplayProtocolTest {
         records.begin(3)
         records.fed(0, seq = 0, receivedNs = 10, queuedNs = 11)
         records.fed(16, seq = 1, receivedNs = 20, queuedNs = 21)
-        records.output(0, nowNs = 1_000, held = 1)
+        records.output(0, nowNs = 1_000_000, held = 1)
         // Neither shown nor out of the decoder for long
-        records.flush(nowNs = 2_000, all = false)
+        records.flush(nowNs = 2_000_000, all = false)
         assertEquals(0, sent.size)
-        records.rendered(0, renderedNs = 1_500)
-        records.flush(nowNs = 2_000, all = false)
+        records.rendered(0, renderedNs = 9_000_000)
+        records.flush(nowNs = 10_000_000, all = false)
         // type, length, [1, generation, count] and one record of 37 bytes
         assertArrayEquals(byteArrayOf(22, 0, 0, 0, 41, 1, 3, 0, 1, 0, 0, 0, 0), sent.single().copyOf(13))
         assertEquals(1, sent.single().last().toInt())
@@ -103,6 +103,21 @@ class DisplayProtocolTest {
         records.begin(4)
         assertEquals(3, sent.last()[6].toInt())
         assertEquals(2, sent.size)
+    }
+
+    @Test
+    fun aTimeThatIsOnlyTheOneAskedForIsNotKept() {
+        val sent = ArrayList<ByteArray>()
+        val records = PictureRecords { sent.add(it) }
+        records.begin(1)
+        records.fed(0, seq = 0, receivedNs = 10, queuedNs = 11)
+        records.output(0, nowNs = 5_000_123, held = 0)
+        records.rendered(0, renderedNs = 5_000_000)
+        records.flush(nowNs = 6_000_000, all = false)
+        assertEquals(0, sent.size)
+        // It goes as one that was not told of, with no time of being shown
+        records.flush(nowNs = 600_000_000, all = false)
+        assertArrayEquals(ByteArray(8), sent.single().copyOfRange(37, 45))
     }
 
     @Test
