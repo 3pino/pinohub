@@ -615,6 +615,7 @@ macro_rules! sync_scenarios {
     ($server:expr) => {
         $crate::sync_scenarios!(@each $server;
             large_changes_are_applied_and_can_be_undone,
+            each_large_send_is_told_and_taken_back_by_itself,
             emptied_folder_can_be_applied,
             incoming_deletions_can_be_refused,
             changes_close_in_time_are_one_entry,

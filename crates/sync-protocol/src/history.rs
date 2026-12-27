@@ -257,13 +257,11 @@ pub fn summary(items: &[Item]) -> Summary {
     }
 }
 
-/// Whether an entry of this kind is told to the devices when it is large. What takes one entry or
-/// one file back is not: it is what a person just asked for.
+/// Whether an entry of this kind is told to the devices when it is large. What a device sends is
+/// told send by send instead, as one entry may hold several sends. What takes one entry or one
+/// file back is not told: it is what a person just asked for.
 pub fn told(kind: ChangeKind) -> bool {
-    matches!(
-        kind,
-        ChangeKind::Sync | ChangeKind::Share | ChangeKind::Point
-    )
+    matches!(kind, ChangeKind::Share | ChangeKind::Point)
 }
 
 /// What taking entries back does.

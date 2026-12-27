@@ -182,7 +182,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - まとめた中で置き換わった版も、版の一覧に残す。
 - 1 件の中で追加して削除したパスは、削除として一覧に出す。内容が別の名前に移った場合は出さない。
 - 移動は、削除と追加の内容が同じ組（`rules::moves`）。
-- 削除と書き換えが `rules::LARGE_CHANGE`（30）件以上の 1 件は、`FolderInfo.largeChanges` に 7 日間入れる。同期、共有、この時点の復元が対象。取り消すと外す。
+- 削除と書き換えが `rules::LARGE_CHANGE`（30）件以上の場合は、`FolderInfo.largeChanges` に 7 日間入れる。数える単位は、デバイスの送信 1 回、共有の 1 件、この時点の復元の 1 件。取り消すと外す。
+- デバイスの大きな送信は、履歴の 1 件とは別にも記録する。その id の `undo` は、その送信の直前に戻す。1 件を取り消すと、含まれる送信も `largeChanges` から外す。
 - 更新前の変更は、1 件にまとめない。
 
 戻す操作（`history::plan`）は、新しい 1 件になる。`preview` は件数のみ返して、何も変えない。
@@ -324,7 +325,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - **サーバーの切り替え**: フォルダは追加したサーバーを記録します。別のサーバーに共有のフォルダが無い場合は「サーバーが変更されました」を出し、何も変えません。
 - **気付くための表示**: ナビの数字（競合、確認待ち、停止したフォルダ）、トレイの点、通知（1 回）。1 日以上同期していないフォルダも含めます（再開とスリープ復帰の直後は除く）。
 - **履歴の前後**: 文章（256 KB までの UTF-8）は行の差分、画像（10 MB まで）は前と後、他は大きさを出します。
-- **大量の変化**: サーバーの `large_changes` を 1 件につき 1 回通知し、閉じるまで画面に渡します。多く送った回の後は、フォルダの情報を取り直します（送った本人には push が届きません）。
+- **大量の変化**: サーバーの `large_changes` を要素ごとに 1 回通知し、閉じるまで画面に渡します。多く送った回の後は、フォルダの情報を取り直します（送った本人には push が届きません）。
 - **追加とダウンロード**: ダウンロードの置き場所の初期値は、ドキュメントの中の同じ名前です。無いフォルダは、ダウンロードの場合のみ作ります。内容が違うファイルは、開始の前に選びます（`JoinChoice`）。
 - **対象外の画面**: このデバイスと共有のファイルを合わせた一覧（`tree.rs`）か、指定の文字列で編集します。一覧のチェックは、そのパスのみの行を足すか外します。一覧の他の行にも当たるパスは `!` の行で戻します。追加とダウンロードの前に選んだ内容は、開始の時に書き込みます。
 - **全デバイスで解除**: サーバーの登録を外します。他のデバイスは、次の回に `FolderList.removed` で確認して自分の登録を外し、通知します。ファイルは残します。サーバーが知らないだけのフォルダ（別のサーバー、DB の復元）は、登録を外しません。
@@ -347,7 +348,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 | 失う場合 | 試験（`testing::scenarios`） |
 | --- | --- |
-| 大量の削除・書き換え | `large_changes_are_applied_and_can_be_undone`、`share_rewrites_are_applied_and_can_be_undone` |
+| 大量の削除・書き換え | `large_changes_are_applied_and_can_be_undone`、`each_large_send_is_told_and_taken_back_by_itself`、`share_rewrites_are_applied_and_can_be_undone` |
 | 全体が空になる削除 | `emptied_folder_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown`、`an_emptied_share_waits_and_keeps_what_is_added` |
 | 履歴と戻す操作 | `changes_close_in_time_are_one_entry`、`an_entry_is_taken_back`、`a_folder_is_put_back_to_a_point` |
 | デバイスの状態、共有の一覧 | `devices_report_how_they_stand`、`share_entries_are_listed` |

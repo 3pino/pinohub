@@ -83,10 +83,14 @@ fn settings_of(old: Option<&FolderSettings>, sent: &FolderSettings) -> FolderSet
     }
 }
 
-/// One entry of the history.
+/// One entry of the history, or one send of a device within an entry.
 #[derive(Clone)]
 struct Record {
     id: String,
+    /// The order of creation.
+    n: usize,
+    /// For a send: the entry which holds it.
+    part_of: Option<usize>,
     kind: ChangeKind,
     /// The id of the device.
     device: String,
@@ -100,6 +104,17 @@ struct Record {
 impl Record {
     fn items(&self) -> Vec<Item> {
         self.items.values().cloned().collect()
+    }
+
+    /// A new state of a path. `was`: what was there.
+    fn add(&mut self, was: Option<Entry>, entry: &Entry) {
+        match self.items.get_mut(&entry.path) {
+            Some(item) => item.then(entry.clone()),
+            None => {
+                let item = Item::new(was, entry.clone());
+                self.items.insert(entry.path.clone(), item);
+            }
+        }
     }
 
     /// None: it did nothing in the end.
@@ -127,6 +142,8 @@ struct Open {
     target_ms: Option<i64>,
     /// The entry of the history, once something was recorded.
     at: Option<usize>,
+    /// What this send of a device did, by itself.
+    send: Option<usize>,
 }
 
 /// What a device last said.
@@ -148,6 +165,8 @@ struct Folder {
     history: Vec<(String, Version)>,
     conflicts: Vec<Conflict>,
     changes: Vec<Record>,
+    /// What each send of a device did.
+    sends: Vec<Record>,
     open: Option<Open>,
     /// The id of the device which sent the change at each position: it has it.
     makers: BTreeMap<u64, String>,
@@ -247,6 +266,7 @@ impl Folder {
             author,
             target_ms: None,
             at: None,
+            send: None,
         });
     }
 
@@ -266,34 +286,47 @@ impl Folder {
                 history::appends(open.kind, last.kind, same, now - last.at_ms, last.reverted)
             });
             if !appends {
-                self.changes.push(Record {
-                    id: format!("h{}", nonce().replace('.', "-")),
-                    kind: open.kind,
-                    device: open.device.clone(),
-                    author: open.author.clone(),
-                    at_ms: now,
-                    target_ms: open.target_ms,
-                    reverted: false,
-                    items: BTreeMap::new(),
-                });
+                let record = self.new_record("h", &open, now, None);
+                self.changes.push(record);
             }
             self.changes.len() - 1
         });
         open.at = Some(at);
-        let record = &mut self.changes[at];
-        record.at_ms = now;
-        match record.items.get_mut(&entry.path) {
-            Some(item) => item.then(entry.clone()),
-            None => {
-                let item = Item::new(was, entry.clone());
-                record.items.insert(entry.path.clone(), item);
-            }
-        }
-        // what a person chose or took back is not on the device which asked yet
+        self.changes[at].at_ms = now;
+        self.changes[at].add(was.clone(), entry);
         if open.kind == ChangeKind::Sync {
+            let send = open.send.unwrap_or_else(|| {
+                let record = self.new_record("s", &open, now, Some(at));
+                self.sends.push(record);
+                self.sends.len() - 1
+            });
+            open.send = Some(send);
+            self.sends[send].at_ms = now;
+            self.sends[send].add(was, entry);
+            // what a person chose or took back is not on the device which asked yet
             self.makers.insert(entry.seq, open.device.clone());
         }
         self.open = Some(open);
+    }
+
+    fn new_record(&self, prefix: &str, open: &Open, at_ms: i64, part_of: Option<usize>) -> Record {
+        Record {
+            id: format!("{prefix}{}", nonce().replace('.', "-")),
+            n: self.changes.len() + self.sends.len(),
+            part_of,
+            kind: open.kind,
+            device: open.device.clone(),
+            author: open.author.clone(),
+            at_ms,
+            target_ms: open.target_ms,
+            reverted: false,
+            items: BTreeMap::new(),
+        }
+    }
+
+    /// An entry or a send.
+    fn record_of(&self, id: &str) -> Option<&Record> {
+        self.changes.iter().chain(&self.sends).find(|r| r.id == id)
     }
 
     /// The files changed since a position by others than a device.
@@ -331,13 +364,14 @@ impl Folder {
 
     fn large_changes(&self) -> Vec<Change> {
         let since = now_ms() - history::NOTICE_MS;
-        self.changes
-            .iter()
-            .rev()
-            .filter(|r| history::told(r.kind) && !r.reverted && r.at_ms >= since)
+        let entries = self.changes.iter().filter(|r| history::told(r.kind));
+        let mut told: Vec<&Record> = entries
+            .chain(&self.sends)
+            .filter(|r| !r.reverted && r.at_ms >= since)
             .filter(|r| history::summary(&r.items()).large)
-            .filter_map(Record::change)
-            .collect()
+            .collect();
+        told.sort_by_key(|r| std::cmp::Reverse(r.n));
+        told.into_iter().filter_map(Record::change).collect()
     }
 
     /// Records content in the history without making it current.
@@ -566,17 +600,19 @@ impl Folder {
         request: &RevertRequest,
         device: &str,
     ) -> RemoteResult<RevertResponse> {
-        let at = self
-            .changes
-            .iter()
-            .position(|r| r.id == change)
-            .ok_or(RemoteError::NotFound)?;
+        let entry = self.changes.iter().position(|r| r.id == change);
+        let send = self.sends.iter().position(|r| r.id == change);
+        // a send is only taken back
+        let send = send.filter(|_| request.mode == RevertMode::Undo);
+        let record = self.record_of(change).filter(|_| entry.or(send).is_some());
+        let record = record.ok_or(RemoteError::NotFound)?;
+        let (target, own) = (record.at_ms, record.items());
         if request.mode == RevertMode::File && request.path.is_none() {
             return Err(refuse(400, code::BAD_REQUEST));
         }
-        let items: Vec<Item> = match request.mode {
+        let items: Vec<Item> = match (request.mode, entry) {
             // for each path, its state right after the entry
-            RevertMode::Point => {
+            (RevertMode::Point, Some(at)) => {
                 let mut first: BTreeMap<String, Item> = BTreeMap::new();
                 for record in &self.changes[at + 1..] {
                     for (path, item) in &record.items {
@@ -585,7 +621,7 @@ impl Folder {
                 }
                 first.into_values().collect()
             }
-            RevertMode::Undo | RevertMode::File => self.changes[at].items(),
+            _ => own,
         };
         let current: BTreeMap<String, Entry> = self
             .entries
@@ -609,7 +645,6 @@ impl Folder {
             RevertMode::File => ChangeKind::File,
         };
         self.begin(kind, device, by.clone());
-        let target = self.changes[at].at_ms;
         if let Some(open) = &mut self.open {
             open.target_ms = Some(target);
         }
@@ -649,7 +684,16 @@ impl Folder {
         }
         response.reverted = response.reverted.saturating_sub(response.failed);
         if request.mode == RevertMode::Undo && response.failed == 0 {
-            self.changes[at].reverted = true;
+            if let Some(at) = send {
+                self.sends[at].reverted = true;
+            }
+            if let Some(at) = entry {
+                self.changes[at].reverted = true;
+                // what it holds is taken back with it
+                for send in self.sends.iter_mut().filter(|s| s.part_of == Some(at)) {
+                    send.reverted = true;
+                }
+            }
         }
         Ok(response)
     }
@@ -952,7 +996,7 @@ impl MemoryServer {
     pub fn age_history(&self, folder: &str, by_ms: i64) {
         let mut state = lock(&self.state);
         let folder = state.folder(folder).expect("folder");
-        for record in &mut folder.changes {
+        for record in folder.changes.iter_mut().chain(&mut folder.sends) {
             record.at_ms -= by_ms;
         }
     }
@@ -1013,6 +1057,7 @@ impl Remote for MemoryRemote {
             history: Vec::new(),
             conflicts: Vec::new(),
             changes: Vec::new(),
+            sends: Vec::new(),
             open: None,
             makers: BTreeMap::new(),
             devices: BTreeMap::new(),
@@ -1399,8 +1444,7 @@ impl Remote for MemoryRemote {
     fn change(&self, id: &str, change: &str, after: Option<&str>) -> RemoteResult<ChangeDetail> {
         let mut state = lock(&self.state);
         let folder = state.folder(id)?;
-        let record = folder.changes.iter().find(|r| r.id == change);
-        let record = record.ok_or(RemoteError::NotFound)?;
+        let record = folder.record_of(change).ok_or(RemoteError::NotFound)?;
         let change = record.change().ok_or(RemoteError::NotFound)?;
         let mut files = history::files(&record.items());
         files.retain(|f| after.is_none_or(|after| f.path.as_str() > after));
