@@ -162,7 +162,9 @@ pub fn parse_report(payload: &[u8]) -> Option<DeviceReport> {
             let count = usize::from(u16::from_be_bytes(payload.get(2..4)?.try_into().ok()?));
             let frames = payload
                 .get(4..4 + count * DEVICE_FRAME_BYTES)?
-                .chunks_exact(DEVICE_FRAME_BYTES)
+                .as_chunks::<DEVICE_FRAME_BYTES>()
+                .0
+                .iter()
                 .map(|r| {
                     Some(DeviceFrame {
                         seq: u32::from_be_bytes(r.get(0..4)?.try_into().ok()?),
@@ -351,7 +353,7 @@ pub struct TapTimes {
 }
 
 fn since_ms(later_ns: u64, earlier_ns: u64) -> Option<f64> {
-    (later_ns > 0 && earlier_ns > 0).then(|| (later_ns as f64 - earlier_ns as f64) / 1e6)
+    (later_ns > 0 && earlier_ns > 0).then_some((later_ns as f64 - earlier_ns as f64) / 1e6)
 }
 
 impl Variant {
