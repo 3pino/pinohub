@@ -1,52 +1,62 @@
 //! The decisions which the server and the devices have to make alike: what a commit operation does
-//! to the current state of its path, when a change is so large that a person has to confirm it, and
-//! when an edit time can be trusted.
+//! to the current state of its path, when a change has to be confirmed or told about, and when an
+//! edit time can be trusted.
 
-use std::collections::HashMap;
+use std::collections::{HashMap, VecDeque};
 
 use crate::path;
-use crate::{ConflictPolicy, MassCounts};
+use crate::{ConflictPolicy, DeviceStatus};
 
-/// A change of this many files which is also this share of the folder waits for a person.
-pub const MASS_MIN: u64 = 30;
-pub const MASS_PERCENT: u64 = 25;
-/// So many deletions wait for a person, however large the folder is.
-pub const MASS_DELETED: u64 = 200;
+/// A change which deletes and rewrites this many files is told to every device, so that a person
+/// can undo it.
+pub const LARGE_CHANGE: u64 = 30;
 /// Within what two times of a file count as the same.
 pub const TIME_TOLERANCE_MS: i64 = 2_000;
 
-/// Whether a change waits for a person. `empties`: it leaves the folder without a file.
-/// Moves ([`moved`]) are not part of the counts.
-pub fn is_mass_change(counts: &MassCounts, empties: bool) -> bool {
-    let changed = counts.deleted + counts.changed;
-    empties
-        || counts.deleted >= MASS_DELETED
-        || (changed >= MASS_MIN && changed * 100 >= counts.total * MASS_PERCENT)
+/// A device which said that it is synchronising is not taken to be, after this long without a word.
+pub const SYNCING_STALE_MS: i64 = 10 * 60 * 1000;
+
+/// How a device stands, from what it last said (`age_ms` ago) and `pending`, the files changed on
+/// the server since.
+pub fn device_status(paused: bool, syncing: bool, age_ms: i64, pending: u64) -> DeviceStatus {
+    if paused {
+        DeviceStatus::Paused
+    } else if syncing && age_ms <= SYNCING_STALE_MS {
+        DeviceStatus::Syncing
+    } else if pending == 0 {
+        DeviceStatus::Latest
+    } else {
+        DeviceStatus::Behind
+    }
+}
+
+/// Whether a change leaves the folder without a file: the only change which waits for a person
+/// before it is made. However many files are deleted or rewritten otherwise, it is applied, and
+/// the history brings them back.
+///
+/// `total`: the files before the change; `added` and `deleted`: those it adds and deletes (a move
+/// is one of each).
+pub fn empties(total: u64, added: u64, deleted: u64) -> bool {
+    deleted > 0 && total + added <= deleted
 }
 
 /// Pairs deletions with additions of the same content: a move or a rename. Returns for each
-/// deletion whether it is one. Empty files never pair.
-pub fn moved<'a>(
+/// deletion the index of the addition it is paired with. Empty files never pair.
+pub fn moves<'a>(
     deleted: impl IntoIterator<Item = &'a str>,
     added: impl IntoIterator<Item = &'a str>,
-) -> Vec<bool> {
-    let mut free: HashMap<&str, u64> = HashMap::new();
-    for hash in added {
-        *free.entry(hash).or_default() += 1;
+) -> Vec<Option<usize>> {
+    let mut free: HashMap<&str, VecDeque<usize>> = HashMap::new();
+    for (at, hash) in added.into_iter().enumerate() {
+        free.entry(hash).or_default().push_back(at);
     }
     deleted
         .into_iter()
         .map(|hash| {
             if hash == crate::hash::EMPTY_HASH {
-                return false;
+                return None;
             }
-            match free.get_mut(hash) {
-                Some(n) if *n > 0 => {
-                    *n -= 1;
-                    true
-                }
-                _ => false,
-            }
+            free.get_mut(hash).and_then(VecDeque::pop_front)
         })
         .collect()
 }
@@ -347,27 +357,21 @@ mod tests {
     }
 
     #[test]
-    fn mass_changes() {
-        let c = |deleted, changed, total| MassCounts {
-            deleted,
-            changed,
-            total,
-            added: 0,
-        };
-        assert!(!is_mass_change(&c(29, 0, 29), false));
-        assert!(is_mass_change(&c(20, 10, 120), false));
-        assert!(!is_mass_change(&c(20, 10, 121), false));
-        assert!(is_mass_change(&c(200, 0, 1_000_000), false));
-        assert!(!is_mass_change(&c(199, 0, 1_000_000), false));
-        assert!(is_mass_change(&c(1, 0, 1), true));
+    fn only_an_emptied_folder_waits() {
+        assert!(empties(1, 0, 1));
+        assert!(empties(500, 0, 500));
+        assert!(!empties(500, 0, 499));
+        // moved, not gone
+        assert!(!empties(2, 2, 2));
+        assert!(!empties(0, 0, 0));
     }
 
     #[test]
     fn moves_pair_one_to_one() {
         let empty = crate::hash::EMPTY_HASH;
         assert_eq!(
-            moved(["a", "a", "b", empty], ["a", "c", empty]),
-            [true, false, false, false]
+            moves(["a", "a", "b", empty], ["c", "a", empty]),
+            [Some(1), None, None, None]
         );
     }
 

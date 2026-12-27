@@ -1,14 +1,19 @@
-//! What is never synchronised: the default list and each sync folder's own list (gitignore
-//! syntax). Excluding is not deleting: an excluded file stays wherever it is.
+//! What is not synchronised (gitignore syntax). Excluding is not deleting: an excluded file stays
+//! wherever it is.
+//!
+//! A sync folder has one list for all devices ([`patterns`]), which starts as [`DEFAULT_EXCLUDES`]
+//! and can be edited. The sync's own folder is excluded besides it, whatever the list says.
 
 use std::fmt;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::path;
+use crate::{path, FolderSettings};
+
+/// Never synchronised, and not part of any list.
+const FIXED: &[&str] = &[path::MARKER_DIR];
 
 pub const DEFAULT_EXCLUDES: &[&str] = &[
-    ".pino-sync",
     ".git/",
     ".stfolder",
     ".stversions/",
@@ -38,30 +43,54 @@ impl fmt::Display for ExcludeError {
 
 impl std::error::Error for ExcludeError {}
 
-/// The defaults (matched without case, as Windows does) and a folder's own patterns. The two are
-/// separate, so that no `!` pattern of a folder brings back what is excluded by default.
-#[derive(Debug, Clone)]
-pub struct Excludes {
-    defaults: Gitignore,
-    own: Gitignore,
+/// The list of a sync folder for all devices, as it is shown and edited.
+pub fn patterns(settings: &FolderSettings) -> Vec<String> {
+    match &settings.ignore {
+        Some(list) => list.clone(),
+        // a folder whose list was never edited
+        None => DEFAULT_EXCLUDES
+            .iter()
+            .map(|line| (*line).to_owned())
+            .chain(settings.excludes.iter().cloned())
+            .collect(),
+    }
 }
 
-fn build<S: AsRef<str>>(lines: &[S], case_insensitive: bool) -> Result<Gitignore, ExcludeError> {
+/// The fixed exclusions and a list. The two are separate, so that no `!` pattern of a list brings
+/// back what is fixed. A default pattern is matched without case, as Windows does.
+#[derive(Debug, Clone)]
+pub struct Excludes {
+    fixed: Gitignore,
+    list: Gitignore,
+}
+
+/// `plain`: whether a line is matched without case.
+fn build<S: AsRef<str>>(
+    lines: &[S],
+    plain: impl Fn(&str) -> bool,
+) -> Result<Gitignore, ExcludeError> {
     let fail = |e: ignore::Error| ExcludeError(e.to_string());
     let mut builder = GitignoreBuilder::new("");
-    builder.case_insensitive(case_insensitive).map_err(fail)?;
     for line in lines {
-        builder.add_line(None, line.as_ref()).map_err(fail)?;
+        let line = line.as_ref();
+        builder.case_insensitive(plain(line)).map_err(fail)?;
+        builder.add_line(None, line).map_err(fail)?;
     }
     builder.build().map_err(fail)
 }
 
 impl Excludes {
-    pub fn new<S: AsRef<str>>(own: &[S]) -> Result<Self, ExcludeError> {
+    /// The fixed exclusions and `list`.
+    pub fn new<S: AsRef<str>>(list: &[S]) -> Result<Self, ExcludeError> {
         Ok(Self {
-            defaults: build(DEFAULT_EXCLUDES, true)?,
-            own: build(own, false)?,
+            fixed: build(FIXED, |_| true)?,
+            list: build(list, |line| DEFAULT_EXCLUDES.contains(&line))?,
         })
+    }
+
+    /// What a sync folder excludes on all devices.
+    pub fn of(settings: &FolderSettings) -> Result<Self, ExcludeError> {
+        Self::new(&patterns(settings))
     }
 
     /// Whether a relative path is excluded, by itself or by a folder above it.
@@ -70,8 +99,7 @@ impl Excludes {
     }
 
     fn matches(&self, path: &str, is_dir: bool) -> bool {
-        self.defaults.matched(path, is_dir).is_ignore()
-            || self.own.matched(path, is_dir).is_ignore()
+        self.fixed.matched(path, is_dir).is_ignore() || self.list.matched(path, is_dir).is_ignore()
     }
 }
 
@@ -83,9 +111,18 @@ mod tests {
         e.is_excluded(path, false)
     }
 
+    fn settings(excludes: &[&str], ignore: Option<&[&str]>) -> FolderSettings {
+        let owned = |list: &[&str]| list.iter().map(|l| (*l).to_owned()).collect();
+        FolderSettings {
+            excludes: owned(excludes),
+            ignore: ignore.map(owned),
+            ..FolderSettings::default()
+        }
+    }
+
     #[test]
     fn the_defaults() {
-        let e = Excludes::new::<&str>(&[]).unwrap();
+        let e = Excludes::of(&FolderSettings::default()).unwrap();
         for p in [
             ".pino-sync/folder.json",
             "sub/.pino-sync/x",
@@ -125,13 +162,34 @@ mod tests {
     }
 
     #[test]
-    fn a_folders_own_patterns_cannot_bring_the_defaults_back() {
-        let e = Excludes::new(&[".mcp.json", "/private/", "!*.tmp", "!.pino-sync"]).unwrap();
+    fn a_folders_own_patterns_add_to_the_defaults() {
+        let own = settings(&[".mcp.json", "/private/", "!.pino-sync"], None);
+        let e = Excludes::of(&own).unwrap();
         assert!(excluded(&e, ".mcp.json"));
         assert!(excluded(&e, "a/.mcp.json"));
         assert!(excluded(&e, "private/a.md"));
         assert!(!excluded(&e, "a/private/a.md"));
         assert!(excluded(&e, "x.tmp"));
         assert!(excluded(&e, ".pino-sync/folder.json"));
+    }
+
+    #[test]
+    fn an_edited_list_takes_the_place_of_the_defaults() {
+        let edited = settings(
+            &["ignored"],
+            Some(&["*.tmp", "!keep.tmp", "Secret/", "!.pino-sync"]),
+        );
+        let e = Excludes::of(&edited).unwrap();
+        assert!(excluded(&e, "a.TMP"));
+        assert!(!excluded(&e, "keep.tmp"));
+        assert!(excluded(&e, "Secret/a.md"));
+        assert!(!excluded(&e, "secret/a.md"));
+        // removed from the list
+        assert!(!excluded(&e, ".git/config"));
+        assert!(!excluded(&e, "ignored"));
+        assert!(excluded(&e, ".pino-sync/folder.json"));
+        let nothing = Excludes::of(&settings(&[], Some(&[]))).unwrap();
+        assert!(!excluded(&nothing, "a.tmp"));
+        assert!(excluded(&nothing, ".pino-sync/folder.json"));
     }
 }

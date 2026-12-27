@@ -11,6 +11,7 @@ use std::thread::{self, JoinHandle};
 
 use pinohub_sync_protocol::api::{
     self, code, ChangesQuery, ConflictList, ErrorBody, FolderList, MissingRequest, MissingResponse,
+    ShareEntries,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
@@ -140,6 +141,25 @@ fn route(
         }
         ("POST", ["folders", id, "restore"]) => json(&remote.restore(id, &parse(&content)?)?),
         ("POST", ["folders", id, "pending"]) => empty(remote.pending(id, &parse(&content)?)),
+        ("GET", ["share", "entries"]) => {
+            let path = query("path").ok_or_else(|| bad_request("path"))?;
+            json(&ShareEntries {
+                entries: remote.share_entries(&path)?,
+            })
+        }
+        ("GET", ["folders", id, "history"]) => {
+            json(&remote.history(id, query("before").as_deref())?)
+        }
+        ("GET", ["folders", id, "history", change]) => {
+            json(&remote.change(id, change, query("after").as_deref())?)
+        }
+        ("POST", ["folders", id, "history", change, "revert"]) => {
+            json(&remote.revert_change(id, change, &parse(&content)?)?)
+        }
+        ("PUT", ["folders", id, "devices", "me"]) => {
+            empty(remote.report_device(id, &parse(&content)?))
+        }
+        ("DELETE", ["folders", id, "devices", "me"]) => empty(remote.leave_folder(id)),
         _ => Err(RemoteError::NotFound),
     }
 }
@@ -294,8 +314,16 @@ impl TestServer for HttpMemoryServer {
         self.memory.share_write_unnoticed(folder, path, content);
     }
 
+    fn share_delete_unnoticed(&self, folder: &str, path: &str) {
+        self.memory.share_delete_unnoticed(folder, path);
+    }
+
     fn share_notice(&self, folder: &str) {
         self.memory.share_notice(folder);
+    }
+
+    fn age_history(&self, folder: &str, by_ms: i64) {
+        self.memory.age_history(folder, by_ms);
     }
 
     fn snapshot(&self) -> Box<dyn Any> {

@@ -61,7 +61,6 @@ const change = (over: Partial<Confirm>): Confirm => ({
   changed: 0,
   added: 0,
   rolledBack: false,
-  joining: false,
   ...over,
 });
 
@@ -194,40 +193,18 @@ describe('the sync screen', () => {
     expect(told).not.toHaveBeenCalled();
   });
 
-  it('asks right after adding which of the two contents it is to be', async () => {
+  it('lists the files of a waiting change when they are asked for', async () => {
     view = {
       attention: 1,
       unreadable: false,
-      folders: [folder({ state: 'confirm', confirm: change({ token: 'j', changed: 40, joining: true }) })],
+      folders: [folder({ state: 'confirm', confirm: change({ token: 'l', deleted: 2 }) })],
     };
-    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(false);
-    const told = vi.spyOn(ui, 'toast');
-    vi.mocked(native.syncAffected).mockResolvedValue([{ path: 'a.md', deleted: false }]);
+    vi.mocked(native.syncAffected).mockResolvedValue([{ path: 'a.md', deleted: true }]);
     await open();
-    expect(text()).toContain('内容が違うファイル 40 件');
-    expect(() => button('反映')).toThrow();
-    expect(() => button('元に戻す')).toThrow();
-    // The files are asked for when the list is opened
     expect(native.syncAffected).not.toHaveBeenCalled();
     (document.querySelector('details') as HTMLDetailsElement).open = true;
     await vi.waitFor(() => expect(text()).toContain('a.md'));
-    expect(native.syncAffected).toHaveBeenCalledWith('f', 'j');
-    // This device's content reaches the other devices: asked first
-    press('このデバイスの内容にする');
-    await vi.waitFor(() =>
-      expect(asked).toHaveBeenCalledWith(
-        expect.objectContaining({ body: '内容が違うファイル 40 件が、他のデバイスにも反映されます。', danger: true }),
-      ),
-    );
-    expect(native.syncRevert).not.toHaveBeenCalled();
-    asked.mockResolvedValue(true);
-    await vi.waitFor(() => expect(button('このデバイスの内容にする').disabled).toBe(false));
-    press('このデバイスの内容にする');
-    await vi.waitFor(() => expect(native.syncRevert).toHaveBeenCalledWith('f', 'j'));
-    await vi.waitFor(() => expect(told).toHaveBeenCalledWith('このデバイスの内容にしました'));
-    await vi.waitFor(() => expect(button('共有の内容にする').disabled).toBe(false));
-    press('共有の内容にする');
-    await vi.waitFor(() => expect(native.syncApprove).toHaveBeenCalledWith('f', 'j'));
+    expect(native.syncAffected).toHaveBeenCalledWith('f', 'l');
   });
 
   it('says how many new files 「元に戻す」 takes off the share', async () => {

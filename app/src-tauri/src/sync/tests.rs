@@ -319,7 +319,7 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
 }
 
 #[test]
-fn a_large_change_waits_and_can_be_undone() {
+fn an_emptied_folder_waits_and_can_be_undone() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("work");
@@ -327,21 +327,18 @@ fn a_large_change_waits_and_can_be_undone() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "work");
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
     let view = pc.until("asked", |f| f.state == State::Confirm);
     let confirm = view.confirm.clone().unwrap();
-    assert_eq!(
-        (confirm.source, confirm.deleted, confirm.joining),
-        ("this", 35, false)
-    );
+    assert_eq!((confirm.source, confirm.deleted), ("this", 40));
     assert_eq!(view.attention(), 1);
     assert_eq!(on_server(&server, &id).len(), 40);
     // What waits is listed by name
     let files = pc.host().affected(&id, &confirm.token).unwrap();
-    assert_eq!(files.len(), 35);
+    assert_eq!(files.len(), 40);
     assert!(files.iter().all(|f| f.deleted));
     assert!(pc.host().affected(&id, "not the one shown").is_err());
 
@@ -354,7 +351,7 @@ fn a_large_change_waits_and_can_be_undone() {
     assert_eq!(fs::read_to_string(root.join("0.txt")).unwrap(), "0");
     assert_eq!(on_server(&server, &id).len(), 40);
 
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
@@ -362,10 +359,10 @@ fn a_large_change_waits_and_can_be_undone() {
     pc.host()
         .approve(&id, &view.confirm.unwrap().token)
         .unwrap();
-    eventually("applied", || on_server(&server, &id).len() == 5);
+    eventually("applied", || on_server(&server, &id).is_empty());
     // The history has the deletions too, so that a deleted file can be brought back
     let changes = pc.host().history(&id).unwrap();
-    assert_eq!(changes.iter().filter(|c| c.deleted).count(), 35);
+    assert_eq!(changes.iter().filter(|c| c.deleted).count(), 40);
 }
 
 #[test]
@@ -407,7 +404,7 @@ fn pause_and_a_restart_keep_the_folder() {
 }
 
 #[test]
-fn right_after_adding_one_of_the_two_contents_is_chosen() {
+fn right_after_adding_differing_files_are_kept() {
     let server = HttpMemoryServer::start();
     let first = Pc::new("NucBox", &server.url());
     let theirs = first.root("work");
@@ -424,23 +421,11 @@ fn right_after_adding_one_of_the_two_contents_is_chosen() {
     let check = second.host().check(text(&ours), "work").unwrap();
     assert_eq!((check.different, check.different_paths.len()), (40, 40));
     assert!(second.host().add(text(&ours), "work", false).unwrap());
-    let asked = second.until("asked", |f| f.state == State::Confirm);
-    let confirm = asked.confirm.unwrap();
-    assert_eq!(
-        (confirm.source, confirm.changed, confirm.joining),
-        ("server", 40, true)
-    );
-    // Nothing is replaced before the choice
-    assert!(holds(&ours.join("0.txt"), "an old copy"));
-    let files = second.host().affected(&id, &confirm.token).unwrap();
-    assert_eq!(files.len(), 40);
-
-    // 「このデバイスの内容にする」
-    assert!(second.host().revert(&id, &confirm.token).unwrap());
-    second.until("chosen", |f| f.state == State::UpToDate);
+    second.until("added", |f| f.state == State::UpToDate && f.conflicts == 40);
+    // The shared content stays, and this device's is kept as conflicts
     let shared = on_server(&server, &id);
-    assert!(shared.iter().all(|(_, content)| content == "an old copy"));
-    assert!(holds(&ours.join("0.txt"), "an old copy"));
+    assert!(shared.iter().all(|(_, content)| content == "shared"));
+    assert!(holds(&ours.join("0.txt"), "shared"));
 }
 
 #[test]
@@ -666,7 +651,7 @@ fn an_undo_which_is_not_complete_is_said_until_it_is() {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
     }
     let id = pc.add(&root, "work");
-    for n in 0..35 {
+    for n in 0..40 {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);

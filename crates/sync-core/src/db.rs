@@ -70,7 +70,8 @@ CREATE TABLE IF NOT EXISTS undo (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
 /// Everything which says what was in common with the server, and what was decided on that ground.
 const FORGET: &str = "
     DELETE FROM base; DELETE FROM remote; DELETE FROM intent; DELETE FROM kept; DELETE FROM undo;
-    DELETE FROM meta WHERE key IN ('cursor', 'head', 'pending', 'approved', 'joined', 'rolled_back');
+    DELETE FROM meta WHERE key IN
+        ('cursor', 'head', 'pending', 'approved', 'joined', 'rolled_back', 'applied');
 ";
 
 pub(crate) struct Db {

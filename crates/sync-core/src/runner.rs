@@ -12,6 +12,7 @@ use std::time::{Duration, Instant};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
+use pinohub_sync_protocol::FolderSettings;
 
 use crate::{Engine, EngineError, Interrupt, Status, SyncReport};
 
@@ -55,8 +56,8 @@ pub struct Runner {
     interrupt: Interrupt,
 }
 
-/// Whether a change at a path can matter: not the engine's own files, nor what is excluded
-/// everywhere.
+/// Whether a change at a path can matter: not the engine's own files, nor what is excluded by
+/// default.
 fn matters(root: &Path, excludes: &Excludes, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return true;
@@ -70,8 +71,8 @@ fn matters(root: &Path, excludes: &Excludes, path: &Path) -> bool {
 
 fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<RecommendedWatcher> {
     let base = root.clone();
-    let excludes =
-        Excludes::new::<&str>(&[]).map_err(|e| notify::Error::generic(&e.to_string()))?;
+    let excludes = Excludes::of(&FolderSettings::default())
+        .map_err(|e| notify::Error::generic(&e.to_string()))?;
     let handle = move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
@@ -291,7 +292,7 @@ mod tests {
     #[test]
     fn changes_of_excluded_files_do_not_count() {
         let root = Path::new("folder");
-        let excludes = Excludes::new::<&str>(&[]).unwrap();
+        let excludes = Excludes::of(&FolderSettings::default()).unwrap();
         let matters = |rel: &str| matters(root, &excludes, &root.join(rel));
         for path in ["a.md", ".obsidian/app.json", "d/e.md"] {
             assert!(matters(path), "{path}");

@@ -4,11 +4,12 @@ use std::io::{Read, Write};
 use std::time::Duration;
 
 use pinohub_sync_protocol::api::{
-    self, code, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, ConflictList,
-    CreateFolder, ErrorBody, FolderList, MissingRequest, MissingResponse, PendingRequest,
-    ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
+    self, code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest,
+    CommitResponse, ConflictList, CreateFolder, DeviceReport, ErrorBody, FolderList,
+    MissingRequest, MissingResponse, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
+    RevertResponse, ShareEntries, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareSummary, Version};
+use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareEntry, ShareSummary, Version};
 use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
@@ -24,6 +25,8 @@ const TIME_PER_OPERATION: Duration = Duration::from_millis(50);
 const SLOWEST_BYTES_PER_SECOND: u64 = 64 * 1024;
 /// For a download, whose size is not known here.
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
+/// For taking changes back, which writes as many files of the share as they had.
+const REVERT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
 /// The server's sync API. The host gives the client: the proxy of the tailnet, the TLS roots and
 /// the headers it needs. A blocking client: it must not be used from within an async runtime.
@@ -209,6 +212,51 @@ impl Remote for HttpRemote {
 
     fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary> {
         json(self.request(Method::GET, "/share").query(&[("path", path)]))
+    }
+
+    fn share_entries(&self, path: &str) -> RemoteResult<Vec<ShareEntry>> {
+        let request = self
+            .request(Method::GET, "/share/entries")
+            .query(&[("path", path)]);
+        Ok(json::<ShareEntries>(request)?.entries)
+    }
+
+    fn history(&self, folder: &str, before: Option<&str>) -> RemoteResult<ChangeList> {
+        let query: Vec<_> = before.map(|b| ("before", b)).into_iter().collect();
+        json(self.folder(Method::GET, folder, "/history").query(&query))
+    }
+
+    fn change(
+        &self,
+        folder: &str,
+        change: &str,
+        after: Option<&str>,
+    ) -> RemoteResult<ChangeDetail> {
+        let query: Vec<_> = after.map(|a| ("after", a)).into_iter().collect();
+        let path = format!("/history/{change}");
+        json(self.folder(Method::GET, folder, &path).query(&query))
+    }
+
+    fn revert_change(
+        &self,
+        folder: &str,
+        change: &str,
+        request: &RevertRequest,
+    ) -> RemoteResult<RevertResponse> {
+        let path = format!("/history/{change}/revert");
+        json(
+            self.folder(Method::POST, folder, &path)
+                .timeout(REVERT_TIMEOUT)
+                .json(request),
+        )
+    }
+
+    fn report_device(&self, folder: &str, report: &DeviceReport) -> RemoteResult<()> {
+        send(self.folder(Method::PUT, folder, "/devices/me").json(report)).map(drop)
+    }
+
+    fn leave_folder(&self, folder: &str) -> RemoteResult<()> {
+        send(self.folder(Method::DELETE, folder, "/devices/me")).map(drop)
     }
 
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {

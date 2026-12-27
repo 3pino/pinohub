@@ -22,9 +22,7 @@ pub(crate) enum State {
     Paused,
     /// An 「元に戻す」 is not complete.
     Reverting,
-    /// 「このデバイスの内容にする」 is not complete.
-    Keeping,
-    /// A large change waits for a person.
+    /// A change waits for a person.
     Confirm,
     Offline,
     NoServer,
@@ -84,8 +82,6 @@ pub(crate) struct Confirm {
     pub added: u64,
     /// The server is in an earlier state than this device has seen.
     pub rolled_back: bool,
-    /// The folder has just been added: the files differ, and neither side is a change of the other.
-    pub joining: bool,
 }
 
 impl From<&MassChange> for Confirm {
@@ -101,7 +97,6 @@ impl From<&MassChange> for Confirm {
             changed: change.counts.changed,
             added: change.counts.added,
             rolled_back: change.rolled_back,
-            joining: change.joining,
         }
     }
 }
@@ -164,11 +159,7 @@ pub(crate) fn state_of(record: &Record, live: &Live, unsupported: bool, server_u
     let state = running_state(record, live, unsupported, server_url);
     // Until an 「元に戻す」 is complete, the files are not to be taken for brought back
     if record.reverting && !state.stopped() && state != State::Confirm {
-        return if record.keeping {
-            State::Keeping
-        } else {
-            State::Reverting
-        };
+        return State::Reverting;
     }
     state
 }
@@ -314,7 +305,6 @@ mod tests {
             paused: false,
             removing: false,
             reverting: false,
-            keeping: false,
             added_ms: 0,
             last_synced_ms: None,
         }
@@ -389,14 +379,6 @@ mod tests {
             state(&reverting, &live(Status::DiskFull), false, "http://s"),
             State::DiskFull
         );
-        let keeping = Record {
-            keeping: true,
-            ..reverting
-        };
-        assert_eq!(
-            state(&keeping, &live(Status::Interrupted), false, "http://s"),
-            State::Keeping
-        );
     }
 
     #[test]
@@ -411,7 +393,6 @@ mod tests {
             },
             token: "t".into(),
             rolled_back: false,
-            joining: false,
         };
         let mut waiting = live(Status::NeedsConfirm(change));
         waiting.conflicts = 1;

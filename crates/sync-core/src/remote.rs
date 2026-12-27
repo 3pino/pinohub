@@ -5,10 +5,11 @@ use std::fmt;
 use std::io::{Read, Write};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, PendingRequest,
-    ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
+    ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
+    CreateFolder, DeviceReport, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
+    RevertResponse, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareSummary, Version};
+use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareEntry, ShareSummary, Version};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum RemoteError {
@@ -106,4 +107,22 @@ pub trait Remote: Send + Sync {
     fn pending(&self, folder: &str, request: &PendingRequest) -> RemoteResult<()>;
     /// What a folder of the share holds, without registering it. `path`: relative to `public/`.
     fn share_summary(&self, path: &str) -> RemoteResult<ShareSummary>;
+    /// The files and folders in a folder of the share. `path`: relative to `public/`, or empty.
+    fn share_entries(&self, path: &str) -> RemoteResult<Vec<ShareEntry>>;
+    /// A page of the history, the newest first. `before`: the `next` of the page before.
+    fn history(&self, folder: &str, before: Option<&str>) -> RemoteResult<ChangeList>;
+    /// One entry of the history and a page of its files. `after`: the `next` of the page before.
+    fn change(&self, folder: &str, change: &str, after: Option<&str>)
+        -> RemoteResult<ChangeDetail>;
+    /// Takes an entry of the history back, or one file of it, or the folder to right after it.
+    fn revert_change(
+        &self,
+        folder: &str,
+        change: &str,
+        request: &RevertRequest,
+    ) -> RemoteResult<RevertResponse>;
+    /// How this device's folder stands.
+    fn report_device(&self, folder: &str, report: &DeviceReport) -> RemoteResult<()>;
+    /// This device does not have the folder any more.
+    fn leave_folder(&self, folder: &str) -> RemoteResult<()>;
 }

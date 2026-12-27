@@ -580,7 +580,6 @@ impl Inner {
         {
             let mut record = lock(&folder.record);
             record.reverting = reverting;
-            record.keeping &= reverting;
         }
         if let Err(e) = self.save() {
             crate::diag::warn("sync", &e);
@@ -876,8 +875,6 @@ impl SyncHost {
             let Some(inner) = inner.upgrade() else {
                 return engine.revert(&token).map(|_| false);
             };
-            let keeping = matches!(engine.pending_confirmation(), Ok(Some(c)) if c.joining);
-            lock(&held.record).keeping = keeping;
             // Written down first: it is said also after Pinohub ended half way
             inner.note_undo(&held, true);
             match engine.revert(&token) {
@@ -1116,7 +1113,6 @@ impl SyncHost {
             paused: false,
             removing: false,
             reverting: false,
-            keeping: false,
             added_ms: now_ms(),
             last_synced_ms: None,
         });
@@ -1429,7 +1425,6 @@ mod tests {
             paused: false,
             removing: false,
             reverting: false,
-            keeping: false,
             added_ms: 0,
             last_synced_ms: None,
         };

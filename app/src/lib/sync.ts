@@ -6,7 +6,6 @@ export type SyncState =
   | 'pausing'
   | 'paused'
   | 'reverting'
-  | 'keeping'
   | 'confirm'
   | 'offline'
   | 'no_server'
@@ -31,8 +30,6 @@ export interface Confirm {
   added: number;
   /** The server is in an earlier state than this device has seen. */
   rolledBack: boolean;
-  /** The folder has just been added: the files differ, and neither side is a change of the other. */
-  joining: boolean;
 }
 
 export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
@@ -161,7 +158,6 @@ const STATE_TEXT: Record<SyncState, string> = {
   pausing: '停止処理中',
   paused: '一時停止中',
   reverting: '元に戻す処理中',
-  keeping: 'このデバイスの内容を反映中',
   confirm: '確認が必要',
   offline: '接続できません',
   no_server: 'サーバー未設定',
@@ -185,7 +181,7 @@ const STOPPED: readonly SyncState[] = [
   'failed',
 ];
 
-const WORKING: readonly SyncState[] = ['pausing', 'reverting', 'keeping'];
+const WORKING: readonly SyncState[] = ['pausing', 'reverting'];
 
 /** Nothing is synchronised until a person does something. */
 export const stopped = (state: SyncState) => STOPPED.includes(state);
@@ -230,8 +226,6 @@ const SOURCE_TEXT: Record<Confirm['source'], string> = {
 
 /** 「このデバイス → 共有　削除 240 件」 */
 export function confirmText(confirm: Confirm): string {
-  // Right after a folder was added nothing was changed by anyone: the two sides differ
-  if (confirm.joining) return `内容が違うファイル ${confirm.changed} 件`;
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
     confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',

@@ -1,4 +1,6 @@
-//! What a cycle would remove or replace, and whether a person has to confirm it first.
+//! What a cycle would remove or replace, and whether a person has to confirm it first: only a
+//! change which would leave the folder without a file, and what an earlier state of the server
+//! would replace. However many files change otherwise, the history brings them back.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -10,7 +12,7 @@ use crate::db::DbError;
 use crate::plan::Action;
 use crate::scan::Found;
 
-/// One path of a large change, as it was shown. An approval covers exactly this: another content,
+/// One path of a waiting change, as it was shown. An approval covers exactly this: another content,
 /// or another state on the server, is asked about again.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub(super) struct Key {
@@ -32,8 +34,6 @@ pub(super) struct Destructive {
     pub counts: MassCounts,
     /// Whether no file is left.
     pub empties: bool,
-    /// Some of it is a difference found while the device joins, not a change of the others.
-    pub joining: bool,
 }
 
 /// `joining`: no cycle has been completed with what the server has now.
@@ -130,13 +130,13 @@ pub(super) fn destructive(
         hash: hash.to_owned(),
         version: version.map(str::to_owned),
     };
-    let moved = rules::moved(deleted.iter().map(|d| d.1), added);
+    let moves = rules::moves(deleted.iter().map(|d| d.1), added);
     let mut keys = BTreeSet::new();
     let mut all = BTreeSet::new();
-    for ((path, hash), moved) in deleted.iter().zip(moved) {
+    for ((path, hash), moved) in deleted.iter().zip(moves) {
         let gone = key(true, path, hash, None);
         // In a folder which would be left without a file, moves count too.
-        if !moved || empties {
+        if moved.is_none() || empties {
             keys.insert(gone.clone());
         }
         all.insert(gone);
@@ -165,13 +165,12 @@ pub(super) fn destructive(
         all,
         counts,
         empties,
-        joining: unbased && direction == Direction::Incoming,
     }
 }
 
 impl Engine {
-    /// Stops on a large change which is not approved. Returns whether this device's own large
-    /// change is approved.
+    /// Stops on a change which waits for a person and is not approved. Returns whether this
+    /// device's own change which empties the folder is approved.
     pub(super) fn check_mass(
         &self,
         look: &Look,
@@ -190,14 +189,12 @@ impl Engine {
             }
             // After the server went back, nothing here is replaced unasked, however little.
             let back = rolled_back && direction == Direction::Incoming && found.counts.changed > 0;
-            if (back || rules::is_mass_change(&found.counts, found.empties)) && !covered {
+            if (back || found.empties) && !covered {
                 let change = MassChange {
                     direction,
                     counts: found.counts,
                     token: String::new(),
                     rolled_back: back,
-                    // after a rollback the server is the odd one, not this device
-                    joining: found.joining && !rolled_back,
                 };
                 return Err(self.wait_for_person(change, found.keys)?);
             }

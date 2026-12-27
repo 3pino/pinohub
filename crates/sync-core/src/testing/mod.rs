@@ -17,13 +17,15 @@ use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, ChangesResponse, CommitRequest, CommitResponse, CreateFolder, OpResult,
-    PendingRequest, ResolveRequest, RestoreRequest, UpdateFolder, VersionList,
+    ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
+    CreateFolder, DeviceReport, OpResult, PendingRequest, ResolveRequest, RestoreRequest,
+    RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
 use pinohub_sync_protocol::{
-    hash, Conflict, Entry, EntryKind, Failure, FolderInfo, FolderSettings, ShareSummary, Version,
+    hash, Conflict, Entry, EntryKind, Failure, FolderInfo, FolderSettings, ShareEntry,
+    ShareSummary, Version,
 };
 
 pub use http_server::HttpMemoryServer;
@@ -42,8 +44,13 @@ pub trait TestServer: Send + Sync {
     fn share_delete(&self, folder: &str, path: &str);
     /// Writes a file into the share itself which the server does not notice yet.
     fn share_write_unnoticed(&self, folder: &str, path: &str, content: &[u8]);
-    /// Has the server read what was written to the share. A large change waits for a person.
+    /// Removes a file or a folder of the share which the server does not notice yet.
+    fn share_delete_unnoticed(&self, folder: &str, path: &str);
+    /// Has the server read what was written to the share. One which empties the folder waits
+    /// for a person.
     fn share_notice(&self, folder: &str);
+    /// Makes the folder's history older, as if so long had passed.
+    fn age_history(&self, folder: &str, by_ms: i64);
     /// A copy of the database, to put back with [`TestServer::restore`].
     fn snapshot(&self) -> Box<dyn Any>;
     fn restore(&self, snapshot: Box<dyn Any>);
@@ -218,7 +225,7 @@ pub fn tree(root: &Path) -> (BTreeMap<String, String>, BTreeSet<String>) {
             }
         }
     }
-    let excludes = Excludes::new::<&str>(&[]).expect("default excludes");
+    let excludes = Excludes::of(&FolderSettings::default()).expect("default excludes");
     let (mut files, mut dirs) = (BTreeMap::new(), BTreeSet::new());
     walk(root, None, &excludes, &mut files, &mut dirs);
     (files, dirs)
@@ -504,6 +511,37 @@ impl Remote for Wrapped {
     fn pending(&self, folder: &str, request: &PendingRequest) -> RemoteResult<()> {
         self.inner.pending(folder, request)
     }
+    fn share_entries(&self, path: &str) -> RemoteResult<Vec<ShareEntry>> {
+        self.inner.share_entries(path)
+    }
+    fn history(&self, folder: &str, before: Option<&str>) -> RemoteResult<ChangeList> {
+        self.inner.history(folder, before)
+    }
+    fn change(
+        &self,
+        folder: &str,
+        change: &str,
+        after: Option<&str>,
+    ) -> RemoteResult<ChangeDetail> {
+        self.inner.change(folder, change, after)
+    }
+    fn revert_change(
+        &self,
+        folder: &str,
+        change: &str,
+        request: &RevertRequest,
+    ) -> RemoteResult<RevertResponse> {
+        self.inner.revert_change(folder, change, request)
+    }
+    fn report_device(&self, folder: &str, report: &DeviceReport) -> RemoteResult<()> {
+        if self.offline {
+            return Err(crate::RemoteError::Offline("not connected".into()));
+        }
+        self.inner.report_device(folder, report)
+    }
+    fn leave_folder(&self, folder: &str) -> RemoteResult<()> {
+        self.inner.leave_folder(folder)
+    }
 }
 
 /// What a child process of [`scenarios::killed_at_every_step`] is told.
@@ -563,9 +601,15 @@ macro_rules! sync_scenarios {
     };
     ($server:expr) => {
         $crate::sync_scenarios!(@each $server;
-            half_deleted_stops_and_can_be_undone,
-            half_deleted_can_be_applied,
+            large_changes_are_applied_and_can_be_undone,
+            emptied_folder_can_be_applied,
             incoming_deletions_can_be_refused,
+            changes_close_in_time_are_one_entry,
+            an_entry_is_taken_back,
+            a_folder_is_put_back_to_a_point,
+            devices_report_how_they_stand,
+            share_entries_are_listed,
+            an_edited_exclude_list_is_used,
             folder_gone_or_emptied_stops,
             storage_gone_stops,
             offline_edits_keep_both,
@@ -591,8 +635,8 @@ macro_rules! sync_scenarios {
             confirmation_covers_only_what_was_shown,
             runner_follows_its_triggers,
             unread_share_writes_are_kept,
-            share_changes_can_be_undone,
-            files_added_while_a_share_change_waits_are_kept,
+            share_rewrites_are_applied_and_can_be_undone,
+            an_emptied_share_waits_and_keeps_what_is_added,
             interrupted_undo_is_finished,
             undo_keeps_later_edits,
             leftovers_do_not_stop_sync,
@@ -602,7 +646,7 @@ macro_rules! sync_scenarios {
             lost_requests_and_answers,
             choices_keep_names_apart,
             permissions_are_kept,
-            joining_is_told_apart,
+            join_choice_decides_what_differs,
             undo_leaves_later_edits,
             cycles_end_between_files,
             server_failures_have_a_reason,

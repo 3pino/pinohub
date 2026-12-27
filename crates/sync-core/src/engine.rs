@@ -2,9 +2,9 @@
 //!
 //! A cycle: check the folder and its marker, receive the server's changes, let names which differ
 //! by case only follow the server's, finish an "undo" which was asked for, read the local folder,
-//! compare the three states, stop if a large change waits for a person, send, then change local
-//! files, and record each path only after its files are done. A cycle can stop anywhere; the next
-//! one starts from what is on disk and comes to the same result.
+//! compare the three states, stop if the folder would be emptied, send, then change local files,
+//! and record each path only after its files are done. A cycle can stop anywhere; the next one
+//! starts from what is on disk and comes to the same result.
 
 mod mass;
 mod renames;
@@ -20,8 +20,8 @@ use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use pinohub_sync_protocol::api::{
-    ChangesQuery, Choice, CommitRequest, NewContent, Op, OpResult, PendingAction, PendingRequest,
-    ResolveRequest,
+    ChangesQuery, Choice, CommitRequest, DeviceReport, NewContent, Op, OpResult, PendingAction,
+    PendingRequest, ResolveRequest,
 };
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path as names;
@@ -78,7 +78,17 @@ impl EngineConfig {
     }
 }
 
-/// Which way a large change goes.
+/// Whose content is taken where the two sides differ when a device is added to a sync folder.
+/// What it replaces is kept in the server's history.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum JoinChoice {
+    /// The shared content.
+    Download,
+    /// This device's content.
+    Upload,
+}
+
+/// Which way a waiting change goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Direction {
     /// This device's files changed; "apply" sends it.
@@ -118,7 +128,7 @@ impl Interrupt {
     }
 }
 
-/// One path of a large change which waits for a person.
+/// One path of a change which waits for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AffectedPath {
     pub path: String,
@@ -126,7 +136,8 @@ pub struct AffectedPath {
     pub deleted: bool,
 }
 
-/// A large change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo").
+/// A change which waits for [`Engine::approve`] ("apply") or [`Engine::revert`] ("undo"): one
+/// which would leave the folder empty, or what an earlier state of the server would replace.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct MassChange {
     pub direction: Direction,
@@ -137,12 +148,6 @@ pub struct MassChange {
     /// it is asked about.
     #[serde(default)]
     pub rolled_back: bool,
-    /// This device has not synchronised the folder yet (it was just added, or its state was
-    /// lost): the files differ, and neither side is a change of the other. "Apply" takes the
-    /// shared content, "undo" makes this device's content the shared one. Either way, what is
-    /// replaced is kept in a conflict or in the history.
-    #[serde(default)]
-    pub joining: bool,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -414,7 +419,17 @@ impl Engine {
         Ok(self.db.meta("paused")?.is_some())
     }
 
-    /// The large change of this device which waits for a person, if any.
+    /// Chooses whose content is taken where the two sides differ, before the first cycle of a
+    /// folder which was just added. Without a choice the shared content stays, and this device's
+    /// is kept as a conflict (under "latest", in the history).
+    pub fn set_join_choice(&mut self, choice: JoinChoice) -> Result<(), EngineError> {
+        if self.db.meta("joined")?.is_none() {
+            self.db.set_meta_json("join_choice", &choice)?;
+        }
+        Ok(())
+    }
+
+    /// The change which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
     }
@@ -425,7 +440,7 @@ impl Engine {
         Ok(self.undo_left()?)
     }
 
-    /// The paths of the large change shown with `token`, sorted. Empty for a change on the share
+    /// The paths of the change shown with `token`, sorted. Empty for a change on the share
     /// ([`Direction::Share`]), of which the server tells only the numbers.
     pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
         let mut paths: Vec<AffectedPath> = self
@@ -441,7 +456,7 @@ impl Engine {
         Ok(paths)
     }
 
-    /// "Apply": the large change shown with `token` may happen. Call [`Engine::sync_once`] next.
+    /// "Apply": the change shown with `token` may happen. Call [`Engine::sync_once`] next.
     pub fn approve(&mut self, token: &str) -> Result<(), EngineError> {
         let pending = self.take_pending(token)?;
         if pending.change.direction == Direction::Share {
@@ -481,6 +496,13 @@ impl Engine {
             Err(Stop::Status(status)) => report.status = status,
             Err(Stop::Error(e)) => return Err(e),
         }
+        // not to a server which cannot be asked
+        if !matches!(
+            report.status,
+            Status::Offline(_) | Status::RemoteFolderMissing | Status::UpgradeRequired
+        ) {
+            self.tell_server(false, report.status == Status::Paused);
+        }
         Ok(report)
     }
 
@@ -510,6 +532,8 @@ impl Engine {
             self.local().recover(&mut Vec::new())?;
             marker::remove(&self.config.root)?;
         }
+        // It goes off the server's list of devices. One which is not reached keeps it for now.
+        let _ = self.remote.leave_folder(&self.config.folder_id);
         let db = self.config.state_db.clone();
         drop(self);
         for suffix in ["", "-wal", "-shm"] {
@@ -593,11 +617,22 @@ impl Engine {
         report.problems.append(&mut look.plan.problems);
         let allow_mass = self.check_mass(&look, &server, joining)?;
         self.db.remove_meta("pending")?;
+        let transfers = look
+            .plan
+            .actions
+            .iter()
+            .any(|a| !matches!(a, Action::Adopt { .. } | Action::Forget { .. }));
+        if transfers {
+            self.tell_server(true, false);
+        }
         self.execute(look, &server, joining, allow_mass, report)?;
         self.db.remove_meta("approved")?;
         if report.pending == 0 {
             self.db.set_meta("joined", "1")?;
             self.db.remove_meta("rolled_back")?;
+            self.db.remove_meta("join_choice")?;
+            // everything up to here is in the folder
+            self.db.set_meta_json("applied", &self.db.cursor()?)?;
         }
         if self
             .trash_cleaned
@@ -607,6 +642,19 @@ impl Engine {
             self.trash_cleaned = Some(Instant::now());
         }
         Ok(())
+    }
+
+    /// Tells the server how this device's folder stands, for the other devices to see. One which
+    /// does not hear it, or is older and has no place for it, changes nothing.
+    fn tell_server(&self, syncing: bool, paused: bool) {
+        let applied = self.db.meta_json::<u64>("applied");
+        let report = DeviceReport {
+            name: self.config.device.clone(),
+            seq: applied.ok().flatten().unwrap_or_default(),
+            syncing,
+            paused,
+        };
+        let _ = self.remote.report_device(&self.config.folder_id, &report);
     }
 
     /// Receives the server's changes and returns its side of the comparison.
@@ -622,7 +670,6 @@ impl Engine {
                     counts: *counts,
                     token: token.clone(),
                     rolled_back: false,
-                    joining: false,
                 };
                 self.db.set_meta_json(
                     "pending",
@@ -634,7 +681,7 @@ impl Engine {
                 return Err(Stop::Status(Status::NeedsConfirm(change)));
             }
         }
-        let excludes = Excludes::new(&folder.settings.excludes)
+        let excludes = Excludes::of(&folder.settings)
             .map_err(|e| Stop::Status(Status::Failed(e.to_string())))?;
         let (entries, unusable) = self.server_view(&excludes, problems)?;
         Ok(ServerSide {
@@ -925,6 +972,10 @@ impl Engine {
         }));
         let now = fsutil::now_ms();
         let latest = server.folder.settings.conflict == ConflictPolicy::Latest;
+        let choice = match joining {
+            true => self.db.meta_json::<JoinChoice>("join_choice")?,
+            false => None,
+        };
         for (path, base, hash, size, executable, modified_ms, synced_ms) in &puts {
             let content = NewContent {
                 hash: (*hash).clone(),
@@ -934,20 +985,28 @@ impl Engine {
                 edit_age_ms: rules::edit_age(*modified_ms, *synced_ms, look.scan.started_ms, now),
             };
             let path = (*path).clone();
-            let differs = server
+            let other = server
                 .entries
                 .get(&path)
-                .and_then(|e| e.content.as_ref())
-                .is_some_and(|c| c.hash != content.hash);
+                .filter(|e| e.content.as_ref().is_some_and(|c| c.hash != content.hash));
+            let unbased = joining && base.is_none() && other.is_some();
             // A joining device does not know what its content is based on, and an old copy may
-            // have a new time: under "latest" the current content stays, and this one goes into
-            // the history.
-            ops.push(if joining && latest && base.is_none() && differs {
+            // have a new time: the current content stays and this one goes into the history,
+            // when a person chose so, or under "latest" without a choice. Chosen the other way,
+            // this one takes the place of the current one, which the history keeps.
+            let keep_theirs = choice == Some(JoinChoice::Download) || (choice.is_none() && latest);
+            ops.push(if unbased && keep_theirs {
                 Op::Archive { path, content }
             } else {
+                let base = match other {
+                    Some(other) if unbased && choice == Some(JoinChoice::Upload) => {
+                        Some(other.version.clone())
+                    }
+                    _ => (*base).clone(),
+                };
                 Op::Put {
                     path,
-                    base: (*base).clone(),
+                    base,
                     content,
                 }
             });
@@ -980,7 +1039,6 @@ impl Engine {
                 counts,
                 token: String::new(),
                 rolled_back: false,
-                joining: false,
             };
             return Err(self.wait_for_person(change, keys)?);
         }
@@ -1406,7 +1464,7 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         since = response.next;
     };
     let excludes =
-        Excludes::new(&folder.settings.excludes).map_err(|e| EngineError::Config(e.to_string()))?;
+        Excludes::of(&folder.settings).map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()
             && e.kind != EntryKind::Unknown

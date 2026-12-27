@@ -2,18 +2,18 @@
 
 最終更新: v0.3.19-beta.1
 
-サーバーを中心に、指定したフォルダをデバイス間で同じ内容に保つ。サーバーの原本は共有の `public/` の中の普通のファイルで、SMB でも同じものが見える。このリポジトリにあるのは、サーバーと共通の型と規則、デバイスのエンジンまで。サーバー（pino-works-server）と、アプリの画面はまだ無い。
+サーバーを中心に、指定したフォルダをデバイス間で同じ内容に保つ。サーバーの原本は共有の `public/` の中の普通のファイルで、SMB でも同じものが見える。このリポジトリにあるのは、サーバーと共通の型と規則、デバイスのエンジン、アプリの画面。サーバーは pino-works-server。
 
 | クレート | 内容 |
 | --- | --- |
-| `crates/sync-protocol`（MIT） | API の型（`api`・型）、名前の規則（`path`）、除外（`exclude`）、内容のハッシュ（`hash`）、サーバーとデバイスで同じにする判定（`rules`） |
+| `crates/sync-protocol`（MIT） | API の型（`api`・型）、名前の規則（`path`）、除外（`exclude`）、内容のハッシュ（`hash`）、サーバーとデバイスで同じにする判定（`rules`・`history`） |
 | `crates/sync-core`（MIT） | デバイスのエンジン。Tauri に依存しない。`http` は実サーバーのクライアント、`test-support` はメモリー上のサーバーと通しの試験 |
 
 型の定義が正。下は、型だけでは分からない約束を書く。
 
 ## 用語
 
-- **同期フォルダ**: `public/` の中の 1 つのフォルダ。ID と設定（競合の扱い、追加の除外）を持つ。設定は全デバイスで同じ。
+- **同期フォルダ**: `public/` の中の 1 つのフォルダ。ID と設定（競合の扱い、対象外の一覧）を持つ。設定は全デバイスで同じ。
 - **内容**: SHA-256（小文字の 16 進数）で指定する。
 - **エントリー**（`Entry`）: 1 つのパスの今の状態。ファイル、フォルダ、削除の記録のどれか。
 - **版**（`version`）: エントリーの状態ごとの識別子。操作は「元にした版」を付ける。
@@ -46,7 +46,13 @@
 | `GET /folders/{id}/versions?path=&before=` | → `VersionList`（新しい順） |
 | `POST /folders/{id}/restore` | `RestoreRequest` → `Entry` |
 | `POST /folders/{id}/pending` | `PendingRequest` → 204 |
+| `GET /folders/{id}/history?before=` | → `ChangeList`（新しい順） |
+| `GET /folders/{id}/history/{change}?after=` | → `ChangeDetail`（パスの順） |
+| `POST /folders/{id}/history/{change}/revert` | `RevertRequest` → `RevertResponse` |
+| `PUT /folders/{id}/devices/me` | `DeviceReport` → 204 |
+| `DELETE /folders/{id}/devices/me` | → 204 |
 | `GET /share?path=` | → `ShareSummary`（登録せずに、共有のフォルダの件数） |
+| `GET /share/entries?path=` | → `ShareEntries`（共有のフォルダの中身） |
 
 エラーは `{ "code", "message" }`。デバイスは `code` で区別する（`api::code`）。
 
@@ -63,6 +69,8 @@
 | 422 | `hash_mismatch` | 受け取った内容がハッシュか長さと合わない |
 | 503 | `storage_unavailable` | 共有の保存先の印が無い・違う |
 | 507 | `insufficient_storage` | 空き容量が下限より少ない |
+
+追加した API が無い古いサーバーは、本文の `code` が空の 404 を返す。デバイスは「サーバーが未対応です」を出す。
 
 `commit` の中の操作を拒否する場合は、HTTP のエラーではなく、その操作の結果を `rejected`（`code` は `invalid_path`・`name_taken`・`excluded`）にする。
 
@@ -85,6 +93,8 @@
 - `files`・`bytes`: 同期の対象になるファイル。除外の初期値、使えない名前、シンボリックリンク、特殊なファイルは数えない。
 - `folder`: 登録済みの場合は `FolderInfo`（設定を含む）。件数は索引の値でよい。
 
+`GET /share/entries?path=` は、フォルダの直下を返す（`path` が空なら `public/`）。名前が使えないもの、シンボリックリンク、特殊なファイル、`.pino-sync` は返さない。フォルダを先にする。
+
 ### 索引と変更の一覧
 
 - パスごとに、今のエントリーを 1 件持つ。**削除の記録は消さない。** 記録が無いパスを、デバイスは削除と扱わず送り直す。
@@ -97,7 +107,7 @@
 
 操作は、同期フォルダのロック（と共有の書き込みのロック）の中で、順に 1 件ずつ適用する。1 件の失敗は、他の操作に影響しない。適用を始めたら、クライアントが切断しても、索引の記録まで終える（数万件の `commit` は、クライアントの時間切れより長くなることがある）。
 
-1. 大量の変化を判定する（下）。該当して `allowMassChange` が無ければ、何も適用せず `refused` を返す。
+1. 同期フォルダが空になるかを判定する（下）。該当して `allowMassChange` が無ければ、何も適用せず `refused` を返す。
 2. パスを確認する。`path::check_path` を通らなければ `invalid_path`、除外なら `excluded`。新しく作る `put`・`mkdir` で、大文字小文字（と Unicode の正規化）のみ違う名前が同じ場所か親にあれば `name_taken`（`path::path_key`）。
 3. 判定は `rules` を使う。
 
@@ -144,14 +154,13 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - 版に保管する内容も、索引が参照する前に `fsync` する。
 - 索引の DB は、応答の前に変更が確定する設定にする（SQLite の WAL では `synchronous=FULL`）。
 
-### 大量の変化
+### 確認待ち
 
-`rules::is_mass_change` に渡す数え方。
+止めるのは、**同期フォルダ全体が空になる変化のみ**（`rules::empties`）。削除と書き換えは、件数と割合で止めない。
 
-- `deleted`: 元の版が今の版のファイルと一致する `delete`。同じ内容の追加（今のファイルが無いパスへの `put`）と `rules::moved` で対にしたものは、数えない。
+- `empties`: 削除があり、`total + 追加の数 <= 削除の数`。`total` は今のファイルの数。
+- `MassCounts` の `deleted`: 元の版が今の版のファイルと一致する `delete`。同じ内容の追加（今のファイルが無いパスへの `put`）と `rules::moves` で対にしたものは、数えない。
 - `changed`: 元の版が今の版と一致し、内容が変わる `put`。
-- `total`: 今のファイルの数。
-- `empties`: 削除があり、`total + 追加の数 <= 削除の数`。
 - `added`: 共有の変化のみ。`restore` で共有から削除する、新しいファイルの数。`commit` では 0。
 
 共有への直接の書き込みで該当した場合は、索引に入れずに `FolderState::NeedsConfirm` にする。`token` は、その変化の内容ごとに変える。`pending` の `apply` で索引に入れ、`restore` で共有を索引の状態に戻す。**`restore` は、戻す前に、共有で変更・追加された内容をすべて版に保管する**（パスの版の一覧に、今の版ではないものとして入れる）。保管できない内容がある場合は、戻さない。
@@ -165,6 +174,42 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - **`restore` の開始の後に書かれたファイル**: 戻すことも削除もせず、記録から外して新しい変化として判定する。想定と違う内容のファイルは、移動もしない（移動すると「書き込み直後」になり、読めなくなる）。
 
 理由: 追加をすべて残すと、別の名前で作られた暗号化ファイルが共有に残り、他のデバイスにも配られる。追加をすべて削除すると、確認を待つ間に保存した作業が消える。確認が出た時点で分けると、件数を見て選んだものだけを削除できる。確認が出た後も書き続けるプログラムの新しいファイルは、残る。
+
+### 履歴
+
+判定は `history` を使う。
+
+- 1 件（`Change`）は、パスごとに、前の状態、後の状態、その間の版を持つ。
+- **デバイスの変更をまとめる条件は、同じデバイスであることと、直前の 1 件の最後の変更から 5 分以内であること。** 間に他のデバイスか共有の変更があれば、新しい 1 件（`history::appends`）。ファイルと操作の種類は問わない。
+- 共有の変更は、直前の共有の 1 件から 1 分以内のみ追記する。競合の選択、版の復元、戻す操作は、毎回 1 件。取り消した 1 件には追記しない。
+- まとめた中で置き換わった版も、版の一覧に残す。
+- 1 件の中で追加して削除したパスは、削除として一覧に出す。内容が別の名前に移った場合は出さない。
+- 移動は、削除と追加の内容が同じ組（`rules::moves`）。
+- 削除と書き換えが `rules::LARGE_CHANGE`（30）件以上の 1 件は、`FolderInfo.largeChanges` に 7 日間入れる。同期、共有、この時点の復元が対象。取り消すと外す。
+- 更新前の変更は、1 件にまとめない。
+
+戻す操作（`history::plan`）は、新しい 1 件になる。`preview` は件数のみ返して、何も変えない。
+
+| `mode` | 対象 | 後で変わったファイル |
+| --- | --- | --- |
+| `undo`（取り消し） | その 1 件のすべて | 残して `skipped` に数える |
+| `point`（この時点を復元） | その 1 件より後のすべて | 戻す |
+| `file`（復元） | その 1 件の中の 1 ファイル | 戻す |
+
+索引に入っていない内容があるパスは、変えずに `failed` に数える。
+
+### デバイス
+
+- デバイスは、`PUT devices/me` で、名前、反映し終えた位置（`seq`）、同期中か、一時停止中かを伝える。解除の時は `DELETE`。
+- `pending`: `seq` より後に、そのデバイス以外が変えたファイルの数。
+- 状態は `rules::device_status`。「同期中」は、10 分報告が無ければ使わない。
+- `FolderInfo.devices` で返す。名前は、pinohub のデバイスの一覧にあれば、その名前を使う。
+
+### 対象外
+
+- 全デバイスの一覧は、`FolderSettings.ignore`。無ければ `DEFAULT_EXCLUDES` と `excludes` の和（`exclude::patterns`）。`.pino-sync` は常に対象外で、一覧に出さない。
+- `ignore` が無い `PATCH` は、一覧を変えない。`ignore` がある場合は、初期値に無い行を `excludes` にも入れる（`ignore` を知らないアプリ用）。
+- **対象外にしても、どこからも削除しない。** 対象外になったパスは、デバイスが前回そろえた記録を捨てる。戻した後は、新しいファイルとして扱う。
 
 ### 版と競合
 
@@ -195,7 +240,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 ### 1 回の流れ
 
-`Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → 大文字小文字のみの改名の反映 → 残っている「元に戻す」の続き → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 大量の変化の確認 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。どこで止まっても、次の回がディスクの状態から続ける。ローカルを変える操作の前には、毎回、印を確認する。
+`Engine::sync_once`: フォルダと印の確認 → 中断の後始末 → 変更の取得 → 大文字小文字のみの改名の反映 → 残っている「元に戻す」の続き → ローカルの走査（削除がある場合は 2 回） → 3 者の比較 → 確認が必要な変化の判定 → 内容の送信と `commit` → ローカルの削除、移動、作成、取得 → パスごとに記録。送受信の前と回の後に、状態を `report_device` で伝える（失敗しても回は続ける）。どこで止まっても、次の回がディスクの状態から続ける。ローカルを変える操作の前には、毎回、印を確認する。
 
 サーバーが `failed` と答えたパスは、理由を `problems`（`ProblemKind::Server`）に入れ、次の回で送り直す。
 
@@ -227,9 +272,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 ### サーバーが戻った場合、初回の場合
 
 - `reset` を受けたら、前回そろえた記録を捨てて両方を合わせ直し、**ローカルのファイルを置き換える変化は、1 件でも確認を出す**（`MassChange::rolled_back`）。合わせ直しが終わるまで続ける。
-- 前回そろえた記録が無いデバイス（初回、状態の DB を失った後）は、「最新を採用」で内容が違う場合、`put` ではなく `archive` を送り、今の版を受け取る。
-- 大量の変化には、記録が無いパスの置き換え（どちらかの内容が今の版ではなくなる）も数える。
-- 追加の直後（と状態の DB を失った後）の確認は、`MassChange::joining` が真。どちら側の変更でもないので、「反映」は共有の内容に、「元に戻す」はこのデバイスの内容にする操作として扱う。どちらも、置き換わる内容は競合か版に残る。
+- 追加の時に内容が違うファイルは、最初の回の前に `set_join_choice` で選ぶ。`Download` は `archive` を送って今の版を受け取り、`Upload` は今の版を元にした `put` を送る。置き換わる内容は版に残る。
+- 選択が無い場合（状態の DB を失った後など）は、「最新を採用」では `archive`、「手動で選択」では競合にする。
 
 ### 「元に戻す」
 
@@ -246,7 +290,9 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 | 追加・再開 | `Engine::add`・`Engine::open`（`Remote` は `HttpRemote::new`） |
 | 一時停止・解除 | `set_paused`・`remove` |
 | 実行中の回の中断 | `interrupt_handle`。`Runner` は `interrupt_then`（中断してから実行）・`stop` |
-| 大量の変化 | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す）・`undo_waits`（「元に戻す」が終わっていない） |
+| 追加の時の選択 | `set_join_choice` |
+| 確認待ち | `pending_confirmation`・`pending_paths`（対象のパスと、削除かどうか。共有の側は件数のみ）・`approve`（反映）・`revert`（元に戻す）・`undo_waits`（「元に戻す」が終わっていない） |
+| 履歴 | `Remote::history`・`change`・`revert_change` |
 | 競合 | `conflicts`・`resolve_conflict` |
 | 版 | `Remote::versions`（すべて）・`versions_page`（1 ページ）・`restore` |
 
@@ -262,7 +308,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 | ファイル | 役割 |
 | --- | --- |
-| `host.rs` | フォルダごとの `Runner`。追加、解除、一時停止、大量の変化、競合、履歴 |
+| `host.rs` | フォルダごとの `Runner`。追加、解除、一時停止、確認待ち、競合、履歴 |
 | `remote.rs` | 要求ごとに、今のサーバーのアドレスと経路で `HttpRemote` を作ります |
 | `store.rs` | `local/sync/` の読み書き（[data.md](data.md)） |
 | `view.rs`・`news.rs` | 画面に出す状態と、通知すること |
@@ -272,7 +318,6 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - **中断**: 一時停止と解除は、実行中の回をファイルの区切りで終えます。終わるまでは「停止処理中」です。
 - **終了と更新**: 実行中の回をファイルの区切りで終え、最長 5 秒待ちます。途中で終了しても、次の回が続けます。更新で終了しなかった場合は、90 秒後に再開します。
 - **「元に戻す」**: 終わらなかった場合は、完了まで「元に戻す処理中」を出します。
-- **追加の直後の確認**: 内容が違うファイルが多い場合は、「共有の内容にする」か「このデバイスの内容にする」を選択します。
 - **最終同期**: 残りの無かった回のみで更新します。失敗が続くフォルダは、1 日後に未同期になります。書き込みが続くファイルがある場合も同じです。
 - **サーバーが未対応**: 同期の API が空の 404 の場合は「サーバーが未対応です」を出します。
 - **サーバーの切り替え**: フォルダは追加したサーバーを記録します。別のサーバーに共有のフォルダが無い場合は「サーバーが変更されました」を出し、何も変えません。
@@ -282,7 +327,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - **開発者 CLI**: `3pino-works dev pinohub sync`（[dev-cli.md](../docs/dev-cli.md)）。
 - **診断ログ**: 状態と件数のみで、ファイル名とパスは入れません。
 
-試験は `src/sync/tests.rs`。`testing` のメモリー上のサーバーと一時フォルダで、追加から解除、2 台の競合、大量の変化、再起動、サーバーの切り替えを試験します。
+試験は `src/sync/tests.rs`。`testing` のメモリー上のサーバーと一時フォルダで、追加から解除、2 台の競合、確認待ち、再起動、サーバーの切り替えを試験します。
 
 ### 制限
 
@@ -296,13 +341,15 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 
 | 失う場合 | 試験（`testing::scenarios`） |
 | --- | --- |
-| 大量の削除・書き換え | `half_deleted_stops_and_can_be_undone`、`half_deleted_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown` |
+| 大量の削除・書き換え | `large_changes_are_applied_and_can_be_undone`、`share_rewrites_are_applied_and_can_be_undone` |
+| 全体が空になる削除 | `emptied_folder_can_be_applied`、`incoming_deletions_can_be_refused`、`confirmation_covers_only_what_was_shown`、`an_emptied_share_waits_and_keeps_what_is_added` |
+| 履歴と戻す操作 | `changes_close_in_time_are_one_entry`、`an_entry_is_taken_back`、`a_folder_is_put_back_to_a_point` |
+| デバイスの状態、共有の一覧、対象外 | `devices_report_how_they_stand`、`share_entries_are_listed`、`an_edited_exclude_list_is_used`、`excluding_does_not_delete` |
 | 「元に戻す」の中断、後の編集 | `interrupted_undo_is_finished`、`undo_keeps_later_edits`、`undo_leaves_later_edits` |
 | 実行中の回の中断 | `cycles_end_between_files` |
 | サーバーの内部のエラー | `server_failures_have_a_reason` |
 | 版の一覧の分割 | `versions_come_in_pages`、`tests/http.rs` |
-| 登録前の件数、追加の確認 | `share_is_counted_without_registering`、`preview_tells_the_differences`、`joining_is_told_apart` |
-| 共有の大量の書き換え | `share_changes_can_be_undone` |
+| 登録前の件数、追加の確認 | `share_is_counted_without_registering`、`preview_tells_the_differences`、`join_choice_decides_what_differs` |
 | 索引に入る前の共有の書き込み | `unread_share_writes_are_kept` |
 | 空のフォルダ、ディスクが無い | `folder_gone_or_emptied_stops` |
 | サーバーの保存先が無い | `storage_gone_stops` |
@@ -340,5 +387,7 @@ pinohub_sync_core::sync_scenarios!(RealServer::start()); // Arc<dyn TestServer>
 - `remote` は、起動したサーバーに向けた `HttpRemote` を返す。サーバーは、試験のスレッドとは別のランタイムで動かす。
 - `share_write`・`share_delete` は、索引に入れ終わってから戻る。
 - `share_write_unnoticed` は、共有に書くだけで、索引に入れない（`share_notice` まで、サーバーは気付いていない）。
-- `share_notice` は、共有を読んで索引に入れてから戻る（照合を 1 回実行する）。大量の変化は、確認待ちにする。
+- `share_delete_unnoticed` は、共有から消すだけで、索引に入れない。
+- `share_notice` は、共有を読んで索引に入れてから戻る（照合を 1 回実行する）。同期フォルダが空になる変化は、確認待ちにする。
+- `age_history` は、履歴の時刻を指定した時間だけ前にする。
 - `snapshot`・`restore` は DB のみを写して戻す。`set_storage` は保存先の印を外す・戻す。
