@@ -55,7 +55,7 @@ dependencies = [
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.16.0#5d28ddb6cad3244a18c1555a75e33ba1f0348467"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.17.0#c46fc69932b911b6d8085d3a5c33688f6116d42a"
 dependencies = [
  "serde",
  "serde_json",
@@ -135,7 +135,7 @@ checksum = "8f7f11958434c85b6efac08f8299dc08bd263184ce080232e2168940cda4368e"
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.16.0#5d28ddb6cad3244a18c1555a75e33ba1f0348467"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.17.0#c46fc69932b911b6d8085d3a5c33688f6116d42a"
 dependencies = [
  "libc",
  "serde",
@@ -296,7 +296,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-cli"
-version = "0.3.19-beta.1"
+version = "0.3.19-beta.2"
 dependencies = [
  "app-paths",
  "base64",

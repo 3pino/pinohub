@@ -11,6 +11,7 @@ vi.mock('../lib/native', () => ({
   isAndroid: false,
   native: { autostartEnabled: vi.fn(async () => false), serverStatus: vi.fn(), tunnelStatus: vi.fn() },
   ANDROID_SETTINGS: [],
+  SETTINGS_FILE_ACCESS: { id: 'all_files', name: '' },
   hubSettings: {},
 }));
 vi.mock('../lib/ui.svelte', () => ({ ui: { settingsSub: null, toast: vi.fn(), pushLayer: vi.fn() } }));

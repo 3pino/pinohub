@@ -9,6 +9,7 @@ import dev.pinohub.hub.display.DisplayOrientation
 import dev.pinohub.hub.push.PushProtocol
 import dev.pinohub.hub.tunnel.TunnelOptions
 import dev.pinohub.hub.tunnel.TunnelSettings
+import dev.threepino.sharedsettings.Spec
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -19,6 +20,7 @@ import java.nio.file.Files
 import java.nio.file.StandardCopyOption
 import java.nio.file.attribute.PosixFilePermissions
 import java.security.MessageDigest
+import dev.threepino.sharedsettings.Item as SharedItem
 
 /**
  * Pinohub's files on Android: `files/3pino-works/pinohub/` (development/data.md, "Android").
@@ -79,6 +81,19 @@ class DataFolder(
         synchronized(LOCK) {
             if (!moved(filesDir)) return
             runCatching { merge() }.onFailure { warn("the settings are not synced (${it.javaClass.simpleName})") }
+        }
+    }
+
+    /**
+     * [sync], with [share] on the settings file in between ([SharedCopy]): what the app changed is in the file
+     * before, and what [share] changed there reaches SharedPreferences after. Nothing else writes the file
+     * meanwhile. Null before the move.
+     */
+    fun <T> syncWith(share: (File) -> T): T? {
+        synchronized(LOCK) {
+            if (!moved(filesDir)) return null
+            sync()
+            return share(file(Place.SETTINGS)).also { sync() }
         }
     }
 
@@ -352,11 +367,7 @@ class DataFolder(
             json.optJSONObject(item.section) ?: return if (json.has(item.section)) Invalid else null
         }
         val value = holder.opt(item.name) ?: return null
-        val typed: Any? = when (item.kind) {
-            Kind.TEXT -> value as? String
-            Kind.FLAG -> value as? Boolean
-            Kind.NUMBER -> (value as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
-        }
+        val typed = typed(item.kind, value)
         return if (typed != null && item.valid(typed)) typed else Invalid
     }
 
@@ -472,6 +483,39 @@ class DataFolder(
 
         private fun isPort(port: Int) = port in 1..65535
 
+        /** [value] as the item's kind; null when it is not one. */
+        private fun typed(kind: Kind, value: Any?): Any? = when (kind) {
+            Kind.TEXT -> value as? String
+            Kind.FLAG -> value as? Boolean
+            Kind.NUMBER -> (value as? Number)?.takeIf { it.toDouble() == it.toInt().toDouble() }?.toInt()
+        }
+
+        /**
+         * What of settings.jsonc is in the copy in the shared storage: all of it but `onboarded`, which says how far
+         * the setup of this install got. Only values the screen could have saved are taken from the copy.
+         */
+        internal val sharedSpec: Spec by lazy {
+            val shared = ITEMS.filter { it.place == Place.SETTINGS && it.key != ONBOARDED }
+            val fresh = JSONObject().put(SCHEMA, SCHEMA_VERSION)
+            for (item in shared) {
+                val value = item.default ?: continue
+                val section = item.section
+                val holder = if (section == null) fresh else fresh.optJSONObject(section) ?: JSONObject().also { fresh.put(section, it) }
+                holder.put(item.name, value)
+            }
+            Spec(
+                items = shared.map { item ->
+                    SharedItem(item.path, valid = { value ->
+                        val typed = typed(item.kind, value)
+                        // A port below 1024 cannot be opened by an app
+                        typed != null && item.valid(typed) && (item.key != "proxy_port" || typed as Int >= 1024)
+                    })
+                },
+                defaults = fresh.toString(),
+                exclude = setOf(ONBOARDED),
+            )
+        }
+
         /** Empty, or an `http` / `https` address: what the other apps read too. */
         private fun isAddress(url: String) =
             url.isEmpty() || ((url.startsWith("http://") || url.startsWith("https://")) && PushProtocol.normalizeServer(url) != null)
@@ -514,5 +558,7 @@ class DataFolder(
         fun start(context: Context) = of(context).start()
 
         fun sync(context: Context) = of(context).sync()
+
+        fun <T> syncWith(context: Context, share: (File) -> T): T? = of(context).syncWith(share)
     }
 }

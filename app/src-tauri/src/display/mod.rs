@@ -7,6 +7,7 @@
 //! - `options`: the size and the rate of the picture, as the user chose them
 //! - `touch`, `inject`: the touches of the device as the PC's mouse
 //! - `settle`, `repaint`: the last picture of a change is made again until it is sharp
+//! - `measure`, `measure_run`, `canvas`: the measurement of the delay that a beta takes by itself
 //! - `encoder`: ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
 //! - `vdd`: the virtual monitor (the Virtual Display Driver)
 //! - `usb`, `offer`, `toast`: the question, when a device with USB debugging is joined, whether it is to be the
@@ -19,12 +20,17 @@
 #![cfg_attr(not(windows), allow(dead_code))]
 
 mod adb;
+#[cfg(windows)]
+mod canvas;
 mod control;
 mod desktop;
 pub mod diagnose;
 mod encoder;
 mod inject;
 pub(crate) mod log;
+mod measure;
+#[cfg(windows)]
+mod measure_run;
 mod offer;
 mod options;
 mod protocol;

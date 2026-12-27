@@ -11,6 +11,9 @@
 //! - device -> PC `TOUCH` `[action: u8, pointer: u8, x: u16, y: u16]` (x and y: 0..=65535 over the picture)
 //! - both ways `PING` (no payload): sent every 2 seconds. A cable that broke can leave a connection that never says
 //!   it ended; the one that hears nothing for a few seconds ends it.
+//! - device -> PC `INFO` (UTF-8): facts about the device, for the log
+//! - measurement only (`measure`): a device that says in `HELLO` that it can be measured gets `SYNC`, `MEASURE` and
+//!   `BULK`, answers `PONG` and `REPORT`, and puts its times after the position of a `TOUCH`
 
 use tokio::io::{AsyncRead, AsyncReadExt};
 
@@ -23,6 +26,28 @@ pub const TOUCH: u8 = 17;
 pub const ORIENTATION: u8 = 18;
 pub const PING: u8 = 19;
 pub const VISIBILITY: u8 = 20;
+pub const INFO: u8 = 21;
+pub const REPORT: u8 = 22;
+pub const PONG: u8 = 23;
+pub const SYNC: u8 = 24;
+pub const MEASURE: u8 = 25;
+pub const BULK: u8 = 26;
+
+/// The commands of `MEASURE`.
+const MEASURE_TUNE: u8 = 1;
+const MEASURE_TAP: u8 = 2;
+
+/// The flags of a tune: what the device does from the next `CONFIG` on.
+pub mod tune {
+    /// Record the times of the pictures and put the times after the positions of the touches.
+    pub const MEASURING: u8 = 1;
+    /// Ask the decoder for its low-latency modes.
+    pub const DECODER_KEYS: u8 = 2;
+    /// Ask for the highest refresh rate of the screen.
+    pub const MAX_REFRESH: u8 = 4;
+    /// Take the touches at once in every other stroke, so that the two ways can be told apart.
+    pub const ALTERNATE_UNBUFFERED: u8 = 8;
+}
 
 /// A flag of `CONFIG`. A device of before does not read the byte, and a PC of before does not send it: the device
 /// ends the use when it is hidden then, as it did.
@@ -60,11 +85,37 @@ pub fn ping() -> Vec<u8> {
     frame(PING, &[])
 }
 
+/// A question for the time: `sent` is this PC's clock in microseconds; the device answers with `PONG`.
+pub fn sync(sent: u64) -> Vec<u8> {
+    frame(SYNC, &sent.to_be_bytes())
+}
+
+/// How the device is to do from the next `CONFIG` on (`flags` of [tune]), and the number its records carry.
+pub fn measure_tune(flags: u8, generation: u8) -> Vec<u8> {
+    frame(MEASURE, &[MEASURE_TUNE, flags, generation])
+}
+
+/// The device is to send a touch down at (x, y) and up again, as if a finger had tapped there.
+pub fn measure_tap(x: u16, y: u16) -> Vec<u8> {
+    let [x0, x1] = x.to_be_bytes();
+    let [y0, y1] = y.to_be_bytes();
+    frame(MEASURE, &[MEASURE_TAP, x0, x1, y0, y1])
+}
+
+/// `size` bytes that the device only takes, to see how fast the line is; `last` marks the end of the run.
+pub fn bulk(size: usize, last: bool) -> Vec<u8> {
+    let mut payload = vec![0u8; size.max(1)];
+    payload[0] = u8::from(last);
+    frame(BULK, &payload)
+}
+
 /// What the device says first: its version, and whether it is held wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hello {
     pub version: u8,
     pub landscape: bool,
+    /// The device can be measured (`measure`); a device of before does not say.
+    pub measures: bool,
 }
 
 /// The version is the first byte of every version's hello, so a device of another version is told from one that
@@ -73,6 +124,7 @@ pub fn parse_hello(payload: &[u8]) -> Option<Hello> {
     Some(Hello {
         version: *payload.first()?,
         landscape: payload.get(1) == Some(&1),
+        measures: payload.get(2) == Some(&1),
     })
 }
 
@@ -146,6 +198,15 @@ pub fn parse_touch(payload: &[u8]) -> Option<Touch> {
     })
 }
 
+/// A picture of ffmpeg's output.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Picture {
+    /// The Annex B access unit.
+    pub data: Vec<u8>,
+    /// When it was taken from the screen, in milliseconds after the first one.
+    pub time_ms: u32,
+}
+
 /// The pictures in ffmpeg's FLV output, each as an Annex B access unit. FLV says how long a picture is, so a
 /// picture goes out as soon as it is whole, and never before: a raw H.264 stream only shows where the next one
 /// starts, and ffmpeg writes a large picture in pieces that can be far apart on a busy PC.
@@ -170,7 +231,7 @@ impl Pictures {
     }
 
     /// Takes the next bytes of the stream; the pictures that are complete now.
-    pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
+    pub fn push(&mut self, data: &[u8]) -> Vec<Picture> {
         self.buffer.extend_from_slice(data);
         let mut at = 0;
         let mut pictures = Vec::new();
@@ -189,6 +250,8 @@ impl Pictures {
                 break;
             }
             let body = &self.buffer[start..start + size];
+            // The low 24 bits of the time, then the high 8
+            let time_ms = u32::from_be_bytes([head[7], head[4], head[5], head[6]]);
             // A video tag: the codec, what the packet is, the composition time, the packet
             if kind == TAG_VIDEO && body.len() > 5 {
                 let packet = &body[5..];
@@ -198,8 +261,13 @@ impl Pictures {
                     0 if packet.len() > 4 && packet[0] == 1 => {
                         self.length_size = usize::from(packet[4] & 3) + 1;
                     }
-                    1 if self.length_size == 0 => pictures.push(packet.to_vec()),
-                    1 => pictures.push(annex_b(packet, self.length_size)),
+                    1 => pictures.push(Picture {
+                        data: match self.length_size {
+                            0 => packet.to_vec(),
+                            n => annex_b(packet, n),
+                        },
+                        time_ms,
+                    }),
                     _ => {}
                 }
             }
@@ -279,28 +347,18 @@ mod tests {
 
     #[test]
     fn the_hello_says_the_version_and_the_way_up() {
-        assert_eq!(
-            parse_hello(&[3, 1]),
+        let hello = |version, landscape, measures| {
             Some(Hello {
-                version: 3,
-                landscape: true
+                version,
+                landscape,
+                measures,
             })
-        );
-        assert_eq!(
-            parse_hello(&[3, 0]),
-            Some(Hello {
-                version: 3,
-                landscape: false
-            })
-        );
+        };
+        assert_eq!(parse_hello(&[3, 1]), hello(3, true, false));
+        assert_eq!(parse_hello(&[3, 0]), hello(3, false, false));
+        assert_eq!(parse_hello(&[3, 0, 1]), hello(3, false, true));
         // An older device says only its version: it is still known for what it is
-        assert_eq!(
-            parse_hello(&[1]),
-            Some(Hello {
-                version: 1,
-                landscape: false
-            })
-        );
+        assert_eq!(parse_hello(&[1]), hello(1, false, false));
         assert_eq!(parse_hello(&[]), None);
     }
 
@@ -370,7 +428,10 @@ mod tests {
         stream.extend(picture(1));
         stream.extend(picture(2));
         let mut pictures = Pictures::new();
-        assert_eq!(pictures.push(&stream), vec![expected(1), expected(2)]);
+        assert_eq!(
+            units(pictures.push(&stream)),
+            vec![expected(1), expected(2)]
+        );
         // The end of the stream is not a picture
         assert!(pictures.push(&tag(9, &[0x17, 2, 0, 0, 0])).is_empty());
     }
@@ -384,7 +445,7 @@ mod tests {
         let mut pictures = Pictures::new();
         let mut out = Vec::new();
         for piece in stream.chunks(3) {
-            out.extend(pictures.push(piece));
+            out.extend(units(pictures.push(piece)));
         }
         assert_eq!(out, vec![expected(1), expected(2)]);
     }
@@ -396,6 +457,38 @@ mod tests {
         body.extend_from_slice(&unit);
         let mut stream = flv_header();
         stream.extend(tag(9, &body));
-        assert_eq!(Pictures::new().push(&stream), vec![unit.to_vec()]);
+        assert_eq!(units(Pictures::new().push(&stream)), vec![unit.to_vec()]);
+    }
+
+    #[test]
+    fn the_time_of_a_picture_is_the_one_of_its_tag() {
+        let mut late = picture(1);
+        // 0x01020304 ms: the low 24 bits, then the high 8
+        late[4..8].copy_from_slice(&[0x02, 0x03, 0x04, 0x01]);
+        let mut stream = flv_header();
+        stream.extend(config_tag());
+        stream.extend(late);
+        assert_eq!(Pictures::new().push(&stream)[0].time_ms, 0x0102_0304);
+    }
+
+    #[test]
+    fn the_frames_of_the_measurement() {
+        assert_eq!(
+            sync(1),
+            [vec![24, 0, 0, 0, 8], vec![0, 0, 0, 0, 0, 0, 0, 1]].concat()
+        );
+        assert_eq!(
+            measure_tune(tune::MEASURING, 2),
+            vec![25, 0, 0, 0, 3, 1, 1, 2]
+        );
+        assert_eq!(
+            measure_tap(0x0102, 0x0304),
+            vec![25, 0, 0, 0, 5, 2, 1, 2, 3, 4]
+        );
+        assert_eq!(bulk(3, true), vec![26, 0, 0, 0, 3, 1, 0, 0]);
+    }
+
+    fn units(pictures: Vec<Picture>) -> Vec<Vec<u8>> {
+        pictures.into_iter().map(|p| p.data).collect()
     }
 }

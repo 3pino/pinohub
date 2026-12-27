@@ -60,7 +60,7 @@ PC で以前のフォルダのまま動いているとき（移行の失敗）�
 | アプリと状態（`context`） | OS、データの場所、`settings.jsonc` を読めるか、tailnet とサーバーの状態（ログインの URL は除く） | コアと関連アプリの版、データの場所、設定（認証キーは長さのみ）、VPN、定期ジョブ、サーバーの状態 |
 | `app.log` | 64 KiB | 64 KiB |
 | コアのログ | 今回 48、前回 16、標準エラー 16。管理者権限: 今回 32、前回 12、標準エラー 12・8 | 今回 48、前回 16、予期せず終わった回 12×3 |
-| ほかのログ | `display.log` 48、`display.prev.log` 16、仮想ドライバー 16（デバッグの行を除く） | `native.log` と、その前の 1 本（各 128） |
+| ほかのログ | `display.log` 48、`display.prev.log` 16、`display-measure.log` 32（[display.md](display.md#測定)）、仮想ドライバー 16（デバッグの行を除く） | `native.log` と、その前の 1 本（各 128） |
 | 追加の部分 | 「sync」（同期フォルダの状態と件数。名前とパスは入れない）、「extra screen」（`display/diagnose.rs`） | 端末の状態と終了の理由（tauri-kit）、コアの「Pinohub Clip」「config」「connection test」「device and networks」「external IP」「processes and memory」「status」「threads」、`crash_reports/` の新しい 3 件 |
 
 超えるときに削る順:
