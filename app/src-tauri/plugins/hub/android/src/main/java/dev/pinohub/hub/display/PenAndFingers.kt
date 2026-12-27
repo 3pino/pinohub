@@ -3,11 +3,16 @@ package dev.pinohub.hub.display
 /**
  * What a PC that takes the pen is told of the screen: the pen as PEN, the fingers as TOUCH. A hand that rests on the
  * screen to write is not a finger: a finger that comes down while the pen is near is not told, and the ones that are
- * down are taken back when the pen comes down. The screen's thread only.
+ * down are taken back when the pen comes down. While one of those stays, the ones that come down are not told either:
+ * Android tells no hover while something touches, so a pen lifted over a resting hand looks gone. The screen's thread
+ * only.
  */
 class PenAndFingers(private val send: (ByteArray) -> Unit) {
     /** The fingers the PC has as down, at the place it was told last. */
     private val fingers = LinkedHashMap<Int, Pair<Int, Int>>()
+
+    /** The contacts that are down and are no fingers because of the pen. */
+    private val hand = HashSet<Int>()
 
     /** The pen is on the screen. */
     private var down = false
@@ -18,9 +23,12 @@ class PenAndFingers(private val send: (ByteArray) -> Unit) {
     /** [action] is one of TOUCH_DOWN..TOUCH_CANCEL. */
     fun finger(action: Int, id: Int, x: Int, y: Int) {
         val known = when (action) {
-            DisplayProtocol.TOUCH_DOWN -> near == null
+            DisplayProtocol.TOUCH_DOWN -> (near == null && hand.isEmpty()).also { if (!it) hand.add(id) }
             DisplayProtocol.TOUCH_MOVE -> id in fingers
-            else -> fingers.remove(id) != null
+            else -> {
+                hand.remove(id)
+                fingers.remove(id) != null
+            }
         }
         if (!known) return
         if (action == DisplayProtocol.TOUCH_DOWN || action == DisplayProtocol.TOUCH_MOVE) fingers[id] = x to y
@@ -28,6 +36,7 @@ class PenAndFingers(private val send: (ByteArray) -> Unit) {
     }
 
     fun penDown(sample: DisplayProtocol.PenSample) {
+        hand.addAll(fingers.keys)
         cancelFingers()
         down = true
         tell(DisplayProtocol.PEN_DOWN, sample)
@@ -58,12 +67,13 @@ class PenAndFingers(private val send: (ByteArray) -> Unit) {
         near = null
     }
 
-    /** A gesture starts: what one before it left down is taken back (events can be lost). */
+    /** A gesture starts, with nothing else on the screen: what one before it left is taken back (events can be lost). */
     fun start() = cancel()
 
     /** Android takes the gesture back. A pen that only hovers is no part of it. */
     fun cancel() {
         cancelFingers()
+        hand.clear()
         if (!down) return
         down = false
         near?.let { tell(DisplayProtocol.PEN_CANCEL, it) }
