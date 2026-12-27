@@ -225,12 +225,6 @@ pub struct FolderInfo {
     /// The devices which have the folder.
     #[serde(default)]
     pub devices: Vec<Device>,
-    /// What deleted and rewrote [`crate::rules::LARGE_CHANGE`] files or more lately and was not
-    /// undone, the newest first: each send of a device by itself, however the history groups it,
-    /// and entries of the share and of restores. `history/{id}/revert` takes one back; a send, to
-    /// how its files were right before it.
-    #[serde(default)]
-    pub large_changes: Vec<Change>,
 }
 
 /// How a device's folder stands to the server's.

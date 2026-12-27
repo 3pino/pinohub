@@ -35,7 +35,6 @@ vi.mock('../../lib/native', () => ({
     syncApprove: vi.fn(async () => {}),
     syncRevert: vi.fn(async () => true),
     syncRevertChange: vi.fn(),
-    syncCloseLarge: vi.fn(async () => {}),
     syncFiles: vi.fn(),
     syncChanges: vi.fn(),
     syncChange: vi.fn(),
@@ -67,7 +66,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   problems: 0,
   transferred: 0,
   confirm: null,
-  large: [],
   policy: 'manual',
   lastSyncedMs: 0,
   stale: false,
@@ -219,33 +217,6 @@ describe('the sync screen', () => {
     // this device first
     expect(chips).toEqual(['NucBox', 'MINI-S', 'Pixel 8 3 日前']);
     expect(document.querySelectorAll('.sync-card')[1]!.textContent).toContain('ダウンロード');
-  });
-
-  it('shows a large change on its folder, to take back after a count', async () => {
-    view.folders = [
-      folder({
-        large: [{ id: 'c1', who: { device: 'MINI-S', thisDevice: false }, atMs: 0, deleted: 312, changed: 0 }],
-      }),
-    ];
-    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 312, skipped: 1, failed: 0, removed: 0, later: 0 });
-    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
-    const told = vi.spyOn(ui, 'toast');
-    await open();
-    expect(text()).toContain('MINI-S が 312 件を削除');
-    press('取り消し');
-    await vi.waitFor(() => expect(told).toHaveBeenCalledWith('取り消しました'));
-    expect(asked).toHaveBeenCalledWith({
-      title: '312 件の削除を取り消しますか？',
-      body: '後で変更された 1 件は除きます。',
-      okLabel: '取り消し',
-    });
-    expect(vi.mocked(native.syncRevertChange).mock.calls).toEqual([
-      ['f', 'c1', 'undo', null, true],
-      ['f', 'c1', 'undo', null, false],
-    ]);
-    await vi.waitFor(() => expect(button('閉じる')).toBeDefined());
-    press('閉じる');
-    await vi.waitFor(() => expect(native.syncCloseLarge).toHaveBeenCalledWith('f', 'c1'));
   });
 
   it('asks about a large change on the list, with 「反映」 and 「元に戻す」', async () => {

@@ -340,8 +340,7 @@ pub enum RevertMode {
 }
 
 /// `POST /folders/{id}/history/{change}/revert` → [`RevertResponse`]. What it does is a new entry
-/// of the history, so it can be undone too. `change` may also be the id of a send of a device in
-/// [`crate::FolderInfo::large_changes`], with [`RevertMode::Undo`] only.
+/// of the history, so it can be undone too.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct RevertRequest {

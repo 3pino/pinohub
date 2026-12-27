@@ -256,13 +256,11 @@ pub fn large_changes_are_applied_and_can_be_undone(server: Server) {
     }
     assert_eq!(a.sync_ok().deleted_remote, 50);
     assert_eq!(b.sync_ok().deleted_local, 50);
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    assert_eq!(counts(&large[0]), (0, 0, 50, 0));
-    assert_eq!(large[0].author.device, "a");
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
+    let entry = history(&rig).remove(0);
+    assert_eq!(counts(&entry), (0, 0, 50, 0));
+    assert_eq!(entry.author.device, "a");
+    let done = revert(&rig, &entry, RevertMode::Undo, None);
     assert_eq!((done.reverted, done.skipped), (50, 0));
-    assert!(info(&rig).large_changes.is_empty());
     a.sync_ok();
     b.sync_ok();
     assert_eq!(a.files(), before);
@@ -275,10 +273,9 @@ pub fn large_changes_are_applied_and_can_be_undone(server: Server) {
     assert_eq!(a.sync_ok().uploaded, 100);
     b.sync_ok();
     assert_eq!(b.read("f000.md").as_deref(), Some("encrypted 0"));
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    assert_eq!(counts(&large[0]), (0, 100, 0, 0));
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
+    let entry = history(&rig).remove(0);
+    assert_eq!(counts(&entry), (0, 100, 0, 0));
+    let done = revert(&rig, &entry, RevertMode::Undo, None);
     assert_eq!((done.reverted, done.skipped), (100, 0));
     a.sync_ok();
     b.sync_ok();
@@ -288,60 +285,38 @@ pub fn large_changes_are_applied_and_can_be_undone(server: Server) {
     assert!(rig.server_has("encrypted 0"));
     assert!(rig.server_has("encrypted 99"));
     assert!(rig.conflicts().is_empty());
-
-    // a few files are not told about
-    let_time_pass(&rig);
-    for i in 0..29 {
-        a.remove(&format!("f{i:03}.md"));
-    }
-    a.sync_ok();
-    assert!(info(&rig).large_changes.is_empty());
 }
 
-/// 1: each send is told by itself, although the history adds it to the entry before. Taking the
-/// notice back returns to right before that send; taking the entry back, to before the entry.
-pub fn each_large_send_is_told_and_taken_back_by_itself(server: Server) {
+/// 1: what a device sends close together is one entry: taking it back returns to before all of
+/// it, and what was in between comes back from the versions of each file.
+pub fn sends_of_one_entry_are_taken_back_together(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
-    numbered(&a, 100, "content");
+    numbered(&a, 40, "content");
     a.sync_ok();
     b.sync_ok();
+    let start = a.files();
     let_time_pass(&rig);
-
-    // added, and rewritten right after: one entry, and the rewrite is told
-    let new = |a: &Device, text: &str| {
-        for i in 0..40 {
-            a.write(&format!("new/{i:02}.md"), &format!("{text} {i}"));
-        }
-    };
-    new(&a, "added");
+    numbered(&a, 40, "first");
     a.sync_ok();
-    assert!(info(&rig).large_changes.is_empty());
-    let added = a.files();
-    new(&a, "encrypted");
+    numbered(&a, 40, "second");
     a.sync_ok();
     b.sync_ok();
     let entries = history(&rig);
     assert_eq!(entries.len(), 2);
-    assert_eq!(counts(&entries[0]), (40, 0, 0, 0));
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    assert_eq!(counts(&large[0]), (0, 40, 0, 0));
-    assert_eq!(large[0].author.device, "a");
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
+    assert_eq!(counts(&entries[0]), (0, 40, 0, 0));
+    let done = revert(&rig, &entries[0], RevertMode::Undo, None);
     assert_eq!((done.reverted, done.skipped), (40, 0));
-    assert!(info(&rig).large_changes.is_empty());
     a.sync_ok();
     b.sync_ok();
-    assert_eq!(a.files(), added);
-    assert_eq!(b.files(), added);
-    assert_eq!(rig.share(), added);
+    assert_eq!(a.files(), start);
+    assert_eq!(b.files(), start);
+    assert_eq!(rig.share(), start);
 
-    // what was in between stays in the versions of each file, and comes back from there
-    let path = "new/00.md";
+    let path = "f000.md";
     let remote = rig.remote();
     let versions = remote.versions(&rig.folder, path).expect("versions");
-    let wanted = hash::hash_bytes(b"encrypted 0");
+    let wanted = hash::hash_bytes(b"first 0");
     let between = versions
         .iter()
         .find(|v| v.content.as_ref().is_some_and(|c| c.hash == wanted))
@@ -356,97 +331,8 @@ pub fn each_large_send_is_told_and_taken_back_by_itself(server: Server) {
     };
     remote.restore(&rig.folder, &request).expect("restore");
     a.sync_ok();
-    assert_eq!(a.read(path).as_deref(), Some("encrypted 0"));
-
-    // added, and deleted right after: the entry has neither, the notice brings them back
-    let_time_pass(&rig);
-    for i in 0..40 {
-        a.write(&format!("tmp{i:02}.md"), &format!("temporary {i}"));
-    }
-    a.sync_ok();
-    let with_tmp = a.files();
-    for i in 0..40 {
-        a.remove(&format!("tmp{i:02}.md"));
-    }
-    a.sync_ok();
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    assert_eq!(counts(&large[0]), (0, 0, 40, 0));
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
-    assert_eq!((done.reverted, done.skipped), (40, 0));
-    a.sync_ok();
-    b.sync_ok();
-    assert_eq!(a.files(), with_tmp);
-    assert_eq!(b.files(), with_tmp);
-
-    // two large sends in one entry: each is told, and they are taken back one by one
-    let_time_pass(&rig);
-    let start = a.files();
-    numbered(&a, 40, "first");
-    a.sync_ok();
-    let first = a.files();
-    numbered(&a, 40, "second");
-    a.sync_ok();
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 2);
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
-    assert_eq!((done.reverted, done.skipped), (40, 0));
-    assert_eq!(rig.share(), first);
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
-    assert_eq!((done.reverted, done.skipped), (40, 0));
-    assert_eq!(rig.share(), start);
-    a.sync_ok();
-    b.sync_ok();
-    assert_eq!(a.files(), start);
-    assert_eq!(b.files(), start);
-
-    // taking the entry back returns to before all of it, and its notices go with it
-    let_time_pass(&rig);
-    numbered(&a, 40, "third");
-    a.sync_ok();
-    numbered(&a, 40, "fourth");
-    a.sync_ok();
-    assert_eq!(info(&rig).large_changes.len(), 2);
-    let done = revert(&rig, &history(&rig)[0], RevertMode::Undo, None);
-    assert_eq!((done.reverted, done.skipped), (40, 0));
-    assert_eq!(rig.share(), start);
-    assert!(info(&rig).large_changes.is_empty());
-    assert!(in_history(&rig, "f000.md", "third 0"));
-    assert!(in_history(&rig, "f000.md", "fourth 0"));
-
-    // sends which are not large by themselves: the entry is told by what it did as a whole
-    let_time_pass(&rig);
-    a.sync_ok();
-    for half in [0..20, 20..40] {
-        for i in half {
-            a.remove(&format!("f{i:03}.md"));
-        }
-        a.sync_ok();
-    }
-    let entry = history(&rig).remove(0);
-    assert_eq!(counts(&entry), (0, 0, 40, 0));
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1, "{large:?}");
-    assert_eq!(large[0].id, entry.id);
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
-    assert_eq!((done.reverted, done.skipped), (40, 0));
-    assert!(info(&rig).large_changes.is_empty());
-    a.sync_ok();
-    assert_eq!(a.files(), start);
-
-    // with a large send among them, that send is told and not the entry besides
-    let_time_pass(&rig);
-    for i in 0..10 {
-        a.write(&format!("f{i:03}.md"), "a few");
-    }
-    a.sync_ok();
-    numbered(&a, 40, "many");
-    a.sync_ok();
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1, "{large:?}");
-    assert_ne!(large[0].id, history(&rig)[0].id);
+    assert_eq!(a.read(path).as_deref(), Some("first 0"));
+    assert!(in_history(&rig, path, "second 0"));
 }
 
 /// What the folder leaves out now stays where it is when changes are taken back: excluding never
@@ -2256,11 +2142,10 @@ pub fn share_rewrites_are_applied_and_can_be_undone(server: Server) {
     assert_eq!(a.read("f000.md").as_deref(), Some("encrypted 0"));
     assert_eq!(b.read("ransom.txt").as_deref(), Some("pay"));
 
-    let large = info(&rig).large_changes;
-    assert_eq!(large.len(), 1);
-    assert_eq!(large[0].kind, ChangeKind::Share);
-    assert_eq!(counts(&large[0]), (1, 40, 0, 0));
-    let done = revert(&rig, &large[0], RevertMode::Undo, None);
+    let entry = history(&rig).remove(0);
+    assert_eq!(entry.kind, ChangeKind::Share);
+    assert_eq!(counts(&entry), (1, 40, 0, 0));
+    let done = revert(&rig, &entry, RevertMode::Undo, None);
     assert_eq!((done.reverted, done.skipped), (41, 0));
     a.sync_ok();
     b.sync_ok();
