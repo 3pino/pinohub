@@ -56,7 +56,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | --- | --- |
 | `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（秘密でない項目）・`display`・`copy_auto_send` |
 | `secrets/` | `tunnel-auth.json`（認証キー、AdGuard VPN のユーザー名とパスワード、自動化のパスワード）、`tailscale-state/`（ノードの状態）、`libbox/`（コアの作業フォルダ。コアに渡した設定とクラッシュの記録） |
-| `local/` | `device.json`（`device_id`・`autostart`）、`state.json`（前回そろえた値と、旧フォルダのログインのダイジェスト）、`core.running`、`migration-state.json` |
+| `local/` | `sync/`（同期フォルダの一覧と状態。[sync.md](sync.md)）、`device.json`（`device_id`・`autostart`・`sync_mobile`）、`state.json`（前回そろえた値と、旧フォルダのログインのダイジェスト）、`core.running`、`migration-state.json` |
 | `logs/` | `app.log`・`native.log`・`crash.log`・`core.log`・`core.prev.log`・`core.lost.N.log` |
 
 どちらの場所で動いているかは、診断ログのレポートの `data:` の行で分かる。
