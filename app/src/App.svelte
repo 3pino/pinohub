@@ -52,8 +52,11 @@
     };
   });
 
-  // A PC: the sync folders (the Sync tab and its number)
-  onMount(() => (isAndroid || !isTauri() ? undefined : sync.start()));
+  // The sync folders (the Sync tab and its number). Android: 11 or later (「すべてのファイルへのアクセス」)
+  const hasSync = $derived(isTauri() && (!isAndroid || (hub.status?.sdk ?? 0) >= 30));
+  $effect(() => {
+    if (hasSync) return untrack(() => sync.start());
+  });
 
   // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
@@ -230,8 +233,8 @@
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
-    // A PC only. The number: conflicts, changes to confirm and folders which stopped
-    ...(isAndroid ? [] : [{ id: 'sync', label: 'Sync', icon: FolderSync, badge: sync.view?.attention ?? null }]),
+    // The number: conflicts, changes to confirm and folders which stopped
+    ...(hasSync ? [{ id: 'sync', label: 'Sync', icon: FolderSync, badge: sync.view?.attention ?? null }] : []),
     { id: 'apps', label: 'Apps', icon: LayoutGrid, badge: catalog.checked ? catalog.updates : null },
     { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },
   ]);

@@ -68,7 +68,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   confirm: null,
   policy: 'manual',
   lastSyncedMs: 0,
-  stale: false,
   watchFailed: false,
   ...over,
 });
@@ -802,6 +801,21 @@ describe('a new folder', () => {
 });
 
 describe('a folder of another device', () => {
+  // On Android, the download screen keeps the sync's process as the screen of a new folder does
+  it('tells that the download screen was left', async () => {
+    server.folders = [serverFolder({ devices: [device({ id: 'x', name: 'MINI-S' })] })];
+    vi.mocked(native.syncDefaultFolder).mockResolvedValue(null);
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('ダウンロード'));
+    flushSync();
+    card('notes');
+    await vi.waitFor(() => expect(native.syncDefaultFolder).toHaveBeenCalledWith('notes'));
+    expect(native.syncCancelAdd).not.toHaveBeenCalled();
+    ui.closeSyncPage();
+    flushSync();
+    expect(native.syncCancelAdd).toHaveBeenCalled();
+  });
+
   it('is downloaded to the offered place with one press', async () => {
     server.folders = [serverFolder({ devices: [device({ id: 'x', name: 'MINI-S' })] })];
     vi.mocked(native.syncDefaultFolder).mockResolvedValue({ root: '/home/u/Documents/notes', shown: '~/Documents/notes' });

@@ -9,15 +9,17 @@ import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.permissions.PermissionNotices
+import dev.pinohub.hub.sync.SyncCore
 import java.io.File
 
 /**
  * Process-wide state of the hub. The plugin lives in a library, so there is no Application
  * class of our own: whoever runs first (the plugin, the service, the boot receiver) calls [init].
  *
- * Pinohub runs in two processes (development/tunnel.md, "プロセス"): the app's own process is the core
- * (the service, the server connection, the providers and receivers), and the screen (Tauri's
- * WebView and Rust) has a process of its own, `:ui`, that Android may end once it is closed.
+ * Pinohub runs in up to three processes (development/tunnel.md, "プロセス"): the app's own process is the core
+ * (the service, the server connection, the providers and receivers), the screen (Tauri's
+ * WebView and Rust) has a process of its own, `:ui`, that Android may end once it is closed, and
+ * Pinohub Sync's engine has one, `:sync`, while there is a sync folder ([dev.pinohub.hub.sync.SyncEngine]).
  * The screen reaches the core only through [dev.pinohub.hub.core.CoreProvider].
  */
 object Hub {
@@ -32,7 +34,12 @@ object Hub {
         if (ctx != null) return
         val app = context.applicationContext
         ctx = app
-        AppLog.init(app, if (isCore(app)) "core" else "ui", versionName())
+        val role = when {
+            isCore(app) -> "core"
+            processName.endsWith(":sync") -> "sync"
+            else -> "ui"
+        }
+        AppLog.init(app, role, versionName())
         if (isCore(app)) {
             // Before anything is written: the secrets are masked in the core's lines
             AppLog.mask = { DiagReport.mask(app, it) }
@@ -63,6 +70,8 @@ object Hub {
             // Permissions taken away while the core was not running (Android ends the process for some of them)
             PermissionNotices.schedule(app)
             PermissionNotices.check(app)
+            // Pinohub Sync, when this device has sync folders
+            runCatching { SyncCore.resume(app) }.onFailure { AppLog.w("Sync", "could not start", it) }
         }
     }
 

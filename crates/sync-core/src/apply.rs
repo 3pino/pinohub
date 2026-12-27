@@ -22,7 +22,7 @@ use pinohub_sync_protocol::path as names;
 use crate::fsutil::{self, join_rel};
 use crate::marker;
 use crate::scan::{Problem, ProblemKind};
-use crate::{Observer, Step};
+use crate::{Gate, Hold, Observer, Step};
 
 #[derive(Debug)]
 pub(crate) enum Refused {
@@ -51,6 +51,8 @@ pub(crate) struct Local<'a> {
     /// For the names of copies.
     pub device: &'a str,
     pub observer: Option<&'a Observer>,
+    /// The gate of a folder on a removable storage: a large file is not read on once the storage goes.
+    pub gate: Option<&'a Gate>,
 }
 
 /// The time in the name of a copy, in the device's time zone.
@@ -261,6 +263,11 @@ impl Local<'_> {
         Err(Refused::Blocked(ProblemKind::Blocked))
     }
 
+    fn present(&self) -> bool {
+        self.gate
+            .is_none_or(|gate| gate.held() != Some(Hold::Absent))
+    }
+
     fn put_back(&self, aside: &Path, target: &Path, rel: &str) -> Result<(), Refused> {
         match fsutil::rename_no_replace(aside, target) {
             Err(e) if e.kind() == io::ErrorKind::AlreadyExists => self.keep_copy(aside, rel),
@@ -281,7 +288,7 @@ impl Local<'_> {
             fs::create_dir_all(parent)?;
         }
         fsutil::rename_no_replace(target, &aside)?;
-        match fsutil::hash_file(&aside) {
+        match fsutil::hash_file_while(&aside, || self.present()) {
             Ok((hash, _)) if hash == expected => Ok(Some(aside)),
             _ => {
                 self.put_back(&aside, target, rel)?;
@@ -490,7 +497,12 @@ impl Local<'_> {
                 done => return done,
             }
         }
-        if fsutil::hash_file(file).is_ok_and(|(hash, _)| hash == expected) {
+        let kept = fsutil::hash_file_while(file, || self.present());
+        if !self.present() {
+            // left where it is until the storage is back
+            return Ok(());
+        }
+        if kept.is_ok_and(|(hash, _)| hash == expected) {
             self.discard(file, rel)?;
             self.step(Step::Removed {
                 path: rel,

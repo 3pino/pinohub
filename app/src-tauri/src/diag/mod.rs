@@ -109,6 +109,17 @@ pub(crate) fn warn(scope: &str, message: &str) {
     log(Level::Warn, scope, message);
 }
 
+/// Android: a line of the Rust which runs in the core's process (the sync), written to the core's log.
+#[cfg(target_os = "android")]
+pub(crate) fn info(scope: &str, message: &str) {
+    crate::sync::android::log(false, scope, &masked(message));
+}
+
+#[cfg(target_os = "android")]
+pub(crate) fn warn(scope: &str, message: &str) {
+    crate::sync::android::log(true, scope, &masked(message));
+}
+
 /// `message` with this run's next number.
 #[cfg(any(windows, target_os = "linux"))]
 fn numbered(message: &str) -> String {

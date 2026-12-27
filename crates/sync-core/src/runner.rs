@@ -14,7 +14,7 @@ use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
 use pinohub_sync_protocol::FolderSettings;
 
-use crate::{Engine, EngineError, Interrupt, Status, SyncReport};
+use crate::{Engine, EngineError, Hold, Interrupt, Status, SyncReport};
 
 /// When to synchronise by itself. The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -122,7 +122,10 @@ impl State {
     /// Watches the folder if asked to and not watching. Without a watcher (too many folders, the
     /// folder away) the interval remains, and it is tried again before each cycle.
     fn watch(&mut self) {
-        if self.triggers.watch.is_some() && self.watching.is_none() {
+        // nothing of a storage which is being taken out is opened
+        if self.engine.config().gate.held() == Some(Hold::Absent) {
+            self.watching = None;
+        } else if self.triggers.watch.is_some() && self.watching.is_none() {
             self.watching = watcher(self.engine.config().root.clone(), self.commands.clone()).ok();
         }
         let failed = self.triggers.watch.is_some() && self.watching.is_none();
@@ -150,7 +153,12 @@ impl State {
                 None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match received {
-                Ok(Command::SyncNow) => self.due = Some(Instant::now()),
+                Ok(Command::SyncNow) => {
+                    // The folder of a drive which was taken out and put back is another one, which
+                    // the watcher does not see and does not say: an asked cycle watches anew.
+                    self.watching = None;
+                    self.due = Some(Instant::now());
+                }
                 Ok(Command::Triggers(triggers)) => self.set(triggers),
                 Ok(Command::Run(task)) => task(&mut self.engine),
                 Ok(Command::Urgent(task)) => {

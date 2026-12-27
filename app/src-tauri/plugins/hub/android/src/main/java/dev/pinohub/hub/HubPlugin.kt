@@ -6,6 +6,8 @@ import android.content.Intent
 import android.net.Uri
 import android.net.VpnService
 import android.os.Build
+import android.os.Environment
+import android.provider.DocumentsContract
 import android.provider.Settings
 import androidx.core.app.ActivityCompat
 import androidx.activity.result.ActivityResult
@@ -20,8 +22,10 @@ import app.tauri.plugin.Plugin
 import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.diag.DiagBridge
 import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.sync.FolderPath
 import dev.threepino.shizuku.PermissionWatch
 import dev.threepino.shizuku.ShizukuShell
+import java.io.File
 import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
@@ -680,6 +684,62 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
      */
     @Command
     fun grantWithShizuku(invoke: Invoke) = core(invoke, "grant_with_shizuku")
+
+    // Pinohub Sync: the engine is in the core (its method "sync"). Its answers are not always objects: `{ value }`.
+
+    private fun syncAsk(method: String, args: JSONObject): JSONObject =
+        Core.call(activity, "sync", JSONObject().put("method", method).put("args", args))
+
+    /** `{ method, args }`: a command of the screen's, by the name it has on a PC. */
+    @Command
+    fun syncCall(invoke: Invoke) {
+        val args = invoke.getArgs()
+        val call = JSONObject().put("method", args.getString("method")).put("args", args.optJSONObject("args") ?: JSONObject())
+        core(invoke, "sync", call)
+    }
+
+    /** The system's folder picker. Resolves `{ value }`: the folder, or null when it was cancelled. */
+    @Command
+    fun syncPickFolder(invoke: Invoke) {
+        startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "onSyncFolderPicked")
+    }
+
+    @ActivityCallback
+    private fun onSyncFolderPicked(invoke: Invoke, result: ActivityResult) {
+        val tree = result.data?.data
+        if (result.resultCode != Activity.RESULT_OK || tree == null) {
+            invoke.resolve(JSObject().put("value", JSONObject.NULL))
+            return
+        }
+        @Suppress("DEPRECATION")
+        val folder = FolderPath.of(tree.authority, DocumentsContract.getTreeDocumentId(tree), Environment.getExternalStorageDirectory())
+        if (folder == null) {
+            invoke.reject("このフォルダは同期できません")
+            return
+        }
+        background(invoke) { syncAsk("sync_picked", JSONObject().put("root", folder.path)) }
+    }
+
+    /** Shows the folder of a sync folder (`{ id }`) in the system's file manager. */
+    @Command
+    fun syncOpen(invoke: Invoke) {
+        val id = invoke.getArgs().getString("id")
+        background(invoke) {
+            val root = syncAsk("sync_root", JSONObject().put("id", id)).getString("value")
+            @Suppress("DEPRECATION")
+            val document = FolderPath.id(File(root), Environment.getExternalStorageDirectory())
+            val opened = document != null && runCatching {
+                val uri = DocumentsContract.buildDocumentUri(FolderPath.STORAGE, document)
+                activity.startActivity(
+                    Intent(Intent.ACTION_VIEW)
+                        .setDataAndType(uri, DocumentsContract.Document.MIME_TYPE_DIR)
+                        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+                )
+            }.isSuccess
+            if (!opened) error("フォルダを開けません")
+            JSONObject().put("value", JSONObject.NULL)
+        }
+    }
 
     companion object {
         private const val TAG = "HubPlugin"

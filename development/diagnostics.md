@@ -45,7 +45,7 @@
 | 場所 | 中身 |
 | --- | --- |
 | PC `~/.3pino-works/pinohub/logs/` | `app.log`（Pinohub と画面）、`crash.log`（Rust の panic）。コアと拡張画面のログも同じ所（[data.md](data.md)） |
-| Android `files/3pino-works/pinohub/logs/` | `app.log`（画面のプロセスの Rust と WebView）、`native.log`（Kotlin。両方のプロセス。行に `[core]`・`[ui]`）、`crash.log`（捕まえなかった例外）、`core.log`・`core.prev.log`・`core.lost.1〜3.log` |
+| Android `files/3pino-works/pinohub/logs/` | `app.log`（画面のプロセスの Rust と WebView）、`native.log`（Kotlin。各プロセス。行に `[core]`・`[ui]`・`[sync]`）、`crash.log`（捕まえなかった例外）、`core.log`・`core.prev.log`・`core.lost.1〜3.log` |
 | Android `files/3pino-works/pinohub/secrets/libbox/` | `crash_reports/`（[tunnel.md](tunnel.md#常駐が落ちるとき)） |
 | Windows `%ProgramData%\Pinohub\core\` | 管理者権限のコアのログ（読むのみ） |
 | Windows `C:\VirtualDisplayDriver\Logs\` | 仮想ドライバーのログ（読むのみ） |

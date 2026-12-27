@@ -15,7 +15,7 @@
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { errorText } from '../../lib/errors';
-  import { native } from '../../lib/native';
+  import { isAndroid, native } from '../../lib/native';
   import {
     ago,
     deviceState,
@@ -40,9 +40,7 @@
   const trouble = $derived(
     stopped(folder.state) || folder.state === 'offline' || folder.state === 'no_server'
       ? stateText(folder.state)
-      : folder.stale
-        ? '1 日以上未同期'
-        : null,
+      : null,
   );
 
   const devices = $derived(sync.server?.folders.find((f) => f.id === folder.id)?.devices ?? []);
@@ -131,9 +129,15 @@
   <section class="setting-section">
     <Divider class="setting-section-divider" />
     {#if trouble}
-      <SettingRow name={trouble} icon={CircleAlert} class="check-warn" />
+      <SettingRow
+        name={trouble}
+        icon={CircleAlert}
+        class="check-warn"
+        onclick={folder.state === 'no_access' ? () => ui.showPermissions() : undefined}
+      />
     {/if}
-    {#if folder.watchFailed}
+    <!-- Android: its interval is not shown -->
+    {#if folder.watchFailed && !isAndroid}
       <SettingRow name="変更の送信に最大 10 分" icon={CircleAlert} class="check-warn" />
     {/if}
     {#if folder.conflicts > 0}

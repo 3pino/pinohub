@@ -7,6 +7,8 @@
     <string name="pinohub_channel_clips">Pinohub Clip</string>
     <string name="pinohub_channel_display">拡張画面</string>
     <string name="pinohub_channel_permissions">権限</string>
+    <string name="pinohub_channel_sync">Sync</string>
+    <string name="pinohub_sync_title">Pinohub Sync</string>
     <string name="pinohub_permissions_title">%1$s の権限が必要</string>
     <string name="pinohub_display_title">拡張画面</string>
     <string name="pinohub_display_offer">拡張画面モードにしますか？</string>

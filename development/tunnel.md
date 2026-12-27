@@ -88,21 +88,22 @@ AdGuard は、1 つの UDP ASSOCIATE に、問い合わせごとに別のソケ�
 
 ## プロセス
 
-Pinohub は、Android で 2 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分のみ。
+Pinohub は、Android で 3 つのプロセスに分かれる。画面を閉じたあとに残るのは、常駐の部分と、同期フォルダがある場合の同期の部分。
 
 | プロセス | 中身 | いつあるか |
 | --- | --- | --- |
 | `dev.pinohub.app`（コア） | `TunnelService`（libbox・Go のコア）、サーバーとの接続（`PushClient`）、通知、`LinkProvider`・`CoreProvider`・Shizuku の連携、起動時の受信 | 常駐サービスが動いている間。画面から呼ばれたときも |
 | `dev.pinohub.app:ui`（画面） | `MainActivity`（Tauri の WebView と Rust）と `HubPlugin` | 画面を開いている間。閉じたあとは、Android がメモリを空けるときに終わらせる（タスクから消すと、すぐ終わる） |
+| `dev.pinohub.app:sync`（同期） | Pinohub Sync の同期の処理（`SyncEngine`・`SyncProvider`・`SyncService`・`SyncJob`。[sync.md](sync.md#android-の-pinohub)） | 同期フォルダがある間と、追加している間。コアが bind する |
 
 - 画面（`HubPlugin`）は、コアのものに直接触らない。`core/Core.kt` が `CoreProvider`（公開しない）に `call` で頼み、`core/CoreApi.kt` がコアのプロセスで処理して JSON で返す。大きな答え（診断ログのコアの部分・長いクリップの一覧）は、キャッシュのファイルで渡す（binder の 1 回の上限は 1 MB）
 - 画面に残すのは、アクティビティが要るもの（ファイルの選択・VPN の許可・通知の許可・他のアプリや設定を開く）と、パッケージの情報のみで済むもの（アプリの版とアイコン）
 - 設定（`TunnelSettings`）はコアのプロセスのみが読み書きする。SharedPreferences は、プロセスごとに中身を覚えていて、他のプロセスの書き込みが見えないため。サービスの起動・停止の intent も、`wantRunning` はサービスが自分で書く。設定の正本はファイルで、コアのプロセスが写しとそろえる（[data.md](data.md#android)）
 - Shizuku の binder は、Shizuku と連携するコアのプロセスに来る。インストールと許可の依頼（`shizuku_request`）も、コアで行う
 - 画面からファイルを選んだときの読む権限は、プロセスではなくアプリ（uid）に付くので、コアがそのまま読む
-- Kotlin のログ（`AppLog`）は両方のプロセスが `native.log` に書く。行に `[core]`・`[ui]` が付く（[diagnostics.md](diagnostics.md)）。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
+- Kotlin のログ（`AppLog`）は各プロセスが `native.log` に書く。行に `[core]`・`[ui]`・`[sync]` が付く（[diagnostics.md](diagnostics.md)）。レポートの「processes and memory」に、プロセスごとのメモリ（PSS とその内訳）が出る
 - 画面のプロセスでは、androidx.startup のプロバイダ（`InitializationProvider`）が動かない（既定のプロセスにのみ属する）。`ProcessLifecycleOwner` が始まらず、Tauri の Rust が起動しないため、`MainActivity` が `InitializationProvider` の起動を自分で行う（`attachInfo`。`ProcessLifecycleInitializer` を直接呼ぶと、「遅延初期化できない」と例外になる）。外すと、起動したまま画面が真っ黒で固まる（v0.3.0）
-- レポートの「exit_reasons」には両方のプロセスの終了が出る（`process=` で見分ける。画面のプロセスが終わるのは、ふつうのこと）。`native.log` に書く終了の理由は、コアのプロセスの分のみ
+- レポートの「exit_reasons」には各プロセスの終了が出る（`process=` で見分ける。画面のプロセスが終わるのは、ふつうのこと）。`native.log` に書く終了の理由は、コアのプロセスの分のみ
 
 ## 常駐が落ちるとき
 

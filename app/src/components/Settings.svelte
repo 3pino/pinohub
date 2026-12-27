@@ -104,6 +104,20 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
+  // Android 11 or later has Pinohub Sync; 「モバイル通信でも同期」 is its own (null: not read yet)
+  const hasSync = $derived(isAndroid && (status?.sdk ?? 0) >= 30);
+  let syncMobile = $state<boolean | null>(null);
+  $effect(() => {
+    if (hasSync) void untrack(() => native.syncMobile().then((on) => (syncMobile = on))).catch(() => {});
+  });
+  async function setSyncMobile(on: boolean) {
+    try {
+      await native.setSyncMobile(on);
+      syncMobile = on;
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    }
+  }
   // The list: what the setup asks for, and what the features in use need besides
   const androidSettings = $derived.by(() => {
     const base = (status?.sdk ?? 0) >= 30 ? [...ANDROID_SETTINGS, SETTINGS_FILE_ACCESS] : ANDROID_SETTINGS;
@@ -167,6 +181,16 @@
       {#if settings.value}
         <Section title="拡張画面">
           <AndroidDisplay />
+        </Section>
+      {/if}
+
+      {#if syncMobile !== null}
+        <Section title="Sync">
+          <SettingRow name="モバイル通信でも同期">
+            {#snippet control()}
+              <Toggle label="モバイル通信でも同期" checked={syncMobile ?? false} onchange={setSyncMobile} />
+            {/snippet}
+          </SettingRow>
         </Section>
       {/if}
 

@@ -9,6 +9,7 @@ import dev.pinohub.hub.ProcessMemory
 import dev.pinohub.hub.copy.CopyWatch
 import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.Checks
 import dev.pinohub.hub.tunnel.ConfigBuilder
 import dev.pinohub.hub.tunnel.CoreLogs
@@ -104,6 +105,10 @@ object DiagReport {
         sb.append("start on boot: ${settings.startOnBoot}, want running: ${settings.wantRunning}\n")
         sb.append(runCatching { recoveryState(context) }.getOrElse { "recovery job: failed (${it.javaClass.simpleName})" }).append('\n')
         sb.append("server (push): ${serverState(settings.serverUrl)}")
+        // Pinohub Sync: states and counts, no names and no paths
+        SyncCore.diagnose(context)?.takeIf { it.isNotBlank() }?.let {
+            sb.append("\nsync (mobile data: ${settings.syncMobile}):\n").append(it.trimEnd())
+        }
         return mask(context, sb.toString())
     }
 

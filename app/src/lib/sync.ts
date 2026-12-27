@@ -1,4 +1,4 @@
-// Pinohub Sync: what the PC's Rust says of the sync folders (src-tauri/src/sync), and how the screen words it.
+// Pinohub Sync: what the Rust says of the sync folders (src-tauri/src/sync), and how the screen words it.
 
 export type SyncState =
   | 'up_to_date'
@@ -16,7 +16,11 @@ export type SyncState =
   | 'update_required'
   | 'unsupported'
   | 'failed'
-  | 'removing';
+  | 'removing'
+  /** Android: the access to all files is not granted. */
+  | 'no_access'
+  /** Android: on a metered network, and 「モバイル通信でも同期」 is off. */
+  | 'waiting';
 
 export type ServerSyncState = 'ok' | 'unset' | 'unsupported' | 'update_required' | 'offline';
 
@@ -52,7 +56,6 @@ export interface SyncFolder {
   confirm: Confirm | null;
   policy: ConflictPolicy | null;
   lastSyncedMs: number | null;
-  stale: boolean;
   /** Local changes are not watched (they are synchronised at the interval). */
   watchFailed: boolean;
 }
@@ -350,6 +353,8 @@ const STATE_TEXT: Record<SyncState, string> = {
   unsupported: 'サーバーが未対応',
   failed: '同期エラー',
   removing: '解除中',
+  no_access: '権限が必要',
+  waiting: 'Wi-Fi 接続待ち',
 };
 
 const STOPPED: readonly SyncState[] = [
@@ -360,6 +365,7 @@ const STOPPED: readonly SyncState[] = [
   'update_required',
   'unsupported',
   'failed',
+  'no_access',
 ];
 
 const WORKING: readonly SyncState[] = ['pausing', 'reverting'];
@@ -381,7 +387,6 @@ export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
   if (stopped(folder.state)) return { text: stateText(folder.state), tone: 'warn' };
   if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
-  if (folder.stale) return { text: '1 日以上未同期', tone: 'warn' };
   if (folder.state === 'syncing') {
     return { text: folder.transferred > 0 ? `同期中 ${folder.transferred} 件` : '同期中', tone: 'busy' };
   }

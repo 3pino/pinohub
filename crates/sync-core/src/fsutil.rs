@@ -8,6 +8,8 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::hash;
 
+use crate::transfer::While;
+
 pub(crate) fn now_ms() -> i64 {
     ns(SystemTime::now()) / 1_000_000
 }
@@ -43,9 +45,10 @@ pub(crate) fn unique() -> String {
 pub(crate) struct Stat {
     pub size: u64,
     pub mtime_ns: i64,
-    /// Unix: the status change time, which programs cannot set. Windows: the creation time.
+    /// The time of the last change of the content or of what is known of it, which a program which
+    /// puts a file's time back does not set: Unix's status change time, NTFS's change time.
     pub ctime_ns: i64,
-    /// Unix: the inode.
+    /// Unix: the inode. Windows: the creation time.
     pub file_id: u64,
 }
 
@@ -55,9 +58,9 @@ impl Stat {
     }
 }
 
-/// For the tests: on this thread, a stat tells only what two versions of a file can share on
-/// Windows, their size and time. There is no file id there, and a file which takes the place of
-/// another under its name gets that one's creation time ("file system tunneling").
+/// For the tests: on this thread, a stat tells only what every file system keeps, a file's size
+/// and time: as on a FAT drive on Windows, where there is no change time, and a file which takes
+/// the place of another under its name gets that one's creation time ("file system tunneling").
 #[cfg(feature = "test-support")]
 pub(crate) mod as_windows {
     use std::cell::Cell;
@@ -83,7 +86,9 @@ pub(crate) mod as_windows {
     }
 }
 
-pub(crate) fn stat_of(meta: &Metadata) -> Stat {
+/// What `meta`, which is that of `path`, tells of a file.
+pub(crate) fn stat_of(path: &Path, meta: &Metadata) -> Stat {
+    let _ = path;
     let mtime_ns = meta.modified().map(ns).unwrap_or_default();
     #[cfg(feature = "test-support")]
     if as_windows::is_set() {
@@ -109,11 +114,16 @@ pub(crate) fn stat_of(meta: &Metadata) -> Stat {
     }
     #[cfg(not(unix))]
     {
+        let created = meta.created().map(ns).unwrap_or_default();
+        #[cfg(windows)]
+        let changed = imp::change_time(path);
+        #[cfg(not(windows))]
+        let changed = None;
         Stat {
             size: meta.len(),
             mtime_ns,
-            ctime_ns: meta.created().map(ns).unwrap_or_default(),
-            file_id: 0,
+            ctime_ns: changed.unwrap_or(created),
+            file_id: created as u64,
         }
     }
 }
@@ -200,8 +210,9 @@ pub(crate) fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-pub(crate) fn hash_file(path: &Path) -> io::Result<(String, u64)> {
-    hash::hash_reader(File::open(path)?)
+/// The hash and the size of a file; ended with an error once `go` says no (the storage of a large one is going).
+pub(crate) fn hash_file_while(path: &Path, go: impl Fn() -> bool) -> io::Result<(String, u64)> {
+    hash::hash_reader(While::new(File::open(path)?, go))
 }
 
 /// Whether something is at a path, without following a link.
@@ -220,13 +231,43 @@ pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
 
 #[cfg(windows)]
 mod imp {
+    use std::fs::OpenOptions;
     use std::io;
     use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::OpenOptionsExt;
+    use std::os::windows::io::AsRawHandle;
     use std::path::Path;
 
     use windows_sys::Win32::Storage::FileSystem::{
-        GetDiskFreeSpaceExW, MoveFileExW, MOVEFILE_WRITE_THROUGH,
+        FileBasicInfo, GetDiskFreeSpaceExW, GetFileInformationByHandleEx, MoveFileExW,
+        FILE_BASIC_INFO, FILE_FLAG_BACKUP_SEMANTICS, FILE_FLAG_OPEN_REPARSE_POINT,
+        MOVEFILE_WRITE_THROUGH,
     };
+
+    /// NTFS's change time, in nanoseconds since 1970. None: it cannot be asked, or the file system
+    /// keeps none.
+    pub(super) fn change_time(path: &Path) -> Option<i64> {
+        // 100 ns steps between 1601, where Windows counts from, and 1970
+        const TO_1970: i64 = 116_444_736_000_000_000;
+        // Without access to the content: it opens also a file which another program holds.
+        let file = OpenOptions::new()
+            .access_mode(0)
+            .custom_flags(FILE_FLAG_OPEN_REPARSE_POINT | FILE_FLAG_BACKUP_SEMANTICS)
+            .open(path)
+            .ok()?;
+        let mut info = FILE_BASIC_INFO::default();
+        // SAFETY: the handle is open, and the buffer is the structure of this class with its size.
+        let ok = unsafe {
+            GetFileInformationByHandleEx(
+                file.as_raw_handle(),
+                FileBasicInfo,
+                std::ptr::from_mut(&mut info).cast(),
+                std::mem::size_of::<FILE_BASIC_INFO>() as u32,
+            )
+        };
+        (ok != 0 && info.ChangeTime != 0)
+            .then(|| info.ChangeTime.saturating_sub(TO_1970).saturating_mul(100))
+    }
 
     /// A NUL-terminated name, in the form which allows more than 260 characters.
     fn wide(path: &Path) -> io::Result<Vec<u16>> {

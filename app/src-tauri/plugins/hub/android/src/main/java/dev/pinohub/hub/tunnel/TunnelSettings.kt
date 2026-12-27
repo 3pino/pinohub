@@ -71,6 +71,11 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getBoolean("start_on_boot", false)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()
 
+    /** 「モバイル通信でも同期」: Pinohub Sync on metered networks too. */
+    var syncMobile: Boolean
+        get() = prefs.getBoolean("sync_mobile", false)
+        set(v) = prefs.edit().putBoolean("sync_mobile", v).apply()
+
     /** The size and the rate of the extra screen's picture (the dialog's choices; [dev.pinohub.hub.display.DisplayChoices]). */
     var displayScale: Int
         get() = dev.pinohub.hub.display.DisplayChoices.scale(prefs.getInt("display_scale", 0))

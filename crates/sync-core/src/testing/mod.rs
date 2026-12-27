@@ -36,7 +36,7 @@ pub fn as_on_windows() -> impl Drop {
 }
 
 use crate::remote::{Remote, RemoteResult};
-use crate::{Engine, EngineConfig, HttpRemote, Status, Step, SyncReport};
+use crate::{Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
 
 /// A server the scenarios run against.
 pub trait TestServer: Send + Sync {
@@ -111,7 +111,11 @@ impl Rig {
             remote: self.server.remote(name),
             quiet: Duration::ZERO,
             reserve_bytes: 0,
+            permissions: true,
             ignore_here: Vec::new(),
+            gate: Gate::default(),
+            removable: false,
+            media_store: false,
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -200,7 +204,11 @@ pub struct Device {
     pub remote: Arc<dyn Remote>,
     pub quiet: Duration,
     pub reserve_bytes: u64,
+    pub permissions: bool,
     pub ignore_here: Vec<String>,
+    pub gate: Gate,
+    pub removable: bool,
+    pub media_store: bool,
     engine: Option<Engine>,
 }
 
@@ -243,7 +251,11 @@ impl Device {
         let mut config = EngineConfig::new(&self.folder, &self.root, &self.state_db, &self.name);
         config.quiet = self.quiet;
         config.reserve_bytes = self.reserve_bytes;
+        config.permissions = self.permissions;
         config.ignore_here = self.ignore_here.clone();
+        config.gate = self.gate.clone();
+        config.removable = self.removable;
+        config.media_store = self.media_store;
         config
     }
 
@@ -666,7 +678,12 @@ macro_rules! sync_scenarios {
             lost_requests_and_answers,
             choices_keep_names_apart,
             permissions_are_kept,
+            a_storage_without_permissions_sends_none,
             a_received_file_is_read_again,
+            a_rewrite_with_the_same_time_is_sent,
+            a_held_folder_sends_and_deletes_nothing,
+            a_hold_ends_a_transfer,
+            a_file_being_written_is_not_deleted,
             taking_back_leaves_what_is_excluded,
             an_emptied_folder_with_left_out_files_waits,
             join_choice_decides_what_differs,

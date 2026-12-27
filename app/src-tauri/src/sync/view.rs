@@ -1,16 +1,12 @@
 //! What the screen, the tray, the developer CLI and the diagnostic log are told of the sync folders.
 
 use std::path::Path;
-use std::time::Duration;
 
 use pinohub_sync_core::protocol::{Author, ConflictPolicy, Failure, FolderInfo, Via};
-use pinohub_sync_core::{Direction, MassChange, Problem, ProblemKind, Status};
+use pinohub_sync_core::{Direction, Hold, MassChange, Problem, ProblemKind, Status};
 use serde::Serialize;
 
 use super::store::Record;
-
-/// A folder which has not come through a cycle for this long is said to be so.
-pub(crate) const STALE_AFTER: Duration = Duration::from_secs(24 * 60 * 60);
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
@@ -35,6 +31,10 @@ pub(crate) enum State {
     Unsupported,
     Failed,
     Removing,
+    /// Android: the access to all files is not granted.
+    NoAccess,
+    /// Android: on a metered network, and the sync is not to use one.
+    Waiting,
 }
 
 impl State {
@@ -49,6 +49,7 @@ impl State {
                 | State::UpdateRequired
                 | State::Unsupported
                 | State::Failed
+                | State::NoAccess
         )
     }
 }
@@ -66,8 +67,6 @@ pub(crate) struct Live {
     pub transferred: u32,
     /// The engine has not yet taken that it is to stop.
     pub pausing: bool,
-    /// When it was resumed or the PC woke: it is not called stale right after that.
-    pub fresh_ms: i64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -142,8 +141,6 @@ pub(crate) struct FolderView {
     /// `manual` or `latest`; None until the server has said.
     pub policy: Option<ConflictPolicy>,
     pub last_synced_ms: Option<i64>,
-    /// No cycle has come through for a day.
-    pub stale: bool,
     /// Local changes are not watched (they wait for the interval).
     pub watch_failed: bool,
 }
@@ -155,7 +152,9 @@ impl FolderView {
             return 0;
         }
         let waiting = self.confirm.is_some() && !self.paused;
-        self.conflicts + u64::from(waiting) + u64::from(self.state.stopped() || self.stale)
+        // the missing permission has its own mark, on the settings' tab
+        let stopped = self.state.stopped() && self.state != State::NoAccess;
+        self.conflicts + u64::from(waiting) + u64::from(stopped)
     }
 }
 
@@ -198,30 +197,30 @@ fn running_state(record: &Record, live: &Live, unsupported: bool, server_url: &s
         Some(Status::Syncing | Status::Paused | Status::Interrupted) => State::Syncing,
         Some(Status::NeedsConfirm(_)) => State::Confirm,
         Some(Status::Offline(_)) => State::Offline,
-        Some(Status::FolderMissing) => State::LocalMissing,
+        Some(Status::FolderMissing | Status::Held(Hold::Absent)) => State::LocalMissing,
         Some(Status::RemoteFolderMissing) if record.server != server_url => State::ServerChanged,
         Some(Status::RemoteFolderMissing) => State::RemoteMissing,
         Some(Status::DiskFull) => State::DiskFull,
         Some(Status::UpgradeRequired) => State::UpdateRequired,
+        Some(Status::Held(Hold::NoAccess)) => State::NoAccess,
+        Some(Status::Held(Hold::Waiting)) => State::Waiting,
         Some(Status::Failed(_)) if unsupported => State::Unsupported,
         Some(Status::Failed(_)) => State::Failed,
     }
 }
 
-/// `since_ms`: when the folder was last able to start over (Pinohub began, it was resumed, the PC woke). It is not
-/// called stale right after that.
-pub(crate) fn is_stale(record: &Record, now_ms: i64, since_ms: i64) -> bool {
-    let day = STALE_AFTER.as_millis() as i64;
-    let last = record.last_synced_ms.unwrap_or(record.added_ms);
-    !record.paused && now_ms - last > day && now_ms - since_ms > 15 * 60 * 1000
-}
-
 /// `~/notes` for a folder of the home folder (not on Windows, which does not write it so).
+/// Android's home is the shared storage, whose folders are named from it (`Documents/notes`).
 pub(crate) fn shown_root(root: &Path, home: Option<&Path>) -> String {
     if !cfg!(windows) {
         if let Some(rest) = home.and_then(|home| root.strip_prefix(home).ok()) {
             if !rest.as_os_str().is_empty() {
-                return format!("~/{}", rest.display());
+                let above = if cfg!(target_os = "android") {
+                    ""
+                } else {
+                    "~/"
+                };
+                return format!("{above}{}", rest.display());
             }
         }
     }
@@ -236,13 +235,7 @@ pub(crate) struct Parts<'a> {
     pub watch_failed: bool,
 }
 
-pub(crate) fn folder_view(
-    parts: Parts<'_>,
-    server_url: &str,
-    home: Option<&Path>,
-    now_ms: i64,
-    started_ms: i64,
-) -> FolderView {
+pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path>) -> FolderView {
     let Parts {
         record,
         live,
@@ -274,7 +267,6 @@ pub(crate) fn folder_view(
         confirm,
         policy: heard.map(|f| f.settings.conflict),
         last_synced_ms: record.last_synced_ms,
-        stale: is_stale(record, now_ms, started_ms.max(live.fresh_ms)),
         // A folder which is stopped or paused says that instead
         watch_failed: watch_failed && matches!(state, State::UpToDate | State::Syncing),
     }
@@ -426,8 +418,6 @@ mod tests {
             },
             "http://s",
             Some(Path::new("/home/u")),
-            0,
-            0,
         );
         assert_eq!(view.attention(), 2);
         // Only a folder which is otherwise well says that its changes are not watched
@@ -447,31 +437,28 @@ mod tests {
             },
             "http://s",
             None,
-            0,
-            0,
         );
         assert_eq!(offline.attention(), 0);
-    }
-
-    #[test]
-    fn a_folder_is_stale_after_a_day_without_a_cycle() {
-        let day = STALE_AFTER.as_millis() as i64;
-        let now = 10 * day;
-        let synced = |ago: i64| Record {
-            last_synced_ms: Some(now - ago),
-            ..record()
+        // Android: a missing permission is marked on the settings, not counted here too
+        let held = |hold| {
+            folder_view(
+                Parts {
+                    record: &record(),
+                    live: &live(Status::Held(hold)),
+                    heard: None,
+                    unsupported: false,
+                    watch_failed: false,
+                },
+                "http://s",
+                None,
+            )
         };
-        assert!(is_stale(&synced(day + 1), now, 0));
-        assert!(!is_stale(&synced(day - 1), now, 0));
-        // Not right after it starts over, and not while paused
-        assert!(!is_stale(&synced(day + 1), now, now - 1000));
-        assert!(!is_stale(
-            &Record {
-                paused: true,
-                ..synced(day + 1)
-            },
-            now,
-            0
-        ));
+        let no_access = held(Hold::NoAccess);
+        assert_eq!(
+            (no_access.state, no_access.attention()),
+            (State::NoAccess, 0)
+        );
+        let waiting = held(Hold::Waiting);
+        assert_eq!((waiting.state, waiting.attention()), (State::Waiting, 0));
     }
 }

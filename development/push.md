@@ -19,7 +19,7 @@ Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pi
 
 | `app` | 渡し先 |
 | --- | --- |
-| `pinohub` | Pinohub 自身: Pinohub Clip（自分の他のデバイスのテキストはクリップボードへ、それ以外は通知と［コピー］・［保存］）、取り消し、テスト |
+| `pinohub` | Pinohub 自身: Pinohub Clip（自分の他のデバイスのテキストはクリップボードへ、それ以外は通知と［コピー］・［保存］）、取り消し、同期フォルダの変化（[sync.md](sync.md)）、テスト |
 | `disnans` など | カタログ（`installer/Catalog.kt`）の、そのアプリ。インストールされていて、**カタログの署名と合うときのみ** |
 
 他のアプリへは、明示的なブロードキャスト（`dev.pinohub.action.PUSH`、`setPackage`）で渡す。アプリのレシーバーは、Pinohub が定める署名レベルの権限 `dev.pinohub.permission.DELIVER` で守る。Pinohub と同じ鍵で署名したアプリしかこの権限を持てないので、他のアプリはそのレシーバーに送れない。

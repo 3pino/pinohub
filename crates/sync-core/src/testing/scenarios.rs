@@ -27,8 +27,8 @@ use serde::{Deserialize, Serialize};
 pub use super::random::random_operations;
 use super::{converge, Device, Rig, TestServer, Wrapped, CHILD_ENV};
 use crate::{
-    preview, Direction, Engine, EngineConfig, EngineError, JoinChoice, MassChange, ProblemKind,
-    Remote, Runner, Status, Step, SyncReport, Triggers,
+    preview, Direction, Engine, EngineConfig, EngineError, Gate, Hold, JoinChoice, MassChange,
+    ProblemKind, Remote, Runner, Status, Step, SyncReport, Triggers,
 };
 
 type Server = Arc<dyn TestServer>;
@@ -452,6 +452,213 @@ pub fn a_received_file_is_read_again(server: Server) {
     a.sync_ok();
     assert_eq!(a.read("n.md").as_deref(), Some("new"));
     assert_eq!(rig.share().get("n.md").map(String::as_str), Some("new"));
+}
+
+/// 1: a file which is rewritten with its size and time put back is sent: the change time of the
+/// file system still tells of it.
+pub fn a_rewrite_with_the_same_time_is_sent(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    let now = SystemTime::now().duration_since(UNIX_EPOCH).expect("now");
+    let time = UNIX_EPOCH + Duration::from_secs(now.as_secs() - 3600);
+    a.write("n.md", "one");
+    a.set_modified("n.md", time);
+    // past the time in which a reading is not trusted, so that the next one is kept
+    thread::sleep(Duration::from_millis(2500));
+    a.sync_ok();
+    a.write("n.md", "two");
+    a.set_modified("n.md", time);
+    assert_eq!(a.sync_ok().uploaded, 1);
+    b.sync_ok();
+    assert_eq!(b.read("n.md").as_deref(), Some("two"));
+}
+
+/// 2: while the host holds a folder back nothing is sent or changed, also when it starts to do so
+/// in the middle of a cycle: a system which hides files makes them look removed.
+pub fn a_held_folder_sends_and_deletes_nothing(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.write("hidden.md", "hidden");
+    a.sync_ok();
+    b.sync_ok();
+    let hold = Arc::new(Mutex::new(None));
+    let asked = hold.clone();
+    a.gate = Gate::new(move || *asked.lock().expect("hold"));
+    a.reopen();
+    let set = |to: Option<Hold>| *hold.lock().expect("hold") = to;
+
+    // held from the start
+    set(Some(Hold::NoAccess));
+    a.remove("hidden.md");
+    b.write("new.md", "new");
+    b.sync_ok();
+    assert_eq!(a.sync().status, Status::Held(Hold::NoAccess));
+    assert!(!a.exists("new.md"));
+    assert_eq!(rig.share()["hidden.md"], "hidden");
+    a.write("hidden.md", "hidden");
+    set(None);
+    a.sync_ok();
+    assert_eq!(a.read("new.md").as_deref(), Some("new"));
+
+    // held while the folder was read: nothing of that reading is used
+    a.remove("hidden.md");
+    let close = hold.clone();
+    a.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Scanned) {
+            *close.lock().expect("hold") = Some(Hold::NoAccess);
+        }
+    });
+    assert_eq!(a.sync().status, Status::Held(Hold::NoAccess));
+    assert_eq!(rig.share()["hidden.md"], "hidden");
+
+    // and before a change on this device
+    a.write("hidden.md", "hidden");
+    set(None);
+    a.reopen();
+    b.remove("keep.md");
+    b.sync_ok();
+    let close = hold.clone();
+    a.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Scanned) {
+            *close.lock().expect("hold") = Some(Hold::Waiting);
+        }
+    });
+    assert_eq!(a.sync().status, Status::Held(Hold::Waiting));
+    assert!(a.exists("keep.md"));
+    set(None);
+    a.reopen();
+    a.sync_ok();
+    assert!(!a.exists("keep.md"));
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// A gate which holds a folder back once a content is on its way: the first questions of the
+/// transfer are answered "go on", so that it stops in the middle.
+struct OnTheWay {
+    /// The next content which is on its way is held back.
+    armed: Arc<AtomicBool>,
+    left: Arc<Mutex<Option<u32>>>,
+}
+
+impl OnTheWay {
+    fn hold_the_next(&self) {
+        self.armed.store(true, Ordering::SeqCst);
+    }
+
+    fn release(&self) {
+        *self.left.lock().expect("left") = None;
+    }
+}
+
+fn held_on_the_way(device: &mut Device, hold: Hold) -> OnTheWay {
+    let held = OnTheWay {
+        armed: Arc::new(AtomicBool::new(true)),
+        left: Arc::default(),
+    };
+    let (armed, left) = (held.armed.clone(), held.left.clone());
+    let asked = left.clone();
+    device.gate = Gate::new(move || match asked.lock().expect("left").as_mut() {
+        None => None,
+        Some(0) => Some(hold),
+        Some(left) => {
+            *left -= 1;
+            None
+        }
+    });
+    device.reopen();
+    device.observe(move |step: Step<'_>| {
+        if matches!(step, Step::Uploading(_) | Step::Downloading(_))
+            && armed.swap(false, Ordering::SeqCst)
+        {
+            *left.lock().expect("left") = Some(2);
+        }
+    });
+    held
+}
+
+/// 2: a folder which is held back while a content is sent or received stops there (a phone which
+/// left its Wi-Fi), and the same goes on once it may. A storage which is taken out meanwhile (a
+/// card, whose files are sent and received in parts) is taken as a folder which is not found.
+pub fn a_hold_ends_a_transfer(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.write("keep.md", "keep");
+    a.sync_ok();
+    b.sync_ok();
+    b.removable = true;
+    let waiting = held_on_the_way(&mut a, Hold::Waiting);
+    let absent = held_on_the_way(&mut b, Hold::Absent);
+    let held = Status::Held(Hold::Waiting);
+
+    let large = "sent by a, then received\n".repeat(150_000);
+    a.write("large.txt", &large);
+    assert_eq!(a.sync().status, held);
+    assert!(!rig.share().contains_key("large.txt"));
+    waiting.release();
+    a.sync_ok();
+    assert_eq!(b.sync().status, Status::FolderMissing);
+    assert!(!b.exists("large.txt"));
+    assert_eq!(b.read("keep.md").as_deref(), Some("keep"));
+    absent.release();
+    b.sync_ok();
+    assert_eq!(b.read("large.txt").as_deref(), Some(large.as_str()));
+
+    let other = "sent from the card\n".repeat(150_000);
+    b.write("other.txt", &other);
+    absent.hold_the_next();
+    assert_eq!(b.sync().status, Status::FolderMissing);
+    assert!(!rig.share().contains_key("other.txt"));
+    assert_eq!(rig.share()["keep.md"], "keep");
+    absent.release();
+    b.sync_ok();
+    waiting.hold_the_next();
+    assert_eq!(a.sync().status, held);
+    assert!(!a.exists("other.txt"));
+    waiting.release();
+    a.sync_ok();
+    assert_eq!(a.read("other.txt").as_deref(), Some(other.as_str()));
+    converge(&rig, &mut [&mut a, &mut b]);
+}
+
+/// Android's media store renames a file which another app is writing to
+/// `.pending-<digits>-NAME`: meanwhile NAME is neither deleted nor received over.
+pub fn a_file_being_written_is_not_deleted(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    a.media_store = true;
+    a.reopen();
+    a.write("dcim/photo.jpg", "one");
+    a.write("dcim/other.jpg", "other");
+    a.sync_ok();
+    b.sync_ok();
+
+    let pending = "dcim/.pending-1800000000-photo.jpg";
+    a.rename("dcim/photo.jpg", pending);
+    a.write(pending, "half");
+    a.sync_ok();
+    assert_eq!(rig.share()["dcim/photo.jpg"], "one");
+    b.write("dcim/photo.jpg", "from b");
+    b.sync_ok();
+    a.sync_ok();
+    assert!(!a.exists("dcim/photo.jpg"));
+    assert_eq!(rig.share()["dcim/photo.jpg"], "from b");
+
+    // written: it has its name again, with what it had before
+    a.write(pending, "one");
+    a.rename(pending, "dcim/photo.jpg");
+    a.sync_ok();
+    assert_eq!(a.read("dcim/photo.jpg").as_deref(), Some("from b"));
+
+    // and one which is removed while it is written is removed
+    a.rename("dcim/photo.jpg", pending);
+    a.sync_ok();
+    a.remove(pending);
+    a.sync_ok();
+    assert!(!rig.share().contains_key("dcim/photo.jpg"));
+    b.sync_ok();
+    assert!(!b.exists("dcim/photo.jpg"));
+    converge(&rig, &mut [&mut a, &mut b]);
 }
 
 /// 2: emptying the whole folder waits for a person; "apply" sends it, and the other devices ask
@@ -2029,7 +2236,7 @@ pub fn runner_follows_its_triggers(server: Server) {
     runner.sync_now();
     reports.recv_timeout(wait).expect("asked again");
     a.write("z.md", "z");
-    loop {
+    let noticed = || loop {
         if reports
             .recv_timeout(wait)
             .expect("a change is noticed")
@@ -2038,6 +2245,27 @@ pub fn runner_follows_its_triggers(server: Server) {
         {
             break;
         }
+    };
+    noticed();
+
+    // another folder at the same place (a drive taken out and put back) is watched once a cycle
+    // is asked for
+    if cfg!(unix) {
+        let old = rig.scratch("replaced").join("a");
+        fs::rename(&a.root, &old).expect("move away");
+        fs::create_dir(&a.root).expect("anew");
+        for entry in fs::read_dir(&old).expect("read") {
+            let entry = entry.expect("entry");
+            fs::rename(entry.path(), a.root.join(entry.file_name())).expect("move in");
+        }
+        let (done, is_done) = mpsc::channel();
+        runner.sync_now();
+        runner.run(move |_| {
+            let _ = done.send(());
+        });
+        is_done.recv_timeout(wait).expect("the runner answers");
+        a.write("w.md", "w");
+        noticed();
     }
     assert!(runner.stop().is_some());
 }
@@ -3027,4 +3255,28 @@ pub fn permissions_are_kept(server: Server) {
     assert_eq!(b.read("private.md").as_deref(), Some("v2"));
     #[cfg(unix)]
     assert_eq!(mode(&b.path("private.md")), 0o600);
+}
+
+/// Storage which keeps no execute permission (Android's) sends no change of it, and a new content
+/// from there keeps it.
+pub fn a_storage_without_permissions_sends_none(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    b.permissions = false;
+    b.reopen();
+    a.write("run.sh", "v1");
+    #[cfg(unix)]
+    set_mode(&a.path("run.sh"), 0o755);
+    a.sync_ok();
+    b.sync_ok();
+    // such storage does not show what was set
+    #[cfg(unix)]
+    set_mode(&b.path("run.sh"), 0o644);
+    assert_eq!(b.sync_ok().uploaded, 0);
+    b.write("run.sh", "v2");
+    assert_eq!(b.sync_ok().uploaded, 1);
+    a.sync_ok();
+    assert_eq!(a.read("run.sh").as_deref(), Some("v2"));
+    #[cfg(unix)]
+    assert_ne!(mode(&a.path("run.sh")) & 0o100, 0);
 }

@@ -9,6 +9,7 @@ import android.content.Intent
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
+import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.TunnelSettings
 import org.json.JSONObject
 import kotlin.concurrent.thread
@@ -16,7 +17,7 @@ import kotlin.concurrent.thread
 /**
  * pinohub's own messages from the server: a clip someone sent (a notification with ［コピー］ or
  * ［保存］; a text from the user's own other device goes on the clipboard instead), a clip taken back,
- * and the test message.
+ * a change of a sync folder, and the test message.
  */
 object Messages {
     private const val TAG = "Messages"
@@ -31,6 +32,10 @@ object Messages {
         "clip_deleted" -> {
             cancel(ctx, m.data.optString("id"))
             "clip removed"
+        }
+        "sync" -> {
+            SyncCore.wake(ctx, m.data.optString("folder").ifEmpty { null })
+            "sync asked"
         }
         else -> "ignored"
     }
