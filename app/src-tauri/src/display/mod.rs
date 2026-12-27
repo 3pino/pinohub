@@ -117,8 +117,7 @@ pub struct Asking {
 pub struct Status {
     /// This PC can do it (`supported`).
     pub supported: bool,
-    /// This PC cannot, and a device with USB debugging is on the cable: the list of devices has the button that says
-    /// so.
+    /// This PC cannot, and a device with USB debugging is on the cable: the list of devices says so.
     pub cabled: bool,
     /// The pen of the device can be a pen on this PC once the user allows it (`display_pen_permit`).
     pub pen_permit: bool,
