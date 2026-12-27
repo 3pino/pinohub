@@ -2108,7 +2108,7 @@ pub fn runner_follows_its_triggers(server: Server) {
     runner.sync_now();
     reports.recv_timeout(wait).expect("asked again");
     a.write("z.md", "z");
-    loop {
+    let noticed = || loop {
         if reports
             .recv_timeout(wait)
             .expect("a change is noticed")
@@ -2117,6 +2117,27 @@ pub fn runner_follows_its_triggers(server: Server) {
         {
             break;
         }
+    };
+    noticed();
+
+    // another folder at the same place (a drive taken out and put back) is watched once a cycle
+    // is asked for
+    if cfg!(unix) {
+        let old = rig.scratch("replaced").join("a");
+        fs::rename(&a.root, &old).expect("move away");
+        fs::create_dir(&a.root).expect("anew");
+        for entry in fs::read_dir(&old).expect("read") {
+            let entry = entry.expect("entry");
+            fs::rename(entry.path(), a.root.join(entry.file_name())).expect("move in");
+        }
+        let (done, is_done) = mpsc::channel();
+        runner.sync_now();
+        runner.run(move |_| {
+            let _ = done.send(());
+        });
+        is_done.recv_timeout(wait).expect("the runner answers");
+        a.write("w.md", "w");
+        noticed();
     }
     assert!(runner.stop().is_some());
 }

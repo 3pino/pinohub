@@ -150,7 +150,12 @@ impl State {
                 None => commands.recv().map_err(|_| RecvTimeoutError::Disconnected),
             };
             match received {
-                Ok(Command::SyncNow) => self.due = Some(Instant::now()),
+                Ok(Command::SyncNow) => {
+                    // The folder of a drive which was taken out and put back is another one, which
+                    // the watcher does not see and does not say: an asked cycle watches anew.
+                    self.watching = None;
+                    self.due = Some(Instant::now());
+                }
                 Ok(Command::Triggers(triggers)) => self.set(triggers),
                 Ok(Command::Run(task)) => task(&mut self.engine),
                 Ok(Command::Urgent(task)) => {
