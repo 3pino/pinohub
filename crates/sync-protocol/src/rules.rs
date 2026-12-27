@@ -1,15 +1,12 @@
 //! The decisions which the server and the devices have to make alike: what a commit operation does
-//! to the current state of its path, when a change has to be confirmed or told about, and when an
-//! edit time can be trusted.
+//! to the current state of its path, when a change has to be confirmed, and when an edit time can
+//! be trusted.
 
 use std::collections::{HashMap, VecDeque};
 
 use crate::path;
 use crate::{ConflictPolicy, DeviceStatus};
 
-/// A change which deletes and rewrites this many files is told to every device, so that a person
-/// can undo it.
-pub const LARGE_CHANGE: u64 = 30;
 /// Within what two times of a file count as the same.
 pub const TIME_TOLERANCE_MS: i64 = 2_000;
 

@@ -529,8 +529,6 @@ export const native = {
   syncRemove: (id: string) => call<void>('sync_remove', { id }),
   /** Unregisters the folder for every device; the files stay everywhere. */
   syncRemoveAll: (id: string) => call<void>('sync_remove_all', { id }),
-  /** Closes the notice of a large change on this device. */
-  syncCloseLarge: (id: string, change: string) => call<void>('sync_close_large', { id, change }),
   /** Puts back what an entry of the history changed; `preview`: only counts it. */
   syncRevertChange: (id: string, change: string, mode: RevertMode, path: string | null, preview: boolean) =>
     call<RevertResult>('sync_revert_change', { id, change, mode, path, preview }),

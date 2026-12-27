@@ -32,16 +32,6 @@ export interface Confirm {
   rolledBack: boolean;
 }
 
-/** An entry of the history which deleted or rewrote many files. */
-export interface LargeChange {
-  id: string;
-  /** `device` is empty for a write to the share. */
-  who: { device: string; thisDevice: boolean };
-  atMs: number;
-  deleted: number;
-  changed: number;
-}
-
 export type ConflictPolicy = 'manual' | 'latest' | 'unknown';
 
 export interface SyncFolder {
@@ -60,8 +50,6 @@ export interface SyncFolder {
   /** The files sent or received by the running cycle. */
   transferred: number;
   confirm: Confirm | null;
-  /** The large changes whose notice is not closed, the newest first. */
-  large: LargeChange[];
   policy: ConflictPolicy | null;
   lastSyncedMs: number | null;
   stale: boolean;
@@ -466,18 +454,6 @@ export function ago(ms: number, now = Date.now()): string {
 }
 
 export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `${ago(ms)}に同期`);
-
-/** 「MINI-S が 312 件を削除」, as the notification says it (src-tauri/src/sync/news.rs). */
-export function largeText(change: LargeChange): string {
-  const what =
-    change.changed === 0
-      ? `${change.deleted} 件を削除`
-      : change.deleted === 0
-        ? `${change.changed} 件を変更`
-        : `${change.deleted} 件を削除、${change.changed} 件を変更`;
-  if (change.who.thisDevice) return `このデバイスが ${what}`;
-  return change.who.device ? `${change.who.device} が ${what}` : `共有で ${what}`;
-}
 
 /** How another device's folder stands. */
 export function deviceState(device: Device): { text: string; tone: Tone } {

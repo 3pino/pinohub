@@ -3,7 +3,7 @@
 use std::path::Path;
 use std::time::Duration;
 
-use pinohub_sync_core::protocol::{Author, Change, ConflictPolicy, Failure, FolderInfo, Via};
+use pinohub_sync_core::protocol::{Author, ConflictPolicy, Failure, FolderInfo, Via};
 use pinohub_sync_core::{Direction, MassChange, Problem, ProblemKind, Status};
 use serde::Serialize;
 
@@ -122,29 +122,6 @@ pub(crate) fn who(author: &Author, device: &str) -> Who {
     }
 }
 
-/// An entry of the history which deleted or rewrote many files.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct LargeChange {
-    pub id: String,
-    pub who: Who,
-    pub at_ms: i64,
-    pub deleted: u64,
-    pub changed: u64,
-}
-
-impl LargeChange {
-    pub fn of(change: &Change, device: &str) -> Self {
-        Self {
-            id: change.id.clone(),
-            who: who(&change.author, device),
-            at_ms: change.at_ms,
-            deleted: change.counts.deleted,
-            changed: change.counts.changed,
-        }
-    }
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct FolderView {
@@ -162,8 +139,6 @@ pub(crate) struct FolderView {
     pub problems: usize,
     pub transferred: u32,
     pub confirm: Option<Confirm>,
-    /// The large changes whose notice is not closed, the newest first.
-    pub large: Vec<LargeChange>,
     /// `manual` or `latest`; None until the server has said.
     pub policy: Option<ConflictPolicy>,
     pub last_synced_ms: Option<i64>,
@@ -259,8 +234,6 @@ pub(crate) struct Parts<'a> {
     pub heard: Option<&'a FolderInfo>,
     pub unsupported: bool,
     pub watch_failed: bool,
-    /// This device's name.
-    pub device: &'a str,
 }
 
 pub(crate) fn folder_view(
@@ -276,7 +249,6 @@ pub(crate) fn folder_view(
         heard,
         unsupported,
         watch_failed,
-        device,
     } = parts;
     let state = state_of(record, live, unsupported, server_url);
     let confirm = match &live.status {
@@ -300,12 +272,6 @@ pub(crate) fn folder_view(
         problems: live.problems.len(),
         transferred: live.transferred,
         confirm,
-        large: heard
-            .map_or(&[][..], |f| &f.large_changes)
-            .iter()
-            .filter(|c| !record.closed_changes.contains(&c.id))
-            .map(|c| LargeChange::of(c, device))
-            .collect(),
         policy: heard.map(|f| f.settings.conflict),
         last_synced_ms: record.last_synced_ms,
         stale: is_stale(record, now_ms, started_ms.max(live.fresh_ms)),
@@ -361,8 +327,6 @@ mod tests {
             added_ms: 0,
             last_synced_ms: None,
             ignore: Vec::new(),
-            told_changes: Vec::new(),
-            closed_changes: Vec::new(),
         }
     }
 
@@ -459,7 +423,6 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
-                device: "pc",
             },
             "http://s",
             Some(Path::new("/home/u")),
@@ -481,7 +444,6 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
-                device: "pc",
             },
             "http://s",
             None,

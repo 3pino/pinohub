@@ -423,9 +423,9 @@ fn an_emptied_folder_waits_and_can_be_undone() {
 }
 
 #[test]
-fn a_large_change_is_listed_and_told_once() {
+fn many_deletions_are_not_asked_about_and_are_taken_back_from_the_history() {
     let server = HttpMemoryServer::start();
-    let mut pc = Pc::new("NucBox", &server.url());
+    let pc = Pc::new("NucBox", &server.url());
     let root = pc.root("work");
     for n in 0..40 {
         fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
@@ -437,27 +437,12 @@ fn a_large_change_is_listed_and_told_once() {
         fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
     }
     pc.host().sync_now(None);
-    let view = pc.until("listed", |f| !f.large.is_empty());
-    let change = &view.large[0];
-    assert_eq!((change.deleted, change.changed), (35, 0));
-    assert!(change.who.this_device);
+    eventually("sent", || on_server(&server, &id).len() == 5);
     // deleting is not asked about
-    assert!(view.confirm.is_none());
-    assert_eq!(on_server(&server, &id).len(), 5);
-
-    let told = pc.host().take_large();
-    assert_eq!(told.len(), 1);
-    assert_eq!(told[0].0, "work");
-    assert!(pc.host().take_large().is_empty());
-    pc.end();
-    pc.start();
-    let view = pc.until("listed again", |f| !f.large.is_empty());
-    assert!(pc.host().take_large().is_empty());
-
-    // The notice is closed on this device, and the deletion is still taken back
-    let change = view.large[0].id.clone();
-    pc.host().close_large(&id, &change).unwrap();
-    assert!(pc.folder().large.is_empty());
+    assert!(pc.folder().confirm.is_none());
+    let change = pc.host().changes(&id, None).unwrap().changes.remove(0);
+    assert_eq!(change.counts.deleted, 35);
+    let change = change.id;
     let counted = pc
         .host()
         .revert_change(&id, &change, RevertMode::Undo, None, true)
@@ -492,29 +477,6 @@ fn files_are_listed_by_their_last_change() {
     assert_eq!(listed.len(), 2, "{listed:?}");
     assert!(listed.contains(&("b.txt", false)) && listed.contains(&("dir/a.txt", true)));
     assert!(files[0].at_ms >= files[1].at_ms);
-}
-
-/// A large change which goes in several sends is shown on the device which sent it, too.
-#[test]
-fn a_large_change_sent_in_parts_is_shown_to_the_sender() {
-    let server = HttpMemoryServer::start();
-    let pc = Pc::new("NucBox", &server.url());
-    let root = pc.root("work");
-    for n in 0..45 {
-        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
-    }
-    let id = pc.add(&root, "work");
-    server.age_history(&id, APPEND_SYNC_MS + 60_000);
-    for half in [0..20, 20..40] {
-        for n in half {
-            fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
-        }
-        let left = on_server(&server, &id).len() - 20;
-        pc.host().sync_now(None);
-        eventually("sent", || on_server(&server, &id).len() == left);
-    }
-    let view = pc.until("listed", |f| !f.large.is_empty());
-    assert_eq!(view.large[0].deleted, 40);
 }
 
 #[test]
