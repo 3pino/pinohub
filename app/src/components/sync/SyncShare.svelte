@@ -46,6 +46,8 @@
   }
 
   function use() {
+    // What was chosen for another folder's list does not go with this one
+    if (setup.path !== chosen) setup.all = null;
     setup.path = chosen;
     setup.named = true;
     ui.closeSyncPage();

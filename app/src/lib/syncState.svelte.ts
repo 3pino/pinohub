@@ -14,9 +14,13 @@ export interface Setup {
   named: boolean;
   /** Whose content is taken where the two sides differ. */
   choice: JoinChoice;
+  /** What no device synchronises, once chosen here; null: as the folder of the share has it. */
+  all: string[] | null;
+  /** What this device leaves out besides. */
+  here: string[];
 }
 
-const blank = (): Setup => ({ place: null, path: '', named: false, choice: 'download' });
+const blank = (): Setup => ({ place: null, path: '', named: false, choice: 'download', all: null, here: [] });
 
 class SyncStore {
   view = $state<SyncView | null>(null);

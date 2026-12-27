@@ -19,6 +19,7 @@
   import SyncConflicts from './SyncConflicts.svelte';
   import SyncDiff from './SyncDiff.svelte';
   import SyncEntry from './SyncEntry.svelte';
+  import SyncExclude from './SyncExclude.svelte';
   import SyncFolderPage from './SyncFolderPage.svelte';
   import SyncHistory from './SyncHistory.svelte';
   import SyncProblems from './SyncProblems.svelte';
@@ -49,7 +50,8 @@
     const gone =
       page?.name === 'download'
         ? sync.server?.state === 'ok' && !target
-        : page && 'id' in page && sync.view && !folder;
+        : // the list of a folder being added is not one of this device's
+          page && 'id' in page && !(page.name === 'exclude' && page.adding) && sync.view && !folder;
     if (gone) ui.syncPages = [];
   });
   // Each sub-page closes with the back action, the newest first
@@ -121,6 +123,8 @@
   {/key}
 {:else if page?.name === 'share'}
   <SyncShare />
+{:else if page?.name === 'exclude' && (page.adding || folder)}
+  <SyncExclude id={page.id} adding={page.adding} />
 {:else if page && folder}
   {#key `${ui.syncPages.length} ${page.name}`}
     {#if page.name === 'folder'}

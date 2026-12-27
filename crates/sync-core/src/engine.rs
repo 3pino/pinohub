@@ -1492,6 +1492,16 @@ pub struct Preview {
 
 /// Reads both sides of a folder which is not added yet; changes nothing.
 pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, EngineError> {
+    preview_listed(config, remote, None)
+}
+
+/// [`preview`] with `list` as the folder's for all devices, where it is about to be written; None:
+/// as the folder has it.
+pub fn preview_listed(
+    config: &EngineConfig,
+    remote: &dyn Remote,
+    list: Option<&[String]>,
+) -> Result<Preview, EngineError> {
     let mut since = 0;
     let mut server = BTreeMap::new();
     let folder = loop {
@@ -1508,9 +1518,12 @@ pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, En
         }
         since = response.next;
     };
-    let excludes = Excludes::of(&folder.settings)
-        .and_then(|list| list.and_here(&config.ignore_here))
-        .map_err(|e| EngineError::Config(e.to_string()))?;
+    let excludes = match list {
+        Some(list) => Excludes::new(list),
+        None => Excludes::of(&folder.settings),
+    }
+    .and_then(|list| list.and_here(&config.ignore_here))
+    .map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()
             && e.kind != EntryKind::Unknown

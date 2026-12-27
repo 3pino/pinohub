@@ -18,8 +18,9 @@ use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{JoinChoice, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{Compare, Options, SideRef, SyncHost};
+use super::host::{Chosen, Compare, Options, SideRef, SyncHost};
 use super::remote::{lock, Server};
+use super::tree::Scope;
 use super::view::{FolderView, State};
 use super::{private_dirs, Picked};
 
@@ -796,6 +797,84 @@ fn an_entry_of_the_history_lists_every_file() {
     let history = pc.host().changes(&id, None).unwrap();
     assert_eq!(history.changes[0].files, 230);
     assert_eq!(all_files(&pc, &id, &history.changes[0].id).len(), 230);
+}
+
+#[test]
+fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(root.join("video").join("a.mp4"), "v").unwrap();
+    fs::write(root.join("a.md"), "a").unwrap();
+
+    // Chosen before the folder is added
+    let chosen = Chosen {
+        all: None,
+        here: vec!["/video/".into()],
+    };
+    let check = pc.host().check_with(text(&root), "work", &chosen).unwrap();
+    assert_eq!((check.local_files, check.excluded), (1, 1));
+    assert!(pc
+        .host()
+        .add_with(text(&root), "work", true, None, chosen)
+        .unwrap());
+    let id = pc.until("added", |f| f.state == State::UpToDate).id;
+    assert_eq!(
+        on_server(&server, &id),
+        [("a.md".to_owned(), "a".to_owned())]
+    );
+
+    assert_eq!(pc.host().excluded(&id).unwrap(), 1);
+    let lists = pc.host().excludes(Some(&id)).unwrap();
+    assert_eq!(lists.here, ["/video/"]);
+    assert_eq!(lists.all, lists.defaults);
+    let open = ["video".to_owned()];
+    let levels = pc
+        .host()
+        .tree(
+            Some(&id),
+            None,
+            &lists.all,
+            &lists.here,
+            Scope::Here,
+            &open,
+            true,
+        )
+        .unwrap();
+    let shown: Vec<Vec<(&str, bool)>> = levels
+        .iter()
+        .map(|l| {
+            l.rows
+                .iter()
+                .map(|r| (r.name.as_str(), r.excluded))
+                .collect()
+        })
+        .collect();
+    assert_eq!(
+        shown,
+        [
+            vec![("video", true), ("a.md", false)],
+            vec![("a.mp4", true)]
+        ]
+    );
+
+    // The other way round: what was left out here is sent, and what all devices leave out now stays everywhere
+    let mut all = lists.all.clone();
+    all.push("/a.md".into());
+    pc.host()
+        .set_excludes(&id, Some(all.clone()), Some(Vec::new()))
+        .unwrap();
+    assert_eq!(pc.host().excludes(Some(&id)).unwrap().all, all);
+    eventually("sent", || {
+        on_server(&server, &id)
+            .iter()
+            .any(|(path, _)| path == "video/a.mp4")
+    });
+    fs::write(root.join("a.md"), "changed here only").unwrap();
+    pc.host().sync_now(None);
+    pc.until("nothing to send", |f| f.state == State::UpToDate);
+    assert!(holds(&root.join("a.md"), "changed here only"));
 }
 
 #[test]

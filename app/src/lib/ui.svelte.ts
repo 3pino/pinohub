@@ -10,6 +10,7 @@ export type SyncPage =
   | { name: 'share' }
   | { name: 'download'; id: string }
   | { name: 'folder'; id: string }
+  | { name: 'exclude'; id: string | null; adding: boolean }
   | { name: 'conflicts'; id: string }
   | { name: 'conflict'; id: string; conflict: string }
   | { name: 'problems'; id: string }

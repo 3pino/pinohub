@@ -7,6 +7,7 @@ mod host;
 mod news;
 mod remote;
 mod store;
+mod tree;
 mod view;
 
 #[cfg(test)]
@@ -26,11 +27,12 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
 use self::host::{
-    Affected, ChangeFiles, ChangePage, Check, Compare, ConflictDetail, ConflictSummary, Options,
-    ServerView, SideRef, SyncHost, Versions,
+    Affected, ChangeFiles, ChangePage, Check, Chosen, Compare, ConflictDetail, ConflictSummary,
+    ExcludeLists, Options, ServerView, SideRef, SyncHost, Versions,
 };
 use self::news::Told;
 use self::remote::{lock, Server};
+use self::tree::{Level, Scope};
 use self::view::{ProblemView, SyncView};
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
@@ -381,9 +383,12 @@ pub async fn sync_check(
     sync: State<'_, SyncApp>,
     root: String,
     path: String,
+    all: Option<Vec<String>>,
+    here: Vec<String>,
 ) -> Result<Check, String> {
     sync.picked.check(&root)?;
-    blocking(sync, move |host| host.check(&root, &path)).await
+    let chosen = Chosen { all, here };
+    blocking(sync, move |host| host.check_with(&root, &path, &chosen)).await
 }
 
 #[tauri::command]
@@ -393,9 +398,67 @@ pub async fn sync_add(
     path: String,
     if_empty: bool,
     choice: Option<JoinChoice>,
+    all: Option<Vec<String>>,
+    here: Vec<String>,
 ) -> Result<bool, String> {
     sync.picked.check(&root)?;
-    blocking(sync, move |host| host.add(&root, &path, if_empty, choice)).await
+    let chosen = Chosen { all, here };
+    blocking(sync, move |host| {
+        host.add_with(&root, &path, if_empty, choice, chosen)
+    })
+    .await
+}
+
+#[tauri::command]
+pub async fn sync_excludes(
+    sync: State<'_, SyncApp>,
+    id: Option<String>,
+) -> Result<ExcludeLists, String> {
+    blocking(sync, move |host| host.excludes(id.as_deref())).await
+}
+
+#[tauri::command]
+pub async fn sync_excluded(sync: State<'_, SyncApp>, id: String) -> Result<u64, String> {
+    blocking(sync, move |host| host.excluded(&id)).await
+}
+
+#[tauri::command]
+pub async fn sync_set_excludes(
+    sync: State<'_, SyncApp>,
+    id: String,
+    all: Option<Vec<String>>,
+    here: Option<Vec<String>>,
+) -> Result<(), String> {
+    blocking(sync, move |host| host.set_excludes(&id, all, here)).await
+}
+
+#[tauri::command]
+#[allow(clippy::too_many_arguments)]
+pub async fn sync_tree(
+    sync: State<'_, SyncApp>,
+    id: Option<String>,
+    root: Option<String>,
+    all: Vec<String>,
+    here: Vec<String>,
+    scope: Scope,
+    open: Vec<String>,
+    fresh: bool,
+) -> Result<Vec<Level>, String> {
+    if let Some(root) = &root {
+        sync.picked.check(root)?;
+    }
+    blocking(sync, move |host| {
+        host.tree(
+            id.as_deref(),
+            root.as_deref(),
+            &all,
+            &here,
+            scope,
+            &open,
+            fresh,
+        )
+    })
+    .await
 }
 
 #[tauri::command]

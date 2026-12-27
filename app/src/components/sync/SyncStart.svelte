@@ -3,10 +3,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
   import Download from '@lucide/svelte/icons/download';
+  import EyeOff from '@lucide/svelte/icons/eye-off';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
+  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { formatSize } from '../../lib/clips';
   import { errorText } from '../../lib/errors';
@@ -27,6 +29,8 @@
   let asked = 0;
 
   const files = (count: number, bytes: number) => `${count.toLocaleString()} 件　${formatSize(bytes)}`;
+  /** The list as plain values, as a command takes it. */
+  const snapshot = (list: string[] | null) => (list === null ? null : [...list]);
 
   async function count() {
     const mine = ++asked;
@@ -39,7 +43,7 @@
     }
     checking = true;
     try {
-      const found = await native.syncCheck(place.root, path);
+      const found = await native.syncCheck(place.root, path, snapshot(setup.all), snapshot(setup.here) ?? []);
       if (mine === asked) check = found;
     } catch (e) {
       if (mine === asked) error = errorText(e);
@@ -52,6 +56,11 @@
     try {
       const picked = await native.syncPickFolder();
       if (!picked) return;
+      // What was chosen from another folder's files
+      if (!target && setup.place?.root !== picked.root) {
+        setup.all = null;
+        setup.here = [];
+      }
       setup.place = picked;
       // A new folder is named on the share as it is here, unless another place was picked there
       if (!target && !setup.named) setup.path = baseName(picked.root);
@@ -82,7 +91,8 @@
       // Not compared yet with this device's files: the share's must be none, or they are compared first
       const ifEmpty = !check.exists && check.localFiles > 0;
       const choice = check.different > 0 ? setup.choice : null;
-      if (await native.syncAdd(place.root, setup.path, ifEmpty, choice)) {
+      const [all, here] = [snapshot(setup.all), snapshot(setup.here) ?? []];
+      if (await native.syncAdd(place.root, setup.path, ifEmpty, choice, all, here)) {
         ui.toast(target ? 'ダウンロードを開始しました' : '同期を開始しました');
         await sync.refresh();
         ui.syncPages = [];
@@ -98,6 +108,8 @@
       starting = false;
     }
   }
+
+  const exclude = () => ui.openSyncPage({ name: 'exclude', id: target?.id ?? check?.id ?? null, adding: true });
 
   onMount(() => void first());
 </script>
@@ -150,6 +162,11 @@
         <dd>{check.unsyncable} 件</dd>
       {/if}
     </dl>
+    <SettingRow name="対象外" icon={EyeOff} onclick={exclude}>
+      {#snippet control()}
+        <span class="excluded">{check?.excluded.toLocaleString()} 件</span>
+      {/snippet}
+    </SettingRow>
     {#if check.different > 0}
       {@const paths = check.differentPaths}
       <div class="differs">
@@ -204,6 +221,10 @@
     gap: var(--space-2) var(--space-6);
     margin: var(--space-7) 0;
     font-size: var(--fs-base);
+  }
+  .excluded {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
   }
   .counts dt {
     color: var(--text-muted);

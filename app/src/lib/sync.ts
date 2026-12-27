@@ -63,7 +63,6 @@ export interface SyncFolder {
   /** The large changes whose notice is not closed, the newest first. */
   large: LargeChange[];
   policy: ConflictPolicy | null;
-  excludes: string[];
   lastSyncedMs: number | null;
   stale: boolean;
   /** Local changes are not watched (they are synchronised at the interval). */
@@ -93,9 +92,71 @@ export interface SyncCheck {
   localOnlyBytes: number;
   remoteOnlyBytes: number;
   unsyncable: number;
+  /** The files of either side which are not synchronised. */
+  excluded: number;
   tools: string[];
-  /** How the folder of the share settles conflicts, when it is one already. */
+  /** The folder of the share when it is a sync folder already, and how it settles conflicts. */
+  id: string | null;
   policy: ConflictPolicy | null;
+}
+
+/** A list of what is not synchronised: the folder's for all devices, or this device's besides it. */
+export type ExcludeScope = 'all' | 'here';
+
+export interface ExcludeLists {
+  all: string[];
+  here: string[];
+  /** What the list for all devices starts as. */
+  defaults: string[];
+}
+
+/** A change of a list: every line which is `drop` leaves it, then `add` is put at its end. */
+export interface ExcludeEdit {
+  drop: string;
+  add: string | null;
+}
+
+export interface ExcludeRow {
+  name: string;
+  path: string;
+  dir: boolean;
+  size: number;
+  /** The files in a folder. */
+  files: number;
+  excluded: boolean;
+  /** Not to be chosen here: by a folder above it, or for this device by the list of all devices. */
+  locked: boolean;
+  /** What turns `excluded` round. */
+  toggle: ExcludeEdit;
+}
+
+/** The rows right under a folder ("": the top). */
+export interface ExcludeLevel {
+  dir: string;
+  rows: ExcludeRow[];
+}
+
+export const editedList = (list: string[], edit: ExcludeEdit) => [
+  ...list.filter((line) => line !== edit.drop),
+  ...(edit.add === null ? [] : [edit.add]),
+];
+
+/** The lines of a list written as text; the empty ones at the end are not lines. */
+export function listLines(text: string): string[] {
+  const lines = text.split(/\r?\n/);
+  while (lines.at(-1)?.trim() === '') lines.pop();
+  return lines;
+}
+
+/** The rows of the tree as shown: under each open folder its own, one step further in. */
+export function treeRows(levels: ExcludeLevel[], open: string[]): { row: ExcludeRow; depth: number }[] {
+  const byDir = new Map(levels.map((level) => [level.dir, level.rows]));
+  const under = (dir: string, depth: number): { row: ExcludeRow; depth: number }[] =>
+    (byDir.get(dir) ?? []).flatMap((row) => [
+      { row, depth },
+      ...(row.dir && open.includes(row.path) ? under(row.path, depth + 1) : []),
+    ]);
+  return under('', 0);
 }
 
 export type DeviceStatus = 'latest' | 'syncing' | 'behind' | 'paused' | 'unknown';

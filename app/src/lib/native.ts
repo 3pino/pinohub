@@ -6,6 +6,9 @@ import type {
   ConflictDetail,
   ConflictPolicy,
   ConflictSummary,
+  ExcludeLevel,
+  ExcludeLists,
+  ExcludeScope,
   JoinChoice,
   Place,
   RevertMode,
@@ -467,14 +470,41 @@ export const native = {
   syncDefaultFolder: (name: string) => call<Place | null>('sync_default_folder', { name }),
   /** The folder picker; null when cancelled. */
   syncPickFolder: () => call<Place | null>('sync_pick_folder'),
-  /** What adding `root` as `path` of the share would do; changes nothing. */
-  syncCheck: (root: string, path: string) => call<SyncCheck>('sync_check', { root, path }),
+  /**
+   * What adding `root` as `path` of the share would do; changes nothing. `all`: the list of what no device
+   * synchronises (null: as the folder has it); `here`: what this device leaves out besides.
+   */
+  syncCheck: (root: string, path: string, all: string[] | null, here: string[]) =>
+    call<SyncCheck>('sync_check', { root, path, all, here }),
   /** false: the folder of the share has files which the counts did not show; nothing was added. */
   /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
   /** `choice`: whose content is taken where the two sides differ. */
-  syncAdd: (root: string, path: string, ifEmpty: boolean, choice: JoinChoice | null) =>
-    call<boolean>('sync_add', { root, path, ifEmpty, choice }),
+  syncAdd: (
+    root: string,
+    path: string,
+    ifEmpty: boolean,
+    choice: JoinChoice | null,
+    all: string[] | null,
+    here: string[],
+  ) => call<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => call<void>('sync_cancel_add'),
+  /** The lists of what is not synchronised; `id` null: of a folder which is new. */
+  syncExcludes: (id: string | null) => call<ExcludeLists>('sync_excludes', { id }),
+  /** How many files a folder of this device does not synchronise. */
+  syncExcluded: (id: string) => call<number>('sync_excluded', { id }),
+  /** null: that list stays. */
+  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null) =>
+    call<void>('sync_set_excludes', { id, all, here }),
+  /** The files of a folder, for the folders `open` besides the top; `root`: the one of a folder being added. */
+  syncTree: (of: {
+    id: string | null;
+    root: string | null;
+    all: string[];
+    here: string[];
+    scope: ExcludeScope;
+    open: string[];
+    fresh: boolean;
+  }) => call<ExcludeLevel[]>('sync_tree', of),
   syncOpen: (id: string) => call<void>('sync_open', { id }),
   /** null: every folder. */
   syncNow: (id: string | null) => call<void>('sync_now', { id }),

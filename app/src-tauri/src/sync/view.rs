@@ -166,7 +166,6 @@ pub(crate) struct FolderView {
     pub large: Vec<LargeChange>,
     /// `manual` or `latest`; None until the server has said.
     pub policy: Option<ConflictPolicy>,
-    pub excludes: Vec<String>,
     pub last_synced_ms: Option<i64>,
     /// No cycle has come through for a day.
     pub stale: bool,
@@ -308,7 +307,6 @@ pub(crate) fn folder_view(
             .map(|c| LargeChange::of(c, device))
             .collect(),
         policy: heard.map(|f| f.settings.conflict),
-        excludes: heard.map_or_else(Vec::new, |f| f.settings.excludes.clone()),
         last_synced_ms: record.last_synced_ms,
         stale: is_stale(record, now_ms, started_ms.max(live.fresh_ms)),
         // A folder which is stopped or paused says that instead

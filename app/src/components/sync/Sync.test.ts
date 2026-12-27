@@ -27,6 +27,10 @@ vi.mock('../../lib/native', () => ({
     syncCheck: vi.fn(),
     syncAdd: vi.fn(),
     syncCancelAdd: vi.fn(async () => {}),
+    syncExcludes: vi.fn(),
+    syncExcluded: vi.fn(),
+    syncSetExcludes: vi.fn(),
+    syncTree: vi.fn(),
     syncApprove: vi.fn(async () => {}),
     syncRevert: vi.fn(async () => true),
     syncRevertChange: vi.fn(),
@@ -63,7 +67,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   confirm: null,
   large: [],
   policy: 'manual',
-  excludes: [],
   lastSyncedMs: 0,
   stale: false,
   watchFailed: false,
@@ -114,7 +117,9 @@ const nothing: SyncCheck = {
   localOnlyBytes: 0,
   remoteOnlyBytes: 0,
   unsyncable: 0,
+  excluded: 0,
   tools: [],
+  id: null,
   policy: null,
 };
 
@@ -129,6 +134,8 @@ beforeEach(() => {
   vi.mocked(native.syncServer).mockImplementation(async () => server);
   vi.mocked(native.syncRevert).mockResolvedValue(true);
   vi.mocked(native.syncCancelAdd).mockResolvedValue(undefined);
+  vi.mocked(native.syncExcluded).mockResolvedValue(0);
+  vi.mocked(native.syncSetExcludes).mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -573,7 +580,7 @@ describe('a new folder', () => {
     press('選択');
     await vi.waitFor(() => expect(text()).toContain('525 件'));
     flushSync();
-    expect(native.syncCheck).toHaveBeenCalledWith('/home/u/notes', 'notes');
+    expect(native.syncCheck).toHaveBeenCalledWith('/home/u/notes', 'notes', null, []);
     expect(text()).toContain('~/notes');
     expect(text()).toContain('public/notes');
     expect(text()).toContain('222 MB');
@@ -583,7 +590,9 @@ describe('a new folder', () => {
       '同期できないファイル',
     ]);
     press('開始');
-    await vi.waitFor(() => expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true, null));
+    await vi.waitFor(() =>
+      expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true, null, null, []),
+    );
     await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
     flushSync();
     // Another name which was tried before may be left registered
@@ -613,7 +622,9 @@ describe('a new folder', () => {
     await vi.waitFor(() => expect(text()).toMatch(/共有のファイル ?7 件/));
     flushSync();
     press('開始');
-    await vi.waitFor(() => expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true, null));
+    await vi.waitFor(() =>
+      expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true, null, null, []),
+    );
     await vi.waitFor(() => expect(text()).toContain('内容が違うファイル 1 件'));
     flushSync();
     expect(text()).toMatch(/ダウンロード ?6 件/);
@@ -621,7 +632,9 @@ describe('a new folder', () => {
     vi.mocked(native.syncAdd).mockResolvedValue(true);
     press('アップロード', '.differs');
     press('開始');
-    await vi.waitFor(() => expect(native.syncAdd).toHaveBeenLastCalledWith('/home/u/notes', 'notes', false, 'upload'));
+    await vi.waitFor(() =>
+      expect(native.syncAdd).toHaveBeenLastCalledWith('/home/u/notes', 'notes', false, 'upload', null, []),
+    );
   });
 
   it('is placed on the share in the chosen folder', async () => {
@@ -654,7 +667,90 @@ describe('a new folder', () => {
     expect(document.querySelector('.chosen')!.textContent).toBe('public/work/notes');
     press('選択', '.footer');
     await vi.waitFor(() => expect(ui.syncPages.map((p) => p.name)).toEqual(['add']));
-    await vi.waitFor(() => expect(native.syncCheck).toHaveBeenLastCalledWith('/home/u/notes', 'work/notes'));
+    await vi.waitFor(() =>
+      expect(native.syncCheck).toHaveBeenLastCalledWith('/home/u/notes', 'work/notes', null, []),
+    );
+  });
+
+  it('leaves out what is chosen from its files, and starts with that', async () => {
+    vi.mocked(native.syncPickFolder).mockResolvedValue(place('/home/u/notes'));
+    vi.mocked(native.syncCheck).mockResolvedValue({ ...nothing, localFiles: 2, localBytes: 20 });
+    vi.mocked(native.syncAdd).mockResolvedValue(true);
+    vi.mocked(native.syncExcludes).mockResolvedValue({ all: ['*.tmp'], here: [], defaults: ['*.tmp'] });
+    vi.mocked(native.syncTree).mockImplementation(async ({ all }) => [
+      {
+        dir: '',
+        rows: [
+          {
+            name: 'a.mp4',
+            path: 'a.mp4',
+            dir: false,
+            size: 5,
+            files: 1,
+            excluded: all.includes('/a.mp4'),
+            locked: false,
+            toggle: all.includes('/a.mp4') ? { drop: '/a.mp4', add: null } : { drop: '!/a.mp4', add: '/a.mp4' },
+          },
+        ],
+      },
+    ]);
+    await begin();
+    press('選択');
+    await vi.waitFor(() => expect(text()).toMatch(/対象外 ?0 件/));
+    flushSync();
+    press('対象外');
+    await vi.waitFor(() => expect(text()).toContain('a.mp4'));
+    flushSync();
+    expect(native.syncTree).toHaveBeenLastCalledWith(
+      expect.objectContaining({ id: null, root: '/home/u/notes', scope: 'all', fresh: true }),
+    );
+    const box = () => document.querySelector<HTMLInputElement>('.tree-row .checkbox')!;
+    box().click();
+    await vi.waitFor(() => expect(sync.setup.all).toEqual(['*.tmp', '/a.mp4']));
+    await vi.waitFor(() => expect(box().disabled).toBe(false));
+    flushSync();
+    expect(box().checked).toBe(true);
+    // Kept with the folder being added: nothing is written yet
+    expect(native.syncSetExcludes).not.toHaveBeenCalled();
+    ui.closeSyncPage();
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+    press('開始');
+    await vi.waitFor(() =>
+      expect(native.syncAdd).toHaveBeenCalledWith('/home/u/notes', 'notes', true, null, ['*.tmp', '/a.mp4'], []),
+    );
+  });
+
+  it('writes the list of a folder of this device, and keeps what a line refuses', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncExcluded).mockResolvedValue(13);
+    vi.mocked(native.syncExcludes).mockResolvedValue({ all: ['*.tmp'], here: ['/video/'], defaults: ['.git/'] });
+    vi.mocked(native.syncTree).mockResolvedValue([{ dir: '', rows: [] }]);
+    ui.syncPages = [{ name: 'folder', id: 'f' }];
+    await open();
+    await vi.waitFor(() => expect(text()).toMatch(/対象外 ?13 件/));
+    flushSync();
+    ui.openSyncPage({ name: 'exclude', id: 'f', adding: false });
+    flushSync();
+    await vi.waitFor(() => expect(native.syncTree).toHaveBeenCalled());
+    flushSync();
+    press('このデバイス');
+    press('指定');
+    const lines = () => document.querySelector('textarea')!;
+    await vi.waitFor(() => expect(lines().value).toBe('/video/'));
+    lines().value = '/video/\n*.mp4\n\n';
+    lines().dispatchEvent(new Event('input', { bubbles: true }));
+    flushSync();
+    press('保存');
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenCalledWith('f', null, ['/video/', '*.mp4']));
+    await vi.waitFor(() => expect(button('保存').disabled).toBe(false));
+    flushSync();
+    press('全デバイス');
+    await vi.waitFor(() => expect(lines().value).toBe('*.tmp'));
+    press('初期値に戻す');
+    expect(lines().value).toBe('.git/');
+    vi.mocked(native.syncSetExcludes).mockRejectedValueOnce('指定が正しくありません');
+    press('保存');
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenLastCalledWith('f', ['.git/'], null));
   });
 });
 
@@ -674,7 +770,9 @@ describe('a folder of another device', () => {
     expect(text()).toContain('~/Documents/notes');
     expect(text()).toContain('MINI-S');
     press('ダウンロード', '.footer');
-    await vi.waitFor(() => expect(native.syncAdd).toHaveBeenCalledWith('/home/u/Documents/notes', 'notes', false, null));
+    await vi.waitFor(() =>
+      expect(native.syncAdd).toHaveBeenCalledWith('/home/u/Documents/notes', 'notes', false, null, null, []),
+    );
     await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
   });
 });

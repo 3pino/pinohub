@@ -1,6 +1,8 @@
 <!-- One sync folder: what waits for the user, the devices which have it, its history and settings, and leaving it. -->
 <script lang="ts">
+  import { onMount } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
+  import EyeOff from '@lucide/svelte/icons/eye-off';
   import History from '@lucide/svelte/icons/rotate-ccw-clock';
   import Monitor from '@lucide/svelte/icons/monitor';
   import Network from '@lucide/svelte/icons/network';
@@ -53,6 +55,15 @@
     device.status === 'latest' || device.syncedMs === undefined ? undefined : ago(device.syncedMs);
 
   let busy = $state(false);
+
+  /** The files which are not synchronised; null: not counted. */
+  let excluded = $state<number | null>(null);
+  onMount(() => {
+    void native
+      .syncExcluded(folder.id)
+      .then((count) => (excluded = count))
+      .catch(() => {});
+  });
 
   async function act(task: () => Promise<unknown>, done?: string) {
     busy = true;
@@ -142,6 +153,17 @@
       />
     {/if}
     <SettingRow name="履歴" icon={History} onclick={() => ui.openSyncPage({ name: 'history', id: folder.id })} />
+    <SettingRow
+      name="対象外"
+      icon={EyeOff}
+      onclick={() => ui.openSyncPage({ name: 'exclude', id: folder.id, adding: false })}
+    >
+      {#snippet control()}
+        {#if excluded !== null}
+          <span class="muted">{excluded.toLocaleString()} 件</span>
+        {/if}
+      {/snippet}
+    </SettingRow>
     <SettingRow name="共有" description="public/{folder.path}" icon={Network} class="selectable" />
     <SettingRow name="競合したとき" description="全デバイス共通">
       {#snippet control()}
@@ -160,9 +182,6 @@
         {/if}
       {/snippet}
     </SettingRow>
-    {#if folder.excludes.length > 0}
-      <SettingRow name="除外" description={folder.excludes.join('、')} class="selectable" />
-    {/if}
   </section>
 
   <Section title="このデバイス">

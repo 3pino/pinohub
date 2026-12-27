@@ -5,7 +5,11 @@ import {
   dateTime,
   diffLines,
   diffRows,
+  editedList,
   entryTitle,
+  listLines,
+  treeRows,
+  type ExcludeRow,
   rowIcon,
   rowStatus,
   type HistoryEntry,
@@ -26,7 +30,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   confirm: null,
   large: [],
   policy: 'manual',
-  excludes: [],
   lastSyncedMs: 0,
   stale: false,
   watchFailed: false,
@@ -162,5 +165,47 @@ describe('entryTitle', () => {
     expect(entryTitle({ ...entry, kind: 'undo', targetMs: at }, now)).toBe('12/25 23:10 の取り消し');
     expect(entryTitle({ ...entry, kind: 'point', targetMs: at }, now)).toBe('12/25 23:10 の時点を復元');
     expect(entryTitle({ ...entry, kind: 'file' }, now)).toBe('a.md の復元');
+  });
+});
+
+describe('what is not synchronised', () => {
+  it('changes a list as a row says, and reads it back from text', () => {
+    expect(editedList(['*.tmp', '/a'], { drop: '/a', add: null })).toEqual(['*.tmp']);
+    expect(editedList(['*.tmp'], { drop: '/a.tmp', add: '!/a.tmp' })).toEqual(['*.tmp', '!/a.tmp']);
+    expect(listLines('*.tmp\r\n\n# videos\n*.mp4\n \n')).toEqual(['*.tmp', '', '# videos', '*.mp4']);
+    expect(listLines('')).toEqual([]);
+  });
+
+  it('shows the rows of the open folders under them', () => {
+    const row = (path: string, dir: boolean): ExcludeRow => ({
+      name: path.slice(path.lastIndexOf('/') + 1),
+      path,
+      dir,
+      size: 0,
+      files: 0,
+      excluded: false,
+      locked: false,
+      toggle: { drop: '', add: null },
+    });
+    const levels = [
+      { dir: '', rows: [row('a', true), row('b', true), row('c.md', false)] },
+      { dir: 'a', rows: [row('a/x', true)] },
+      { dir: 'a/x', rows: [row('a/x/y.md', false)] },
+      { dir: 'b', rows: [row('b/z.md', false)] },
+    ];
+    const shown = (open: string[]) => treeRows(levels, open).map(({ row, depth }) => [row.path, depth]);
+    expect(shown(['a', 'a/x'])).toEqual([
+      ['a', 0],
+      ['a/x', 1],
+      ['a/x/y.md', 2],
+      ['b', 0],
+      ['c.md', 0],
+    ]);
+    // one which was closed: what was read of it is not shown
+    expect(shown([])).toEqual([
+      ['a', 0],
+      ['b', 0],
+      ['c.md', 0],
+    ]);
   });
 });

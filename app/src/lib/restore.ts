@@ -12,7 +12,7 @@ export function restoreScreenAfterUpdate(): void {
   // a file's comparison is opened again from its entry
   const syncPages = () =>
     ui.syncPages
-      .filter((page) => !['add', 'share', 'download', 'diff'].includes(page.name))
+      .filter((page) => !['add', 'share', 'download', 'diff', 'exclude'].includes(page.name))
       .map((page) => ({ ...page }));
   updateRestart.screen('syncPages', syncPages, (pages) => (ui.syncPages = pages), syncPages);
 }
