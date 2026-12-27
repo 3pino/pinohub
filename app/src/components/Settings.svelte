@@ -112,7 +112,11 @@
   // Asked to show the missing permissions while this page is open already
   let checks = $state<ReturnType<typeof SettingChecks>>();
   $effect(() => {
-    if (ui.permissionsRequested && checks) untrack(() => void checks?.show());
+    if (!ui.permissionsRequested || !checks) return;
+    untrack(() => {
+      ui.permissionsRequested = false;
+      void checks?.show();
+    });
   });
   // A PC: what is still to be allowed for the tailnet (said by its row, whose icon takes the error color)
   const approval = $derived.by(() => {
