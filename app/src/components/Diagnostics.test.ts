@@ -3,11 +3,20 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Diagnostics from './Diagnostics.svelte';
 import { native } from '../lib/native';
-import type { ConnectionResult } from '../lib/native';
+import type { ConnectionResult, DisplayStatus } from '../lib/native';
 
+const platform = vi.hoisted(() => ({ android: true }));
 vi.mock('../lib/native', () => ({
-  isAndroid: true,
-  native: { connectionTest: vi.fn(), testInternet: vi.fn() },
+  get isAndroid() {
+    return platform.android;
+  },
+  native: {
+    connectionTest: vi.fn(),
+    testInternet: vi.fn(),
+    displayStatus: vi.fn(),
+    displayDiagnose: vi.fn(async () => {}),
+    displayDiagnoseStop: vi.fn(async () => {}),
+  },
 }));
 vi.mock('../lib/hub.svelte', () => ({ hub: { status: { state: 'running' } } }));
 vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn() } }));
@@ -24,6 +33,7 @@ afterEach(async () => {
   if (page) await unmount(page);
   page = undefined;
   document.body.innerHTML = '';
+  platform.android = true;
   vi.clearAllMocks();
 });
 
@@ -82,5 +92,54 @@ describe('Diagnostics checks', () => {
     finish({ viaProxy: '192.0.2.1', direct: '192.0.2.2' });
     await vi.waitFor(() => expect(button('通信テスト').disabled).toBe(false));
     expect(document.querySelector('.internet')!.textContent).toContain('192.0.2.1');
+  });
+});
+
+describe('Diagnostics of the extra screen', () => {
+  const screen = (more: Partial<DisplayStatus>): DisplayStatus => ({
+    supported: true,
+    diagnosable: true,
+    state: 'off',
+    message: '',
+    progress: 0,
+    joined: [],
+    diagnosis: 'off',
+    diagnosisError: '',
+    ...more,
+  });
+  const NAME = '拡張画面の診断';
+
+  it('starts only when pressed, can be stopped, and says how it ended', async () => {
+    platform.android = false;
+    let now = screen({});
+    vi.mocked(native.displayStatus).mockImplementation(async () => now);
+    open();
+    await vi.waitFor(() => expect(button(NAME).textContent?.trim()).toBe('開始'));
+    expect(result(NAME)).toBeUndefined();
+    expect(native.displayDiagnose).not.toHaveBeenCalled();
+
+    now = screen({ state: 'preparing', message: 'ffmpeg を準備中', diagnosis: 'preparing' });
+    button(NAME).click();
+    await vi.waitFor(() => expect(result(NAME)).toBe('ffmpeg を準備中'));
+    expect(native.displayDiagnose).toHaveBeenCalledOnce();
+    expect(button(NAME).textContent?.trim()).toBe('中止');
+
+    now = screen({ state: 'running', diagnosis: 'running' });
+    await vi.waitFor(() => expect(result(NAME)).toBe('診断中'), { timeout: 2000 });
+    button(NAME).click();
+    await vi.waitFor(() => expect(native.displayDiagnoseStop).toHaveBeenCalledOnce());
+
+    now = screen({ diagnosis: 'error', diagnosisError: 'デバイスとの接続が切れました' });
+    await vi.waitFor(() => expect(result(NAME)).toBe('デバイスとの接続が切れました'), { timeout: 2000 });
+    expect(button(NAME).textContent?.trim()).toBe('開始');
+  });
+
+  it('is not there on a PC that cannot diagnose', async () => {
+    platform.android = false;
+    vi.mocked(native.displayStatus).mockResolvedValue(screen({ diagnosable: false }));
+    open();
+    await vi.waitFor(() => expect(native.displayStatus).toHaveBeenCalled());
+    flushSync();
+    expect(document.body.textContent).not.toContain(NAME);
   });
 });

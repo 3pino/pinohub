@@ -1,6 +1,6 @@
 # 診断ログ
 
-最終更新: v0.3.16-beta.8
+最終更新: v0.3.19-beta.5
 
 不具合を調べるためのログと、そのレポート。画面は「設定」→「アプリについて」→「診断ログ」（PC・Android）。全アプリ共通の部品（tauri-kit の `tauri-plugin-diag`、app-kit-web の `diag`）を使い、Pinohub の分のみを足す。
 
@@ -10,6 +10,7 @@
 - 「サーバーに送信」（サーバーが設定済みで、受け付けるとき）: 3pino Works Server（`POST /pinohub/api/reports`）。送った本人のみが見られ、30 日で消える
 - 「保存」（PC。ダウンロードのフォルダに `pinohub-log-<日時>.txt`）・「共有」（Android）・「コピー」: サーバーに接続できないときも使える
 - 右上のゴミ箱: ログを削除する
+- Windows の PC の「拡張画面の診断」: 拡張画面の遅れを測る（[display.md](display.md#拡張画面の診断)）。「開始」を押したときのみ動き、「中止」で止まる。行には、準備の段階、「診断中」、「完了」、できなかった理由を出す。終わると、レポートを作り直す
 - Android の「通信テスト」「外部 IP アドレス」: レポートとは別のボタン。通信できないときは時間がかかるので、レポートを作るたびには実行しない。レポートには直近の結果と時刻が入る
   - 片方の確認中は、両方のボタンを押せない（レポートを作り直す間に終わった方の結果は、入らないため）
   - 「通信テスト」の行には、成功なら確認した対象（「直接接続: 成功」など）、失敗なら失敗した対象を出す（`NetProbe.summary`）。対象は次の 3 つ
@@ -60,7 +61,7 @@ PC で以前のフォルダのまま動いているとき（移行の失敗）�
 | アプリと状態（`context`） | OS、データの場所、`settings.jsonc` を読めるか、tailnet とサーバーの状態（ログインの URL は除く） | コアと関連アプリの版、データの場所、設定（認証キーは長さのみ）、VPN、定期ジョブ、サーバーの状態 |
 | `app.log` | 64 KiB | 64 KiB |
 | コアのログ | 今回 48、前回 16、標準エラー 16。管理者権限: 今回 32、前回 12、標準エラー 12・8 | 今回 48、前回 16、予期せず終わった回 12×3 |
-| ほかのログ | `display.log` 48、`display.prev.log` 16、`display-measure.log` 32（[display.md](display.md#測定)）、仮想ドライバー 16（デバッグの行を除く） | `native.log` と、その前の 1 本（各 128） |
+| ほかのログ | `display.log` 48、`display.prev.log` 16、`display-measure.log` 32（直近の診断の結果。[display.md](display.md#拡張画面の診断)）、仮想ドライバー 16（デバッグの行を除く） | `native.log` と、その前の 1 本（各 128） |
 | 追加の部分 | 「sync」（同期フォルダの状態と件数。名前とパスは入れない）、「extra screen」（`display/diagnose.rs`） | 端末の状態と終了の理由（tauri-kit）、コアの「Pinohub Clip」「config」「connection test」「device and networks」「external IP」「processes and memory」「status」「threads」、`crash_reports/` の新しい 3 件 |
 
 超えるときに削る順:

@@ -1,5 +1,6 @@
-//! The measurement of the extra screen's delay, which a beta takes by itself (development/display.md): what the
-//! device says back, its clock against this PC's, the statistics and the report. `measure_run` (Windows) takes it.
+//! The measurement of the extra screen's delay, which the user starts as 「拡張画面の診断」 (development/display.md):
+//! what the device says back, its clock against this PC's, the statistics and the report. `measure_run` (Windows)
+//! takes it.
 //!
 //! Times of this PC are microseconds after the start of the use (`*_us`); times of the device are its own
 //! monotonic clock in nanoseconds (`*_ns`). A time that includes only the device's clock needs no correction.
@@ -7,34 +8,8 @@
 use std::collections::HashMap;
 use std::fmt::Write;
 
-/// What is measured once on a PC. A change of what is measured gets the next number.
-pub const ROUND: u32 = 1;
-/// A measurement that did not finish is taken again at the next use, this many times in all.
-pub const ATTEMPTS: u32 = 3;
 /// A picture of at least this many bytes is one of the patch that the test screen paints, not one of the pointer.
 pub const PATCH_BYTES: usize = 2048;
-
-fn round_line() -> String {
-    format!("round {ROUND} attempt ")
-}
-
-fn done_line() -> String {
-    format!("done round {ROUND}")
-}
-
-/// The number of the attempt to make now, or none: only a beta (`X.Y.Z-beta.N`) measures, once, and `earlier` (the
-/// report of before, empty when there is none) says what was done.
-pub fn attempt_now(version: &str, earlier: &str) -> Option<u32> {
-    if !version.contains('-') || earlier.lines().any(|l| l == done_line()) {
-        return None;
-    }
-    let made = earlier
-        .lines()
-        .find_map(|l| l.strip_prefix(&round_line()))
-        .and_then(|rest| rest.split_whitespace().next()?.parse::<u32>().ok())
-        .unwrap_or(0);
-    (made < ATTEMPTS).then_some(made + 1)
-}
 
 fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
@@ -132,10 +107,22 @@ pub struct DeviceFrame {
     pub queued_ns: u64,
     /// The decoder gave it back.
     pub output_ns: u64,
-    /// The screen showed it (0: not said).
+    /// The screen showed it, as the device says it (0: not said).
     pub rendered_ns: u64,
     /// The pictures that were in the decoder when it gave this one back.
     pub held: u8,
+}
+
+impl DeviceFrame {
+    /// When the screen showed it (0: not said). Some devices say instead the time the picture was to be shown at,
+    /// which is not after it came out of the decoder.
+    pub fn shown_ns(&self) -> u64 {
+        if self.rendered_ns > self.output_ns {
+            self.rendered_ns
+        } else {
+            0
+        }
+    }
 }
 
 const DEVICE_FRAME_BYTES: usize = 4 + 8 * 4 + 1;
@@ -272,8 +259,6 @@ pub struct Frame {
     pub phase: Phase,
     pub bytes: usize,
     pub key: bool,
-    /// When ffmpeg took it from the screen, in milliseconds after its first one.
-    pub time_ms: u32,
     /// All of it had come from ffmpeg.
     pub out_us: u64,
     /// All of it was given to the connection.
@@ -374,12 +359,6 @@ impl Variant {
         }
     }
 
-    /// The device decoded at least half of the pictures.
-    pub fn shows(&self) -> bool {
-        let decoded = self.device.values().filter(|d| d.output_ns > 0).count();
-        !self.frames.is_empty() && decoded * 2 >= self.frames.len()
-    }
-
     pub fn tap_times(&self, clock: &Clock) -> Vec<TapTimes> {
         self.taps
             .iter()
@@ -402,8 +381,8 @@ impl Variant {
                 if let Some(d) = self.device.get(&frame.seq) {
                     times.send = Some((clock.pc_us(d.recv_ns) - frame.out_us as f64) / 1000.0);
                     times.decode = since_ms(d.output_ns, d.recv_ns);
-                    times.show = since_ms(d.rendered_ns, d.output_ns);
-                    times.total = since_ms(d.rendered_ns, tap.sent_ns);
+                    times.show = since_ms(d.shown_ns(), d.output_ns);
+                    times.total = since_ms(d.shown_ns(), tap.sent_ns);
                     times.decoded = since_ms(d.output_ns, tap.sent_ns);
                 }
                 times
@@ -464,7 +443,7 @@ impl Variant {
         let _ = writeln!(out, "    decode                {}", show(&decode));
         let on_screen: Vec<f64> = shown
             .iter()
-            .filter_map(|(_, d)| since_ms(d.rendered_ns, d.output_ns))
+            .filter_map(|(_, d)| since_ms(d.shown_ns(), d.output_ns))
             .collect();
         let _ = writeln!(out, "    show                  {}", show(&on_screen));
         let _ = writeln!(
@@ -473,7 +452,7 @@ impl Variant {
             shown.iter().map(|(_, d)| d.held).max().unwrap_or(0)
         );
         // The pictures that had left the PC and were not yet on the device's screen when the next one left
-        let done = |d: &DeviceFrame| clock.pc_us(d.rendered_ns.max(d.output_ns));
+        let done = |d: &DeviceFrame| clock.pc_us(d.shown_ns().max(d.output_ns));
         let waiting: Vec<f64> = shown
             .iter()
             .map(|(f, _)| {
@@ -484,19 +463,11 @@ impl Variant {
             })
             .collect();
         let _ = writeln!(out, "    sent and not shown yet {}", show(&waiting));
-        // ffmpeg tells when it took a picture: a picture that comes out later than the others waited in ffmpeg
-        let lag: Vec<f64> = frames
-            .iter()
-            .map(|f| f.out_us as f64 / 1000.0 - f64::from(f.time_ms))
-            .collect();
-        let least = lag.iter().copied().fold(f64::INFINITY, f64::min);
-        let late: Vec<f64> = lag.iter().map(|l| l - least).collect();
-        let _ = writeln!(out, "    waited in ffmpeg      {}", show(&late));
         let apart: Vec<f64> = frames
             .windows(2)
-            .map(|w| f64::from(w[1].time_ms.saturating_sub(w[0].time_ms)))
+            .map(|w| w[1].out_us.saturating_sub(w[0].out_us) as f64 / 1000.0)
             .collect();
-        let _ = writeln!(out, "    taken every           {}", show(&apart));
+        let _ = writeln!(out, "    came from ffmpeg every {}", show(&apart));
         out
     }
 
@@ -599,7 +570,6 @@ pub struct DrawTouch {
 /// The whole of one measurement.
 #[derive(Debug, Default)]
 pub struct Run {
-    pub attempt: u32,
     /// Facts about the PC and the device, one a line.
     pub header: Vec<String>,
     pub clock: Clock,
@@ -611,7 +581,6 @@ pub struct Run {
     pub draw: Option<Variant>,
     pub touches: Vec<DrawTouch>,
     pub notes: Vec<String>,
-    pub done: bool,
 }
 
 impl Run {
@@ -677,12 +646,15 @@ impl Run {
         let mut out = String::from("[link]\n");
         let c = &self.clock.calibrations;
         if let Some(first) = c.first() {
-            let drift = c.last().map_or(0.0, |l| l.offset_us - first.offset_us);
+            // The drift takes a second calibration
+            let drift = c[1..].last().map_or_else(
+                || "not known yet".to_string(),
+                |l| format!("{:.2} ms", (l.offset_us - first.offset_us) / 1000.0),
+            );
             let _ = writeln!(
                 out,
-                "  clock of the device: known to +-{:.2} ms; drift during the measurement {:.2} ms",
-                first.error_us / 1000.0,
-                drift / 1000.0
+                "  clock of the device: known to +-{:.2} ms; drift during the measurement {drift}",
+                first.error_us / 1000.0
             );
         }
         let idle: Vec<f64> = self.idle_rtt_us.iter().map(|r| r / 1000.0).collect();
@@ -702,10 +674,11 @@ impl Run {
             let up = median(&taps.iter().filter_map(|t| t.up).collect::<Vec<_>>());
             let send = median(&taps.iter().filter_map(|t| t.send).collect::<Vec<_>>());
             let total = median(&taps.iter().filter_map(|t| t.total).collect::<Vec<_>>());
-            if let (Some(up), Some(send), Some(total)) = (up, send, total) {
+            if let (Some(up), Some(send)) = (up, send) {
+                let of = total.map_or_else(String::new, |t| format!(" of {t:.1} ms"));
                 let _ = writeln!(
                     out,
-                    "  USB in the way of a tap now: up {up:.1} + send {send:.1} = {:.1} ms of {total:.1} ms",
+                    "  USB in the way of a tap now: up {up:.1} + send {send:.1} = {:.1} ms{of}",
                     up + send
                 );
             }
@@ -715,11 +688,7 @@ impl Run {
 
     /// The report: rows of the numbers first, the summary last (the diagnostic report takes the end of a file).
     pub fn report(&self, when: &str) -> String {
-        let mut out = format!(
-            "{}{} of the measurement, {when}\n",
-            round_line(),
-            self.attempt
-        );
+        let mut out = format!("diagnosis of the extra screen's delay, {when}\n");
         for v in self.variants.iter().chain(&self.draw) {
             v.raw(&mut out);
         }
@@ -734,9 +703,6 @@ impl Run {
         out.push_str(&self.draw_summary());
         for note in &self.notes {
             let _ = writeln!(out, "note: {note}");
-        }
-        if self.done {
-            let _ = writeln!(out, "{}", done_line());
         }
         out
     }
@@ -770,37 +736,6 @@ impl Run {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn a_beta_measures_once_and_a_few_times_when_it_does_not_finish() {
-        assert_eq!(attempt_now("0.3.19", ""), None);
-        assert_eq!(attempt_now("0.3.19-beta.2", ""), Some(1));
-        assert_eq!(
-            attempt_now("0.3.19-beta.2", "round 1 attempt 1 of x\n"),
-            Some(2)
-        );
-        assert_eq!(
-            attempt_now("0.3.19-beta.2", "round 1 attempt 3 of x\n"),
-            None
-        );
-        assert_eq!(
-            attempt_now("0.3.19-beta.2", "round 1 attempt 1 of x\ndone round 1\n"),
-            None
-        );
-        // Another round is another measurement
-        assert_eq!(
-            attempt_now("0.3.19-beta.2", "round 0 attempt 3 of x\ndone round 0\n"),
-            Some(1)
-        );
-        // What the report writes is what is read
-        let run = Run {
-            attempt: 2,
-            ..Run::default()
-        };
-        assert_eq!(attempt_now("0.3.19-beta.2", &run.report("now")), Some(3));
-        let run = Run { done: true, ..run };
-        assert_eq!(attempt_now("0.3.19-beta.2", &run.report("now")), None);
-    }
 
     fn pong(sent_us: u64, got_ns: u64, answered_ns: u64) -> Vec<u8> {
         [sent_us, got_ns, answered_ns]
@@ -955,7 +890,6 @@ mod tests {
             phase: Phase::Tap,
             bytes,
             key: false,
-            time_ms: seq * 10,
             out_us,
             written_us: out_us + 100,
         };
@@ -994,10 +928,8 @@ mod tests {
             }]
         );
         let run = Run {
-            attempt: 1,
             clock,
             variants: vec![v],
-            done: true,
             ..Run::default()
         };
         let report = run.report("now");
@@ -1009,8 +941,37 @@ mod tests {
             report.contains("up 2.0 + send 3.0 = 5.0 ms of 50.0 ms"),
             "{report}"
         );
-        assert!(report.ends_with("done round 1\n"));
+        assert!(
+            report.starts_with("diagnosis of the extra screen's delay, now\n"),
+            "{report}"
+        );
         assert!(run.short()[0].starts_with("measured [base]: total 50.0 ms"));
+    }
+
+    #[test]
+    fn a_time_of_showing_that_is_not_after_the_decoder_is_not_one() {
+        let (mut v, clock) = tapped();
+        // The time the picture was to be shown at, or the time it was handed over
+        for said in [33_333_000, 1_045_000_000] {
+            v.device.get_mut(&1).unwrap().rendered_ns = said;
+            let times = v.tap_times(&clock)[0];
+            assert_eq!((times.show, times.total), (None, None));
+            assert_eq!(times.decoded, Some(35.0));
+        }
+        let run = Run {
+            clock,
+            variants: vec![v],
+            ..Run::default()
+        };
+        let report = run.report("now");
+        assert!(
+            report.contains("USB in the way of a tap now: up 2.0 + send 3.0 = 5.0 ms\n"),
+            "{report}"
+        );
+        assert!(
+            report.contains("drift during the measurement not known yet"),
+            "{report}"
+        );
     }
 
     #[test]
@@ -1031,7 +992,6 @@ mod tests {
             phase: Phase::Cursor,
             bytes: 100,
             key: false,
-            time_ms: 0,
             out_us: 119_000,
             written_us: 119_100,
         });
@@ -1052,31 +1012,9 @@ mod tests {
                 phase: Phase::Stream,
                 bytes: 10_000,
                 key: seq == 0,
-                time_ms: seq * 10,
                 out_us: out,
                 written_us: out,
             });
-            let device_ns = (out + 1_000_000) * 1000;
-            v.device.insert(
-                seq,
-                DeviceFrame {
-                    seq,
-                    recv_ns: device_ns + 2_000_000,
-                    queued_ns: device_ns + 2_000_000,
-                    output_ns: device_ns + 20_000_000,
-                    rendered_ns: device_ns + 25_000_000,
-                    held: 0,
-                },
-            );
-        }
-        assert!(v.shows());
-        v.device.remove(&0);
-        v.device.remove(&1);
-        assert!(!v.shows());
-        v.device.insert(1, DeviceFrame::default());
-        assert!(!v.shows());
-        for seq in 0..2u32 {
-            let out = 100_000 + u64::from(seq) * 10_000;
             let device_ns = (out + 1_000_000) * 1000;
             v.device.insert(
                 seq,
@@ -1100,7 +1038,7 @@ mod tests {
             "{lines}"
         );
         assert!(
-            lines.contains("waited in ffmpeg      0.0 / 0.0 / 0.0 (n=3)"),
+            lines.contains("came from ffmpeg every 10.0 / 10.0 / 10.0 (n=2)"),
             "{lines}"
         );
         assert_eq!(v.stream_lines(Phase::Draw, &clock), "    no picture\n");

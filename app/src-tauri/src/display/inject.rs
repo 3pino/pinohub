@@ -46,7 +46,7 @@ mod platform {
     use crate::display::vdd::Monitor;
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::sync::Mutex;
-    use std::time::Duration;
+    use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_READY, POINT, RECT};
     use windows_sys::Win32::UI::HiDpi::{
         SetThreadDpiAwarenessContext, DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2,
@@ -145,6 +145,11 @@ mod platform {
 
     /// How often a finger that is down is told again (Windows ends one that is silent for about a second).
     const KEEP_ALIVE: Duration = Duration::from_millis(100);
+    /// Windows gives a window the finger that came down only with a frame after it, and not with one that follows
+    /// within 6 ms (measured; 8 ms is enough). So the finger is told again this long after it came down, or a
+    /// finger that does not move would not be there until the next `KEEP_ALIVE` or its lifting. Twice, for a wait
+    /// that ends early.
+    const AFTER_DOWN: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(20)];
     /// How many fingers Windows is asked to take at once.
     const MAX_CONTACTS: u32 = 10;
     /// Tries for a frame that came less than 0.1 ms after the one before (Windows says it is not ready), 1 ms apart.
@@ -205,8 +210,14 @@ mod platform {
         let _ = ready.send(Ok(()));
         let mut fingers = Fingers::default();
         let mut failures = 0u32;
+        // When the fingers are to be told again because one came down
+        let mut again: Vec<Instant> = Vec::new();
         loop {
-            let frame = match incoming.recv_timeout(KEEP_ALIVE) {
+            let wait = again.first().map_or(KEEP_ALIVE, |at| {
+                at.saturating_duration_since(Instant::now())
+                    .min(KEEP_ALIVE)
+            });
+            let frame = match incoming.recv_timeout(wait) {
                 Ok(Message::Touch(touch)) => fingers.handle(touch),
                 // The change of the monitor ends every touch (Windows does it); the state here follows
                 Ok(Message::Follow(now)) => {
@@ -222,6 +233,12 @@ mod platform {
                     return;
                 }
             };
+            // A frame sent now is late enough for the finger that came down before it
+            let now = Instant::now();
+            again.retain(|at| *at > now);
+            if frame.iter().any(|c| c.phase == Phase::Down) {
+                again = AFTER_DOWN.iter().map(|after| now + *after).collect();
+            }
             if frame.is_empty() {
                 continue;
             }

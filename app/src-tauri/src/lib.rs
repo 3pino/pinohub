@@ -155,6 +155,8 @@ pub fn run() {
             display::display_status,
             display::display_start,
             display::display_stop,
+            display::display_diagnose,
+            display::display_diagnose_stop,
             display::display_options,
             display::display_dialog_requested,
             server::server_status,

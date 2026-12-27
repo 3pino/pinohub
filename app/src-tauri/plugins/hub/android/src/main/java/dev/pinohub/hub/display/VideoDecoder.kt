@@ -16,13 +16,14 @@ import java.util.concurrent.atomic.AtomicInteger
  * decoded pictures to the surface. [onFirstPicture] is called (on the thread that hands them over) once the first
  * picture has been drawn.
  *
- * For the measurement: [lowLatencyKeys] asks for the chips' own low-latency modes, and [records] gets the times.
+ * [lowLatencyKeys] asks for the chips' own low-latency modes; a decoder that refuses them is made without (one that
+ * takes them and then fails is the caller's: [tookKeys], [stuck]). For the measurement, [records] gets the times.
  */
 class VideoDecoder(
     surface: Surface,
     width: Int,
     height: Int,
-    lowLatencyKeys: Boolean = false,
+    lowLatencyKeys: Boolean = true,
     private val records: PictureRecords? = null,
     private val onFirstPicture: () -> Unit = {},
 ) {

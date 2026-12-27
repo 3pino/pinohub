@@ -1,6 +1,6 @@
-//! Taking the measurement (`measure`, Windows) inside a use, before its own capture: the test screen on the virtual
-//! monitor (`canvas`), the captures of the settings that are compared, and what the device says back. Nothing of it
-//! runs when there is nothing to measure.
+//! Taking the measurement (`measure`, Windows) inside a use, in place of its own capture, when the user asks for
+//! it: the test screen on the virtual monitor (`canvas`), the captures of the settings that are compared, and what
+//! the device says back.
 
 use super::canvas::{Canvas, Command as Paint, Event};
 use super::encoder::Encoder;
@@ -10,7 +10,7 @@ use super::measure::{
 };
 use super::protocol::{self, tune, Pictures};
 use super::session::{blocking, start_capture, Capture, Said, Writer};
-use super::vdd;
+use super::{vdd, Diagnosed};
 use std::path::Path;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::time::{Duration, Instant};
@@ -46,36 +46,29 @@ pub(super) struct Context<'a> {
     pub heard: &'a AtomicU64,
     /// The task that reads from the device.
     pub reading: AbortHandle,
+    /// The user stopped it.
+    pub cancel: &'a AtomicBool,
 }
 
 pub(super) struct Taken {
-    /// The device turned or hid its screen, which ended the measurement: the use is to act on it.
+    pub outcome: Diagnosed,
+    /// The device turned or hid its screen, which ended the measurement (or turned it before the start): the use
+    /// is to act on it.
     pub saying: Option<Said>,
-    /// The monitor, back in the mode of the use.
-    pub monitor: Option<vdd::Monitor>,
 }
 
 /// What is compared: the first is what the use does without a measurement.
-fn settings(fps: u32) -> [Setting; 6] {
+fn settings(fps: u32, hz: u32) -> [Setting; 2] {
     const M: u8 = tune::MEASURING;
-    let setting = |name, capture_fps, hz, flags| Setting {
+    let setting = |name, flags| Setting {
         name,
-        capture_fps,
+        capture_fps: fps,
         hz,
         flags,
     };
     [
-        setting("now", fps, 60, M),
-        setting("capture twice as often", fps * 2, 60, M),
-        setting("monitor 120 Hz", fps, 120, M),
-        setting("decoder low latency", fps, 60, M | tune::DECODER_KEYS),
-        setting("screen at its highest Hz", fps, 60, M | tune::MAX_REFRESH),
-        setting(
-            "all",
-            fps * 2,
-            120,
-            M | tune::DECODER_KEYS | tune::MAX_REFRESH,
-        ),
+        setting("now", M),
+        setting("screen at its highest Hz", M | tune::MAX_REFRESH),
     ]
 }
 
@@ -150,7 +143,7 @@ impl Measurement<'_> {
     }
 
     fn over(&self) -> bool {
-        self.interrupted.is_some() || self.gone()
+        self.cx.cancel.load(Ordering::Relaxed) || self.interrupted.is_some() || self.gone()
     }
 
     // `&mut`: the future is sent between threads, which a shared borrow of the whole would not be
@@ -203,19 +196,18 @@ impl Measurement<'_> {
         }
     }
 
-    async fn send(&mut self, pictures: Vec<protocol::Picture>) {
+    async fn send(&mut self, pictures: Vec<Vec<u8>>) {
         for picture in pictures {
             let out_us = self.now();
-            if !self.write(&protocol::video(&picture.data)).await {
+            if !self.write(&protocol::video(&picture)).await {
                 return;
             }
             let written_us = self.now();
             let frame = Frame {
                 seq: self.seq,
                 phase: self.phase,
-                bytes: picture.data.len(),
-                key: measure::is_key(&picture.data),
-                time_ms: picture.time_ms,
+                bytes: picture.len(),
+                key: measure::is_key(&picture),
                 out_us,
                 written_us,
             };
@@ -299,7 +291,8 @@ impl Measurement<'_> {
                 }
             }
             Said::Visible(false) => self.stopped_by(saying),
-            Said::Visible(true) => {}
+            // `Again` is of a measurement before, whose capture the use had not started again yet: this one has its own
+            Said::Visible(true) | Said::Again => {}
         }
     }
 
@@ -424,14 +417,17 @@ impl Measurement<'_> {
         let monitor = self
             .start(
                 setting,
-                "反応の速さを測定中",
-                "画面に触れず、約 2 分お待ちください",
+                "診断中",
+                "画面に触れず、約 1 分お待ちください",
             )
             .await?;
         self.pump(Duration::from_millis(1500)).await;
 
         self.phase = Phase::Cursor;
         for i in 0..MOVES {
+            if self.over() {
+                return Ok(());
+            }
             let x = monitor.left + monitor.width / 4 + (i % 5) * monitor.width / 10;
             let y = monitor.top + monitor.height / 2 + (i / 5) * 40;
             self.paint(Paint::Pointer(Some((x, y))));
@@ -443,6 +439,9 @@ impl Measurement<'_> {
 
         self.phase = Phase::Tap;
         for _ in 0..TAPS {
+            if self.over() {
+                return Ok(());
+            }
             self.write(&protocol::measure_tap(32768, 32768)).await;
             self.pump(Duration::from_millis(250)).await;
         }
@@ -453,6 +452,9 @@ impl Measurement<'_> {
         self.paint(Paint::Animate(true));
         let (cpu, since) = (cpu_time(self.capture.as_ref()), Instant::now());
         for _ in 0..STREAM_QUESTIONS {
+            if self.over() {
+                return Ok(());
+            }
             let sent = self.now();
             self.write(&protocol::sync(sent)).await;
             self.pump(QUESTION_EVERY).await;
@@ -467,7 +469,7 @@ impl Measurement<'_> {
         Ok(())
     }
 
-    /// The user draws: the touches of a person, taken both ways in turn.
+    /// The user draws: the touches of a person, taken both ways (at once, and with the screen's refresh) in turn.
     async fn draw(&mut self, setting: Setting) -> Result<(), String> {
         let setting = Setting {
             name: "draw",
@@ -497,7 +499,7 @@ impl Measurement<'_> {
         self.calibrate().await;
         self.run.idle_rtt_us = self.pongs.iter().map(Exchange::rtt_us).collect();
         self.line_speed().await;
-        let settings = settings(self.cx.fps);
+        let settings = settings(self.cx.fps, self.cx.mode.hz);
         for setting in settings {
             if self.over() {
                 return;
@@ -514,33 +516,27 @@ impl Measurement<'_> {
             return;
         }
         self.calibrate().await;
-        // With all of them when that showed pictures, or the user would draw on a screen that stays still
-        let all = settings[settings.len() - 1];
-        let worked = self
-            .run
-            .variants
-            .iter()
-            .any(|v| v.setting == all && v.shows());
-        if let Err(why) = self.draw(if worked { all } else { settings[0] }).await {
+        if let Err(why) = self.draw(settings[0]).await {
             self.run.notes.push(format!("[draw] {why}"));
         }
-        // Told while the capture still shows it on the device
+        // Everything is written before the end is told: a report made at once has it
         self.phase = Phase::Settle;
         self.paint(Paint::Draw(false));
-        self.paint(Paint::Text(
-            "測定が完了しました".into(),
-            "PC の「診断ログ」を送ってください".into(),
-        ));
-        self.pump(Duration::from_secs(6)).await;
-        self.stop().await;
-        self.run.draw = self.current.take();
+        self.pump(Duration::from_millis(700)).await;
+        // The device sends what it has of the pictures when it is asked for the time
         self.calibrate().await;
-        // Made again the next time when nothing of the use could be followed to the device
-        self.run.done = !self.over() && self.run.measured();
+        self.run.draw = self.current.take();
+        save(&self.run);
+        if !self.over() && self.run.measured() {
+            // Told while the capture still shows it on the device
+            self.paint(Paint::Text("診断が完了しました".into(), String::new()));
+            self.pump(Duration::from_secs(4)).await;
+        }
+        self.stop().await;
     }
 
     /// The use as it was: the monitor in its mode, and the device doing as it does.
-    async fn restore(&mut self, mode: vdd::Mode) -> Option<vdd::Monitor> {
+    async fn restore(&mut self, mode: vdd::Mode) {
         if let Some(mut capture) = self.capture.take() {
             let _ = capture.child.kill().await;
         }
@@ -548,34 +544,28 @@ impl Measurement<'_> {
         self.canvas = None;
         self.write(&protocol::measure_tune(0, 0)).await;
         match blocking(move || vdd::turn(mode)).await {
-            Ok(Ok(monitor)) => {
-                self.cx.input.follow(&monitor);
-                Some(monitor)
-            }
-            Ok(Err(why)) | Err(why) => {
-                self.run.notes.push(format!("the monitor: {why}"));
-                None
-            }
+            Ok(Ok(monitor)) => self.cx.input.follow(&monitor),
+            Ok(Err(why)) | Err(why) => self.run.notes.push(format!("the monitor: {why}")),
         }
     }
 }
 
-/// Takes the measurement (the `attempt`-th time on this PC) and leaves the use as it was.
-pub(super) async fn run(cx: Context<'_>, attempt: u32) -> Taken {
+/// Takes the measurement and leaves the use as it was.
+pub(super) async fn run(cx: Context<'_>) -> Taken {
     cx.open.store(false, Ordering::Relaxed);
     let header = vec![format!(
-        "pc: Pinohub {}, {:?}, monitor {}x{}, {} fps",
+        "pc: Pinohub {}, {:?}, monitor {}x{} at {} Hz, {} fps",
         env!("CARGO_PKG_VERSION"),
         cx.encoder,
         cx.mode.width,
         cx.mode.height,
+        cx.mode.hz,
         cx.fps
     )];
     let mode = cx.mode;
     let mut measurement = Measurement {
         cx,
         run: Run {
-            attempt,
             header,
             ..Run::default()
         },
@@ -592,24 +582,34 @@ pub(super) async fn run(cx: Context<'_>, attempt: u32) -> Taken {
         turned: None,
         interrupted: None,
     };
-    super::log::line(&format!("measurement starts (time {attempt} on this PC)"));
-    // Written at the start too: a measurement that takes the app with it counts as made
-    save(&measurement.run);
+    super::log::line("the measurement starts");
     measurement.all().await;
+    let outcome = if measurement.cx.cancel.load(Ordering::Relaxed) {
+        measurement.run.notes.push("stopped by the user".into());
+        Diagnosed::Cancelled
+    } else if measurement.interrupted.is_some() {
+        Diagnosed::Failed("デバイスの画面が切り替わりました")
+    } else if measurement.gone() {
+        Diagnosed::Failed("デバイスとの接続が切れました")
+    } else if !measurement.run.measured() {
+        Diagnosed::Failed("診断できませんでした")
+    } else {
+        Diagnosed::Done
+    };
     // The mode the use has: a turn that was followed is told to the use, which turns the monitor again
-    let monitor = measurement.restore(mode).await;
+    measurement.restore(mode).await;
     measurement.cx.open.store(true, Ordering::Relaxed);
     save(&measurement.run);
     for line in measurement.run.short() {
         super::log::line(&line);
     }
-    super::log::line(if measurement.run.done {
-        "the measurement is complete"
-    } else {
-        "the measurement stopped before its end"
+    super::log::line(&match outcome {
+        Diagnosed::Failed(why) => format!("the measurement has no result: {why}"),
+        Diagnosed::Cancelled => "the measurement was stopped".to_string(),
+        _ => "the measurement is complete".to_string(),
     });
     Taken {
+        outcome,
         saying: measurement.interrupted.or(measurement.turned),
-        monitor,
     }
 }

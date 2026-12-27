@@ -61,7 +61,6 @@ object DisplayProtocol {
     sealed class Measure {
         data class Tune(val flags: Int, val generation: Int) : Measure() {
             val measuring get() = flags and 1 != 0
-            val decoderKeys get() = flags and 2 != 0
             val maxRefresh get() = flags and 4 != 0
             val alternateUnbuffered get() = flags and 8 != 0
         }
