@@ -364,6 +364,7 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 - **権限が無い間**: 何も読まず、送らず、変えない（「権限が必要」）。印と通知は権限の仕組み（[permissions.md](permissions.md)）が出す。
 - **置き場所**: 共有ストレージと SD カードの中。ストレージ全体、`Android/data`・`Android/obb`、アプリのフォルダ、`.3pino-works` は追加できない。ダウンロードの初期値は `Documents/<名前>`。
 - **対象外の初期値**: PC と同じものに、`.pending-*`・`.trashed-*`（MediaStore の作りかけとゴミ箱）を加える。
+- **ファイルはそのまま**: カメラの HEVC・HDR の動画を変換して渡されないよう、対応する形式を宣言する（`res/xml/pinohub_media_capabilities.xml`）。写真の位置情報は「すべてのファイルへのアクセス」があれば削られない。
 - **空き容量**: PC と同じく、受け取るファイルのほかに 1 GiB の空きが無い場合は、受け取らない。SD カード（内部ストレージの外）は、Android の動作に使わないので、残さない。
 - **通知**: PC と同じ（競合、確認待ち、停止）。チャンネル「Sync」。常駐の通知は増やさない。
 - **画面の更新**: イベントが無いため、画面を表示していて同期フォルダがある間は、状態を読み直す。
@@ -409,6 +410,10 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 | リンク | `links_are_not_followed` |
 | 不正なパス | `bad_paths_are_refused` |
 | 全体 | `random_operations`（種ごとに 1,000 回） |
+| 権限が無い間（Android） | `a_held_folder_sends_and_deletes_nothing` |
+| 大きさと日時を保った書き換え | `a_rewrite_with_the_same_time_is_sent` |
+
+Android 側は、`app/src-tauri/src/sync/tests.rs`（`a_held_folder_says_so_and_goes_on_later`）と、`plugins/hub` の `sync/SyncTest.kt`・`core/CoreMethodsTest.kt`。エミュレーターでは、リリースに無い x86_64 のコア（`core/build.sh` の `android/amd64`）が要る（arm64 のコアは、変換では動かない）。
 
 ### 実サーバーで同じ試験を実行する
 
