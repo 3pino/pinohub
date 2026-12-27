@@ -19,6 +19,7 @@
   import SyncConflicts from './SyncConflicts.svelte';
   import SyncDiff from './SyncDiff.svelte';
   import SyncEntry from './SyncEntry.svelte';
+  import SyncFileList from './SyncFileList.svelte';
   import SyncExclude from './SyncExclude.svelte';
   import SyncFolderPage from './SyncFolderPage.svelte';
   import SyncHistory from './SyncHistory.svelte';
@@ -137,6 +138,8 @@
       <SyncProblems {folder} />
     {:else if page.name === 'history'}
       <SyncHistory {folder} />
+    {:else if page.name === 'files'}
+      <SyncFileList {folder} />
     {:else if page.name === 'change'}
       <SyncEntry {folder} change={page.change} />
     {:else if page.name === 'diff'}

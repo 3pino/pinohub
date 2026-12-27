@@ -2,7 +2,7 @@
 //! runs and nothing is asked of the server by itself while there is no folder. Every call here may block; Tauri is not
 //! used here (mod.rs).
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::fs;
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
@@ -17,6 +17,7 @@ use pinohub_sync_core::protocol::api::{
     RevertResponse, UpdateFolder,
 };
 use pinohub_sync_core::protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
+use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_core::protocol::{
     path as names, rules, Author, Change, ChangeCounts, ChangeKind, ChangedFile, ConflictPolicy,
     Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
@@ -82,6 +83,24 @@ struct Folder {
     interrupt: Mutex<Interrupt>,
     /// Its cycles were asked to end, until [`SyncHost::resume`].
     quiesced: AtomicBool,
+    /// When something was last sent (Unix ms), and how much since a pause.
+    sent: Mutex<(i64, u64)>,
+}
+
+impl Folder {
+    /// Adds what a cycle sent to what was sent lately, as the server's history puts sends which
+    /// are close in time into one entry, and returns how many that is.
+    fn sent_lately(&self, count: u64, now: i64) -> u64 {
+        let mut sent = lock(&self.sent);
+        let (at, total) = *sent;
+        let total = if now.saturating_sub(at) <= APPEND_SYNC_MS {
+            total.saturating_add(count)
+        } else {
+            count
+        };
+        *sent = (now, total);
+        total
+    }
 }
 
 struct Inner {
@@ -198,6 +217,8 @@ pub(crate) struct ChangeView {
     pub files: u64,
     /// For an undo and for putting back: when the entry which it took back was made.
     pub target_ms: Option<i64>,
+    /// The folder cannot be put back to right after it (see `Change::gap_after`).
+    pub gap_after: bool,
 }
 
 /// A page of the history, the newest first.
@@ -241,6 +262,17 @@ pub(crate) enum Compare {
     },
     /// Neither: their sizes are all there is to show.
     Other,
+}
+
+/// A file of a folder, by when it last changed.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct ListedFile {
+    pub path: String,
+    pub at_ms: i64,
+    pub deleted: bool,
+    #[serde(flatten)]
+    pub who: Who,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -621,6 +653,7 @@ impl Inner {
             runner: Mutex::new(None),
             interrupt: Mutex::default(),
             quiesced: AtomicBool::new(false),
+            sent: Mutex::default(),
         })
     }
 
@@ -749,10 +782,10 @@ impl Inner {
             }
         }
         // The server tells the other devices of a large change; this one asks, to show it too
-        let sent_much = result.as_ref().is_ok_and(|r| {
-            u64::from(r.uploaded) + u64::from(r.deleted_remote) >= rules::LARGE_CHANGE
+        let sent = result.as_ref().map_or(0, |r| {
+            u64::from(r.uploaded) + u64::from(r.deleted_remote)
         });
-        if sent_much {
+        if sent > 0 && folder.sent_lately(sent, now_ms()) >= rules::LARGE_CHANGE {
             if let Ok(folders) = folder.remote.folders() {
                 if let Some(info) = folders.into_iter().find(|f| f.id == folder.id) {
                     lock(&folder.remote.heard).folder = Some(info);
@@ -1887,7 +1920,57 @@ impl SyncHost {
             path: change.path,
             files: change.files,
             target_ms: change.target_ms,
+            gap_after: change.gap_after,
         }
+    }
+
+    /// The files of a folder, the last changed first, to reach the versions of each: also of what
+    /// changed before the server kept a history, and of what is in the versions only.
+    pub fn listed_files(&self, id: &str) -> Result<Vec<ListedFile>, String> {
+        let folder = self.folder(id)?;
+        let mut files = Vec::new();
+        let mut since = 0;
+        loop {
+            let query = ChangesQuery {
+                since,
+                ..ChangesQuery::default()
+            };
+            let response = folder
+                .remote
+                .changes(id, &query)
+                .map_err(|e| error_text(&e))?;
+            files.extend(
+                response
+                    .changes
+                    .into_iter()
+                    .filter(|e| matches!(e.kind, EntryKind::File | EntryKind::Deleted)),
+            );
+            if !response.more || response.next <= since {
+                break;
+            }
+            since = response.next;
+        }
+        // A deleted folder is not a file: leave out the deletions which others are under
+        let parents: HashSet<String> = files
+            .iter()
+            .flat_map(|e| {
+                e.path
+                    .match_indices('/')
+                    .map(|(at, _)| e.path[..at].to_owned())
+            })
+            .collect();
+        files.retain(|e| e.is_live() || !parents.contains(&e.path));
+        // All of them: a file which is not listed cannot have its versions brought back
+        files.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
+        Ok(files
+            .into_iter()
+            .map(|e| ListedFile {
+                who: who(&e.author, &self.inner.options.device),
+                deleted: !e.is_live(),
+                path: e.path,
+                at_ms: e.at_ms,
+            })
+            .collect())
     }
 
     /// A page of the history, the newest first. `before`: the `next` of the page of the newer ones.

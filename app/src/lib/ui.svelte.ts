@@ -15,6 +15,7 @@ export type SyncPage =
   | { name: 'conflict'; id: string; conflict: string }
   | { name: 'problems'; id: string }
   | { name: 'history'; id: string }
+  | { name: 'files'; id: string }
   | { name: 'change'; id: string; change: string }
   | { name: 'diff'; id: string; entry: HistoryEntry; file: ChangedFile }
   | { name: 'versions'; id: string; path: string };

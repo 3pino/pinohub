@@ -155,6 +155,7 @@ describe('entryTitle', () => {
     path: 'a.md',
     files: 1,
     targetMs: null,
+    gapAfter: false,
   };
   const at = new Date(2026, 11, 25, 23, 10).getTime();
   const now = new Date(2026, 11, 27).getTime();

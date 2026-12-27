@@ -471,6 +471,52 @@ fn a_large_change_is_listed_and_told_once() {
     eventually("back", || holds(&root.join("0.txt"), "0"));
 }
 
+/// Also without the history of entries, the versions of every file are reached from the list of files.
+#[test]
+fn files_are_listed_by_their_last_change() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::create_dir(root.join("dir")).unwrap();
+    fs::write(root.join("dir/a.txt"), "a").unwrap();
+    fs::write(root.join("b.txt"), "b").unwrap();
+    let id = pc.add(&root, "work");
+    fs::write(root.join("b.txt"), "b2").unwrap();
+    fs::remove_dir_all(root.join("dir")).unwrap();
+    pc.host().sync_now(None);
+    eventually("sent", || on_server(&server, &id).len() == 1);
+
+    let files = pc.host().listed_files(&id).unwrap();
+    let listed: Vec<(&str, bool)> = files.iter().map(|f| (f.path.as_str(), f.deleted)).collect();
+    // the deleted folder is not a file
+    assert_eq!(listed.len(), 2, "{listed:?}");
+    assert!(listed.contains(&("b.txt", false)) && listed.contains(&("dir/a.txt", true)));
+    assert!(files[0].at_ms >= files[1].at_ms);
+}
+
+/// A large change which goes in several sends is shown on the device which sent it, too.
+#[test]
+fn a_large_change_sent_in_parts_is_shown_to_the_sender() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    for n in 0..45 {
+        fs::write(root.join(format!("{n}.txt")), format!("{n}")).unwrap();
+    }
+    let id = pc.add(&root, "work");
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
+    for half in [0..20, 20..40] {
+        for n in half {
+            fs::remove_file(root.join(format!("{n}.txt"))).unwrap();
+        }
+        let left = on_server(&server, &id).len() - 20;
+        pc.host().sync_now(None);
+        eventually("sent", || on_server(&server, &id).len() == left);
+    }
+    let view = pc.until("listed", |f| !f.large.is_empty());
+    assert_eq!(view.large[0].deleted, 40);
+}
+
 #[test]
 fn pause_and_a_restart_keep_the_folder() {
     let server = HttpMemoryServer::start();

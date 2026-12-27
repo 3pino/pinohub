@@ -1270,16 +1270,15 @@ impl Engine {
                 Action::DeleteLocalFile { path, hash } => {
                     self.check_interrupt()?;
                     self.check_folder()?;
+                    // before the file goes: see `receive`
+                    self.db.forget_cached(path)?;
                     match self.local().remove_file(path, hash) {
                         Ok(Some(trashed)) => {
                             self.db.remove_base(path)?;
                             report.deleted_local += 1;
                             sources.insert(hash.clone(), trashed);
                         }
-                        Ok(None) => {
-                            self.db.forget_cached(path)?;
-                            report.pending += 1;
-                        }
+                        Ok(None) => report.pending += 1,
                         Err(e) => self.refused(path, e, report)?,
                     }
                 }
@@ -1425,6 +1424,10 @@ impl Engine {
             discard_temporary();
             return Err(stop);
         }
+        // What was read here before is not of the file which comes: on Windows it can show the
+        // same size and times, as it gets the creation time of the one it replaces. Forgotten
+        // first, so that a process which stops in between does not keep it either.
+        self.db.forget_cached(path)?;
         let installed = match &wanted.expected {
             None => self.local().install_new(&temporary, path),
             Some(expected) => self.local().replace(&temporary, path, expected),
@@ -1439,7 +1442,6 @@ impl Engine {
             // Something else is there now: the next cycle compares again.
             Ok(false) => {
                 discard_temporary();
-                self.db.forget_cached(path)?;
                 report.pending += 1;
             }
             Err(e) => {

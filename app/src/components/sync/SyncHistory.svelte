@@ -1,10 +1,12 @@
 <!-- The history of a folder, by day: one entry for each time something changed; each leads to its files. -->
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
+  import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
+  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
   import { clockTime, dayText, entryTitle, entryWho, type HistoryEntry, type SyncFolder } from '../../lib/sync';
@@ -46,6 +48,9 @@
 </script>
 
 <Page title="履歴" onback={() => ui.closeSyncPage()}>
+  <!-- also what no entry has: changes of before the history, and what is in the versions only -->
+  <SettingRow name="ファイルの版" icon={FileText} onclick={() => ui.openSyncPage({ name: 'files', id: folder.id })} />
+
   {#if error}
     <p class="error-text selectable">{error}</p>
   {:else if !entries}

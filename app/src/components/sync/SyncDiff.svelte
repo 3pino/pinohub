@@ -1,4 +1,5 @@
-<!-- One file of an entry of the history: what it was before and after, and putting it back to before. -->
+<!-- One file of an entry of the history: what it was before and after, and putting it back to before (an added
+  one: deleting it). -->
 <script lang="ts">
   import History from '@lucide/svelte/icons/rotate-ccw-clock';
   import { onMount } from 'svelte';
@@ -32,6 +33,9 @@
   // A move without a new content has nothing to compare
   const same = $derived(file.before !== undefined && file.before.hash === file.after?.hash);
   const rows = $derived(shown?.kind === 'text' ? diffRows(shown.before, shown.after) : []);
+  const added = $derived(file.action === 'added');
+  // one which came and went within the entry has nothing to go back to: it is in its versions
+  const restorable = $derived(file.before !== undefined || file.after !== undefined);
 
   const sizes = $derived(
     [
@@ -51,11 +55,18 @@
 
   async function restore() {
     busy = true;
-    await revertChange(folder.id, entry.id, 'file', file.path, () => ({
-      title: `${fileName(file.path)} を復元しますか？`,
-      okLabel: '復元',
-      done: '復元しました',
-    }));
+    const name = fileName(file.path);
+    await revertChange(folder.id, entry.id, 'file', file.path, () =>
+      added
+        ? {
+            title: `${name} を削除しますか？`,
+            okLabel: '削除',
+            done: '削除しました',
+            deletes: true,
+            nothing: '削除するファイルがありません',
+          }
+        : { title: `${name} を復元しますか？`, okLabel: '復元', done: '復元しました' },
+    );
     busy = false;
   }
 
@@ -64,7 +75,9 @@
 
 <Page title={fileName(file.path)} onback={() => ui.closeSyncPage()}>
   {#snippet actions()}
-    <Button {busy} onclick={restore}>復元</Button>
+    {#if restorable}
+      <Button {busy} onclick={restore}>{added ? '削除' : '復元'}</Button>
+    {/if}
   {/snippet}
 
   <div class="about">

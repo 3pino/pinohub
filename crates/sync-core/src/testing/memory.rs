@@ -129,6 +129,7 @@ impl Record {
             path: summary.path,
             files: summary.files,
             target_ms: self.target_ms,
+            gap_after: false,
         })
     }
 }
@@ -364,11 +365,16 @@ impl Folder {
 
     fn large_changes(&self) -> Vec<Change> {
         let since = now_ms() - history::NOTICE_MS;
-        let entries = self.changes.iter().filter(|r| history::told(r.kind));
+        let large = |r: &Record| history::summary(&r.items()).large;
+        let entries = self.changes.iter().enumerate().filter(|(at, r)| {
+            let mut sends = self.sends.iter().filter(|s| s.part_of == Some(*at));
+            history::told(r.kind, sends.any(large))
+        });
         let mut told: Vec<&Record> = entries
+            .map(|(_, r)| r)
             .chain(&self.sends)
             .filter(|r| !r.reverted && r.at_ms >= since)
-            .filter(|r| history::summary(&r.items()).large)
+            .filter(|r| large(r))
             .collect();
         told.sort_by_key(|r| std::cmp::Reverse(r.n));
         told.into_iter().filter_map(Record::change).collect()
@@ -494,10 +500,12 @@ impl Folder {
         possible
     }
 
+    /// The files which the folder synchronises.
     fn file_count(&self) -> u64 {
+        let excludes = Excludes::of(&self.settings).expect("a checked list");
         self.entries
             .values()
-            .filter(|e| e.kind == EntryKind::File)
+            .filter(|e| e.kind == EntryKind::File && !excludes.is_excluded(&e.path, false))
             .count() as u64
     }
 
@@ -629,11 +637,16 @@ impl Folder {
             .filter(|(_, e)| e.is_live())
             .map(|(p, e)| (p.clone(), e.clone()))
             .collect();
-        let plan = history::plan(request.mode, request.path.as_deref(), &items, &current);
+        let excludes = Excludes::of(&self.settings).expect("a checked list");
+        let mode = request.mode;
+        let only = request.path.as_deref();
+        let plan = history::plan(mode, only, &items, &current, &excludes);
         let mut response = RevertResponse {
             reverted: plan.reverted,
             skipped: plan.skipped,
             failed: 0,
+            removed: plan.removed,
+            later: plan.later,
         };
         if request.preview {
             return Ok(response);

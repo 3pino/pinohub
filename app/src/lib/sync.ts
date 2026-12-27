@@ -218,6 +218,10 @@ export interface RevertResult {
   /** Those left as they are because they changed since. */
   skipped: number;
   failed: number;
+  /** Files which are (would be) taken away. */
+  removed: number;
+  /** Of one file: 1 when it changed again after the entry. */
+  later: number;
 }
 
 export interface Who {
@@ -246,6 +250,8 @@ export interface HistoryEntry extends Who {
   files: number;
   /** For an undo and for putting back: when the entry which it took back was made. */
   targetMs: number | null;
+  /** Later changes are in no entry: the folder cannot be put back to right after it. */
+  gapAfter: boolean;
 }
 
 export interface HistoryPage {
@@ -281,6 +287,13 @@ export interface EntryFiles {
 
 /** The two sides of a changed file; null: there was no file. `image`: `data:` URLs. */
 export type Compare = { kind: 'text' | 'image'; before: string | null; after: string | null } | { kind: 'other' };
+
+/** A file of a folder, by when it last changed. */
+export interface ListedFile extends Who {
+  path: string;
+  atMs: number;
+  deleted: boolean;
+}
 
 export interface SyncVersion extends Who {
   version: string;

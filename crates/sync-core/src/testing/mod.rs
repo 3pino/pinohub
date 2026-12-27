@@ -30,6 +30,11 @@ use pinohub_sync_protocol::{
 
 pub use http_server::HttpMemoryServer;
 
+/// Until dropped, the engines of this thread tell files apart only by what Windows tells of them.
+pub fn as_on_windows() -> impl Drop {
+    crate::fsutil::as_windows::begin()
+}
+
 use crate::remote::{Remote, RemoteResult};
 use crate::{Engine, EngineConfig, HttpRemote, Status, Step, SyncReport};
 
@@ -661,6 +666,9 @@ macro_rules! sync_scenarios {
             lost_requests_and_answers,
             choices_keep_names_apart,
             permissions_are_kept,
+            a_received_file_is_read_again,
+            taking_back_leaves_what_is_excluded,
+            an_emptied_folder_with_left_out_files_waits,
             join_choice_decides_what_differs,
             undo_leaves_later_edits,
             cycles_end_between_files,

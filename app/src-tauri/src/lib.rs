@@ -197,6 +197,7 @@ pub fn run() {
             sync::sync_conflicts,
             sync::sync_conflict,
             sync::sync_resolve,
+            sync::sync_files,
             sync::sync_changes,
             sync::sync_change,
             sync::sync_compare,

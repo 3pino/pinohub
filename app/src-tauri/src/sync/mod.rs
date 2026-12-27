@@ -28,7 +28,7 @@ use tauri_kit::app_paths;
 
 use self::host::{
     Affected, ChangeFiles, ChangePage, Check, Chosen, Compare, ConflictDetail, ConflictSummary,
-    ExcludeLists, Options, ServerView, SideRef, SyncHost, Versions,
+    ExcludeLists, ListedFile, Options, ServerView, SideRef, SyncHost, Versions,
 };
 use self::news::Told;
 use self::remote::{lock, Server};
@@ -599,6 +599,11 @@ pub async fn sync_resolve(
         host.resolve(&id, &conflict, choice, current_version)
     })
     .await
+}
+
+#[tauri::command]
+pub async fn sync_files(sync: State<'_, SyncApp>, id: String) -> Result<Vec<ListedFile>, String> {
+    blocking(sync, move |host| host.listed_files(&id)).await
 }
 
 #[tauri::command]

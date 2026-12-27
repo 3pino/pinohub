@@ -19,6 +19,7 @@ import type {
   EntryFiles,
   FileContent,
   HistoryPage,
+  ListedFile,
   SyncCheck,
   SyncProblem,
   SyncVersions,
@@ -534,6 +535,7 @@ export const native = {
   syncConflict: (id: string, conflict: string) => call<ConflictDetail>('sync_conflict', { id, conflict }),
   syncResolve: (id: string, conflict: string, choice: ConflictChoice, currentVersion: string | null) =>
     call<void>('sync_resolve', { id, conflict, choice, currentVersion }),
+  syncFiles: (id: string) => call<ListedFile[]>('sync_files', { id }),
   syncChanges: (id: string, before: string | null) => call<HistoryPage>('sync_changes', { id, before }),
   syncChange: (id: string, change: string, after: string | null) =>
     call<EntryFiles>('sync_change', { id, change, after }),

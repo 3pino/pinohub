@@ -6,6 +6,7 @@ import { native } from '../../lib/native';
 import { sync } from '../../lib/syncState.svelte';
 import { ui } from '../../lib/ui.svelte';
 import type {
+  ChangedFile,
   Confirm,
   Device,
   HistoryEntry,
@@ -35,6 +36,7 @@ vi.mock('../../lib/native', () => ({
     syncRevert: vi.fn(async () => true),
     syncRevertChange: vi.fn(),
     syncCloseLarge: vi.fn(async () => {}),
+    syncFiles: vi.fn(),
     syncChanges: vi.fn(),
     syncChange: vi.fn(),
     syncCompare: vi.fn(),
@@ -225,7 +227,7 @@ describe('the sync screen', () => {
         large: [{ id: 'c1', who: { device: 'MINI-S', thisDevice: false }, atMs: 0, deleted: 312, changed: 0 }],
       }),
     ];
-    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 312, skipped: 1, failed: 0 });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 312, skipped: 1, failed: 0, removed: 0, later: 0 });
     const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
     const told = vi.spyOn(ui, 'toast');
     await open();
@@ -408,6 +410,7 @@ describe('the sync screen', () => {
     path: 'a.md',
     files: 1,
     targetMs: null,
+    gapAfter: false,
     ...over,
   });
 
@@ -445,7 +448,7 @@ describe('the sync screen', () => {
       next: null,
     });
     vi.mocked(native.syncCompare).mockResolvedValue({ kind: 'text', before: 't\nroom B\n', after: 't\nonline\n' });
-    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 1, skipped: 0, failed: 0 });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 1, skipped: 0, failed: 0, removed: 0, later: 0 });
     vi.spyOn(ui, 'confirm').mockResolvedValue(true);
     ui.syncPages = [{ name: 'history', id: 'f' }];
     await open();
@@ -466,7 +469,7 @@ describe('the sync screen', () => {
     view = { attention: 0, unreadable: false, folders: [folder()] };
     vi.mocked(native.syncChanges).mockResolvedValue({ changes: [entry()], next: null });
     vi.mocked(native.syncChange).mockResolvedValue({ change: entry(), files: [], next: null });
-    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 3, skipped: 1, failed: 0 });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 3, skipped: 1, failed: 0, removed: 2, later: 0 });
     const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
     ui.syncPages = [
       { name: 'history', id: 'f' },
@@ -479,10 +482,83 @@ describe('the sync screen', () => {
     expect(asked).toHaveBeenCalledWith(
       expect.objectContaining({
         title: expect.stringContaining('の変更 3 件を取り消しますか？'),
-        body: '後で変更された 1 件は除きます。',
+        body: '2 件を削除します。後で変更された 1 件は除きます。',
       }),
     );
     expect(native.syncRevertChange).toHaveBeenLastCalledWith('f', 'c1', 'undo', null, false);
+  });
+
+  const diffOf = (file: ChangedFile) => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncCompare).mockResolvedValue({ kind: 'other' });
+    ui.syncPages = [{ name: 'diff', id: 'f', entry: entry(), file }];
+  };
+
+  it('says before restoring a file that it deletes, and that later changes go', async () => {
+    diffOf({ path: 'dir/new.md', action: 'moved', dir: false, from: 'old.md', before: { hash: 'h1', size: 1 }, after: { hash: 'h1', size: 1 } });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 1, skipped: 0, failed: 0, removed: 1, later: 1 });
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(false);
+    await open();
+    press('復元');
+    await vi.waitFor(() =>
+      expect(asked).toHaveBeenCalledWith({
+        title: 'new.md を復元しますか？',
+        body: '1 件を削除します。後の変更があります。',
+        okLabel: '復元',
+      }),
+    );
+    expect(native.syncRevertChange).toHaveBeenCalledTimes(1);
+  });
+
+  it('calls it 「削除」 for a file which the entry added', async () => {
+    diffOf({ path: 'a.md', action: 'added', dir: false, after: { hash: 'h2', size: 2 } });
+    vi.mocked(native.syncRevertChange).mockResolvedValue({ reverted: 1, skipped: 0, failed: 0, removed: 1, later: 1 });
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(true);
+    const told = vi.spyOn(ui, 'toast');
+    await open();
+    expect(() => button('復元')).toThrow();
+    press('削除');
+    await vi.waitFor(() => expect(told).toHaveBeenCalledWith('削除しました'));
+    expect(asked).toHaveBeenCalledWith({
+      title: 'a.md を削除しますか？',
+      body: '後の変更があります。',
+      okLabel: '削除',
+    });
+  });
+
+  it('has nothing to restore for a file which came and went within the entry', async () => {
+    diffOf({ path: 'a.md', action: 'deleted', dir: false });
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('すべての版'));
+    expect(() => button('復元')).toThrow();
+  });
+
+  it('does not offer to put the folder back to a point which later changes are missing after', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncChange).mockResolvedValue({ change: entry({ gapAfter: true }), files: [], next: null });
+    ui.syncPages = [{ name: 'change', id: 'f', change: 'c1' }];
+    await open();
+    await vi.waitFor(() => expect(button('取り消し')).toBeDefined());
+    expect(text()).not.toContain('この時点を復元');
+  });
+
+  it('reaches the versions of every file from the history, also where there is no history', async () => {
+    view = { attention: 0, unreadable: false, folders: [folder()] };
+    vi.mocked(native.syncChanges).mockRejectedValue('サーバーが未対応です');
+    vi.mocked(native.syncFiles).mockResolvedValue([
+      { path: 'old/a.md', atMs: 0, deleted: true, device: 'NucBox', thisDevice: true },
+    ]);
+    vi.mocked(native.syncVersions).mockResolvedValue({ versions: [], next: null });
+    ui.syncPages = [{ name: 'history', id: 'f' }];
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('サーバーが未対応です'));
+    const row = (name: string) =>
+      [...document.querySelectorAll('button')].find((b) => b.textContent!.includes(name))!;
+    row('ファイルの版').click();
+    await vi.waitFor(() => expect(text()).toContain('old/a.md'));
+    expect(native.syncFiles).toHaveBeenCalledWith('f');
+    row('old/a.md').click();
+    await vi.waitFor(() => expect(native.syncVersions).toHaveBeenCalledWith('f', 'old/a.md', null));
   });
 
   it('leads from a conflict to the two versions, and keeps the chosen one', async () => {

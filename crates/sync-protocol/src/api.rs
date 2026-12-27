@@ -363,6 +363,12 @@ pub struct RevertResponse {
     pub skipped: u64,
     /// Those which could not be changed now (being written, or the server failed).
     pub failed: u64,
+    /// Files which are (for a preview: would be) taken away, their content at no other path.
+    #[serde(default)]
+    pub removed: u64,
+    /// Of one file: it changed again after the entry, and that goes too.
+    #[serde(default)]
+    pub later: u64,
 }
 
 /// `PUT /folders/{id}/devices/me` (204): how this device's folder stands. `DELETE` on the same

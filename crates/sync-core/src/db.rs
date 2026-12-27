@@ -138,6 +138,14 @@ impl Db {
             db.reset_sync_state()?;
         }
         db.set_meta("folder_id", folder_id)?;
+        // What an earlier version read may be of a file which it has replaced since (see
+        // `Engine::receive`): every file is read again, once.
+        if db.meta("cache")?.as_deref() != Some("2") {
+            db.batch(|db| {
+                db.conn.execute("DELETE FROM cache", [])?;
+                db.set_meta("cache", "2")
+            })?;
+        }
         Ok(db)
     }
 
@@ -409,5 +417,40 @@ impl Db {
             db.conn.execute_batch(FORGET)?;
             db.set_meta("rolled_back", "1")
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn what_an_earlier_version_read_is_read_again_once() {
+        let dir = tempfile::tempdir().expect("directory");
+        let path = dir.path().join("state.db");
+        let read = HashMap::from([(
+            "n.md".to_owned(),
+            Cached {
+                stat: Stat {
+                    size: 3,
+                    mtime_ns: 1,
+                    ctime_ns: 2,
+                    file_id: 3,
+                },
+                hash: "old".into(),
+                racy: false,
+            },
+        )]);
+        let open = || Db::open(&path, "f").expect("open");
+        let db = open();
+        db.save_cache(&HashMap::new(), &read).expect("save");
+        // as a version which did not have this left it
+        db.remove_meta("cache").expect("meta");
+        drop(db);
+        let db = open();
+        assert!(db.cache_all().expect("cache").is_empty());
+        db.save_cache(&HashMap::new(), &read).expect("save");
+        drop(db);
+        assert_eq!(open().cache_all().expect("cache"), read);
     }
 }

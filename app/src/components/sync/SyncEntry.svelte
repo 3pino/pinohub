@@ -66,7 +66,9 @@
         <div class="counts"><SyncCounts counts={entry.counts} /></div>
       </div>
       <div class="actions">
-        <Button busy={busy === 'point'} disabled={busy !== null} onclick={() => revert('point')}>この時点を復元</Button>
+        {#if !entry.gapAfter}
+          <Button busy={busy === 'point'} disabled={busy !== null} onclick={() => revert('point')}>この時点を復元</Button>
+        {/if}
         <Button busy={busy === 'undo'} disabled={busy !== null} onclick={() => revert('undo')}>取り消し</Button>
       </div>
     </div>

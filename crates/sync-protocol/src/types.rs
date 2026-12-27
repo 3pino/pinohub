@@ -353,6 +353,10 @@ pub struct Change {
     /// For an undo and for putting back: when the entry which it took back was made.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub target_ms: Option<i64>,
+    /// Changes made after it are in no entry (an older server ran for a while): the folder cannot
+    /// be put back to right after it.
+    #[serde(default)]
+    pub gap_after: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

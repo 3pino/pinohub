@@ -10,11 +10,21 @@ export interface RevertQuestion {
   okLabel: string;
   /** Said when it is done. */
   done: string;
+  /** The title and the button already say that it deletes. */
+  deletes?: boolean;
+  /** Said when there is nothing to do. */
+  nothing?: string;
 }
 
-/** 「後で変更された 1 件は除きます。」 */
-const skippedText = (counted: RevertResult) =>
-  counted.skipped > 0 ? `後で変更された ${counted.skipped} 件は除きます。` : undefined;
+/** What else it does: 「1 件を削除します。後の変更があります。」 */
+function consequences(counted: RevertResult, asked: RevertQuestion): string | undefined {
+  const said = [
+    counted.removed > 0 && !asked.deletes ? `${counted.removed} 件を削除します。` : '',
+    counted.later > 0 ? '後の変更があります。' : '',
+    counted.skipped > 0 ? `後で変更された ${counted.skipped} 件は除きます。` : '',
+  ].join('');
+  return said || undefined;
+}
 
 /** True: it was done. `path`: for one file. */
 export async function revertChange(
@@ -26,12 +36,12 @@ export async function revertChange(
 ): Promise<boolean> {
   try {
     const counted = await native.syncRevertChange(folder, change, mode, path, true);
+    const asked = question(counted);
     if (counted.reverted === 0) {
-      ui.toast('戻せるファイルがありません');
+      ui.toast(asked.nothing ?? '戻せるファイルがありません');
       return false;
     }
-    const asked = question(counted);
-    const ok = await ui.confirm({ title: asked.title, body: skippedText(counted), okLabel: asked.okLabel });
+    const ok = await ui.confirm({ title: asked.title, body: consequences(counted, asked), okLabel: asked.okLabel });
     if (!ok) return false;
     const result = await native.syncRevertChange(folder, change, mode, path, false);
     if (result.failed > 0) ui.toast(`${result.failed} 件を戻せませんでした`, 'error');

@@ -6,6 +6,7 @@ use std::collections::{BTreeMap, BTreeSet};
 use serde::{Deserialize, Serialize};
 
 use crate::api::RevertMode;
+use crate::exclude::Excludes;
 use crate::{
     path, rules, ChangeCounts, ChangeKind, ChangedFile, Content, Entry, EntryKind, FileAction,
 };
@@ -88,6 +89,10 @@ pub struct Plan {
     pub reverted: u64,
     /// The files left as they are because they changed since.
     pub skipped: u64,
+    /// The files which the steps take away, their content at no other path.
+    pub removed: u64,
+    /// Of [`RevertMode::File`]: 1 when the file changed again after the entry.
+    pub later: u64,
 }
 
 fn live(entry: Option<&Entry>) -> Option<&Entry> {
@@ -258,23 +263,44 @@ pub fn summary(items: &[Item]) -> Summary {
 }
 
 /// Whether an entry of this kind is told to the devices when it is large. What a device sends is
-/// told send by send instead, as one entry may hold several sends. What takes one entry or one
-/// file back is not told: it is what a person just asked for.
-pub fn told(kind: ChangeKind) -> bool {
-    matches!(kind, ChangeKind::Share | ChangeKind::Point)
+/// told send by send, as one entry may hold several sends; an entry none of whose sends is large
+/// (`large_send`) is told by what it did as a whole. What takes one entry or one file back is not
+/// told: it is what a person just asked for.
+pub fn told(kind: ChangeKind, large_send: bool) -> bool {
+    match kind {
+        ChangeKind::Share | ChangeKind::Point => true,
+        ChangeKind::Sync => !large_send,
+        _ => false,
+    }
 }
 
 /// What taking entries back does.
 ///
 /// `items`: those of the entry; for [`RevertMode::Point`], for each path the item of the first
 /// entry after it which has the path. `only`: the path of [`RevertMode::File`]. `current`: the live
-/// entries of the folder now, at least of the items' paths.
+/// entries of the folder now, at least of the items' paths. `excludes`: the folder's list; a path
+/// which it leaves out stays as it is, as excluding never deletes.
 pub fn plan(
     mode: RevertMode,
     only: Option<&str>,
     items: &[Item],
     current: &BTreeMap<String, Entry>,
+    excludes: &Excludes,
 ) -> Plan {
+    // left out as what it was, became or is now
+    let left_out = |item: &Item| {
+        let states = [
+            item.was.as_ref(),
+            Some(&item.became),
+            current.get(&item.path),
+        ];
+        states
+            .into_iter()
+            .filter_map(live)
+            .any(|e| excludes.is_excluded(&item.path, e.kind == EntryKind::Dir))
+    };
+    let items: Vec<Item> = items.iter().filter(|i| !left_out(i)).cloned().collect();
+    let items = items.as_slice();
     let by_path: BTreeMap<&str, &Item> = items.iter().map(|i| (i.path.as_str(), i)).collect();
     let was = |path: &str| by_path.get(path).and_then(|i| i.was.as_ref());
     // it is not yet as it was
@@ -326,6 +352,7 @@ pub fn plan(
             if let Some(file) = chosen {
                 let todo: Vec<String> = paths(&file).into_iter().filter(|p| differs(p)).collect();
                 plan.reverted = u64::from(!todo.is_empty());
+                plan.later = u64::from(!todo.iter().all(|p| untouched(p)));
                 wanted.extend(todo);
             }
         }
@@ -350,10 +377,37 @@ pub fn plan(
             make_dirs.push(Step::MakeDir(path));
         }
     }
+    plan.removed = gone(&remove_files, &writes);
     // the deepest first
     remove_dirs.reverse();
     plan.steps = [remove_files, remove_dirs, make_dirs, writes].concat();
     plan
+}
+
+/// The files which are taken away and whose content no step writes elsewhere: a move which goes
+/// back removes nothing.
+fn gone(removals: &[Step], writes: &[Step]) -> u64 {
+    let mut written: BTreeMap<&str, u64> = BTreeMap::new();
+    for step in writes {
+        if let Step::Write(_, content) = step {
+            *written.entry(&content.hash).or_default() += 1;
+        }
+    }
+    let mut gone = 0;
+    for step in removals {
+        let Step::RemoveFile(entry) = step else {
+            continue;
+        };
+        let elsewhere = entry
+            .content
+            .as_ref()
+            .and_then(|c| written.get_mut(c.hash.as_str()));
+        match elsewhere {
+            Some(left) if *left > 0 => *left -= 1,
+            _ => gone += 1,
+        }
+    }
+    gone
 }
 
 #[cfg(test)]
@@ -401,6 +455,17 @@ mod tests {
             .iter()
             .map(|(path, state)| ((*path).to_owned(), entry(path, Some(state))))
             .collect()
+    }
+
+    /// [`super::plan`] of a folder which leaves nothing out.
+    fn plan(
+        mode: RevertMode,
+        only: Option<&str>,
+        items: &[Item],
+        current: &BTreeMap<String, Entry>,
+    ) -> Plan {
+        let nothing = Excludes::new::<&str>(&[]).unwrap();
+        super::plan(mode, only, items, current, &nothing)
     }
 
     fn listed(items: &[Item]) -> Vec<(String, FileAction)> {
@@ -542,6 +607,80 @@ mod tests {
         // nothing to do
         let none = plan(RevertMode::File, Some("c"), &items, &now);
         assert_eq!((none.reverted, none.steps.len()), (0, 0));
+    }
+
+    #[test]
+    fn what_would_be_taken_away_is_counted() {
+        let items = [
+            item("added", None, Some("1")),
+            item("old", Some("2"), None),
+            item("new", None, Some("2")),
+        ];
+        let now = current(&[("added", "1"), ("new", "2")]);
+        // a move which goes back takes nothing away
+        let undo = plan(RevertMode::Undo, None, &items, &now);
+        assert_eq!((undo.reverted, undo.removed, undo.later), (2, 1, 0));
+        let one = plan(RevertMode::File, Some("new"), &items, &now);
+        assert_eq!((one.reverted, one.removed, one.later), (1, 0, 0));
+
+        // written since: what was written goes
+        let now = current(&[("added", "since"), ("new", "since")]);
+        let one = plan(RevertMode::File, Some("added"), &items, &now);
+        assert_eq!((one.reverted, one.removed, one.later), (1, 1, 1));
+        let one = plan(RevertMode::File, Some("new"), &items, &now);
+        assert_eq!((one.reverted, one.removed, one.later), (1, 1, 1));
+
+        // overwritten, not taken away
+        let items = [item("a", Some("1"), Some("2"))];
+        let one = plan(RevertMode::File, Some("a"), &items, &current(&[("a", "3")]));
+        assert_eq!((one.reverted, one.removed, one.later), (1, 0, 1));
+    }
+
+    #[test]
+    fn what_is_left_out_is_not_touched() {
+        let items = [
+            item("a", Some("1"), Some("2")),
+            item("private", None, Some("")),
+            item("private/diary", None, Some("3")),
+            item("private/old", Some("4"), None),
+            item("x.tmp", None, Some("5")),
+        ];
+        let now = current(&[
+            ("a", "2"),
+            ("private", ""),
+            ("private/diary", "3"),
+            ("x.tmp", "5"),
+        ]);
+        let excludes = Excludes::new(&["private/", "*.tmp"]).unwrap();
+        for (mode, only) in [
+            (RevertMode::Undo, None),
+            (RevertMode::Point, None),
+            (RevertMode::File, Some("a")),
+        ] {
+            let plan = super::plan(mode, only, &items, &now, &excludes);
+            assert_eq!((plan.reverted, plan.removed), (1, 0), "{mode:?}");
+            assert!(
+                matches!(plan.steps.as_slice(), [Step::Write(path, _)] if path == "a"),
+                "{mode:?}: {:?}",
+                plan.steps
+            );
+        }
+        let one = super::plan(
+            RevertMode::File,
+            Some("private/diary"),
+            &items,
+            &now,
+            &excludes,
+        );
+        assert_eq!((one.reverted, one.steps.len()), (0, 0));
+    }
+
+    #[test]
+    fn an_entry_without_a_large_send_is_told_as_a_whole() {
+        use ChangeKind::{File, Point, Share, Sync, Undo};
+        assert!(told(Sync, false) && !told(Sync, true));
+        assert!(told(Share, false) && told(Point, false));
+        assert!(!told(Undo, false) && !told(File, false));
     }
 
     #[test]
