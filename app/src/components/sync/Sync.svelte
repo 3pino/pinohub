@@ -65,8 +65,9 @@
     (depth) => depth,
   );
 
-  // What was registered on the server for a new folder and not added is unregistered when its screen is left
-  const adding = $derived(ui.syncPages.some((p) => p.name === 'add'));
+  // What was registered on the server for a new folder and not added is unregistered when its screen is left. A
+  // download tells so too: on Android, the sync's process is let go then.
+  const adding = $derived(ui.syncPages.some((p) => p.name === 'add' || p.name === 'download'));
   $effect(() => {
     if (!adding) return;
     return () => void native.syncCancelAdd().catch(() => {});
