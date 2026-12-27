@@ -589,7 +589,7 @@ pub fn share_entries_are_listed(server: Server) {
     remote.delete_folder(&rig.folder).expect("delete");
     assert_eq!(
         remote.removed_folders().expect("removed"),
-        [rig.folder.clone()]
+        std::slice::from_ref(&rig.folder)
     );
     assert!(remote.folders().expect("folders").is_empty());
 }
