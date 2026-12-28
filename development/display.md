@@ -1,6 +1,6 @@
 # 拡張画面（display）
 
-最終更新: v0.3.20-beta.7
+最終更新: v0.3.20-beta.8
 
 USB で接続した Android デバイスを、PC の拡張画面にする。映像は PC からデバイスへ、タッチはデバイスから PC へ、いずれも USB のみを通る。サーバーと tailnet は通らない。
 
@@ -259,7 +259,10 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 
 ## デバイス（Android）
 
-- 画面の Hz: 拡張画面を出している間は、デバイスの画面を、PC が `CONFIG` で伝える Hz にする（上の「Hz」。`DisplayRefresh.kt`）。ウィンドウの指定（`preferredDisplayModeId`）なので、閉じるとか別のアプリが前に出ると元に戻る。デバイスは、絵の大きさが決まるたびに、実際の Hz を PC へ伝える（`display.log`）。
+- 画面の Hz: 拡張画面を出している間は、デバイスの画面を、PC が `CONFIG` で伝える Hz にする（上の「Hz」。`DisplayRefresh.kt`）。ウィンドウの指定（`preferredDisplayModeId`）なので、閉じるとか別のアプリが前に出ると元に戻る。実際の Hz は動く（変化の無い間は下がり、画面が開く直後は一時的に上がる）。デバイスは絵を出している間、1 秒ごとに見て、Hz ごとの秒数を PC へ伝える（`the screen's Hz, looked at each second: …`。10 秒たったときと、画面が隠れたとき。`HzTally.kt`）。選んだ Hz で動いたかは、1 回の値ではなく、この秒数で見る。
+- Lenovo の高リフレッシュレートの一覧（`PenSetting.kt`）: 設定 → ディスプレイ → 画面のリフレッシュレート →「高リフレッシュ・レートを使用するアプリケーション」に Pinohub が入っていると、拡張画面が前にある間、タブレットは指の読み取りを速くしてペンを読まない（デバイスのウィンドウに何も来ない）。選んだ Hz を超えることもある。一覧はアプリのプロセス名で照合され、`DisplayActivity` のプロセスはパッケージ名なので該当する。
+  - 値は `Settings.System` の `highRefresh_<パッケージ名>`（一覧）、`auto_refresh_support_pen_switch`（「全画面手書き入力」。オンなら一覧に関係なくペンを読む）、`key_all_rates`（画面のリフレッシュレートの種類。60 は標準で、一覧は使われない）。Android の標準の設定名ではないので、普通のアプリから読める。他のデバイスには値が無い。
+  - ペンが切られる設定で、ペンのあるデバイスなら、拡張画面の下に「高リフレッシュレート設定中はペン使用不可」と「設定を開く」「閉じる」を出す。拡張画面はそのまま使える。画面が前に戻るたびに見直す。「設定を開く」は `com.zui.settings.SCREEN_REFRESH_RATE`（無ければ Android のディスプレイの設定）。
 - `display/DisplayActivity.kt`: 全画面・画面を点けたまま。向きは、開くときに設定（下の「向き」）から決める。回っても、アクティビティは作り直さない（`configChanges`）。PC へ向きを伝え、映像が届くまでは、いまの映像を縦横比を保って表示する。最初の映像が出るまで（と、大きさが変わって次の映像が出るまで）は、画面の中央で、Lucide の loader-circle を回す（`pinohub_ic_loader`。`VideoDecoder` が最初の絵を描いたときに消す）。向きは、Android が設定の変更を伝えたとき（`onConfigurationChanged`）と、画面の幅と高さが変わったとき（レイアウト）のどちらでも伝える（同じ向きを続けては伝えない）。タッチを PC へ返す。戻る操作（Android 13 以降は `OnBackInvokedCallback`）、画面のロック、または PC との接続が切れたときは、終了してタスクを消す。別のアプリが前に出たときは残る（上の「別のアプリが前に出たとき」）。タスクは Pinohub の画面と別（`taskAffinity=""`）で、最近使ったアプリに出る。
 - `display/DisplayControl.kt`・`DisplayOffer.kt`: このデバイスから PC へ拡張画面を頼んで、進み具合を聞く接続と、通知。デバイスの Pinohub の画面（`DisplayDialog.svelte`）からは、プラグインの命令（`display_*`）と `CoreApi` を通す。
 - `display/VideoDecoder.kt`: MediaCodec（`video/avc`）。低遅延の設定で、出力は待たずに表示する。表示する絵には、そのときの時刻を付ける（`releaseOutputBuffer(index, System.nanoTime())`）。画面の 1 回の更新までに 2 枚そろうと、Android は古い方を捨てる。時刻を付けないと（`true` は映像の中の時刻になり、時計から 1 秒以上離れる）、Android は全部を順に表示するので、まとめて届いた分が順番待ちになって、その後も画面が遅れたままになる。取り込みは、画面が止まった後の最初の変化で、モニターの速さ（120 Hz）で追いつくので、まとめて届くことがある。チップの低遅延の追加指定も付ける（Lenovo TB323FU で、復号が 7.4 → 5.6 ms）。指定を受け付けないデコーダーは、指定なしで作る。受け付けてから失敗するデコーダー（例外、または 1 秒入力を受け付けず 1 枚も描いていない）は放して、PC に画面が隠れて戻ったと伝え、取り込みをやり直させて、指定なしで作り直す。入力の空きがないときは、最大 1 秒待つ（捨てると、次のキーフレームまで画面が壊れ、止まった画面にはキーフレームが来ない）。待つ間は PC からの受信が止まり、取り込みの枚数が減る。
@@ -283,7 +286,7 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 固まった・始まらないときは、PC とデバイスの両方で、「設定」→「アプリについて」→「診断ログ」から送る（サーバーを使えないときは「保存」・「共有」・「コピー」。[diagnostics.md](diagnostics.md)）。
 
 - `display.log`（PC）: 使い始めから終わりまでの段階（モニターの名前と位置、エンコーダ、終わりの理由、ffmpeg の停止、モニターを外したこと、`Off`、終わりにかかった時間）。
-- ペンと指の経路（ペンが効かないときに、止まった段階を見分ける）: どれも、その使用で最初のものを 1 行ずつ残し、回数は使っている間 10 秒ごとにまとめて残す。
+- ペンと指の経路（ペンが効かないときに、止まった段階を見分ける）: どれも、その使用で最初のものを 1 行ずつ残し、回数はまとめて残す（デバイスは画面が隠れたときと接続の終わり、PC は使用の終わり）。
   - デバイスのウィンドウに来たもの（`device: input: the first stylus hover, of <装置名> …`）と、道具の種類ごとの回数、PC へ伝えたもの（`device: input so far: … ; told the PC: …`。`InputTrace.kt`。デバイスの `native.log` にも残る）。
   - PC が受け取ったもの（`received the first pen down …`・`received from the device so far: …`。`input_log.rs`）。
   - OS に渡したもの。Linux は `the first pen contact was written to the pen tablet …` と、KWin から見たペンタブレット（`KWin has the pen tablet …`: 有効か、ペンか、割り当てたモニター）。Windows は `the first pen contact was injected into Windows`。失敗は理由を残す。
@@ -296,7 +299,7 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`settle.rs`（止まった画面を作り直す時期）、`touch.rs`（指の動き）、`pen.rs`（ペンの状態）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
 - Linux: `linux/` の純粋な部分（ペンのイベント、指の座標、モニターの名前）と USB の調べ方（`usb.rs`）は `cargo test`。仮想モニターの映像は、CI が `scripts/kde-display/run.sh` で確かめる。画面に出ない KWin で、ビルドした `pinohub-app` に偽の adb とデバイスをつなぎ、仮想モニターへ移したウィンドウ（別のアプリと Pinohub）、内容の変化、移動、最大化、全画面の動画が、デバイスに届くフレームに映ることを見る。手元でも同じスクリプトで動く。指は画面に出ない KWin で、ペンと `.deb` は仮想マシンで確かめる。
-- デバイスの画面の入力: CI が Android 16 のエミュレーターで `scripts/android-screen/run.sh` を実行する。APK の `DisplayActivity` に PC の代役をつなぎ、Android の `uinput` コマンドで作ったペン（実機のタブレットと同じく、タッチパネルとは別の装置）と指で、PC に届くものを確かめる。ホバー、接触、筆圧、傾き、側面のボタン、消しゴム、指、ペンが範囲内の間の手のひら、ログの行。手元でも、adb が root になれるエミュレーターに `test.py` を向ければ動く。
+- デバイスの画面の入力: CI が Android 16 のエミュレーターで `scripts/android-screen/run.sh` を実行する。APK の `DisplayActivity` に PC の代役をつなぎ、Android の `uinput` コマンドで作ったペン（実機のタブレットと同じく、タッチパネルとは別の装置）と指で、PC に届くものを確かめる。ホバー、接触、筆圧、傾き、側面のボタン、消しゴム、指、ペンが範囲内の間の手のひら、ログの行。Lenovo の一覧の値をエミュレーターに書いて、通知が出ること、「設定を開く」でディスプレイの設定が開くこと、値を戻すと消えることも見る。手元でも、adb が root になれるエミュレーターに `test.py` を向ければ動く。
 - デバイス: `DisplayProtocolTest.kt`（測定の記録と通信を含む）、`PenAndFingersTest.kt`、`InputTraceTest.kt`、`DisplayOrientationTest.kt`、`DisplayControlTest.kt`。
 - 診断の集計と時計合わせ（`measure.rs`）も、`cargo test` で試験する。試験用の画面（`canvas.rs`）、注入した押下が 80 ms 以内にウィンドウへ届くこと、注入したペンが筆圧と傾きを持ったペンとして届き、無言の間も接触が続くこと、ペンを知らない（マウスだけの）ウィンドウでもペンで線が引けること、Windows がペンを受け取らないときは指として線が引けることは、Windows の `cargo test`（CI）で試験する。診断の流れ（`measure_run.rs`）は、Windows の実機でのみ動く。画面のボタンは `Diagnostics.test.ts`。
 - PC の、デバイスからの開始・状態の行（`control.rs`）、インターフェースの増減（`usb.rs`）、進み具合（`mod.rs`）、`PING`（`protocol.rs`）、デバイスの OS（`tunnel/mod.rs`）も、`cargo test` で試験する。

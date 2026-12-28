@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """The extra screen's input on a real Android screen (development/display.md, "試験"): runs the installed app's
 DisplayActivity on the device or emulator that adb has, stands in for the PC, makes a pen and a touch screen with
-Android's uinput command, and checks what the PC is told.
+Android's uinput command, and checks what the PC is told. It also writes the value a Lenovo tablet has for an app in
+its list of the highest refresh rate, and checks the note about the pen.
 
     scripts/android-screen/test.py [serial]
 
@@ -10,6 +11,7 @@ the adb to run (default: adb of the path)."""
 import json
 import os
 import queue
+import re
 import socket
 import struct
 import subprocess
@@ -20,6 +22,8 @@ import time
 ADB = [os.environ.get("ADB", "adb")] + (["-s", sys.argv[1]] if len(sys.argv) > 1 else [])
 APP = "dev.pinohub.app"
 ACTIVITY = APP + "/dev.pinohub.hub.display.DisplayActivity"
+LISTED = "highRefresh_" + APP
+PEN_OFF, OPEN_SETTINGS = "高リフレッシュレート設定中はペン使用不可", "設定を開く"
 HELLO, TOUCH, PING, INFO, PEN = 16, 17, 19, 21, 27
 CONFIG = 1
 PEN_ACTIONS = ["down", "move", "up", "cancel", "hover", "leave"]
@@ -38,6 +42,19 @@ WIDTH, HEIGHT = 7616, 12160
 
 def adb(*args):
     return subprocess.run(ADB + list(args), capture_output=True, text=True, check=True, timeout=120).stdout
+
+
+def root():
+    """adbd as root. Right after an install on a busy emulator, asking for it can fail: asked again."""
+    for _ in range(6):
+        said = subprocess.run(ADB + ["root"], capture_output=True, text=True, timeout=120)
+        adb("wait-for-device")
+        who = subprocess.run(ADB + ["shell", "id", "-u"], capture_output=True, text=True, timeout=120)
+        if who.stdout.strip() == "0":
+            return
+        print(f"  adb root: {(said.stderr or said.stdout).strip()}", flush=True)
+        time.sleep(5)
+    sys.exit("FAIL: adb is not root on the device")
 
 
 class Pc:
@@ -215,23 +232,86 @@ def of(told, kind, action):
     return [facts for k, a, facts in told if k == kind and a == action]
 
 
-def main():
-    adb("root")
-    adb("wait-for-device")
-    adb("shell", "am", "force-stop", APP)
-    # The system's note about leaving the full screen, on a new device, lies over the screen and takes the touches
-    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+def wait(found, seconds=30):
+    until = time.time() + seconds
+    while not found():
+        if time.time() > until:
+            return False
+        time.sleep(0.5)
+    return True
+
+
+def start():
+    """Opens the extra screen with a new stand-in PC, and waits for its picture to be set up."""
     pc = Pc()
     threading.Thread(target=pc.serve, daemon=True).start()
     adb("reverse", f"tcp:{pc.port}", f"tcp:{pc.port}")
     adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
     adb("shell", "wm", "dismiss-keyguard")
     adb("shell", "am", "start", "-n", ACTIVITY, "--ei", "port", str(pc.port))
-    until = time.time() + 90
-    while not any("the screen runs at" in line for line in pc.infos):
-        if time.time() > until:
-            sys.exit("FAIL: the screen did not connect to the stand-in PC")
-        time.sleep(0.5)
+    if not wait(lambda: any("low latency keys taken" in line for line in pc.infos), 90):
+        sys.exit("FAIL: the screen did not connect to the stand-in PC")
+    return pc
+
+
+def stop(pc):
+    adb("shell", "am", "force-stop", APP)
+    adb("reverse", "--remove", f"tcp:{pc.port}")
+
+
+def shown():
+    """The texts on the screen, each with the middle of its place."""
+    for _ in range(5):
+        said = subprocess.run(ADB + ["exec-out", "uiautomator", "dump", "/dev/tty"], capture_output=True, text=True,
+                              timeout=120)
+        tree = said.stdout
+        if "<hierarchy" in tree:
+            break
+        print(f"  uiautomator: {(tree + said.stderr).strip()}", flush=True)
+        time.sleep(1)
+    else:
+        sys.exit("FAIL: the screen could not be read")
+    out = {}
+    for text, left, top, right, bottom in re.findall(r' text="([^"]+)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tree):
+        out[text] = ((int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2)
+    return out
+
+
+def in_front():
+    found = re.findall(r"ResumedActivity[=:].*? (\S+/\S+)[ }]", adb("shell", "dumpsys", "activity", "activities"))
+    return found[0] if found else ""
+
+
+def note_about_the_pen():
+    print("a device whose high refresh rate list has Pinohub", flush=True)
+    adb("shell", "settings", "put", "system", LISTED, "1")
+    pc = start()
+    check("is told to the PC", any("high refresh list on" in line for line in pc.infos), [])
+    check("is noted on the screen", wait(lambda: PEN_OFF in shown()), [])
+    button = shown().get(OPEN_SETTINGS)
+    check("with a way to the settings", bool(button), [])
+    if button:
+        adb("shell", "input", "tap", str(button[0]), str(button[1]))
+        check("which opens them", wait(lambda: "com.android.settings" in in_front()), [])
+        adb("shell", "settings", "put", "system", LISTED, "0")
+        # A tablet's settings have two panes: back may close one first
+        for _ in range(3):
+            adb("shell", "input", "keyevent", "KEYCODE_BACK")
+            if wait(lambda: "DisplayActivity" in in_front(), 5):
+                break
+        check("and the screen is back after them", "DisplayActivity" in in_front(), [])
+        check("without the note once the list is off", wait(lambda: PEN_OFF not in shown()), [])
+    stop(pc)
+    adb("shell", "settings", "delete", "system", LISTED)
+
+
+def main():
+    root()
+    adb("shell", "am", "force-stop", APP)
+    # The system's note about leaving the full screen, on a new device, lies over the screen and takes the touches
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    adb("shell", "settings", "delete", "system", LISTED)
+    pc = start()
     devices = Devices()
     pc.take(first=1.0)
 
@@ -312,14 +392,20 @@ def main():
     told = pc.take()
     check("is a finger again", actions(told, "touch") == ["down", "up"], told)
 
-    time.sleep(12)
     check("the device told what came to the screen",
           any(line.startswith("input: the first stylus down, of NVTCapacitivePen") for line in pc.infos), [])
-    check("and the counts", any(line.startswith("input so far: ") and "pen down" in line for line in pc.infos), [])
+    check("and no note about the pen", PEN_OFF not in shown(), [])
+    # The counts and the screen's Hz come when the screen is hidden
+    adb("shell", "input", "keyevent", "KEYCODE_HOME")
+    check("and the counts when hidden", wait(lambda: any(
+        line.startswith("input so far: ") and "pen down" in line for line in pc.infos)), [])
+    check("and the screen's Hz", wait(lambda: any(line.startswith("the screen's Hz") for line in pc.infos)), [])
+    stop(pc)
+
+    # The pen made above is still there
+    note_about_the_pen()
 
     devices.uinput.stdin.close()
-    adb("shell", "am", "force-stop", APP)
-    adb("reverse", "--remove", f"tcp:{pc.port}")
     if failures:
         sys.exit(f"FAIL: {len(failures)} check(s)")
     print("all checks passed")
