@@ -1,5 +1,6 @@
 // Putting an image on a PC's clipboard as an image. The webview draws it (any format it shows, an SVG
-// too: an `<img>` runs no script and loads nothing from outside), and the clipboard plugin takes the pixels.
+// too: an `<img>` runs no script and loads nothing from outside), and the app puts the pixels there
+// (`clip_write_image`: what Pinohub writes is not sent again as a new copy).
 
 /** The long edge an SVG is drawn at when it is smaller (a vector has no pixels of its own: 24 px would be useless). */
 export const SVG_MIN_EDGE = 1024;
@@ -50,10 +51,15 @@ export async function decodeImage(url: string): Promise<{ rgba: Uint8Array; widt
 
 /** Copies the image at `url` (a `data:` address) to the clipboard as an image. */
 export async function copyImage(url: string): Promise<void> {
-  const [{ writeImage }, { Image: TauriImage }, pixels] = await Promise.all([
-    import('@tauri-apps/plugin-clipboard-manager'),
+  const [{ invoke }, { Image: TauriImage, transformImage }, pixels] = await Promise.all([
+    import('@tauri-apps/api/core'),
     import('@tauri-apps/api/image'),
     decodeImage(url),
   ]);
-  await writeImage(await TauriImage.new(pixels.rgba, pixels.width, pixels.height));
+  const image = await TauriImage.new(pixels.rgba, pixels.width, pixels.height);
+  try {
+    await invoke('clip_write_image', { image: transformImage(image) });
+  } finally {
+    await image.close();
+  }
 }

@@ -66,6 +66,8 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
+# Pinohub Clip: コピーした画像の読み取りと変換（src/server/clipboard）
+image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
 
 # Pinohub Sync の試験: メモリー上のサーバーと一時フォルダ
 [target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
@@ -93,6 +95,9 @@ evdev = "0.13"
 zbus = "5"
 # adb（Google の platform-tools の zip）の展開
 zip = { version = "9", default-features = false, features = ["deflate-flate2-zlib-rs"] }
+# Pinohub Clip: クリップボードの変化の通知（Wayland の data control と、X11 の XFixes）
+wl-clipboard-rs = "0.9.5"
+x11rb = { version = "0.13", features = ["xfixes"] }
 
 # 起動しているアプリとの受け渡し（名前付きパイプを、この利用者だけに開く）
 # Win32_System_RemoteDesktop: 起動中のアプリが、この利用者のセッションのものかの確認（src/apps/windows.rs）
@@ -102,6 +107,8 @@ zip = { version = "9", default-features = false, features = ["deflate-flate2-zli
 windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 # デバイスをつないだときのトースト（拡張画面をするかの問い。トーストを引っ込められるように、通知プラグインではなく Windows の API を直接使う。通知プラグインと同じ版）
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
+# Pinohub Clip: クリップボードの変化の番号と、各形式の読み取り（src/server/clipboard/windows.rs）
+clipboard-win = { version = "5.5", features = ["std"] }
 
 # Clip のプレビュー（動画・PDF）の中身を、127.0.0.1 から少しずつ渡す（src/clip_media.rs）
 [target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
