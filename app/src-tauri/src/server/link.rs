@@ -1,8 +1,9 @@
 //! The one WebSocket to the server. Connects again by itself, waiting longer after each failure (up to
 //! a minute), and at once when the address changes.
 
+use super::clips::SHORT;
 use super::handoff::{server_line, Handoff};
-use super::messages::{is_synced_text, notice};
+use super::messages::{is_synced_text, notice, textless, with_text, Notice};
 use super::protocol::{self, Incoming};
 use super::reach::Reach;
 use super::ServerStatus;
@@ -566,20 +567,35 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
         }
     }
     if let Some(n) = notice(data, link.device(), &login) {
-        let app = app.clone();
-        // The OS's notification service can be slow to answer: not on the connection's task
-        tauri::async_runtime::spawn_blocking(move || {
-            use tauri_plugin_notification::NotificationExt;
-            if let Err(e) = app
-                .notification()
-                .builder()
-                .title(n.title)
-                .body(n.body)
-                .show()
-            {
-                crate::diag::warn("server", &format!("cannot show the notification: {e}"));
-            }
+        let (app, link, data) = (app.clone(), link.clone(), data.clone());
+        tauri::async_runtime::spawn(async move {
+            // A large text does not come with the message: it is read, so that it shows as a small one does
+            let read = match textless(&data) {
+                Some(clip) => tokio::time::timeout(SHORT, link.clip_text(clip)).await.ok(),
+                None => None,
+            };
+            let n = match read {
+                Some(Ok(text)) => {
+                    notice(&with_text(&data, text), link.device(), &login).unwrap_or(n)
+                }
+                _ => n,
+            };
+            // The OS's notification service can be slow to answer: not on the connection's task
+            tauri::async_runtime::spawn_blocking(move || show(&app, n));
         });
+    }
+}
+
+fn show(app: &AppHandle, n: Notice) {
+    use tauri_plugin_notification::NotificationExt;
+    if let Err(e) = app
+        .notification()
+        .builder()
+        .title(n.title)
+        .body(n.body)
+        .show()
+    {
+        crate::diag::warn("server", &format!("cannot show the notification: {e}"));
     }
 }
 

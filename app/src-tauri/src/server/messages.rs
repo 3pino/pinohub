@@ -60,6 +60,20 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
     Some(Notice { title, body })
 }
 
+/// The clip of a message about a text which came without it (a large one): its text is read before the notification,
+/// so that it shows as a small one's does.
+pub fn textless(data: &Value) -> Option<&Value> {
+    let clip = data.get("clip")?;
+    (data["type"] == "clip" && clip["kind"] == "text" && !clip["text"].is_string()).then_some(clip)
+}
+
+/// The message of [`textless`] with the text which was read.
+pub fn with_text(data: &Value, text: String) -> Value {
+    let mut data = data.clone();
+    data["clip"]["text"] = text.into();
+    data
+}
+
 /// A text the user copied on another of their devices: it goes on this PC's clipboard, with no notification.
 pub fn is_synced_text(c: &Value, own_device: &str, login: &str) -> bool {
     let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
@@ -77,6 +91,27 @@ mod tests {
 
     fn msg(clip: Value) -> Value {
         json!({"type": "clip", "clip": clip})
+    }
+
+    #[test]
+    fn a_large_text_shows_as_a_small_one_once_read() {
+        let large =
+            msg(json!({"id": "1", "from": "bob", "fromName": "Bob", "kind": "text", "text": null}));
+        assert!(textless(&large).is_some());
+        let read = with_text(&large, "長い".repeat(600));
+        assert!(textless(&read).is_none());
+        assert_eq!(
+            notice(&read, "me", "alice").unwrap().body,
+            "長い".repeat(250)
+        );
+        // Nothing to read: a text which came with the message, a file, another message
+        for other in [
+            msg(json!({"id": "1", "kind": "text", "text": "hi"})),
+            msg(json!({"id": "1", "kind": "file"})),
+            json!({"type": "clip_deleted", "id": "1"}),
+        ] {
+            assert!(textless(&other).is_none(), "{other}");
+        }
     }
 
     #[test]

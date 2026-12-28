@@ -14,7 +14,7 @@ use tauri_plugin_update_restart::{UpdateRestartExt, WorkKind};
 use tokio::io::AsyncWriteExt;
 
 /// For the small requests (the history, the users); sending and saving a file has no limit.
-const SHORT: Duration = Duration::from_secs(30);
+pub(super) const SHORT: Duration = Duration::from_secs(30);
 const GONE: &str = "サーバーにありません（30 日を過ぎたか、取り消されました）";
 
 impl ServerLink {

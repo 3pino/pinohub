@@ -52,6 +52,22 @@ object Messages {
             }
             return "clip copied"
         }
+        if (clip.kind == "text" && clip.text == null) {
+            // A large text does not come with the message: it is read, so that it shows as a small one does
+            thread(name = "pinohub-clip-text") {
+                val text = runCatching { Clips.text(ctx, clip.id) }
+                    .onFailure { AppLog.w(TAG, "clip ${clip.id}: text not read (${it.javaClass.simpleName})") }
+                    .getOrNull()
+                show(ctx, clip.copy(text = text), c)
+            }
+        } else {
+            show(ctx, clip, c)
+        }
+        return "clip shown"
+    }
+
+    /** The notification of a clip; [c] is the message's clip, which its button acts on. */
+    private fun show(ctx: Context, clip: Clip, c: JSONObject) {
         val title = if (clip.from == PushClient.login) {
             // The user's other device: by its name when the server says it
             if (clip.fromDeviceName.isEmpty()) {
@@ -81,7 +97,6 @@ object Messages {
             .addAction(Notification.Action.Builder(null, ctx.getString(label), pending).build())
             .build()
         manager(ctx).notify(notificationId(clip.id), n)
-        return "clip shown"
     }
 
     /** From the same user (another of their devices) and a text: Pinohub Clip keeps the clipboards in step. */
