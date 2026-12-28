@@ -17,15 +17,19 @@ pub enum Encoder {
     Amf,
     /// Intel Quick Sync, the colors changed by the encoder on the GPU.
     QsvGpu,
+    /// `QsvGpu` with the capture as ffmpeg's input, where more pictures wait when the encoder is behind: for a PC
+    /// where the capture inside the graph does not run.
+    QsvInput,
     /// Intel Quick Sync, the colors changed on the CPU (where `QsvGpu` does not run).
     Qsv,
     X264,
 }
 
-pub const ORDER: [Encoder; 5] = [
+pub const ORDER: [Encoder; 6] = [
     Encoder::Nvenc,
     Encoder::Amf,
     Encoder::QsvGpu,
+    Encoder::QsvInput,
     Encoder::Qsv,
     Encoder::X264,
 ];
@@ -42,12 +46,26 @@ const QSV_DEVICE: [&str; 4] = [
 /// What is done to the picture before QSV takes it.
 const QSV_FILTER: &str = "setparams=range=tv,hwupload=extra_hw_frames=32";
 
+/// A filter that runs `source`, a graph of ffmpeg's own with its own devices, inside another graph. QSV's device is
+/// given to every filter of a graph that can take one, and `ddagrab` takes a Direct3D 11 device only: in here it makes
+/// its own. The source is escaped once for the options of the filter and once for the graph (ffmpeg's "Notes on
+/// filtergraph escaping").
+fn within(source: &str) -> String {
+    let escaped = |text: &str, special: &str| -> String {
+        text.chars()
+            .flat_map(|c| special.contains(c).then_some('\\').into_iter().chain([c]))
+            .collect()
+    };
+    let once = escaped(source, "\\':");
+    format!("movie=filename={}:f=lavfi", escaped(&once, "\\'[],;"))
+}
+
 impl Encoder {
     fn codec(self) -> &'static str {
         match self {
             Encoder::Nvenc => "h264_nvenc",
             Encoder::Amf => "h264_amf",
-            Encoder::QsvGpu | Encoder::Qsv => "h264_qsv",
+            Encoder::QsvGpu | Encoder::QsvInput | Encoder::Qsv => "h264_qsv",
             Encoder::X264 => "libx264",
         }
     }
@@ -99,13 +117,13 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
         cap(settings)
     );
     let mut args = strings(&["-hide_banner", "-loglevel", "warning", "-nostdin"]);
-    // The source is a graph of ffmpeg's own rather than an input: an input has more places where pictures wait when
-    // the encoder is too slow for them (16 against 4). With QSV's device it cannot be: ffmpeg gives the device to
-    // every filter of its own graphs, and `ddagrab` takes a Direct3D 11 device only
-    let graph = |filters: &str| {
+    // The source is in a graph rather than an input: an input has more places where pictures wait when the encoder is
+    // too slow for them (16 against 4). A picture that does not fit is not taken from the screen, so the next one that
+    // is taken is the newest
+    let graph = |filters: String| {
         strings(&[
             "-filter_complex",
-            &format!("{source}{filters}[picture]"),
+            &format!("{filters}[picture]"),
             "-map",
             "[picture]",
         ])
@@ -114,7 +132,7 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
     match encoder {
         // The frames stay on the GPU
         Encoder::Nvenc => {
-            args.extend(graph(""));
+            args.extend(graph(source));
             args.extend(strings(&[
                 "-c:v",
                 "h264_nvenc",
@@ -133,7 +151,7 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
             ]));
         }
         Encoder::Amf => {
-            args.extend(graph(downloaded));
+            args.extend(graph(format!("{source}{downloaded}")));
             args.extend(strings(&[
                 "-c:v",
                 "h264_amf",
@@ -147,12 +165,18 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
                 "nv12",
             ]));
         }
+        // The picture goes to the CPU and straight back to the GPU of QSV, which changes its colors. `setparams`: the
+        // stream would say that its colors are for the full range (the picture is RGB), and they are not, so they
+        // come out wrong. `vpp_qsv` is not used: it keeps the last picture until the next one comes, which a screen
+        // that stands still never sends.
         Encoder::QsvGpu => {
-            // The picture goes to the CPU and straight back to the GPU of QSV, which changes its colors. The
-            // graph of `-vf` is where a device can be given to `hwupload`: the one of `-i` has none.
-            // `setparams`: the stream would say that its colors are for the full range (the picture is RGB), and
-            // they are not, so they come out wrong. `vpp_qsv` is not used: it keeps the last picture until the next
-            // one comes, which a screen that stands still never sends.
+            args.extend(strings(&QSV_DEVICE));
+            let captured = within(&format!("{source}{downloaded}"));
+            args.extend(graph(format!("{captured},{QSV_FILTER}")));
+            args.extend(qsv_options());
+        }
+        Encoder::QsvInput => {
+            // The graph of `-vf` is where a device can be given to `hwupload`: the one of `-i` has none
             args.extend(strings(&QSV_DEVICE));
             args.extend(strings(&["-f", "lavfi", "-i"]));
             args.push(format!("{source}{downloaded}"));
@@ -160,12 +184,12 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
             args.extend(qsv_options());
         }
         Encoder::Qsv => {
-            args.extend(graph(downloaded));
+            args.extend(graph(format!("{source}{downloaded}")));
             args.extend(qsv_options());
             args.extend(strings(&["-pix_fmt", "nv12"]));
         }
         Encoder::X264 => {
-            args.extend(graph(downloaded));
+            args.extend(graph(format!("{source}{downloaded}")));
             args.extend(strings(&[
                 "-c:v",
                 "libx264",
@@ -225,25 +249,35 @@ fn qsv_options() -> Vec<String> {
 /// The arguments that try to encode a few pictures with [encoder]: whether this PC has it.
 pub fn probe_args(encoder: Encoder) -> Vec<String> {
     let mut args = strings(&["-hide_banner", "-loglevel", "error", "-nostdin"]);
-    if encoder == Encoder::QsvGpu {
-        args.extend(strings(&QSV_DEVICE));
-    }
-    args.extend(strings(&[
-        "-f",
-        "lavfi",
-        "-i",
-        "color=c=black:s=640x360:r=30",
-    ]));
-    if encoder == Encoder::QsvGpu {
-        // The same graph as the capture's, from a picture that is not on the screen
-        args.extend(strings(&[
-            "-vf",
-            &format!("format=bgra,{QSV_FILTER}"),
-            "-frames:v",
-            "5",
-        ]));
-    } else {
-        args.extend(strings(&["-frames:v", "5", "-pix_fmt", "yuv420p"]));
+    let picture = "color=c=black:s=640x360:r=30";
+    // The same graph as the capture's, from a picture that is not on the screen
+    match encoder {
+        Encoder::QsvGpu => {
+            args.extend(strings(&QSV_DEVICE));
+            let captured = within(&format!("{picture},format=bgra"));
+            args.extend(strings(&[
+                "-filter_complex",
+                &format!("{captured},{QSV_FILTER}[picture]"),
+                "-map",
+                "[picture]",
+                "-frames:v",
+                "5",
+            ]));
+        }
+        Encoder::QsvInput => {
+            args.extend(strings(&QSV_DEVICE));
+            args.extend(strings(&["-f", "lavfi", "-i", picture]));
+            args.extend(strings(&[
+                "-vf",
+                &format!("format=bgra,{QSV_FILTER}"),
+                "-frames:v",
+                "5",
+            ]));
+        }
+        _ => {
+            args.extend(strings(&["-f", "lavfi", "-i", picture]));
+            args.extend(strings(&["-frames:v", "5", "-pix_fmt", "yuv420p"]));
+        }
     }
     args.push("-c:v".to_string());
     args.push(encoder.codec().to_string());
@@ -437,7 +471,7 @@ mod tests {
 
     #[test]
     fn the_others_bring_the_frames_to_the_cpu() {
-        for encoder in [Encoder::Amf, Encoder::QsvGpu, Encoder::Qsv, Encoder::X264] {
+        for encoder in [Encoder::Amf, Encoder::QsvInput, Encoder::Qsv, Encoder::X264] {
             let args = capture_args(encoder, &settings());
             assert!(args.iter().any(|a| a.contains(",hwdownload,format=bgra")));
         }
@@ -446,9 +480,31 @@ mod tests {
     }
 
     #[test]
-    fn qsv_changes_the_colors_on_the_gpu_when_it_can() {
+    fn qsv_captures_inside_the_graph_that_uploads() {
         let at = |args: &[String], what: &str| args.iter().position(|a| a == what);
         let gpu = capture_args(Encoder::QsvGpu, &settings());
+        assert!(at(&gpu, "-i").is_none());
+        assert!(at(&gpu, "-vf").is_none());
+        let filter = at(&gpu, "-filter_complex").unwrap();
+        assert!(at(&gpu, "-init_hw_device").unwrap() < filter);
+        assert!(filter < at(&gpu, "-c:v").unwrap());
+        // Checked with ffmpeg 8.1: the source is one option of `movie`, with its own quotes, commas and colons
+        assert_eq!(
+            gpu[filter + 1],
+            r"movie=filename=ddagrab=output_idx=2\\:framerate=60\\:draw_mouse=true\\:dup_frames=0\,select=\\\'isnan(prev_selected_t)+gte(t-prev_selected_t\,0.01250)\\\'\,hwdownload\,format=bgra:f=lavfi,setparams=range=tv,hwupload=extra_hw_frames=32[picture]"
+        );
+        // The same from the picture to the encoder as with the capture as the input
+        let input = capture_args(Encoder::QsvInput, &settings());
+        assert_eq!(
+            gpu[at(&gpu, "-c:v").unwrap()..],
+            input[at(&input, "-c:v").unwrap()..]
+        );
+    }
+
+    #[test]
+    fn qsv_changes_the_colors_on_the_gpu_when_it_can() {
+        let at = |args: &[String], what: &str| args.iter().position(|a| a == what);
+        let gpu = capture_args(Encoder::QsvInput, &settings());
         // The device and the graph with `hwupload` are before the codec, and the graph is not the input's
         assert!(at(&gpu, "-init_hw_device").unwrap() < at(&gpu, "-i").unwrap());
         assert!(at(&gpu, "-filter_complex").is_none());
@@ -468,11 +524,16 @@ mod tests {
 
     #[test]
     fn the_source_is_a_graph_of_its_own_where_it_can_be() {
-        for encoder in ORDER.into_iter().filter(|e| *e != Encoder::QsvGpu) {
+        for encoder in ORDER.into_iter().filter(|e| *e != Encoder::QsvInput) {
             let args = capture_args(encoder, &settings());
             assert!(!args.contains(&"-i".to_string()));
             let at = args.iter().position(|a| a == "-filter_complex").unwrap();
-            assert!(args[at + 1].starts_with("ddagrab="));
+            let source = if encoder == Encoder::QsvGpu {
+                "movie=filename=ddagrab="
+            } else {
+                "ddagrab="
+            };
+            assert!(args[at + 1].starts_with(source));
             assert!(args[at + 1].ends_with("[picture]"));
             assert_eq!(args[at + 2], "-map");
             assert_eq!(args[at + 3], "[picture]");
@@ -485,7 +546,8 @@ mod tests {
             monitor_hz: 120,
             ..settings()
         };
-        for encoder in ORDER {
+        // The one inside the graph has the same source, escaped
+        for encoder in ORDER.into_iter().filter(|e| *e != Encoder::QsvGpu) {
             let args = capture_args(encoder, &faster_screen);
             let source = args.iter().find(|a| a.starts_with("ddagrab=")).unwrap();
             // Three quarters of a period of the screen, so that all of its own pictures pass
@@ -530,10 +592,17 @@ mod tests {
 
     #[test]
     fn the_probe_of_qsv_on_the_gpu_runs_the_graph_of_the_capture() {
+        for (encoder, graph) in [
+            (Encoder::QsvGpu, "-filter_complex"),
+            (Encoder::QsvInput, "-vf"),
+        ] {
+            assert!(probe_args(encoder).contains(&graph.to_string()));
+        }
         let args = probe_args(Encoder::QsvGpu);
         assert!(args
             .iter()
-            .any(|a| a.contains("setparams=range=tv,hwupload")));
+            .any(|a| a.starts_with("movie=filename=color=")
+                && a.contains("setparams=range=tv,hwupload")));
         assert!(args.contains(&"-filter_hw_device".to_string()));
         let at = args.iter().position(|a| a == "-c:v").unwrap();
         assert_eq!(args[at + 1], "h264_qsv");
