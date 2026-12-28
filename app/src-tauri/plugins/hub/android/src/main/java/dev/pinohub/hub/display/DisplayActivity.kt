@@ -280,6 +280,18 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         view.post(penGone)
     }
 
+    // What comes to the window is written down before any view takes it: a pen that does not reach the PC shows where
+    // it stops (hovering comes as a generic motion)
+    override fun dispatchTouchEvent(event: MotionEvent): Boolean {
+        session?.came(event)
+        return super.dispatchTouchEvent(event)
+    }
+
+    override fun dispatchGenericMotionEvent(event: MotionEvent): Boolean {
+        session?.came(event)
+        return super.dispatchGenericMotionEvent(event)
+    }
+
     private fun sendTouch(view: View, event: MotionEvent): Boolean {
         val active = session ?: return true
         // How a gesture is told is chosen when it starts and kept to its end
@@ -290,7 +302,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
         val width = view.width
         val height = view.height
-        fun send(action: Int, i: Int) = active.send(touch(active, action, event, i, width, height))
+        fun send(action: Int, i: Int) = active.input(touch(active, action, event, i, width, height))
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> {
                 if (event.actionMasked == MotionEvent.ACTION_DOWN) active.stroke(view, event)
@@ -499,7 +511,14 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         /** The gesture that goes on is told as pen and fingers (the screen's thread). */
         var penGesture = false
         /** What of the pen and the fingers the PC has (the screen's thread). */
-        val pens = PenAndFingers { send(it) }
+        val pens = PenAndFingers { input(it) }
+        /** What came to the window and what the PC was told of it, for the logs. */
+        private val trace = InputTrace()
+        private var countsDue = false
+        private val tellCounts = Runnable {
+            countsDue = false
+            trace.counts()?.let { note(it) }
+        }
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val reader = Thread({ readLoop() }, "display-read")
         private val writer = Thread({ writeLoop() }, "display-write")
@@ -510,6 +529,45 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
         fun send(frame: ByteArray) {
             if (!closed) outgoing.offer(frame)
+        }
+
+        /** A frame of the pen or of a finger. */
+        fun input(frame: ByteArray) {
+            trace.frame(frame)?.let { trace.told(it) }
+            send(frame)
+        }
+
+        /** An event came to the window (the screen's thread). */
+        fun came(event: MotionEvent) {
+            val kind = when (event.actionMasked) {
+                MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> "down"
+                MotionEvent.ACTION_MOVE -> "move"
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_POINTER_UP -> if (activity.canceled(event)) "canceled" else "up"
+                MotionEvent.ACTION_CANCEL -> "cancel"
+                MotionEvent.ACTION_HOVER_ENTER, MotionEvent.ACTION_HOVER_MOVE -> "hover"
+                else -> return
+            }
+            // These two say something of every pointer, the rest of one
+            val all = event.actionMasked == MotionEvent.ACTION_MOVE || event.actionMasked == MotionEvent.ACTION_CANCEL
+            for (i in 0 until event.pointerCount) {
+                if (!all && i != event.actionIndex) continue
+                val seen = InputTrace.Seen(
+                    kind, event.getToolType(i), event.device?.name ?: "no device", event.source,
+                    event.getX(i), event.getY(i), event.getPressure(i), event.buttonState,
+                )
+                trace.came(seen)?.let { note(it) }
+            }
+            if (!countsDue) {
+                countsDue = true
+                activity.root.postDelayed(tellCounts, COUNTS_MS)
+            }
+        }
+
+        /** A line for the logs of both sides. */
+        private fun note(line: String) {
+            AppLog.i(TAG, line, change = true)
+            // Never before the hello, which is the first thing the PC reads
+            synchronized(tellLock) { if (greeted) send(DisplayProtocol.info(line)) }
         }
 
         /**
@@ -786,5 +844,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
         /** How long a tap of the measurement is down. */
         private const val TAP_MS = 50L
+
+        /** While input comes, its counts are written this far apart. */
+        private const val COUNTS_MS = 10_000L
     }
 }

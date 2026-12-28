@@ -1,0 +1,324 @@
+#!/usr/bin/env python3
+"""The extra screen's input on a real Android screen (development/display.md, "試験"): runs the installed app's
+DisplayActivity on the device or emulator that adb has, stands in for the PC, makes a pen and a touch screen with
+Android's uinput command, and checks what the PC is told.
+
+    scripts/android-screen/test.py [serial]
+
+The device must let adb be root (an emulator with a google_apis image does): the activity is not exported. ADB names
+the adb to run (default: adb of the path)."""
+import json
+import os
+import queue
+import socket
+import struct
+import subprocess
+import sys
+import threading
+import time
+
+ADB = [os.environ.get("ADB", "adb")] + (["-s", sys.argv[1]] if len(sys.argv) > 1 else [])
+APP = "dev.pinohub.app"
+ACTIVITY = APP + "/dev.pinohub.hub.display.DisplayActivity"
+HELLO, TOUCH, PING, INFO, PEN = 16, 17, 19, 21, 27
+CONFIG = 1
+PEN_ACTIONS = ["down", "move", "up", "cancel", "hover", "leave"]
+TOUCH_ACTIONS = ["down", "move", "up", "cancel"]
+
+# Linux input: event types and codes, and uinput's ioctls
+SYN, KEY, ABS = 0, 1, 3
+ABS_X, ABS_Y, ABS_PRESSURE, ABS_DISTANCE, ABS_TILT_X, ABS_TILT_Y = 0, 1, 24, 25, 26, 27
+ABS_MT_SLOT, ABS_MT_POSITION_X, ABS_MT_POSITION_Y, ABS_MT_TRACKING_ID = 47, 53, 54, 57
+BTN_TOOL_PEN, BTN_TOOL_RUBBER, BTN_TOUCH, BTN_STYLUS, BTN_STYLUS2 = 320, 321, 330, 331, 332
+UI_SET_EVBIT, UI_SET_KEYBIT, UI_SET_ABSBIT, UI_SET_PROPBIT = 100, 101, 103, 110
+INPUT_PROP_DIRECT = 1
+# The panels of the two made devices: the whole screen, in their own units
+WIDTH, HEIGHT = 7616, 12160
+
+
+def adb(*args):
+    return subprocess.run(ADB + list(args), capture_output=True, text=True, check=True, timeout=120).stdout
+
+
+class Pc:
+    """The PC's side of the screen's connection: says the picture's size (the pen is taken as a pen), and keeps what the
+    device tells."""
+
+    def __init__(self):
+        self.server = socket.socket()
+        self.server.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        self.server.bind(("127.0.0.1", 0))
+        self.server.listen(1)
+        self.port = self.server.getsockname()[1]
+        self.told = queue.Queue()
+        self.infos = []
+
+    def serve(self):
+        connection, _ = self.server.accept()
+        lock = threading.Lock()
+
+        def send(kind, payload=b""):
+            with lock:
+                connection.sendall(struct.pack(">BI", kind, len(payload)) + payload)
+
+        def exact(count):
+            data = bytearray()
+            while len(data) < count:
+                part = connection.recv(count - len(data))
+                if not part:
+                    raise EOFError
+                data += part
+            return bytes(data)
+
+        def ping():
+            while True:
+                time.sleep(1.5)
+                try:
+                    send(PING)
+                except OSError:
+                    return
+
+        try:
+            while True:
+                kind, length = struct.unpack(">BI", exact(5))
+                payload = exact(length)
+                if kind == HELLO:
+                    # 800x1280 at 60 fps; 3: kept while hidden, the pen is taken
+                    send(CONFIG, struct.pack(">BHHBB", 3, 800, 1280, 60, 3))
+                    threading.Thread(target=ping, daemon=True).start()
+                elif kind == PEN:
+                    action, eraser, buttons, x, y, pressure, tilt_x, tilt_y = struct.unpack(">BBBHHHbb", payload[:11])
+                    self.told.put(("pen", PEN_ACTIONS[action], {
+                        "eraser": eraser, "buttons": buttons, "x": x, "y": y, "pressure": pressure,
+                        "tilt": (tilt_x, tilt_y)}))
+                elif kind == TOUCH:
+                    action, pointer, x, y = struct.unpack(">BBHH", payload[:6])
+                    self.told.put(("touch", TOUCH_ACTIONS[action], {"pointer": pointer, "x": x, "y": y}))
+                elif kind == INFO:
+                    line = payload.decode(errors="replace")
+                    self.infos.append(line)
+                    print(f"  device: {line}", flush=True)
+        except (EOFError, OSError):
+            pass
+
+    def take(self, quiet=1.0):
+        """What the device told since the last call, once nothing has come for `quiet` seconds."""
+        out = []
+        while True:
+            try:
+                out.append(self.told.get(timeout=quiet))
+            except queue.Empty:
+                return out
+
+
+class Devices:
+    """A pen and a touch screen of Android's uinput command, which takes its commands from its input."""
+    PEN, FINGERS = 1, 2
+
+    def __init__(self):
+        self.uinput = subprocess.Popen(ADB + ["shell", "uinput", "-"], stdin=subprocess.PIPE, text=True)
+
+        def axis(code, low, high):
+            return {"code": code, "info": {"value": 0, "minimum": low, "maximum": high, "fuzz": 0, "flat": 0,
+                                           "resolution": 0}}
+
+        def register(number, name, keys, axes):
+            self.say({"id": number, "command": "register", "name": name, "vid": 0x1234, "pid": number, "bus": "usb",
+                      "configuration": [
+                          {"type": UI_SET_EVBIT, "data": [KEY, ABS]},
+                          {"type": UI_SET_KEYBIT, "data": keys},
+                          {"type": UI_SET_ABSBIT, "data": [a["code"] for a in axes]},
+                          {"type": UI_SET_PROPBIT, "data": [INPUT_PROP_DIRECT]}],
+                      "abs_info": axes})
+
+        # As the pen device of a tablet with a Novatek panel: a device of its own, beside the touch screen
+        register(self.PEN, "NVTCapacitivePen", [BTN_TOOL_PEN, BTN_TOOL_RUBBER, BTN_TOUCH, BTN_STYLUS, BTN_STYLUS2], [
+            axis(ABS_X, 0, WIDTH), axis(ABS_Y, 0, HEIGHT), axis(ABS_PRESSURE, 0, 4095), axis(ABS_DISTANCE, 0, 1),
+            axis(ABS_TILT_X, -60, 60), axis(ABS_TILT_Y, -60, 60)])
+        register(self.FINGERS, "test-touch", [BTN_TOUCH], [
+            axis(ABS_MT_SLOT, 0, 9), axis(ABS_MT_TRACKING_ID, 0, 65535), axis(ABS_MT_POSITION_X, 0, WIDTH),
+            axis(ABS_MT_POSITION_Y, 0, HEIGHT)])
+        # Android takes a moment to add them
+        time.sleep(3)
+
+    def say(self, command):
+        self.uinput.stdin.write(json.dumps(command) + "\n")
+        self.uinput.stdin.flush()
+
+    def frame(self, number, *events):
+        flat = [value for event in events for value in event]
+        self.say({"id": number, "command": "inject", "events": flat + [SYN, 0, 0]})
+        time.sleep(0.02)
+
+    # The pen: near (hovering) at a place, down, moving, up, gone
+
+    def near(self, x, y, tool=BTN_TOOL_PEN):
+        self.frame(self.PEN, (ABS, ABS_X, x), (ABS, ABS_Y, y), (ABS, ABS_DISTANCE, 1), (KEY, tool, 1))
+
+    def press(self, x, y, pressure, tilt=(0, 0)):
+        self.frame(self.PEN, (ABS, ABS_X, x), (ABS, ABS_Y, y), (ABS, ABS_DISTANCE, 0), (ABS, ABS_PRESSURE, pressure),
+                   (ABS, ABS_TILT_X, tilt[0]), (ABS, ABS_TILT_Y, tilt[1]), (KEY, BTN_TOUCH, 1))
+
+    def lift(self):
+        self.frame(self.PEN, (ABS, ABS_PRESSURE, 0), (ABS, ABS_DISTANCE, 1), (KEY, BTN_TOUCH, 0))
+
+    def away(self, tool=BTN_TOOL_PEN):
+        self.frame(self.PEN, (KEY, tool, 0))
+
+    def stroke(self, x, y, tool=BTN_TOOL_PEN):
+        self.near(x, y, tool)
+        self.near(x + 100, y + 50, tool)
+        time.sleep(0.1)
+        self.press(x + 200, y + 100, 1500)
+        self.press(x + 600, y + 300, 2500)
+        self.press(x + 1000, y + 500, 3000, (20, -10))
+        self.lift()
+        time.sleep(0.1)
+        self.away(tool)
+
+    # A finger (or a hand that rests)
+
+    def touch(self, slot, x, y):
+        self.frame(self.FINGERS, (ABS, ABS_MT_SLOT, slot), (ABS, ABS_MT_TRACKING_ID, 100 + slot),
+                   (ABS, ABS_MT_POSITION_X, x), (ABS, ABS_MT_POSITION_Y, y), (KEY, BTN_TOUCH, 1))
+
+    def move(self, slot, x, y):
+        self.frame(self.FINGERS, (ABS, ABS_MT_SLOT, slot), (ABS, ABS_MT_POSITION_X, x), (ABS, ABS_MT_POSITION_Y, y))
+
+    def release(self, slot):
+        self.frame(self.FINGERS, (ABS, ABS_MT_SLOT, slot), (ABS, ABS_MT_TRACKING_ID, -1), (KEY, BTN_TOUCH, 0))
+
+
+failures = []
+
+
+def check(what, ok, found):
+    print(f"{'ok  ' if ok else 'FAIL'} {what}", flush=True)
+    if not ok:
+        print(f"     told: {[(k, a) for k, a, _ in found]}", flush=True)
+        failures.append(what)
+
+
+def actions(told, kind):
+    """The actions of one kind, without repeats in a row."""
+    out = []
+    for k, action, _ in told:
+        if k == kind and (not out or out[-1] != action):
+            out.append(action)
+    return out
+
+
+def of(told, kind, action):
+    return [facts for k, a, facts in told if k == kind and a == action]
+
+
+def main():
+    adb("root")
+    adb("wait-for-device")
+    adb("shell", "am", "force-stop", APP)
+    # The system's note about leaving the full screen, on a new device, lies over the screen and takes the touches
+    adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    pc = Pc()
+    threading.Thread(target=pc.serve, daemon=True).start()
+    adb("reverse", f"tcp:{pc.port}", f"tcp:{pc.port}")
+    adb("shell", "input", "keyevent", "KEYCODE_WAKEUP")
+    adb("shell", "wm", "dismiss-keyguard")
+    adb("shell", "am", "start", "-n", ACTIVITY, "--ei", "port", str(pc.port))
+    until = time.time() + 90
+    while not any("the screen runs at" in line for line in pc.infos):
+        if time.time() > until:
+            sys.exit("FAIL: the screen did not connect to the stand-in PC")
+        time.sleep(0.5)
+    devices = Devices()
+    pc.take()
+
+    print("the pen", flush=True)
+    devices.stroke(3000, 5000)
+    told = pc.take()
+    check("a stroke is told as the pen: near, down, moves, up, gone",
+          actions(told, "pen") == ["hover", "down", "move", "up", "hover", "leave"], told)
+    check("and not as a finger", not actions(told, "touch"), told)
+    pressed = [f["pressure"] for f in of(told, "pen", "down") + of(told, "pen", "move")]
+    check("with its pressure", bool(pressed) and pressed[0] > 10000 and pressed[-1] > pressed[0], told)
+    check("and its tilt", any(f["tilt"] != (0, 0) for f in of(told, "pen", "move")), told)
+    down, move = of(told, "pen", "down"), of(told, "pen", "move")
+    check("from left to right and top to bottom", bool(down) and bool(move) and move[-1]["x"] > down[0]["x"]
+          and move[-1]["y"] > down[0]["y"], told)
+
+    print("the pen without hovering first", flush=True)
+    devices.frame(Devices.PEN, (ABS, ABS_X, 2000), (ABS, ABS_Y, 2000), (ABS, ABS_PRESSURE, 2000),
+                  (KEY, BTN_TOOL_PEN, 1), (KEY, BTN_TOUCH, 1))
+    devices.frame(Devices.PEN, (ABS, ABS_X, 2500), (ABS, ABS_Y, 2500))
+    devices.frame(Devices.PEN, (ABS, ABS_PRESSURE, 0), (KEY, BTN_TOUCH, 0), (KEY, BTN_TOOL_PEN, 0))
+    told = pc.take()
+    check("is told as down, up and gone",
+          [a for a in actions(told, "pen") if a in ("down", "up", "leave")] == ["down", "up", "leave"], told)
+
+    print("the side button and the eraser", flush=True)
+    devices.near(3000, 3000)
+    devices.frame(Devices.PEN, (KEY, BTN_STYLUS, 1))
+    devices.press(3000, 3000, 2000)
+    devices.lift()
+    devices.frame(Devices.PEN, (KEY, BTN_STYLUS, 0))
+    devices.away()
+    told = pc.take()
+    check("the side button goes with the contact", any(f["buttons"] & 1 for f in of(told, "pen", "down")), told)
+    devices.stroke(3000, 7000, BTN_TOOL_RUBBER)
+    told = pc.take()
+    check("the eraser is told as one", any(f["eraser"] == 1 for f in of(told, "pen", "down")), told)
+
+    print("a finger", flush=True)
+    devices.touch(0, 4000, 6000)
+    devices.move(0, 4500, 6500)
+    devices.release(0)
+    told = pc.take()
+    check("is told as a finger", actions(told, "touch") == ["down", "move", "up"] and not actions(told, "pen"), told)
+
+    print("a hand that rests while the pen writes", flush=True)
+    devices.touch(0, 6000, 9000)
+    time.sleep(0.2)
+    devices.near(3000, 5000)
+    devices.press(3000, 5000, 1500)
+    devices.move(0, 6100, 9100)
+    devices.press(3500, 5500, 2500)
+    devices.lift()
+    devices.move(0, 6200, 9200)
+    devices.away()
+    devices.release(0)
+    told = pc.take()
+    check("the pen writes", [a for a in actions(told, "pen") if a in ("down", "up")] == ["down", "up"], told)
+    check("the hand is taken back and tells nothing more", actions(told, "touch")[-1:] in (["cancel"], []), told)
+
+    print("a hand that comes while the pen is near", flush=True)
+    devices.near(3000, 5000)
+    time.sleep(0.2)
+    devices.touch(0, 6000, 9000)
+    devices.press(3000, 5000, 1500)
+    devices.press(3500, 5500, 2500)
+    devices.lift()
+    devices.release(0)
+    devices.away()
+    told = pc.take()
+    check("the pen writes", [a for a in actions(told, "pen") if a in ("down", "up")] == ["down", "up"], told)
+    check("the hand is not told", not actions(told, "touch"), told)
+
+    print("a finger after the pen", flush=True)
+    devices.touch(0, 4000, 6000)
+    devices.release(0)
+    told = pc.take()
+    check("is a finger again", actions(told, "touch") == ["down", "up"], told)
+
+    time.sleep(12)
+    check("the device told what came to the screen",
+          any(line.startswith("input: the first stylus down, of NVTCapacitivePen") for line in pc.infos), [])
+    check("and the counts", any(line.startswith("input so far: ") and "pen down" in line for line in pc.infos), [])
+
+    devices.uinput.stdin.close()
+    adb("shell", "am", "force-stop", APP)
+    adb("reverse", "--remove", f"tcp:{pc.port}")
+    if failures:
+        sys.exit(f"FAIL: {len(failures)} check(s)")
+    print("all checks passed")
+
+
+main()

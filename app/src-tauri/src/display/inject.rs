@@ -457,6 +457,8 @@ mod platform {
         refusals: u32,
         /// Contacts that went on as a finger.
         as_finger: u32,
+        /// A contact was taken by Windows as a pen's.
+        contacted: bool,
         /// The program the last contact was on, and how many such lines there are.
         on: String,
         programs_logged: u32,
@@ -490,7 +492,14 @@ mod platform {
                     self.note_program(frame, monitor);
                 }
                 if !self.refused {
-                    if let Err(why) = self.inject(frame, monitor) {
+                    let injected = self.inject(frame, monitor);
+                    if injected.is_ok() && frame.phase == PenPhase::Down && !self.contacted {
+                        self.contacted = true;
+                        crate::display::log::line(
+                            "the first pen contact was injected into Windows",
+                        );
+                    }
+                    if let Err(why) = injected {
                         self.refused = true;
                         // Windows lets go of what it holds of this pen
                         self.device = None;
