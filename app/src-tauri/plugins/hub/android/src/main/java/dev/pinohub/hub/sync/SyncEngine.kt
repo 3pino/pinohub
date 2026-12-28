@@ -74,7 +74,7 @@ internal object SyncEngine {
             return done()
         }
         // A new start synchronises by itself; the wait is for that one then. A running one asks the core what changed
-        if (started) runCatching { env(app) } else if (!start(app)) return done()
+        if (started) runCatching { names(env(app)) } else if (!start(app)) return done()
         val lock = app.getSystemService(PowerManager::class.java)
             .newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pinohub:sync")
         lock.setReferenceCounted(false)
@@ -109,7 +109,12 @@ internal object SyncEngine {
         return answer.opt("ok") ?: JSONObject.NULL
     }
 
-    /** What the core knows now: `{ url, proxy, mobile, deviceId }`. */
+    /** The engine goes by the device's name as the core has it now: it may have been renamed. */
+    private fun names(env: JSONObject) {
+        ask("sync_names", JSONObject().put("device", env.getString("device")).put("tailnetName", env.get("tailnetName")))
+    }
+
+    /** What the core knows now: `{ url, proxy, mobile, deviceId, device, tailnetName }`. */
     fun env(ctx: Context): JSONObject =
         Core.ask(ctx, Core.authority(ctx), "sync_env").also { mobile = it.getBoolean("mobile") }
 
@@ -150,9 +155,9 @@ internal object SyncEngine {
         if (started) return true
         return runCatching {
             System.loadLibrary("pinohub_app_lib")
-            val device = env(ctx).getString("deviceId")
+            val env = env(ctx)
             network = SyncNetwork(Hub.connectivity) { wake(ctx) }.also { it.start() }
-            SyncNative.start(config(ctx, device).toString(), SyncBridge(ctx))
+            SyncNative.start(config(ctx, env).toString(), SyncBridge(ctx))
             // A card which was put in, or is being taken out: its folders come back, or stop
             ctx.registerReceiver(
                 object : BroadcastReceiver() {
@@ -173,7 +178,7 @@ internal object SyncEngine {
         }
     }
 
-    private fun config(ctx: Context, device: String): JSONObject {
+    private fun config(ctx: Context, env: JSONObject): JSONObject {
         @Suppress("DEPRECATION")
         val home = Environment.getExternalStorageDirectory()
         @Suppress("DEPRECATION")
@@ -187,8 +192,9 @@ internal object SyncEngine {
         }
         return JSONObject()
             .put("dir", File(DataFolder.root(ctx.filesDir), "local/sync").path)
-            .put("device", Build.MODEL ?: "Android")
-            .put("deviceId", device)
+            .put("device", env.getString("device"))
+            .put("tailnetName", env.get("tailnetName"))
+            .put("deviceId", env.getString("deviceId"))
             .put("home", home.path)
             .put("documents", documents.path)
             .put("private", private)

@@ -53,6 +53,8 @@ pub struct EngineConfig {
     pub state_db: PathBuf,
     /// This device's name, for the history and the names of copies.
     pub device: String,
+    /// Its name on the tailnet (the MagicDNS short name); None: not known yet.
+    pub tailnet_name: Option<String>,
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
     /// Free space to leave on the disk besides the file being received.
@@ -160,6 +162,7 @@ impl EngineConfig {
             root: root.into(),
             state_db: state_db.into(),
             device: device.into(),
+            tailnet_name: None,
             quiet: Duration::from_secs(3),
             reserve_bytes: 1 << 30,
             permissions: !cfg!(target_os = "android"),
@@ -566,6 +569,12 @@ impl Engine {
             .map_err(|e| EngineError::Config(e.to_string()))?;
         self.config.ignore_here = lines;
         Ok(())
+    }
+
+    /// The device goes by another name now ([`EngineConfig::device`] and [`EngineConfig::tailnet_name`]).
+    pub fn set_device_names(&mut self, device: String, tailnet_name: Option<String>) {
+        self.config.device = device;
+        self.config.tailnet_name = tailnet_name;
     }
 
     /// The change which waits for a person, if any.

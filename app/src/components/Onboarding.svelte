@@ -19,6 +19,7 @@
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { installErrorText, SHIZUKU_SOURCES, SHIZUKU_TEXT } from '../lib/apps';
   import { ADGUARD_ARRIVES, adguardWorking, parsePort, tailnetLabel, tailnetStarting } from '../lib/checks';
+  import { shortName } from '../lib/devices';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { ANDROID_SETTINGS, hubSettings, native, type CheckItem, type CompanionApp, type ShizukuStatus } from '../lib/native';
@@ -617,7 +618,7 @@
         <Section title="tailnet">
           <SettingRow
             name={status?.state === 'running' ? tailnetLabel(status.tailscale) || '起動中' : loggedIn ? 'ログイン済み' : 'ログインしていません'}
-            description={status?.tailscale?.selfIps.length ? `${status.tailscale.selfName}  ${status.tailscale.selfIps[0]}` : undefined}
+            description={status?.tailscale?.selfIps.length ? `${shortName(status.tailscale.selfDns, status.tailscale.selfName)}  ${status.tailscale.selfIps[0]}` : undefined}
             icon={done ? CircleCheck : undefined}
             busy={!busy && status?.state === 'running' && tailnetStarting(status.tailscale)}
             class={done ? 'check-ok' : ''}

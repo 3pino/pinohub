@@ -444,7 +444,7 @@ export const native = {
   clipCopy: (id: string) => call<void>('clip_copy', { id }),
   /** An image clip as a `data:` address; null when it is not a small ordinary image. */
   clipPreview: async (id: string) => (await call<{ url: string | null }>('clip_preview', { id })).url,
-  /** Saves to Download/pinohub; resolves where. */
+  /** Saves to Download/pinohub-clip; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),
   /** Android: what another app shared to pinohub (it waits until sent or discarded); null if none. */

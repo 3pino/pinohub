@@ -101,6 +101,7 @@ impl Pc {
             dir,
             server: self.address.clone(),
             device: self.name.into(),
+            tailnet_name: None,
             home: Some(self.dir.path().join("home")),
             private: vec![self.dir.path().join("data")],
             // Cycles only when the test asks
@@ -1067,6 +1068,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
             AtomicUsize::default(),
         )),
         device: "NucBox".into(),
+        tailnet_name: None,
         home: Some(home.clone()),
         private,
         triggers: Triggers::default(),
@@ -1257,12 +1259,14 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
         .is_err());
 
     // what was replaced is a version of the file, and can be put back
-    let versions = second.host().versions(&id, SETTINGS, None).unwrap().versions;
+    let page = second.host().versions(&id, SETTINGS, None).unwrap();
+    let versions = page.versions;
     let replaced = versions
         .iter()
         .find(|v| v.size == Some(THERE.len() as u64))
         .unwrap_or_else(|| panic!("{versions:?}"));
-    let current = versions.iter().find(|v| v.current).map(|v| v.version.clone());
+    let current = versions.iter().find(|v| v.current);
+    let current = current.map(|v| v.version.clone());
     second
         .host()
         .restore(&id, SETTINGS, &replaced.version, current)

@@ -63,8 +63,10 @@ pub(crate) struct Options {
     /// `<data>/local/sync`
     pub dir: PathBuf,
     pub server: Arc<dyn Server>,
-    /// This device's name, for the history and the names of copies.
+    /// This device's name at start ([`SyncHost::set_device_names`]), for the history and the names of copies.
     pub device: String,
+    /// Its name on the tailnet; None: not known yet ([`EngineConfig::tailnet_name`]).
+    pub tailnet_name: Option<String>,
     /// Neither it nor a folder around it is synchronised.
     pub home: Option<PathBuf>,
     /// Nothing in or around these is synchronised: Pinohub's own files, with its secrets.
@@ -103,8 +105,16 @@ struct Folder {
     quiesced: AtomicBool,
 }
 
+/// This device's names as they are now.
+#[derive(Clone, PartialEq, Eq)]
+struct Names {
+    device: String,
+    tailnet: Option<String>,
+}
+
 struct Inner {
     options: Options,
+    names: Mutex<Names>,
     store: Store,
     folders: Mutex<Vec<Arc<Folder>>>,
     /// Adding, one at a time.
@@ -603,6 +613,10 @@ impl Inner {
         (self.options.changed)();
     }
 
+    fn device(&self) -> String {
+        lock(&self.names).device.clone()
+    }
+
     fn save(&self) -> Result<(), String> {
         if self.unreadable.load(Ordering::SeqCst) {
             return Err(UNREADABLE.into());
@@ -716,7 +730,9 @@ impl Inner {
     }
 
     fn config(&self, id: &str, root: &Path, app_settings: bool) -> EngineConfig {
-        let mut config = EngineConfig::new(id, root, self.store.state_db(id), &self.options.device);
+        let names = lock(&self.names).clone();
+        let mut config = EngineConfig::new(id, root, self.store.state_db(id), names.device);
+        config.tailnet_name = names.tailnet;
         config.app_settings = app_settings;
         config.quiet = self.options.quiet;
         config.gate = self.options.gate.clone();
@@ -992,8 +1008,13 @@ impl SyncHost {
         let store = Store {
             dir: options.dir.clone(),
         };
+        let names = Names {
+            device: options.device.clone(),
+            tailnet: options.tailnet_name.clone(),
+        };
         let inner = Arc::new(Inner {
             options,
+            names: Mutex::new(names),
             store,
             folders: Mutex::default(),
             editing: Mutex::default(),
@@ -1099,6 +1120,28 @@ impl SyncHost {
             Some(Hold::NoAccess) => Err(NO_ACCESS.into()),
             _ => Ok(()),
         }
+    }
+
+    /// The device was renamed, or its name on the tailnet is known now: the folders go by the new one, and are
+    /// looked at again.
+    pub fn set_device_names(&self, device: String, tailnet: Option<String>) {
+        let names = Names { device, tailnet };
+        {
+            let mut kept = lock(&self.inner.names);
+            if *kept == names {
+                return;
+            }
+            kept.clone_from(&names);
+        }
+        for folder in self.inner.all() {
+            // waits for an engine which is being opened: it gets the new names then
+            if let Some(runner) = &*lock(&folder.runner) {
+                let names = names.clone();
+                runner.run(move |engine| engine.set_device_names(names.device, names.tailnet));
+            }
+        }
+        self.inner.changed();
+        self.sync_now(None);
     }
 
     pub fn sync_now(&self, id: Option<&str>) {
@@ -1975,7 +2018,7 @@ impl SyncHost {
         Ok(conflicts
             .into_iter()
             .map(|c| ConflictSummary {
-                who: who(&c.author, &self.inner.options.device),
+                who: who(&c.author, &self.inner.device()),
                 id: c.id,
                 path: c.path,
                 at_ms: c.at_ms,
@@ -1995,7 +2038,7 @@ impl SyncHost {
             })
             .flatten();
         Side {
-            who: who(author, &self.inner.options.device),
+            who: who(author, &self.inner.device()),
             time_ms: content.edited_ms.unwrap_or(content.modified_ms),
             size: content.size,
             text,
@@ -2050,7 +2093,7 @@ impl SyncHost {
 
     fn change_view(&self, change: Change) -> ChangeView {
         ChangeView {
-            who: who(&change.author, &self.inner.options.device),
+            who: who(&change.author, &self.inner.device()),
             id: change.id,
             kind: change.kind,
             at_ms: change.at_ms,
@@ -2103,7 +2146,7 @@ impl SyncHost {
         Ok(files
             .into_iter()
             .map(|e| ListedFile {
-                who: who(&e.author, &self.inner.options.device),
+                who: who(&e.author, &self.inner.device()),
                 deleted: !e.is_live(),
                 path: e.path,
                 at_ms: e.at_ms,
@@ -2207,7 +2250,7 @@ impl SyncHost {
             .versions
             .into_iter()
             .map(|v| VersionView {
-                who: who(&v.author, &self.inner.options.device),
+                who: who(&v.author, &self.inner.device()),
                 size: v.content.map(|c| c.size),
                 version: v.version,
                 at_ms: v.at_ms,

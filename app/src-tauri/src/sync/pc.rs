@@ -22,6 +22,7 @@ use super::remote::{lock, Clients, Server};
 use super::tree::{Level, Scope};
 use super::view::{ProblemView, SyncView};
 use super::{Picked, Place};
+use crate::device_name;
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
 
@@ -161,7 +162,8 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
             link: link.clone(),
             clients: Clients::default(),
         }),
-        device: crate::server::device_name(),
+        device: device_name::shown(),
+        tailnet_name: device_name::tailnet(),
         home,
         private,
         triggers: host::TRIGGERS,
@@ -186,7 +188,25 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         told: Mutex::default(),
         picked: Picked::default(),
     });
+    follow_name(host.clone());
     follow(app.clone(), link.clone(), host);
+}
+
+/// The folders go by the device's name as it is: it may be renamed, or be known only once the tailnet is up.
+fn follow_name(host: SyncHost) {
+    let mut changes = device_name::changes();
+    tauri::async_runtime::spawn(async move {
+        loop {
+            let host = host.clone();
+            // Read after the subscription: nothing is missed between the start and here
+            tauri::async_runtime::spawn_blocking(move || {
+                host.set_device_names(device_name::shown(), device_name::tailnet());
+            });
+            if changes.changed().await.is_err() {
+                return;
+            }
+        }
+    });
 }
 
 /// A cycle once the server is reached again (also after the PC slept), or at once for another address.

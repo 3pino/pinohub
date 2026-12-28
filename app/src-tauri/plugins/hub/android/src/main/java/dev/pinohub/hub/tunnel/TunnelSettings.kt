@@ -118,6 +118,11 @@ class TunnelSettings(private val context: Context) {
             dev.pinohub.hub.push.PushProtocol.newDeviceId().also { prefs.edit().putString("device_id", it).apply() }
         }
 
+    /** This device's name on the tailnet, as the core last said it (DeviceName.kt). Empty: not yet. */
+    var tailnetName: String
+        get() = str("tailnet_name")
+        set(v) = prefs.edit().putString("tailnet_name", v).apply()
+
     /** The last message from the server passed on (a message seen again after a reconnect is skipped). */
     var lastSeq: Long
         get() = prefs.getLong("push_last_seq", 0)

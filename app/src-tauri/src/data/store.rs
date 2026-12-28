@@ -4,7 +4,7 @@
 //! - `settings.jsonc`: what the user may edit: `server_url`, `beta`, `onboarded`, `tunnel` (`hostname`, `controlUrl`)
 //!   and `display`. Comments stay. A file that cannot be read is not written over, and the values last read stay in use.
 //! - `secrets/tunnel-auth.json`: the tailnet auth key
-//! - `local/device.json`: `device_id`, `started_version`, `autostart`
+//! - `local/device.json`: `device_id`, `started_version`, `autostart`, `tailnet_name` (`device_name.rs`)
 //! - `local/state.json`: the approval notice, the settings as last read, and a digest of each of the old file's
 //!   values as last seen or written
 //!
@@ -950,6 +950,18 @@ pub(crate) fn set_autostart_wanted_in(layout: &Layout, value: bool) -> Result<()
     set_device_value(layout, "autostart", json!(value))
 }
 
+/// This PC's name on the tailnet, as it was last said.
+pub(crate) fn tailnet_name_in(layout: &Layout) -> Option<String> {
+    match device_value(layout, "tailnet_name") {
+        Some(Value::String(name)) if !name.is_empty() => Some(name),
+        _ => None,
+    }
+}
+
+pub(crate) fn set_tailnet_name_in(layout: &Layout, name: &str) -> Result<(), String> {
+    set_device_value(layout, "tailnet_name", json!(name))
+}
+
 // ---------------------------------------------------------------------------------------------- for this run
 
 fn current() -> Result<Layout, String> {
@@ -1031,4 +1043,12 @@ pub fn take_install_notices() -> Option<Value> {
 
 pub fn device_id(make: impl FnOnce() -> String) -> Result<String, String> {
     device_id_in(&current()?, make)
+}
+
+pub fn tailnet_name() -> Option<String> {
+    tailnet_name_in(&current().ok()?)
+}
+
+pub fn set_tailnet_name(name: &str) -> Result<(), String> {
+    set_tailnet_name_in(&current()?, name)
 }

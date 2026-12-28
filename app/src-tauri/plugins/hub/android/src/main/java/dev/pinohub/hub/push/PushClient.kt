@@ -1,10 +1,11 @@
 package dev.pinohub.hub.push
 
 import android.content.Context
-import android.os.Build
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.sync.SyncCore
+import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.TunnelSettings
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -29,6 +30,8 @@ object PushClient {
     private const val MAX_BACKOFF_MS = 60_000L
     /** How long an HTTP API call may stay silent (not the whole transfer: files have no size limit). */
     private const val API_IDLE_SECONDS = 120L
+    /** How often the tailnet's state is read for a new name of this device (also when no screen reads it). */
+    private const val NAME_CHECK_MS = 10 * 60_000L
     private const val CLOSED = "サーバーが接続を閉じました"
 
     enum class State { OFF, CONNECTING, CONNECTED }
@@ -51,6 +54,9 @@ object PushClient {
     private var server = ""
     private var socket: WebSocket? = null
     private var retry: ScheduledFuture<*>? = null
+    private var nameCheck: ScheduledFuture<*>? = null
+    /** This device's name as the connection's hello said it; null: none said. */
+    private var saidName: String? = null
     private var generation = 0
     private var backoffMs = MIN_BACKOFF_MS
     private val history = ConnectionLog()
@@ -72,7 +78,37 @@ object PushClient {
             .build()
         api = client?.let { apiClient(it) }
         backoffMs = MIN_BACKOFF_MS
+        nameCheck = scheduler.scheduleWithFixedDelay(::checkName, NAME_CHECK_MS, NAME_CHECK_MS, TimeUnit.MILLISECONDS)
         connect(generation)
+    }
+
+    /** On a thread of its own: the core may be slow to answer, and the reconnects wait on the scheduler. */
+    private fun checkName() {
+        Thread({
+            runCatching { Diagnostics.tailscale() }
+            renamed()
+        }, "pinohub-device-name").start()
+    }
+
+    /** This device's name is not the one the server was told: connects again, which says the new one. */
+    @Synchronized
+    fun renamed() {
+        val ctx = context ?: return
+        val said = saidName ?: return
+        if (client == null || said == DeviceName.shown(ctx)) return
+        generation++
+        retry?.cancel(false)
+        retry = null
+        socket?.close(1000, null)
+        socket = null
+        saidName = null
+        serverTakesUp = false
+        connect(generation)
+    }
+
+    @Synchronized
+    private fun said(gen: Int, name: String) {
+        if (gen == generation) saidName = name
     }
 
     @Synchronized
@@ -80,6 +116,9 @@ object PushClient {
         generation++
         retry?.cancel(false)
         retry = null
+        nameCheck?.cancel(false)
+        nameCheck = null
+        saidName = null
         socket?.close(1000, null)
         socket = null
         client = null
@@ -131,6 +170,7 @@ object PushClient {
         if (gen != generation) return
         history.lost(why, wasConnected = state == State.CONNECTED)?.let { AppLog.w(TAG, it, change = true) }
         socket = null
+        saidName = null
         state = State.CONNECTING
         serverTakesUp = false
         if (shown.isNotEmpty()) error = shown
@@ -142,7 +182,11 @@ object PushClient {
     private class Listener(private val gen: Int) : WebSocketListener() {
         override fun onOpen(webSocket: WebSocket, response: Response) {
             val ctx = context ?: return
-            webSocket.send(PushProtocol.hello(TunnelSettings(ctx).deviceId, Build.MODEL ?: "Android"))
+            // Read first: the first connection may come before anything else has read the name
+            runCatching { Diagnostics.tailscale() }
+            val name = DeviceName.shown(ctx)
+            webSocket.send(PushProtocol.hello(TunnelSettings(ctx).deviceId, name))
+            said(gen, name)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

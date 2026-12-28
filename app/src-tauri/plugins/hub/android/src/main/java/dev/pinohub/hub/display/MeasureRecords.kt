@@ -1,5 +1,7 @@
 package dev.pinohub.hub.display
 
+import kotlin.math.abs
+
 /**
  * The times of the pictures, while the PC measures (development/display.md): kept from the picture's arrival until
  * the screen has shown it, then given to [send] as REPORT. Called from the reader, the decoder's threads.
@@ -27,9 +29,15 @@ class PictureRecords(private val send: (ByteArray) -> Unit) {
         picture.held = held
     }
 
+    /**
+     * [renderedNs]: when Android says the picture was shown. Some devices say only the time it was asked for, which
+     * is when it came out of the decoder ([output]): that tells nothing and is left out.
+     */
     @Synchronized
     fun rendered(presentationUs: Long, renderedNs: Long) {
-        waiting[presentationUs]?.renderedNs = renderedNs
+        val picture = waiting[presentationUs] ?: return
+        // The same microsecond: what was asked for can come back cut to it
+        if (abs(renderedNs - picture.outputNs) >= 1_000) picture.renderedNs = renderedNs
     }
 
     /**
