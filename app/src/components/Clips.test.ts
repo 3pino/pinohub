@@ -8,7 +8,7 @@ import type { Clip } from '../lib/clips';
 
 vi.mock('../lib/native', () => ({
   isAndroid: true,
-  native: { clipsList: vi.fn(), clipsUsers: vi.fn(), clipPreview: vi.fn(), clipMedia: vi.fn(), clipCopy: vi.fn(), clipSave: vi.fn() },
+  native: { clipsList: vi.fn(), clipsUsers: vi.fn(), clipPreview: vi.fn(), clipMedia: vi.fn(), clipText: vi.fn(), clipCopy: vi.fn(), clipSave: vi.fn() },
 }));
 vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), pushLayer: vi.fn(() => () => {}), shared: null } }));
 vi.mock('../lib/hub.svelte', () => ({ hub: { server: { state: 'connected' } } }));
@@ -33,6 +33,7 @@ const clips: Clip[] = [
 
 async function show(list: Clip[], preview: string | null = 'data:image/png;base64,AA==', media: string | null = null) {
   vi.mocked(native.clipMedia).mockResolvedValue(media);
+  vi.mocked(native.clipText).mockResolvedValue('長いログ');
   vi.mocked(native.clipsList).mockResolvedValue({ clips: list, login: 'me' });
   vi.mocked(native.clipsUsers).mockResolvedValue([{ login: 'bob', name: 'Bob' }]);
   vi.mocked(native.clipPreview).mockResolvedValue(preview);
@@ -45,7 +46,7 @@ const cards = () => [...document.querySelectorAll('article')];
 const labels = (card: Element) => [...card.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
 
 describe('the history cards', () => {
-  it('show the content and one line, without kind, size, direction or delete', async () => {
+  it('show the content and the buttons beside it, without time, kind, size, direction or delete', async () => {
     await show(clips);
     await vi.waitFor(() => expect(cards()[1].querySelector('img')).not.toBeNull());
     const [text, photo, large, file, long] = cards();
@@ -55,13 +56,34 @@ describe('the history cards', () => {
     expect(labels(large)).toEqual(['表示', 'コピー', '保存']);
     expect(file.textContent).toContain('report.pdf');
     // Another user's name, and nothing for my own devices
-    expect(file.querySelector('.line')?.textContent).toBe('Bob・今');
-    expect(text.querySelector('.line')?.textContent).toBe('今');
-    // A text too long to come with the list
-    expect(long.textContent).toContain('テキスト');
+    expect(file.querySelector('.who')?.textContent).toBe('Bob');
+    expect(text.querySelector('.who')).toBeNull();
+    // The buttons are a column of their own, not under the content
+    for (const card of cards()) expect([...card.children].map((c) => c.className.split(' ')[0])).toEqual(['content', 'actions']);
+    expect(labels(text.querySelector('.actions')!)).toEqual(['コピー', '保存']);
+    // A text too long to come with the list is read
+    await vi.waitFor(() => expect(long.querySelector('p')?.textContent).toBe('長いログ'));
+    expect(native.clipText).toHaveBeenCalledExactlyOnceWith('01');
     const all = document.body.textContent ?? '';
-    for (const word of ['自分のデバイス', ' MB', ' KB', '画像', 'ファイル 2', '30 日', '履歴', '送る', '削除']) expect(all).not.toContain(word);
+    for (const word of ['自分のデバイス', ' MB', ' KB', '画像', 'テキスト', 'ファイル 2', '30 日', '履歴', '送る', '削除', '今', '分前']) expect(all).not.toContain(word);
     expect(cards().flatMap(labels)).not.toContain('削除');
+  });
+
+  it('show a loader while a text is read, and say when it cannot be, or is blank', async () => {
+    vi.mocked(native.clipText).mockReturnValueOnce(new Promise(() => {}));
+    vi.mocked(native.clipsList).mockResolvedValue({ clips: [clips[4]], login: 'me' });
+    vi.mocked(native.clipsUsers).mockResolvedValue([]);
+    screen = mount(Clips, { target: document.body });
+    await vi.waitFor(() => expect(cards()).toHaveLength(1));
+    expect(cards()[0].querySelector('.content .loader')).not.toBeNull();
+    await unmount(screen);
+    document.body.innerHTML = '';
+
+    vi.mocked(native.clipText).mockRejectedValue('サーバーに接続できません');
+    vi.mocked(native.clipsList).mockResolvedValue({ clips: [clips[4], { ...base, id: '00', kind: 'text', text: ' \n\n' }], login: 'me' });
+    screen = mount(Clips, { target: document.body });
+    await vi.waitFor(() => expect(cards()[0]?.querySelector('.missing')?.textContent).toBe('取得できません'));
+    expect(cards()[1].querySelector('.missing')?.textContent).toBe('空白のみ');
   });
 
   it('show the name of an image which cannot be shown', async () => {
