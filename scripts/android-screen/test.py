@@ -101,12 +101,13 @@ class Pc:
         except (EOFError, OSError):
             pass
 
-    def take(self, quiet=1.0):
-        """What the device told since the last call, once nothing has come for `quiet` seconds."""
+    def take(self, first=10.0, quiet=1.5):
+        """What the device told since the last call: the first is waited for `first` seconds (an emulator can be slow),
+        the rest until nothing has come for `quiet` seconds."""
         out = []
         while True:
             try:
-                out.append(self.told.get(timeout=quiet))
+                out.append(self.told.get(timeout=quiet if out else first))
             except queue.Empty:
                 return out
 
@@ -230,7 +231,7 @@ def main():
             sys.exit("FAIL: the screen did not connect to the stand-in PC")
         time.sleep(0.5)
     devices = Devices()
-    pc.take()
+    pc.take(first=1.0)
 
     print("the pen", flush=True)
     devices.stroke(3000, 5000)
