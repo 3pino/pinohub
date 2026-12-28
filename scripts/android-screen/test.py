@@ -44,6 +44,19 @@ def adb(*args):
     return subprocess.run(ADB + list(args), capture_output=True, text=True, check=True, timeout=120).stdout
 
 
+def root():
+    """adbd as root. Right after an install on a busy emulator, asking for it can fail: asked again."""
+    for _ in range(6):
+        said = subprocess.run(ADB + ["root"], capture_output=True, text=True, timeout=120)
+        adb("wait-for-device")
+        who = subprocess.run(ADB + ["shell", "id", "-u"], capture_output=True, text=True, timeout=120)
+        if who.stdout.strip() == "0":
+            return
+        print(f"  adb root: {(said.stderr or said.stdout).strip()}", flush=True)
+        time.sleep(5)
+    sys.exit("FAIL: adb is not root on the device")
+
+
 class Pc:
     """The PC's side of the screen's connection: says the picture's size (the pen is taken as a pen), and keeps what the
     device tells."""
@@ -248,7 +261,16 @@ def stop(pc):
 
 def shown():
     """The texts on the screen, each with the middle of its place."""
-    tree = adb("exec-out", "uiautomator", "dump", "/dev/tty")
+    for _ in range(5):
+        said = subprocess.run(ADB + ["exec-out", "uiautomator", "dump", "/dev/tty"], capture_output=True, text=True,
+                              timeout=120)
+        tree = said.stdout
+        if "<hierarchy" in tree:
+            break
+        print(f"  uiautomator: {(tree + said.stderr).strip()}", flush=True)
+        time.sleep(1)
+    else:
+        sys.exit("FAIL: the screen could not be read")
     out = {}
     for text, left, top, right, bottom in re.findall(r' text="([^"]+)"[^>]*?bounds="\[(\d+),(\d+)\]\[(\d+),(\d+)\]"', tree):
         out[text] = ((int(left) + int(right)) // 2, (int(top) + int(bottom)) // 2)
@@ -284,8 +306,7 @@ def note_about_the_pen():
 
 
 def main():
-    adb("root")
-    adb("wait-for-device")
+    root()
     adb("shell", "am", "force-stop", APP)
     # The system's note about leaving the full screen, on a new device, lies over the screen and takes the touches
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
