@@ -333,13 +333,15 @@
   }
   .name {
     flex: 1;
-    min-width: 0;
+    /* on a phone the tag gives way before the name does */
+    min-width: 7em;
     overflow: hidden;
     white-space: nowrap;
     text-overflow: ellipsis;
   }
   .tag {
     flex: 0 1 auto;
+    min-width: 0;
     max-width: 40%;
     overflow: hidden;
     padding: 0 var(--space-3);
