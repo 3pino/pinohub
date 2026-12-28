@@ -1,7 +1,7 @@
 {
   "name": "pinohub-app",
   "private": true,
-  "version": "0.3.20-beta.4",
+  "version": "0.3.20-beta.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,7 +13,7 @@
     "tauri:dev": "tauri dev"
   },
   "dependencies": {
-    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.24.0",
+    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.26.0",
     "@3pino/design-system": "github:3pino/design-system#v0.11.0",
     "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.7.0",
     "@3pino/viewer-kit-web": "github:3pino/viewer-kit-web#v0.2.11",
