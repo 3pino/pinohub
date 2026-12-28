@@ -569,6 +569,7 @@ mod tests {
             at_ms: 0,
             author: Author {
                 device: String::new(),
+                device_id: String::new(),
                 user: String::new(),
                 via: Via::Device,
             },
