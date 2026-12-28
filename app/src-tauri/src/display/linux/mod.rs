@@ -19,7 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) use input::Input;
-pub(super) use monitor::process as monitor_process;
+pub(crate) use monitor::process as monitor_process;
 pub(super) use report::report;
 use setup::elevated;
 pub(super) use tablet::{allowed as pen_allowed, permit as permit_pen};
