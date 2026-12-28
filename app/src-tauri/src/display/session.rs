@@ -447,10 +447,6 @@ where
                 let frame = protocol::read_frame(&mut reader).await;
                 if matches!(frame, Ok(Some(_))) {
                     heard.store(epoch.elapsed().as_millis() as u64, Ordering::Relaxed);
-                    // The device's pings bring this round while nothing else comes
-                    if let Some(line) = received.due(Instant::now()) {
-                        super::log::line(&line);
-                    }
                 }
                 match frame {
                     Ok(Some((protocol::TOUCH, payload))) => {
@@ -458,10 +454,7 @@ where
                         if let Some(touch) = protocol::parse_touch(&payload) {
                             let times = measure::parse_touch_times(&payload);
                             let test = times.is_some_and(|t| t.tool == measure::TOOL_TAP);
-                            if let Some(line) = (!test)
-                                .then(|| received.touch(&touch, Instant::now()))
-                                .flatten()
-                            {
+                            if let Some(line) = (!test).then(|| received.touch(&touch)).flatten() {
                                 super::log::line(&line);
                             }
                             if test || open.load(Ordering::Relaxed) {
@@ -478,7 +471,7 @@ where
                     }
                     Ok(Some((protocol::PEN, payload))) => {
                         if let Some(pen) = protocol::parse_pen(&payload) {
-                            if let Some(line) = received.pen(&pen, Instant::now()) {
+                            if let Some(line) = received.pen(&pen) {
                                 super::log::line(&line);
                             }
                             // What ends the pen is taken while the measurement touches by itself too: it must

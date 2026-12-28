@@ -8,6 +8,7 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.Configuration
 import android.graphics.Color
+import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.os.Bundle
 import android.os.PowerManager
@@ -24,6 +25,8 @@ import android.view.animation.LinearInterpolator
 import android.view.animation.RotateAnimation
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
+import android.widget.TextView
 import android.window.OnBackInvokedDispatcher
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.R
@@ -62,6 +65,9 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private var session: Session? = null
     /** The session as work that an update of pinohub interrupts. */
     private var work: AutoCloseable? = null
+    /** The note that the device's setting cuts the pen ([PenSetting]), and whether the user closed it. */
+    private var penNote: View? = null
+    private var penNoteClosed = false
 
     /** The size of the picture the PC sends (0: none yet); set by the reader, used by the screen's thread. */
     @Volatile private var pictureWidth = 0
@@ -139,8 +145,78 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
 
     override fun onWindowFocusChanged(hasFocus: Boolean) {
         super.onWindowFocusChanged(hasFocus)
-        if (hasFocus) hideBars()
+        if (hasFocus) {
+            hideBars()
+            notePen()
+        }
     }
+
+    /** The names of this device's pens. */
+    private fun penDevices(): List<String> = InputDevice.getDeviceIds().toList()
+        .mapNotNull { InputDevice.getDevice(it) }
+        .filter { it.supportsSource(InputDevice.SOURCE_STYLUS) }
+        .map { it.name }
+
+    /**
+     * Shows the note while the device's setting cuts the pen here, over the picture, which goes on all the same. It is
+     * looked at again when this screen is in front again (the setting may be changed by then).
+     */
+    private fun notePen() {
+        val off = !penNoteClosed && PenSetting.read(this)?.penOff == true && penDevices().isNotEmpty()
+        val shown = penNote
+        if (!off) {
+            if (shown != null) root.removeView(shown)
+            penNote = null
+            return
+        }
+        if (shown != null) return
+        AppLog.i(TAG, "noted: the device's high refresh rate setting cuts the pen", change = true)
+        val note = penNoteView()
+        penNote = note
+        val margin = dp(24)
+        root.addView(
+            note,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT,
+                Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL,
+            ).apply { setMargins(margin, margin, margin, margin) },
+        )
+    }
+
+    private fun penNoteView(): View {
+        fun text(label: Int, color: Int) = TextView(this).apply {
+            setText(label)
+            setTextColor(color)
+            textSize = 16f
+            setPadding(dp(16), dp(12), dp(16), dp(12))
+        }
+        fun button(label: Int, pressed: () -> Unit) = text(label, Color.rgb(138, 180, 248)).apply {
+            isClickable = true
+            setOnClickListener { pressed() }
+        }
+        val buttons = LinearLayout(this).apply {
+            gravity = Gravity.END
+            addView(button(R.string.pinohub_display_pen_close) {
+                penNoteClosed = true
+                notePen()
+            })
+            addView(button(R.string.pinohub_display_pen_settings) { PenSetting.open(this@DisplayActivity) })
+        }
+        return LinearLayout(this).apply {
+            orientation = LinearLayout.VERTICAL
+            background = GradientDrawable().apply {
+                setColor(Color.rgb(48, 49, 52))
+                cornerRadius = dp(12).toFloat()
+            }
+            setPadding(dp(8), dp(8), dp(8), dp(4))
+            // A touch beside the buttons stays here: it is not one on the PC's screen
+            isClickable = true
+            addView(text(R.string.pinohub_display_pen_off, Color.WHITE))
+            addView(buttons, LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT))
+        }
+    }
+
+    private fun dp(value: Int): Int = Math.round(value * resources.displayMetrics.density)
 
     override fun surfaceCreated(holder: SurfaceHolder) {
         val active = session
@@ -183,6 +259,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         // In case the surface stayed while the screen was stopped (surfaceCreated does not come then)
         val active = session
         if (active != null && active.hidden && surfaceView.holder.surface.isValid) show(active)
+        notePen()
     }
 
     /** Back on an Android before 13 (later ones use the callback of onCreate). */
@@ -441,13 +518,14 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val screen = screen()
         val modes = screen?.supportedModes?.joinToString { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate.toInt()}" }
         val chip = if (Build.VERSION.SDK_INT >= 31) "${Build.SOC_MANUFACTURER} ${Build.SOC_MODEL}" else Build.HARDWARE
-        val pens = InputDevice.getDeviceIds().toList()
-            .mapNotNull { InputDevice.getDevice(it) }
-            .filter { it.supportsSource(InputDevice.SOURCE_STYLUS) }
-            .joinToString { it.name }
+        val pens = penDevices().joinToString()
+        val setting = PenSetting.read(this)?.let {
+            fun on(value: Boolean) = if (value) "on" else "off"
+            ", high refresh list ${on(it.listed)}, pen everywhere ${on(it.everywhere)}, refresh kind ${it.mode.toInt()}"
+        }.orEmpty()
         val version = packageManager.getPackageInfo(packageName, 0).versionName
         return "${Build.MANUFACTURER} ${Build.MODEL}, Android ${Build.VERSION.RELEASE}, chip $chip, Pinohub $version, " +
-            "screen ${screen?.refreshRate?.toInt()} Hz now of $modes, pen input: ${pens.ifEmpty { "none told" }}"
+            "screen ${screen?.refreshRate?.toInt()} Hz now of $modes, pen input: ${pens.ifEmpty { "none told" }}$setting"
     }
 
     @Suppress("DEPRECATION")
@@ -514,10 +592,15 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         val pens = PenAndFingers { input(it) }
         /** What came to the window and what the PC was told of it, for the logs. */
         private val trace = InputTrace()
-        private var countsDue = false
-        private val tellCounts = Runnable {
-            countsDue = false
-            trace.counts()?.let { note(it) }
+        /** The screen's Hz while the picture is shown, for the logs. */
+        private val hz = HzTally()
+        private val lookAtHz = object : Runnable {
+            override fun run() {
+                if (closed || hidden) return
+                val rate = activity.screen()?.refreshRate ?: return
+                if (hz.add(Math.round(rate)) == FIRST_HZ_LINE_S) hz.line()?.let { note(it) }
+                activity.root.postDelayed(this, 1000)
+            }
         }
         private val outgoing = LinkedBlockingQueue<ByteArray>()
         private val reader = Thread({ readLoop() }, "display-read")
@@ -556,10 +639,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                     event.getX(i), event.getY(i), event.getPressure(i), event.buttonState,
                 )
                 trace.came(seen)?.let { note(it) }
-            }
-            if (!countsDue) {
-                countsDue = true
-                activity.root.postDelayed(tellCounts, COUNTS_MS)
             }
         }
 
@@ -642,6 +721,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 // The resident service is what keeps this process going behind other apps
                 AppLog.i(TAG, "hidden: the use stays (service: ${TunnelService.state}); the picture: $decoded", change = true)
             }
+            listOfNotNull(trace.counts(), hz.line()).forEach { note(it) }
             send(DisplayProtocol.visibility(false))
         }
 
@@ -693,13 +773,15 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 val description = "${made.describe()}, low latency keys taken ${made.tookKeys}"
                 AppLog.i(TAG, description, change = true)
                 send(DisplayProtocol.info(description))
-                // For the logs: the screen takes a moment to change its rate
-                val of = measuring?.let { "at flags ${it.flags}: " }.orEmpty()
-                activity.root.postDelayed({
-                    val line = "${of}the screen runs at ${activity.screen()?.refreshRate?.let { Math.round(it) }} Hz"
-                    AppLog.i(TAG, line, change = true)
-                    send(DisplayProtocol.info(line))
-                }, 1000)
+                activity.root.removeCallbacks(lookAtHz)
+                activity.root.postDelayed(lookAtHz, 1000)
+                // The measurement says which rate each of its ways ran at: the screen takes a moment to change
+                measuring?.let { tune ->
+                    activity.root.postDelayed({
+                        val rate = activity.screen()?.refreshRate?.let { Math.round(it) }
+                        note("at flags ${tune.flags}: the screen runs at $rate Hz")
+                    }, 1000)
+                }
             }
         }
 
@@ -808,6 +890,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 val seconds = (System.nanoTime() - started) / 1_000_000_000
                 val reason = closedWhy.ifEmpty { why }.ifEmpty { "closed here" }
                 AppLog.i(TAG, "the session ended ($reason) after $seconds s: $pictures pictures; the last size: $decoded", change = true)
+                listOfNotNull(trace.counts(), hz.line()).forEach { AppLog.i(TAG, it, change = true) }
                 closed = true
                 outgoing.offer(ByteArray(0))
                 try {
@@ -845,7 +928,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         /** How long a tap of the measurement is down. */
         private const val TAP_MS = 50L
 
-        /** While input comes, its counts are written this far apart. */
-        private const val COUNTS_MS = 10_000L
+        /** The first line of the screen's Hz comes after this many seconds of the picture; the next ones when it goes. */
+        private const val FIRST_HZ_LINE_S = 10
     }
 }
