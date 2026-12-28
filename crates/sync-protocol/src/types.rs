@@ -52,7 +52,8 @@ impl From<String> for Via {
 pub struct Author {
     /// The device's name ("kaz-win10"), empty for the share. Only shown.
     pub device: String,
-    /// The device's Pinohub id. Empty for the share, for what was recorded without it, and from an older server.
+    /// The device's Pinohub id, which tells it from the others. Empty for the share, for what was recorded
+    /// without it, and from an older server.
     #[serde(default)]
     pub device_id: String,
     /// The Tailscale login, empty for the share.
@@ -228,6 +229,10 @@ pub struct FolderInfo {
     /// The devices which have the folder.
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// The server knows the conditions of an exclude list: only then is a list with conditions
+    /// written to it.
+    #[serde(default)]
+    pub conditions: bool,
 }
 
 /// How a device's folder stands to the server's.
@@ -271,6 +276,9 @@ pub struct Device {
     /// When it was last the same as the server (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced_ms: Option<i64>,
+    /// Its app is of before the conditions: a folder with them is refused to it.
+    #[serde(default)]
+    pub outdated: bool,
 }
 
 /// What one entry of the history is.

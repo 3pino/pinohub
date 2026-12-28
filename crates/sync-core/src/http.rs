@@ -83,8 +83,17 @@ fn json<T: DeserializeOwned>(request: RequestBuilder) -> RemoteResult<T> {
 impl HttpRemote {
     /// `server`: the server's address (`http://host:8100`); `device`: pinohub's device id.
     pub fn new(server: &str, device: impl Into<String>, client: Client) -> Self {
+        Self::at(api::BASE, server, device, client)
+    }
+
+    /// The API of 「アプリの設定」, in the user's own storage of the server.
+    pub fn app_settings(server: &str, device: impl Into<String>, client: Client) -> Self {
+        Self::at(api::APP_SETTINGS_BASE, server, device, client)
+    }
+
+    fn at(base: &str, server: &str, device: impl Into<String>, client: Client) -> Self {
         Self {
-            base: format!("{}{}", server.trim_end_matches('/'), api::BASE),
+            base: format!("{}{base}", server.trim_end_matches('/')),
             device: device.into(),
             client,
         }
@@ -95,6 +104,7 @@ impl HttpRemote {
             .request(method, format!("{}{path}", self.base))
             .header(api::DEVICE_HEADER, &self.device)
             .header(api::PROTOCOL_HEADER, api::PROTOCOL_VERSION.to_string())
+            .header(api::CONDITIONS_HEADER, "1")
             .timeout(TIMEOUT)
     }
 
@@ -261,6 +271,10 @@ impl Remote for HttpRemote {
 
     fn leave_folder(&self, folder: &str) -> RemoteResult<()> {
         send(self.folder(Method::DELETE, folder, "/devices/me")).map(drop)
+    }
+
+    fn device_id(&self) -> String {
+        self.device.clone()
     }
 
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {

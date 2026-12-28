@@ -5,7 +5,8 @@ import {
   dateTime,
   diffLines,
   diffRows,
-  editedList,
+  conditionLabel,
+  missingNames,
   entryTitle,
   listLines,
   treeRows,
@@ -170,9 +171,14 @@ describe('entryTitle', () => {
 });
 
 describe('what is not synchronised', () => {
-  it('changes a list as a row says, and reads it back from text', () => {
-    expect(editedList(['*.tmp', '/a'], { drop: '/a', add: null })).toEqual(['*.tmp']);
-    expect(editedList(['*.tmp'], { drop: '/a.tmp', add: '!/a.tmp' })).toEqual(['*.tmp', '!/a.tmp']);
+  it('names its conditions, and finds the names of no device', () => {
+    expect(['', 'this', 'android', 'not @desk'].map(conditionLabel)).toEqual(['すべて', 'このデバイス', 'Android', 'not @desk']);
+    expect(missingNames(['Desk', 'phone', 'pinohub-desk'], ['desk'])).toEqual(['phone']);
+    // not connected: nothing is said to be missing
+    expect(missingNames(['phone'], null)).toEqual([]);
+  });
+
+  it('reads a list back from text', () => {
     expect(listLines('*.tmp\r\n\n# videos\n*.mp4\n \n')).toEqual(['*.tmp', '', '# videos', '*.mp4']);
     expect(listLines('')).toEqual([]);
   });
@@ -186,7 +192,7 @@ describe('what is not synchronised', () => {
       files: 0,
       excluded: false,
       locked: false,
-      toggle: { drop: '', add: null },
+      tags: [],
     });
     const levels = [
       { dir: '', rows: [row('a', true), row('b', true), row('c.md', false)] },

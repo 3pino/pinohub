@@ -85,7 +85,8 @@ fn route(
     let url = reqwest::Url::parse(&format!("http://server{target}")).map_err(bad_request)?;
     let rest = url
         .path()
-        .strip_prefix(api::BASE)
+        .strip_prefix(api::APP_SETTINGS_BASE)
+        .or_else(|| url.path().strip_prefix(api::BASE))
         .ok_or(RemoteError::NotFound)?;
     let parts: Vec<&str> = rest.trim_matches('/').split('/').collect();
     let query = |name: &str| {
@@ -214,12 +215,17 @@ fn read_request(from: &mut BufReader<TcpStream>) -> io::Result<Option<Request>> 
     Ok((request.body.len() as u64 == length).then_some(request))
 }
 
-fn serve(memory: &MemoryServer, stream: TcpStream) -> io::Result<()> {
+fn serve(memory: &MemoryServer, app_settings: &MemoryServer, stream: TcpStream) -> io::Result<()> {
     stream.set_nodelay(true)?;
     let mut writer = stream.try_clone()?;
     let mut reader = BufReader::new(stream);
     while let Some(request) = read_request(&mut reader)? {
-        let remote = memory.connect(&request.device);
+        let served = if request.target.starts_with(api::APP_SETTINGS_BASE) {
+            app_settings
+        } else {
+            memory
+        };
+        let remote = served.connect(&request.device);
         let (status, body) = if request.protocol == api::PROTOCOL_VERSION.to_string() {
             route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error)
         } else {
@@ -240,21 +246,24 @@ fn serve(memory: &MemoryServer, stream: TcpStream) -> io::Result<()> {
 impl HttpMemoryServer {
     pub fn new() -> Self {
         let memory = MemoryServer::new();
+        // what the API of 「アプリの設定」 serves: one user's
+        let app_settings = MemoryServer::new();
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let address = listener.local_addr().expect("address");
         let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
-            let (memory, stop) = (memory.clone(), stop.clone());
+            let memory = memory.clone();
+            let stop = stop.clone();
             move || {
                 for stream in listener.incoming() {
                     if stop.load(Ordering::SeqCst) {
                         break;
                     }
                     let Ok(stream) = stream else { continue };
-                    let memory = memory.clone();
+                    let (memory, app_settings) = (memory.clone(), app_settings.clone());
                     // ends when the client closes its connection
                     thread::spawn(move || {
-                        let _ = serve(&memory, stream);
+                        let _ = serve(&memory, &app_settings, stream);
                     });
                 }
             }
@@ -269,6 +278,11 @@ impl HttpMemoryServer {
 
     pub fn start() -> Arc<dyn TestServer> {
         Arc::new(Self::new())
+    }
+
+    /// A device of the folder whose app is of before the conditions; false: it is updated.
+    pub fn set_outdated(&self, folder: &str, device: &str, outdated: bool) {
+        self.memory.set_outdated(folder, device, outdated);
     }
 }
 

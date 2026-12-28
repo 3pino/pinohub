@@ -6,9 +6,13 @@ import { native } from '../../lib/native';
 import { sync } from '../../lib/syncState.svelte';
 import { ui } from '../../lib/ui.svelte';
 import type {
+  AppSettingsCheck,
   ChangedFile,
   Confirm,
   Device,
+  ExcludeLists,
+  ExcludeRow,
+  ExcludeTree,
   HistoryEntry,
   ServerFolder,
   ServerView,
@@ -31,7 +35,10 @@ vi.mock('../../lib/native', () => ({
     syncExcludes: vi.fn(),
     syncExcluded: vi.fn(),
     syncSetExcludes: vi.fn(),
+    syncParted: vi.fn(),
     syncTree: vi.fn(),
+    syncTurn: vi.fn(),
+    syncCheckList: vi.fn(async () => []),
     syncApprove: vi.fn(async () => {}),
     syncRevert: vi.fn(async () => true),
     syncRevertChange: vi.fn(),
@@ -48,9 +55,13 @@ vi.mock('../../lib/native', () => ({
     syncSetPaused: vi.fn(async () => {}),
     syncRemove: vi.fn(async () => {}),
     syncRemoveAll: vi.fn(async () => {}),
+    syncAppSettingsCheck: vi.fn(),
+    syncAppSettingsStart: vi.fn(),
   },
 }));
-vi.mock('../../lib/hub.svelte', () => ({ hub: { server: { url: 'http://s', state: 'connected' } } }));
+vi.mock('../../lib/hub.svelte', () => ({
+  hub: { server: { url: 'http://s', state: 'connected' }, tailnetNames: ['nucbox'] },
+}));
 // jsdom has no animations
 vi.mock('@3pino/ui-kit-web/slide.svelte', () => ({ watchSubSlide: () => {} }));
 
@@ -122,6 +133,39 @@ const nothing: SyncCheck = {
   policy: null,
 };
 
+/** What 「開始」 of 「アプリの設定」 would do. */
+const checked = (over: Partial<AppSettingsCheck> = {}): AppSettingsCheck => ({
+  exists: false,
+  upload: 0,
+  download: 0,
+  differentPaths: [],
+  outdated: [],
+  tools: [],
+  ...over,
+});
+
+const excludeLists = (over: Partial<ExcludeLists> = {}): ExcludeLists => ({
+  list: ['*.tmp'],
+  defaults: ['*.tmp'],
+  outdated: [],
+  ...over,
+});
+
+/** A tree of one file. */
+const tree = (row: Partial<ExcludeRow> = {}, over: Partial<ExcludeTree> = {}): ExcludeTree => ({
+  levels: [
+    {
+      dir: '',
+      rows: [
+        { name: 'a.mp4', path: 'a.mp4', dir: false, size: 5, files: 1, excluded: false, locked: false, tags: [], ...row },
+      ],
+    },
+  ],
+  conditions: [],
+  names: [],
+  ...over,
+});
+
 let view: SyncView;
 let server: ServerView;
 let page: ReturnType<typeof mount> | undefined;
@@ -133,8 +177,11 @@ beforeEach(() => {
   vi.mocked(native.syncServer).mockImplementation(async () => server);
   vi.mocked(native.syncRevert).mockResolvedValue(true);
   vi.mocked(native.syncCancelAdd).mockResolvedValue(undefined);
-  vi.mocked(native.syncExcluded).mockResolvedValue(0);
+  vi.mocked(native.syncExcluded).mockResolvedValue({ files: 0, names: [] });
   vi.mocked(native.syncSetExcludes).mockResolvedValue(undefined);
+  vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked());
+  vi.mocked(native.syncAppSettingsStart).mockResolvedValue(true);
+  vi.mocked(native.syncCheckList).mockResolvedValue([]);
 });
 
 afterEach(async () => {
@@ -602,6 +649,105 @@ describe('the sync screen', () => {
   });
 });
 
+describe('the apps’ settings', () => {
+  const settings = (over: Partial<SyncFolder> = {}) =>
+    folder({
+      id: 's',
+      name: 'アプリの設定',
+      path: 'apps',
+      root: '~/.3pino-works',
+      policy: 'latest',
+      appSettings: true,
+      outdated: [],
+      ...over,
+    });
+  /** The page of 「開始」, from the list. */
+  async function startPage(): Promise<void> {
+    await open();
+    await vi.waitFor(() => expect(button('開始', '.app-settings').disabled).toBe(false));
+    press('開始', '.app-settings');
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+  }
+
+  it('is always in the list, and shows what 「開始」 does on the first device', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked({ upload: 3 }));
+    await startPage();
+    expect(text()).toContain('このデバイスの設定を、他のデバイスで使います');
+    expect(text()).toContain('アップロード 3 件');
+    expect(native.syncAppSettingsStart).not.toHaveBeenCalled();
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledWith(null));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
+  });
+
+  it('takes the others’ settings on another device, unless this one’s are chosen', async () => {
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(
+      checked({ exists: true, download: 1, differentPaths: ['fixplor/settings.jsonc'], tools: ['Syncthing'] }),
+    );
+    await startPage();
+    expect(text()).toContain('内容が違う 1 件は、以前の版に残ります');
+    expect(text()).toContain('Syncthing が同期しているフォルダです');
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenLastCalledWith('download'));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
+
+    flushSync();
+    press('開始', '.app-settings');
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+    press('このデバイス', '.differs');
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenLastCalledWith('upload'));
+  });
+
+  it('counts again where another device started it meanwhile', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    vi.mocked(native.syncAppSettingsStart).mockResolvedValue(false);
+    await startPage();
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked({ exists: true, download: 2 }));
+    press('開始');
+    await vi.waitFor(() => expect(text()).toContain('他のデバイスの設定を使います'));
+    expect(ui.syncPages).toEqual([{ name: 'appSettings' }]);
+  });
+
+  it('has no way to leave it, to open it or to choose what it holds', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor'] })] };
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    await open();
+    expect(document.querySelector('.app-settings')).toBeNull();
+    expect(text()).toContain('Fixplor の更新が必要');
+    card('アプリの設定');
+    expect(text()).toContain('履歴');
+    expect(text()).toContain('Fixplor の更新が必要');
+    for (const gone of ['対象外', '共有', '解除', '開く']) expect(text()).not.toContain(gone);
+    expect(native.syncExcluded).not.toHaveBeenCalled();
+  });
+
+  it('hides no folder of the share which has its path', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings()] };
+    server.folders = [serverFolder({ id: 'g', name: 'apps', path: 'apps' })];
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    await open();
+    await vi.waitFor(() => {
+      const names = [...document.querySelectorAll('.sync-card .name')].map((n) => n.textContent);
+      expect(names).toEqual(['アプリの設定', 'apps']);
+    });
+  });
+
+  it('is started again once what it synchronised with is gone', async () => {
+    view = { attention: 1, unreadable: false, folders: [settings({ state: 'remote_missing' })] };
+    await open();
+    card('アプリの設定');
+    expect(text()).toContain('サーバーのフォルダが見つかりません');
+    press('開始');
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledWith(null));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
+  });
+});
+
 describe('a new folder', () => {
   const place = (root: string) => ({ root, shown: root.replace('/home/u', '~') });
 
@@ -722,24 +868,12 @@ describe('a new folder', () => {
     vi.mocked(native.syncPickFolder).mockResolvedValue(place('/home/u/notes'));
     vi.mocked(native.syncCheck).mockResolvedValue({ ...nothing, localFiles: 2, localBytes: 20 });
     vi.mocked(native.syncAdd).mockResolvedValue(true);
-    vi.mocked(native.syncExcludes).mockResolvedValue({ all: ['*.tmp'], here: [], defaults: ['*.tmp'] });
-    vi.mocked(native.syncTree).mockImplementation(async ({ all }) => [
-      {
-        dir: '',
-        rows: [
-          {
-            name: 'a.mp4',
-            path: 'a.mp4',
-            dir: false,
-            size: 5,
-            files: 1,
-            excluded: all.includes('/a.mp4'),
-            locked: false,
-            toggle: all.includes('/a.mp4') ? { drop: '/a.mp4', add: null } : { drop: '!/a.mp4', add: '/a.mp4' },
-          },
-        ],
-      },
-    ]);
+    vi.mocked(native.syncExcludes).mockImplementation(async (_, chosen) =>
+      excludeLists(chosen?.all ? { list: chosen.all } : {}),
+    );
+    vi.mocked(native.syncParted).mockResolvedValue({ all: ['*.tmp', '/a.mp4'], here: [] });
+    vi.mocked(native.syncTree).mockImplementation(async ({ list }) => tree({ excluded: list.includes('/a.mp4') }));
+    vi.mocked(native.syncTurn).mockResolvedValue(['*.tmp', '/a.mp4']);
     await begin();
     press('選択');
     await vi.waitFor(() => expect(text()).toMatch(/対象外 ?0 件/));
@@ -748,11 +882,12 @@ describe('a new folder', () => {
     await vi.waitFor(() => expect(text()).toContain('a.mp4'));
     flushSync();
     expect(native.syncTree).toHaveBeenLastCalledWith(
-      expect.objectContaining({ id: null, root: '/home/u/notes', scope: 'all', fresh: true }),
+      expect.objectContaining({ id: null, root: '/home/u/notes', selection: '', fresh: true }),
     );
     const box = () => document.querySelector<HTMLInputElement>('.tree-row .checkbox')!;
     box().click();
     await vi.waitFor(() => expect(sync.setup.all).toEqual(['*.tmp', '/a.mp4']));
+    expect(native.syncTurn).toHaveBeenCalledWith(['*.tmp'], '', 'a.mp4', false, false);
     await vi.waitFor(() => expect(box().disabled).toBe(false));
     flushSync();
     expect(box().checked).toBe(true);
@@ -766,37 +901,87 @@ describe('a new folder', () => {
     );
   });
 
-  it('writes the list of a folder of this device, and keeps what a line refuses', async () => {
+  /** The screen of what the folder of this device does not synchronise. */
+  async function excludePage(row: RegExp = /対象外/) {
     view = { attention: 0, unreadable: false, folders: [folder()] };
-    vi.mocked(native.syncExcluded).mockResolvedValue(13);
-    vi.mocked(native.syncExcludes).mockResolvedValue({ all: ['*.tmp'], here: ['/video/'], defaults: ['.git/'] });
-    vi.mocked(native.syncTree).mockResolvedValue([{ dir: '', rows: [] }]);
     ui.syncPages = [{ name: 'folder', id: 'f' }];
     await open();
-    await vi.waitFor(() => expect(text()).toMatch(/対象外 ?13 件/));
+    await vi.waitFor(() => expect(text()).toMatch(row));
     flushSync();
     ui.openSyncPage({ name: 'exclude', id: 'f', adding: false });
     flushSync();
     await vi.waitFor(() => expect(native.syncTree).toHaveBeenCalled());
     flushSync();
-    press('このデバイス');
-    press('指定');
-    const lines = () => document.querySelector('textarea')!;
-    await vi.waitFor(() => expect(lines().value).toBe('/video/'));
-    lines().value = '/video/\n*.mp4\n\n';
-    lines().dispatchEvent(new Event('input', { bubbles: true }));
+  }
+
+  const lines = (label: string) => document.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+  const type = (label: string, value: string) => {
+    lines(label).value = value;
+    lines(label).dispatchEvent(new Event('input', { bubbles: true }));
     flushSync();
+  };
+
+  it('writes the one list of a folder, and shows the mistakes before it is written', async () => {
+    vi.mocked(native.syncExcluded).mockResolvedValue({ files: 13, names: ['phone'] });
+    vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists({ defaults: ['.git/'] }));
+    vi.mocked(native.syncTree).mockResolvedValue(tree());
+    // the folder's screen counts, and says which name is of no device
+    await excludePage(/対象外 ?tailnet に無いデバイス名: phone ?13 件/);
+    press('指定');
+    await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp'));
+
+    vi.mocked(native.syncCheckList).mockResolvedValueOnce(['1 行目: 無い条件「andriod」']);
+    type('対象外の指定', 'andriod: a');
     press('保存');
-    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenCalledWith('f', null, ['/video/', '*.mp4']));
+    await vi.waitFor(() => expect(text()).toContain('1 行目: 無い条件「andriod」'));
+    expect(native.syncSetExcludes).not.toHaveBeenCalled();
+
+    type('対象外の指定', 'android: videos/\n\n');
+    press('保存');
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenCalledWith('f', ['android: videos/'], ['*.tmp']));
     await vi.waitFor(() => expect(button('保存').disabled).toBe(false));
     flushSync();
-    press('全デバイス');
-    await vi.waitFor(() => expect(lines().value).toBe('*.tmp'));
     press('初期値に戻す');
-    expect(lines().value).toBe('.git/');
-    vi.mocked(native.syncSetExcludes).mockRejectedValueOnce('指定が正しくありません');
+    expect(lines('対象外の指定').value).toBe('.git/');
+    vi.mocked(native.syncSetExcludes).mockRejectedValueOnce('他のデバイスで指定が変わりました');
     press('保存');
-    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenLastCalledWith('f', ['.git/'], null));
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenLastCalledWith('f', ['.git/'], ['*.tmp']));
+    // what the folder has now is shown again
+    await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp'));
+  });
+
+  it('has this device\'s own lines in the one list, under this:', async () => {
+    const list = ['*.tmp', 'this:', '  /video/'];
+    vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists({ list, outdated: ['tab'] }));
+    vi.mocked(native.syncTree).mockResolvedValue(tree({ tags: ['this'] }));
+    await excludePage();
+    expect(text()).toContain('更新前のデバイス: tab');
+    expect(document.querySelector('.tree-row .tag')!.textContent).toBe('このデバイス');
+    press('指定');
+    await vi.waitFor(() => expect(lines('対象外の指定').value).toBe(list.join('\n')));
+    type('対象外の指定', `${list.join('\n')}\n  *.mp4\n`);
+    press('保存');
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenCalledWith('f', [...list, '  *.mp4'], list));
+  });
+
+  it('writes what is chosen for this device from the files', async () => {
+    const next = ['*.tmp', 'this:', '  /a.mp4'];
+    vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists());
+    vi.mocked(native.syncTree).mockResolvedValue(tree({ tags: ['android'] }, { names: ['phone'] }));
+    vi.mocked(native.syncTurn).mockResolvedValue(next);
+    await excludePage();
+    expect(text()).toContain('tailnet に無いデバイス名: phone');
+    expect(document.querySelector('.tree-row .tag')!.textContent).toBe('Android');
+    const select = document.querySelector<HTMLSelectElement>('select[aria-label="条件"]')!;
+    select.value = 'this';
+    select.dispatchEvent(new Event('change', { bubbles: true }));
+    await vi.waitFor(() =>
+      expect(native.syncTree).toHaveBeenLastCalledWith(expect.objectContaining({ selection: 'this' })),
+    );
+    flushSync();
+    document.querySelector<HTMLInputElement>('.tree-row .checkbox')!.click();
+    await vi.waitFor(() => expect(native.syncTurn).toHaveBeenCalledWith(['*.tmp'], 'this', 'a.mp4', false, false));
+    await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenCalledWith('f', next, ['*.tmp']));
   });
 });
 

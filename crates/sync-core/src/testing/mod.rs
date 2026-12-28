@@ -21,7 +21,7 @@ use pinohub_sync_protocol::api::{
     CreateFolder, DeviceReport, OpResult, PendingRequest, ResolveRequest, RestoreRequest,
     RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::exclude::{Excludes, Platform};
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
 use pinohub_sync_protocol::{
     hash, Conflict, Entry, EntryKind, Failure, FolderInfo, FolderSettings, ShareEntry,
@@ -102,6 +102,15 @@ impl Rig {
 
     /// A device with an empty folder, added to the sync folder.
     pub fn device(&self, name: &str) -> Device {
+        self.add_device(name, false)
+    }
+
+    /// A device whose folder is the apps' common folder, synchronised as 「アプリの設定」.
+    pub fn app_settings_device(&self, name: &str) -> Device {
+        self.add_device(name, true)
+    }
+
+    fn add_device(&self, name: &str, app_settings: bool) -> Device {
         let root = self.scratch(name);
         let mut device = Device {
             name: name.to_owned(),
@@ -116,6 +125,9 @@ impl Rig {
             gate: Gate::default(),
             removable: false,
             media_store: false,
+            app_settings,
+            platform: Platform::Linux,
+            tailnet_name: Some(name.to_owned()),
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -209,6 +221,9 @@ pub struct Device {
     pub gate: Gate,
     pub removable: bool,
     pub media_store: bool,
+    pub app_settings: bool,
+    pub platform: Platform,
+    pub tailnet_name: Option<String>,
     engine: Option<Engine>,
 }
 
@@ -256,7 +271,17 @@ impl Device {
         config.gate = self.gate.clone();
         config.removable = self.removable;
         config.media_store = self.media_store;
+        config.app_settings = self.app_settings;
+        config.platform = self.platform;
+        config.tailnet_name.clone_from(&self.tailnet_name);
         config
+    }
+
+    /// What the conditions of a folder's list see of this device from now on.
+    pub fn becomes(&mut self, platform: Platform, name: Option<&str>) {
+        self.platform = platform;
+        self.tailnet_name = name.map(str::to_owned);
+        self.reopen();
     }
 
     /// What this device leaves out besides the folder's list.
@@ -420,6 +445,8 @@ pub struct Wrapped {
     pub failing: Vec<(String, Failure)>,
     /// The server is not reached at all.
     pub offline: bool,
+    /// Authors name no device id, as of a server before it recorded one (v0.3.18).
+    pub strip_ids: bool,
 }
 
 impl Wrapped {
@@ -434,6 +461,7 @@ impl Wrapped {
             extra_entries: Vec::new(),
             failing: Vec::new(),
             offline: false,
+            strip_ids: false,
         }
     }
 }
@@ -460,6 +488,11 @@ impl Remote for Wrapped {
         }
         let mut response = self.inner.changes(folder, query)?;
         response.changes.extend(self.extra_entries.iter().cloned());
+        if self.strip_ids {
+            for entry in &mut response.changes {
+                entry.author.device_id.clear();
+            }
+        }
         Ok(response)
     }
     fn missing_content(&self, folder: &str, hashes: &[String]) -> RemoteResult<Vec<String>> {
@@ -522,7 +555,13 @@ impl Remote for Wrapped {
         self.inner.resolve(folder, conflict, request)
     }
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
-        self.inner.versions(folder, path)
+        let mut versions = self.inner.versions(folder, path)?;
+        if self.strip_ids {
+            for version in &mut versions {
+                version.author.device_id.clear();
+            }
+        }
+        Ok(versions)
     }
     fn versions_page(
         &self,
@@ -571,6 +610,9 @@ impl Remote for Wrapped {
     }
     fn leave_folder(&self, folder: &str) -> RemoteResult<()> {
         self.inner.leave_folder(folder)
+    }
+    fn device_id(&self) -> String {
+        self.inner.device_id()
     }
 }
 
@@ -663,6 +705,8 @@ macro_rules! sync_scenarios {
             obsidian_settings_do_not_conflict,
             excluding_does_not_delete,
             excluding_on_a_device_does_not_delete,
+            conditions_delete_nothing,
+            an_old_copy_left_out_does_not_win,
             pause_and_preview,
             confirmation_covers_only_what_was_shown,
             runner_follows_its_triggers,

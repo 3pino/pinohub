@@ -70,6 +70,10 @@ pub(crate) struct Scan {
     pub unknown: BTreeSet<String>,
     /// Paths of which nothing at or below them is known.
     pub unknown_under: BTreeSet<String>,
+    /// Settings files without a setting (「アプリの設定」): never sent.
+    pub blank: BTreeSet<String>,
+    /// The folder is 「アプリの設定」: what [`app_settings::stays`] names is put back once it is gone.
+    pub app_settings: bool,
     pub problems: Vec<Problem>,
     /// Files being written: left for a later cycle.
     pub pending: u32,
@@ -92,7 +96,7 @@ impl Scan {
             .count() as u64
     }
 
-    fn problem(&mut self, path: &str, kind: ProblemKind) {
+    pub(crate) fn problem(&mut self, path: &str, kind: ProblemKind) {
         self.problems.push(Problem {
             path: path.to_owned(),
             kind,
@@ -100,7 +104,7 @@ impl Scan {
         self.unknown_under.insert(path.to_owned());
     }
 
-    fn wait(&mut self, path: &str) {
+    pub(crate) fn wait(&mut self, path: &str) {
         self.pending += 1;
         self.unknown.insert(path.to_owned());
     }

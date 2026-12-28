@@ -13,7 +13,7 @@ use pinohub_sync_protocol::api::{
     PendingRequest, ResolveRequest, RestoreRequest, RevertMode, RevertRequest, RevertResponse,
     UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::exclude::{Excludes, DEFAULT_EXCLUDES};
+use pinohub_sync_protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
 use pinohub_sync_protocol::history::{self, Item, Step};
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
@@ -149,6 +149,8 @@ struct Reported {
     report: DeviceReport,
     at_ms: i64,
     synced_ms: Option<i64>,
+    /// Its app is of before the conditions.
+    outdated: bool,
 }
 
 #[derive(Clone)]
@@ -340,6 +342,7 @@ impl Folder {
                     ),
                     pending,
                     synced_ms: said.synced_ms,
+                    outdated: said.outdated,
                 }
             })
             .collect()
@@ -452,6 +455,7 @@ impl Folder {
             bytes: files.iter().map(|c| c.size).sum(),
             conflicts: self.conflicts.len() as u64,
             devices: self.devices(),
+            conditions: true,
         }
     }
 
@@ -879,6 +883,25 @@ impl MemoryServer {
         }
     }
 
+    /// A device of the folder whose app is of before the conditions; false: it is updated.
+    pub fn set_outdated(&self, folder: &str, device: &str, outdated: bool) {
+        let said = Reported {
+            report: DeviceReport {
+                name: device.to_owned(),
+                mobile: true,
+                seq: 0,
+                syncing: false,
+                paused: false,
+            },
+            at_ms: now_ms(),
+            synced_ms: None,
+            outdated,
+        };
+        let mut state = lock(&self.state);
+        let folder = state.folder(folder).expect("folder");
+        folder.devices.insert(device.to_owned(), said);
+    }
+
     pub fn share_write_unnoticed(&self, folder: &str, path: &str, bytes: &[u8]) {
         let mut state = lock(&self.state);
         let content = state.written(bytes);
@@ -1039,6 +1062,11 @@ impl Remote for MemoryRemote {
         check_settings(&request.settings)?;
         let mut state = lock(&self.state);
         let folder = state.folder(id)?;
+        if let Some(base) = &request.base {
+            if *base != patterns(&folder.settings) {
+                return Err(RemoteError::Stale);
+            }
+        }
         folder.settings = settings_of(Some(&folder.settings), &request.settings);
         Ok(folder.info(id))
     }
@@ -1448,6 +1476,7 @@ impl Remote for MemoryRemote {
                 _ if done => Some(now_ms()),
                 before => before.and_then(|b| b.synced_ms),
             },
+            outdated: false,
         };
         folder.devices.insert(self.device.clone(), said);
         Ok(())
@@ -1457,5 +1486,9 @@ impl Remote for MemoryRemote {
         let mut state = lock(&self.state);
         state.folder(id)?.devices.remove(&self.device);
         Ok(())
+    }
+
+    fn device_id(&self) -> String {
+        self.device.clone()
     }
 }

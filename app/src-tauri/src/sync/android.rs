@@ -23,10 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri_kit::app_paths;
 
-use super::host::{Chosen, Options, SideRef, SyncHost};
+use super::host::{self, Chosen, Options, SideRef, SyncHost};
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
-use super::tree::Scope;
 use super::Picked;
 
 /// Local changes are synchronised once they have been still for a moment. There is no interval of its own: Android
@@ -220,6 +219,7 @@ fn start(config: Config, bridge: Arc<Bridge>) {
         mounted: Some(Arc::new(move |path: &Path| storages.mounted(path))),
         after_sleep: false,
         system: Some(config.home.clone()),
+        works: None,
     });
     let told_file = config.dir.join(TOLD_FILE);
     let told = fs::read(&told_file)
@@ -323,26 +323,39 @@ impl App {
                 let choice: Option<JoinChoice> = arg(args, "choice")?;
                 value(host.add_with(&root, &path, arg(args, "ifEmpty")?, choice, chosen)?)
             }
-            "sync_excludes" => value(host.excludes(maybe_id()?.as_deref())?),
+            "sync_excludes" => value(host.excludes(maybe_id()?.as_deref(), arg(args, "chosen")?)?),
+            "sync_parted" => {
+                let list: Vec<String> = arg(args, "list")?;
+                let base: Vec<String> = arg(args, "base")?;
+                value(host.parted(&list, &base)?)
+            }
             "sync_excluded" => value(host.excluded(&id()?)?),
             "sync_set_excludes" => {
-                value(host.set_excludes(&id()?, arg(args, "all")?, arg(args, "here")?)?)
+                let list: Vec<String> = arg(args, "list")?;
+                let base: Vec<String> = arg(args, "base")?;
+                value(host.set_excludes(&id()?, &list, &base)?)
             }
+            "sync_turn" => value(host::turn(
+                &arg::<Vec<String>>(args, "list")?,
+                &arg::<String>(args, "condition")?,
+                &arg::<String>(args, "path")?,
+                arg(args, "dir")?,
+                arg(args, "excluded")?,
+            )?),
+            "sync_check_list" => value(host::mistakes(&arg::<Vec<String>>(args, "list")?)),
             "sync_tree" => {
                 let root: Option<String> = arg(args, "root")?;
                 if let Some(root) = &root {
                     self.picked.check(root)?;
                 }
-                let all: Vec<String> = arg(args, "all")?;
-                let here: Vec<String> = arg(args, "here")?;
+                let list: Vec<String> = arg(args, "list")?;
                 let open: Vec<String> = arg(args, "open")?;
-                let scope: Scope = arg(args, "scope")?;
+                let selection: String = arg(args, "selection")?;
                 value(host.tree(
                     maybe_id()?.as_deref(),
                     root.as_deref(),
-                    &all,
-                    &here,
-                    scope,
+                    &list,
+                    &selection,
                     &open,
                     arg(args, "fresh")?,
                 )?)

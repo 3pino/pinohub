@@ -105,6 +105,8 @@ pub(crate) fn error_text(e: &RemoteError) -> String {
 /// A cheap handle: one for each folder, so that what it hears is that folder's.
 pub(crate) struct LinkRemote {
     server: Arc<dyn Server>,
+    /// Of 「アプリの設定」, which has an API of its own.
+    app_settings: bool,
     pub heard: Mutex<Heard>,
 }
 
@@ -112,7 +114,15 @@ impl LinkRemote {
     pub fn new(server: Arc<dyn Server>) -> Self {
         Self {
             server,
+            app_settings: false,
             heard: Mutex::default(),
+        }
+    }
+
+    pub fn app_settings(server: Arc<dyn Server>) -> Self {
+        Self {
+            app_settings: true,
+            ..Self::new(server)
         }
     }
 
@@ -140,7 +150,12 @@ impl LinkRemote {
             return Err(RemoteError::Offline("no server is set".into()));
         }
         let client = self.server.client().map_err(RemoteError::Offline)?;
-        request(&HttpRemote::new(&url, self.server.device_id(), client))
+        let api = if self.app_settings {
+            HttpRemote::app_settings
+        } else {
+            HttpRemote::new
+        };
+        request(&api(&url, self.server.device_id(), client))
     }
 }
 
@@ -270,6 +285,10 @@ impl Remote for LinkRemote {
     fn leave_folder(&self, folder: &str) -> Result<(), RemoteError> {
         self.send(|r| r.leave_folder(folder))
     }
+
+    fn device_id(&self) -> String {
+        self.server.device_id()
+    }
 }
 
 /// A sync folder which is not registered yet, for the counts before it is added: the server's side is empty.
@@ -287,6 +306,7 @@ impl Remote for NewFolder {
                 bytes: 0,
                 conflicts: 0,
                 devices: Vec::new(),
+                conditions: false,
             },
             reset: false,
             changes: Vec::new(),
@@ -363,5 +383,8 @@ impl Remote for NewFolder {
     }
     fn leave_folder(&self, _: &str) -> Result<(), RemoteError> {
         Err(RemoteError::NotFound)
+    }
+    fn device_id(&self) -> String {
+        String::new()
     }
 }

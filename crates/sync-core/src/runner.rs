@@ -57,8 +57,8 @@ pub struct Runner {
 }
 
 /// Whether a change at a path can matter: not the engine's own files, nor what is excluded by
-/// default.
-fn matters(root: &Path, excludes: &Excludes, path: &Path) -> bool {
+/// default (「アプリの設定」: what it never synchronises).
+fn matters(root: &Path, excludes: &Excludes, app_settings: bool, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return true;
     };
@@ -66,20 +66,42 @@ fn matters(root: &Path, excludes: &Excludes, path: &Path) -> bool {
         return false;
     }
     let parts: Option<Vec<&str>> = rel.iter().map(|part| part.to_str()).collect();
-    parts.is_none_or(|parts| parts.is_empty() || !excludes.is_excluded(&parts.join("/"), false))
+    let Some(parts) = parts.filter(|parts| !parts.is_empty()) else {
+        return true;
+    };
+    let path = parts.join("/");
+    if !app_settings {
+        return !excludes.is_excluded(&path, false);
+    }
+    // An app which records a migration may have become ready to be synchronised. Its logs and caches, which
+    // change all the time, must not keep the folder from ever being still.
+    matches!(parts[..], [_, "local", "migration-state.json"])
+        || !excludes.is_excluded(&path, false)
+        || !excludes.is_excluded(&path, true)
 }
 
-fn watcher(root: PathBuf, commands: Sender<Command>) -> notify::Result<RecommendedWatcher> {
+fn watcher(
+    root: PathBuf,
+    app_settings: bool,
+    commands: Sender<Command>,
+) -> notify::Result<RecommendedWatcher> {
     let base = root.clone();
-    let excludes = Excludes::of(&FolderSettings::default())
-        .map_err(|e| notify::Error::generic(&e.to_string()))?;
+    let excludes = if app_settings {
+        Excludes::app_settings::<&str>(&[])
+    } else {
+        Excludes::of(&FolderSettings::default())
+            .map_err(|e| notify::Error::generic(&e.to_string()))?
+    };
     let handle = move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
             Ok(event) => {
                 !matches!(event.kind, EventKind::Access(_))
                     && (event.paths.is_empty()
-                        || event.paths.iter().any(|p| matters(&base, &excludes, p)))
+                        || event
+                            .paths
+                            .iter()
+                            .any(|p| matters(&base, &excludes, app_settings, p)))
             }
             // events were lost: look at everything
             Err(_) => true,
@@ -126,7 +148,9 @@ impl State {
         if self.engine.config().gate.held() == Some(Hold::Absent) {
             self.watching = None;
         } else if self.triggers.watch.is_some() && self.watching.is_none() {
-            self.watching = watcher(self.engine.config().root.clone(), self.commands.clone()).ok();
+            let config = self.engine.config();
+            let (root, app_settings) = (config.root.clone(), config.app_settings);
+            self.watching = watcher(root, app_settings, self.commands.clone()).ok();
         }
         let failed = self.triggers.watch.is_some() && self.watching.is_none();
         self.watch_failed.store(failed, Ordering::Relaxed);
@@ -301,7 +325,7 @@ mod tests {
     fn changes_of_excluded_files_do_not_count() {
         let root = Path::new("folder");
         let excludes = Excludes::of(&FolderSettings::default()).unwrap();
-        let matters = |rel: &str| matters(root, &excludes, &root.join(rel));
+        let matters = |rel: &str| matters(root, &excludes, false, &root.join(rel));
         for path in ["a.md", ".obsidian/app.json", "d/e.md"] {
             assert!(matters(path), "{path}");
         }
@@ -310,6 +334,31 @@ mod tests {
             ".git/index",
             ".obsidian/workspace.json",
             "a.tmp",
+        ] {
+            assert!(!matters(path), "{path}");
+        }
+    }
+
+    #[test]
+    fn only_the_apps_settings_and_migrations_count_for_app_settings() {
+        let root = Path::new("works");
+        let excludes = Excludes::app_settings::<&str>(&[]);
+        let matters = |rel: &str| matters(root, &excludes, true, &root.join(rel));
+        for path in [
+            "fixplor",
+            "disnans/drafts",
+            "fixplor/settings.jsonc",
+            "fixplor/local/migration-state.json",
+        ] {
+            assert!(matters(path), "{path}");
+        }
+        for path in [
+            "fixplor/logs/app.log",
+            "fixplor/local/window-state.json",
+            "pinohub/local/sync/state/x.db-wal",
+            "pinohub/logs/app.log",
+            "kakiume",
+            ".pino-sync/tmp/x",
         ] {
             assert!(!matters(path), "{path}");
         }
@@ -324,7 +373,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
         let (send, changes) = mpsc::channel();
-        let _watching = watcher(root.clone(), send).unwrap();
+        let _watching = watcher(root.clone(), false, send).unwrap();
         std::fs::write(outside.join("a.md"), "a").unwrap();
         let noticed = changes.recv_timeout(Duration::from_millis(500));
         assert!(noticed.is_err(), "a change outside was noticed");

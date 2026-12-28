@@ -2,6 +2,7 @@
 //! devices (`pinohub-sync-core`). The API is described in `development/sync.md`.
 
 pub mod api;
+pub mod app_settings;
 pub mod exclude;
 pub mod hash;
 pub mod history;

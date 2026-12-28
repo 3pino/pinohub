@@ -25,6 +25,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-paths"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -94,6 +104,11 @@ name = "cfg-if"
 version = "1.0.5"
 source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
+
+[[package]]
+name = "conditions"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?rev=f0c8e8e5a7cbf5b6ad06deed632383f016d87349#f0c8e8e5a7cbf5b6ad06deed632383f016d87349"
 
 [[package]]
 name = "cpufeatures"
@@ -747,6 +762,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 name = "pinohub-sync-core"
 version = "0.3.20-beta.7"
 dependencies = [
+ "app-paths",
  "jiff",
  "libc",
  "notify",
@@ -764,6 +780,7 @@ dependencies = [
 name = "pinohub-sync-protocol"
 version = "0.3.20-beta.7"
 dependencies = [
+ "conditions",
  "ignore",
  "serde",
  "serde_json",

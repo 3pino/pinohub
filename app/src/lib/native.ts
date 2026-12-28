@@ -2,13 +2,15 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
 import type {
+  AppSettingsCheck,
   ConflictChoice,
   ConflictDetail,
   ConflictPolicy,
   ConflictSummary,
-  ExcludeLevel,
+  Excluded,
+  Chosen,
   ExcludeLists,
-  ExcludeScope,
+  ExcludeTree,
   JoinChoice,
   Place,
   RevertMode,
@@ -537,23 +539,35 @@ export const native = {
     here: string[],
   ) => syncCall<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
-  /** The lists of what is not synchronised; `id` null: of a folder which is new. */
-  syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
-  /** How many files a folder of this device does not synchronise. */
-  syncExcluded: (id: string) => syncCall<number>('sync_excluded', { id }),
-  /** null: that list stays. */
-  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null) =>
-    syncCall<void>('sync_set_excludes', { id, all, here }),
+  /** What 「開始」 of 「アプリの設定」 would do. A PC only, as 「開始」 below. */
+  syncAppSettingsCheck: () => syncCall<AppSettingsCheck>('sync_app_settings_check'),
+  /** `choice`: null where the server has no settings; false: it has some by now, and nothing was started. */
+  syncAppSettingsStart: (choice: JoinChoice | null) => syncCall<boolean>('sync_app_settings_start', { choice }),
+  /**
+   * What a folder does not synchronise; `id` null: of a folder which is new. `chosen`: of one being added, what was
+   * chosen for it.
+   */
+  syncExcludes: (id: string | null, chosen: Chosen | null) => syncCall<ExcludeLists>('sync_excludes', { id, chosen }),
+  /** The list of a folder being added back in its two parts; `base`: as it was read. An error for a bad line. */
+  syncParted: (list: string[], base: string[]) => syncCall<Chosen>('sync_parted', { list, base }),
+  /** What a folder of this device does not synchronise. */
+  syncExcluded: (id: string) => syncCall<Excluded>('sync_excluded', { id }),
+  /** `base`: the list as it was shown. */
+  syncSetExcludes: (id: string, list: string[], base: string[]) => syncCall<void>('sync_set_excludes', { id, list, base }),
+  /** `list` with a file or folder turned round (`excluded` now) under `condition` ("": all devices). */
+  syncTurn: (list: string[], condition: string, path: string, dir: boolean, excluded: boolean) =>
+    syncCall<string[]>('sync_turn', { list, condition, path, dir, excluded }),
+  /** The mistakes of a list, by line. */
+  syncCheckList: (list: string[]) => syncCall<string[]>('sync_check_list', { list }),
   /** The files of a folder, for the folders `open` besides the top; `root`: the one of a folder being added. */
   syncTree: (of: {
     id: string | null;
     root: string | null;
-    all: string[];
-    here: string[];
-    scope: ExcludeScope;
+    list: string[];
+    selection: string;
     open: string[];
     fresh: boolean;
-  }) => syncCall<ExcludeLevel[]>('sync_tree', of),
+  }) => syncCall<ExcludeTree>('sync_tree', of),
   syncOpen: (id: string) => (isAndroid ? invoke<void>('plugin:hub|sync_open', { id }) : invoke<void>('sync_open', { id })),
   /** null: every folder. */
   syncNow: (id: string | null) => syncCall<void>('sync_now', { id }),

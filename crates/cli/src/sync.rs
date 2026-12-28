@@ -82,7 +82,15 @@ pub fn lines(status: &Value) -> Vec<String> {
     for folder in folders {
         let text = |key: &str| folder[key].as_str().unwrap_or_default();
         let number = |value: &Value| value.as_u64().unwrap_or(0);
-        let mut parts = vec![state_text(text("state")).to_owned()];
+        // 「アプリの設定」 is in no folder of the share
+        let app_settings = folder["appSettings"].as_bool() == Some(true);
+        let mut parts = vec![match state_text(text("state")) {
+            "共有のフォルダが見つかりません" if app_settings => {
+                "サーバーのフォルダが見つかりません"
+            }
+            state => state,
+        }
+        .to_owned()];
         if number(&folder["conflicts"]) > 0 {
             parts.push(format!("競合 {} 件", number(&folder["conflicts"])));
         }
@@ -105,7 +113,11 @@ pub fn lines(status: &Value) -> Vec<String> {
             None => "未同期".to_owned(),
         });
         lines.push(format!("{}: {}", text("name"), parts.join("、")));
-        lines.push(format!("  {} → public/{}", text("root"), text("path")));
+        lines.push(if app_settings {
+            format!("  {}", text("root"))
+        } else {
+            format!("  {} → public/{}", text("root"), text("path"))
+        });
     }
     lines
 }

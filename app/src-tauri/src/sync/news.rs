@@ -91,6 +91,8 @@ mod tests {
                 policy: None,
                 last_synced_ms: None,
                 watch_failed: false,
+                app_settings: false,
+                outdated: Vec::new(),
             }],
         }
     }

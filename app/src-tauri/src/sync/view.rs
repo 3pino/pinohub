@@ -8,6 +8,9 @@ use serde::Serialize;
 
 use super::store::Record;
 
+/// What 「アプリの設定」 is called wherever a folder is named.
+const APP_SETTINGS_NAME: &str = "アプリの設定";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum State {
@@ -109,10 +112,23 @@ pub(crate) struct Who {
     pub this_device: bool,
 }
 
-pub(crate) fn who(author: &Author, device: &str) -> Who {
+/// This device, as authors are compared with it.
+pub(crate) struct Me {
+    /// Its Pinohub id (a name says nothing about which device it was).
+    pub id: String,
+    pub name: String,
+}
+
+/// An author without an id, as a server of before the ids gives it, is told by the name.
+pub(crate) fn who(author: &Author, me: &Me) -> Who {
     let share = author.via == Via::Share;
+    let mine = if author.device_id.is_empty() {
+        author.device == me.name
+    } else {
+        author.device_id == me.id
+    };
     Who {
-        this_device: !share && author.device == device,
+        this_device: !share && mine,
         device: if share {
             String::new()
         } else {
@@ -143,6 +159,10 @@ pub(crate) struct FolderView {
     pub last_synced_ms: Option<i64>,
     /// Local changes are not watched (they wait for the interval).
     pub watch_failed: bool,
+    /// It is 「アプリの設定」, which stays: it has no way to be removed here.
+    pub app_settings: bool,
+    /// Of it: the apps whose settings are not synchronised here as their version is an older one.
+    pub outdated: Vec<&'static str>,
 }
 
 impl FolderView {
@@ -233,6 +253,8 @@ pub(crate) struct Parts<'a> {
     pub heard: Option<&'a FolderInfo>,
     pub unsupported: bool,
     pub watch_failed: bool,
+    pub app_settings: bool,
+    pub outdated: Vec<&'static str>,
 }
 
 pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path>) -> FolderView {
@@ -242,6 +264,8 @@ pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path
         heard,
         unsupported,
         watch_failed,
+        app_settings,
+        outdated,
     } = parts;
     let state = state_of(record, live, unsupported, server_url);
     let confirm = match &live.status {
@@ -250,12 +274,16 @@ pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path
     };
     FolderView {
         id: record.id.clone(),
-        name: record
-            .path
-            .rsplit('/')
-            .next()
-            .unwrap_or_default()
-            .to_owned(),
+        name: if app_settings {
+            APP_SETTINGS_NAME.to_owned()
+        } else {
+            record
+                .path
+                .rsplit('/')
+                .next()
+                .unwrap_or_default()
+                .to_owned()
+        },
         path: record.path.clone(),
         root: shown_root(&record.root, home),
         state,
@@ -269,6 +297,8 @@ pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path
         last_synced_ms: record.last_synced_ms,
         // A folder which is stopped or paused says that instead
         watch_failed: watch_failed && matches!(state, State::UpToDate | State::Syncing),
+        app_settings,
+        outdated,
     }
 }
 
@@ -415,6 +445,8 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
+                app_settings: false,
+                outdated: Vec::new(),
             },
             "http://s",
             Some(Path::new("/home/u")),
@@ -434,6 +466,8 @@ mod tests {
                 heard: None,
                 unsupported: false,
                 watch_failed: true,
+                app_settings: false,
+                outdated: Vec::new(),
             },
             "http://s",
             None,
@@ -448,6 +482,8 @@ mod tests {
                     heard: None,
                     unsupported: false,
                     watch_failed: false,
+                    app_settings: false,
+                    outdated: Vec::new(),
                 },
                 "http://s",
                 None,

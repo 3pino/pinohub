@@ -15,16 +15,21 @@
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { errorText } from '../../lib/errors';
+  import { hub } from '../../lib/hub.svelte';
   import { isAndroid, native } from '../../lib/native';
   import {
     ago,
     deviceState,
     lastSyncText,
+    missingNames,
+    outdatedText,
     rowStatus,
+    startsAgain,
     stateText,
     stopped,
     working,
     type Device,
+    type Excluded,
     type SyncFolder,
   } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
@@ -39,11 +44,17 @@
   /** What keeps the folder from being as it should be. */
   const trouble = $derived(
     stopped(folder.state) || folder.state === 'offline' || folder.state === 'no_server'
-      ? stateText(folder.state)
+      ? stateText(folder.state, folder.appSettings)
       : null,
   );
+  const outdated = $derived(outdatedText(folder.outdated));
 
-  const devices = $derived(sync.server?.folders.find((f) => f.id === folder.id)?.devices ?? []);
+  const devices = $derived(
+    (folder.appSettings
+      ? sync.server?.appSettings?.folder
+      : sync.server?.folders.find((f) => f.id === folder.id)
+    )?.devices ?? [],
+  );
   const me = $derived(devices.find((d) => d.id === sync.server?.me));
   const others = $derived(devices.filter((d) => d.id !== sync.server?.me));
   const status = $derived(rowStatus(folder));
@@ -54,12 +65,14 @@
 
   let busy = $state(false);
 
-  /** The files which are not synchronised; null: not counted. */
-  let excluded = $state<number | null>(null);
+  /** What is not synchronised; null: not counted. */
+  let excluded = $state<Excluded | null>(null);
+  const missing = $derived(excluded ? missingNames(excluded.names, hub.tailnetNames) : []);
   onMount(() => {
+    if (folder.appSettings) return;
     void native
       .syncExcluded(folder.id)
-      .then((count) => (excluded = count))
+      .then((found) => (excluded = found))
       .catch(() => {});
   });
 
@@ -113,7 +126,9 @@
     >
       {#snippet control()}
         <span class="state {status.tone}">{status.text}</span>
-        <Button onclick={() => act(() => native.syncOpen(folder.id))}>開く</Button>
+        {#if !folder.appSettings}
+          <Button onclick={() => act(() => native.syncOpen(folder.id))}>開く</Button>
+        {/if}
       {/snippet}
     </SettingRow>
     {#each others as device (device.id)}
@@ -134,7 +149,16 @@
         icon={CircleAlert}
         class="check-warn"
         onclick={folder.state === 'no_access' ? () => ui.showPermissions() : undefined}
-      />
+      >
+        {#snippet control()}
+          {#if startsAgain(folder)}
+            <Button variant="primary" onclick={() => ui.openSyncPage({ name: 'appSettings' })}>開始</Button>
+          {/if}
+        {/snippet}
+      </SettingRow>
+    {/if}
+    {#if outdated}
+      <SettingRow name={outdated} icon={CircleAlert} class="check-warn" />
     {/if}
     <!-- Android: its interval is not shown -->
     {#if folder.watchFailed && !isAndroid}
@@ -157,18 +181,23 @@
       />
     {/if}
     <SettingRow name="履歴" icon={History} onclick={() => ui.openSyncPage({ name: 'history', id: folder.id })} />
-    <SettingRow
-      name="対象外"
-      icon={EyeOff}
-      onclick={() => ui.openSyncPage({ name: 'exclude', id: folder.id, adding: false })}
-    >
-      {#snippet control()}
-        {#if excluded !== null}
-          <span class="muted">{excluded.toLocaleString()} 件</span>
-        {/if}
-      {/snippet}
-    </SettingRow>
-    <SettingRow name="共有" description="public/{folder.path}" icon={Network} class="selectable" />
+    <!-- What 「アプリの設定」 synchronises is fixed, and it is in no folder of the share -->
+    {#if !folder.appSettings}
+      <SettingRow
+        name="対象外"
+        description={missing.length > 0 ? `tailnet に無いデバイス名: ${missing.join(', ')}` : undefined}
+        icon={EyeOff}
+        class={missing.length > 0 ? 'check-warn' : undefined}
+        onclick={() => ui.openSyncPage({ name: 'exclude', id: folder.id, adding: false })}
+      >
+        {#snippet control()}
+          {#if excluded !== null}
+            <span class="muted">{excluded.files.toLocaleString()} 件</span>
+          {/if}
+        {/snippet}
+      </SettingRow>
+      <SettingRow name="共有" description="public/{folder.path}" icon={Network} class="selectable" />
+    {/if}
     <SettingRow name="競合したとき" description="全デバイス共通">
       {#snippet control()}
         {#if folder.policy === null}
@@ -208,10 +237,12 @@
         >
       {/snippet}
     </SettingRow>
-    <div class="leaving">
-      <Button variant="ghost" class="leave" disabled={busy || removing} onclick={leave}>このデバイスで解除</Button>
-      <Button variant="ghost" class="leave" disabled={busy || removing} onclick={removeAll}>全デバイスで解除</Button>
-    </div>
+    {#if !folder.appSettings}
+      <div class="leaving">
+        <Button variant="ghost" class="leave" disabled={busy || removing} onclick={leave}>このデバイスで解除</Button>
+        <Button variant="ghost" class="leave" disabled={busy || removing} onclick={removeAll}>全デバイスで解除</Button>
+      </div>
+    {/if}
   </Section>
 </Page>
 
