@@ -356,6 +356,8 @@ mod tests {
             "fixplor/settings.jsonc",
             "fixplor/local/migration-state.json",
             "fixplor/app/local/migration-state.json",
+            "kakiume/user/user_dictionary.tsv",
+            "kakiume/app/local/migration-state.json",
         ] {
             assert!(matters(path), "{path}");
         }
@@ -364,7 +366,9 @@ mod tests {
             "fixplor/local/window-state.json",
             "pinohub/local/sync/state/x.db-wal",
             "pinohub/logs/app.log",
-            "kakiume",
+            // what is typed does not start a synchronisation: it goes with the next one
+            "kakiume/app/learning.tsv",
+            "kakiume/app/logs/ime.log",
             ".pino-sync/tmp/x",
         ] {
             assert!(!matters(path), "{path}");
