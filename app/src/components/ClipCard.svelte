@@ -3,23 +3,29 @@
   import Download from '@lucide/svelte/icons/download';
   import Eye from '@lucide/svelte/icons/eye';
   import FileIcon from '@lucide/svelte/icons/file';
+  import Film from '@lucide/svelte/icons/film';
   import TextIcon from '@lucide/svelte/icons/text';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
+  import PdfThumb from '@3pino/viewer-kit-web/viewers/PdfThumb.svelte';
+  import VideoThumb from '@3pino/viewer-kit-web/viewers/VideoThumb.svelte';
   import { when, type Clip } from '../lib/clips';
 
   // One clip of the history: what is in it, and one line with when (and who, for another user's) and the buttons.
-  // A text shows its first lines; an image is drawn small with its name on it; anything else is its name.
+  // A text shows its first lines; an image, a video and a PDF are drawn small with their name on them, and open
+  // large; anything else is its name.
   let {
     clip,
     who = '',
     preview,
     pending,
+    media,
     busy = false,
     showing = false,
     canCopy,
+    onopen,
     onshow,
     onbroken,
     oncopy,
@@ -32,11 +38,15 @@
     preview?: string;
     /** An image without its picture: being read, or too large to read by itself (its 「表示」 button does). */
     pending?: 'loading' | 'large';
+    /** A video or a PDF whose content can be read a part at a time. */
+    media?: { kind: 'video' | 'pdf'; url: string };
     /** A button of this clip is working. */
     busy?: boolean;
     /** The picture is being read on 「表示」. */
     showing?: boolean;
     canCopy: boolean;
+    /** The picture was pressed: show it large. */
+    onopen: () => void;
     onshow: () => void;
     /** The picture cannot be drawn. */
     onbroken: () => void;
@@ -70,17 +80,30 @@
     {#if open || more}
       <button type="button" class="more" aria-expanded={open} onclick={() => (open = !open)}>{open ? '閉じる' : '続きを読む'}</button>
     {/if}
-  {:else if preview || pending}
-    <div class="picture" class:waiting={!preview}>
-      {#if preview}
-        <img src={preview} alt={clip.name || '画像'} onerror={onbroken} />
-      {:else if pending === 'large'}
+  {:else if preview}
+    <button type="button" class="picture" onclick={onopen}>
+      <img src={preview} alt={clip.name || '画像'} onerror={onbroken} />
+      {#if clip.name}<span class="name" title={clip.name} aria-hidden="true">{clip.name}</span>{/if}
+    </button>
+  {:else if pending}
+    <div class="picture box">
+      {#if pending === 'large'}
         <Button icon={Eye} busy={showing} onclick={onshow}>表示</Button>
       {:else}
         <Loader />
       {/if}
-      {#if clip.name}<span class="name" title={clip.name} aria-hidden={preview ? 'true' : undefined}>{clip.name}</span>{/if}
+      {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
     </div>
+  {:else if media}
+    <button type="button" class="picture box" aria-label={clip.name || (media.kind === 'pdf' ? 'PDF' : '動画')} onclick={onopen}>
+      {#if media.kind === 'pdf'}
+        <PdfThumb url={media.url} key={clip.id} />
+      {:else}
+        <!-- remote: only the start of the video is read -->
+        <VideoThumb url={media.url} key={clip.id} size={clip.size} remote fallback={videoIcon} />
+      {/if}
+      {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
+    </button>
   {:else}
     <div class="file">
       <Icon icon={clip.kind === 'text' ? TextIcon : FileIcon} size={18} />
@@ -99,6 +122,8 @@
     </div>
   </div>
 </article>
+
+{#snippet videoIcon()}<Film size={32} />{/snippet}
 
 <style>
   .clip {
@@ -138,10 +163,16 @@
     min-height: 64px;
     max-width: 100%;
     overflow: hidden;
+    padding: 0;
+    border: none;
     border-radius: var(--radius-sm);
     background: var(--surface-2);
+    color: var(--text-muted);
   }
-  .picture.waiting {
+  button.picture {
+    align-self: flex-start;
+  }
+  .picture.box {
     width: 200px;
     height: 140px;
   }

@@ -8,9 +8,9 @@ import type { Clip } from '../lib/clips';
 
 vi.mock('../lib/native', () => ({
   isAndroid: true,
-  native: { clipsList: vi.fn(), clipsUsers: vi.fn(), clipPreview: vi.fn(), clipCopy: vi.fn() },
+  native: { clipsList: vi.fn(), clipsUsers: vi.fn(), clipPreview: vi.fn(), clipMedia: vi.fn(), clipCopy: vi.fn(), clipSave: vi.fn() },
 }));
-vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), shared: null } }));
+vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), pushLayer: vi.fn(() => () => {}), shared: null } }));
 vi.mock('../lib/hub.svelte', () => ({ hub: { server: { state: 'connected' } } }));
 
 let screen: ReturnType<typeof mount> | undefined;
@@ -31,7 +31,8 @@ const clips: Clip[] = [
   { ...base, id: '01', kind: 'text', size: 100_000 },
 ];
 
-async function show(list: Clip[], preview: string | null = 'data:image/png;base64,AA==') {
+async function show(list: Clip[], preview: string | null = 'data:image/png;base64,AA==', media: string | null = null) {
+  vi.mocked(native.clipMedia).mockResolvedValue(media);
   vi.mocked(native.clipsList).mockResolvedValue({ clips: list, login: 'me' });
   vi.mocked(native.clipsUsers).mockResolvedValue([{ login: 'bob', name: 'Bob' }]);
   vi.mocked(native.clipPreview).mockResolvedValue(preview);
@@ -110,6 +111,54 @@ describe('the history cards', () => {
   it('have no 「続きを読む」 for a text which fits', async () => {
     await show([clips[0]]);
     expect(cards()[0].querySelector('button[aria-expanded]')).toBeNull();
+  });
+});
+
+describe('a video and a PDF', () => {
+  const media: Clip[] = [
+    { ...base, id: '12', kind: 'file', name: 'movie.mp4', mime: 'video/mp4', size: 500 * 1024 * 1024 },
+    { ...base, id: '11', kind: 'file', name: 'report.PDF', size: 2048 },
+    { ...base, id: '10', kind: 'file', name: 'data.zip', mime: 'application/zip', size: 2048 },
+  ];
+
+  it('have a picture with their name on it, read a part at a time; other files have their name only', async () => {
+    await show(media, null, 'http://127.0.0.1:1234/abc');
+    await vi.waitFor(() => expect(document.querySelectorAll('button.picture')).toHaveLength(2));
+    const [movie, report, zip] = cards();
+    expect(movie.querySelector('.picture .video-thumb')).not.toBeNull();
+    expect(movie.querySelector('.name')?.textContent).toBe('movie.mp4');
+    expect(report.querySelector('.picture .pdf-thumb')).not.toBeNull();
+    expect(zip.querySelector('.picture')).toBeNull();
+    expect(native.clipMedia).toHaveBeenCalledTimes(2);
+    // Neither is downloaded for the list
+    expect(native.clipPreview).not.toHaveBeenCalled();
+  });
+
+  it('have their name only while the server gives no parts, and are not asked for one by one', async () => {
+    await show(media, null, null);
+    await vi.waitFor(() => expect(native.clipMedia).toHaveBeenCalled());
+    await tick();
+    expect(document.querySelector('.picture')).toBeNull();
+    expect(cards()[0].querySelector('.file')?.textContent).toContain('movie.mp4');
+    expect(native.clipMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('open large when pressed; back closes it, and 保存 saves', async () => {
+    vi.mocked(native.clipSave).mockResolvedValue('Download/pinohub-clip/movie.mp4');
+    await show(media.slice(0, 1), null, 'http://127.0.0.1:1234/abc');
+    await vi.waitFor(() => expect(document.querySelector('button.picture')).not.toBeNull());
+    expect(document.querySelector('.lightbox')).toBeNull();
+    document.querySelector<HTMLButtonElement>('button.picture')!.click();
+    await tick();
+    expect(document.querySelector('.lightbox video')?.getAttribute('src')).toBe('http://127.0.0.1:1234/abc');
+    expect(ui.pushLayer).toHaveBeenCalledTimes(1);
+    vi.mocked(ui.pushLayer).mock.calls[0][0]();
+    await tick();
+    expect(document.querySelector('.lightbox')).toBeNull();
+    document.querySelector<HTMLButtonElement>('button.picture')!.click();
+    await tick();
+    document.querySelector<HTMLAnchorElement>('.lightbox-download')!.click();
+    await vi.waitFor(() => expect(native.clipSave).toHaveBeenCalledWith('12'));
   });
 });
 

@@ -61,6 +61,14 @@ export function partner(clip: Clip, me: string, users: ClipUser[]): string {
     .join('・');
 }
 
+/** What a file is previewed as; undefined: its name only. */
+export function previewKind(clip: Clip): 'video' | 'pdf' | undefined {
+  if (clip.kind !== 'file') return undefined;
+  if (clip.mime === 'application/pdf' || /\.pdf$/i.test(clip.name)) return 'pdf';
+  if (clip.mime.startsWith('video/') || /\.(mp4|m4v|mov|webm)$/i.test(clip.name)) return 'video';
+  return undefined;
+}
+
 /** 「今」「5 分前」「3 時間前」, then the date. */
 export function when(at: number, now = Date.now()): string {
   const s = Math.max(0, Math.round((now - at) / 1000));
