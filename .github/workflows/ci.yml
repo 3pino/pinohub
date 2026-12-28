@@ -220,13 +220,6 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: app/src-tauri
         if: runner.os == 'Linux'
-      # TEMPORARY: the binary, for a check on a real GPU
-      - uses: actions/upload-artifact@v7
-        if: runner.os == 'Linux'
-        with:
-          name: pinohub-app-check
-          path: app/src-tauri/target/release/pinohub-app
-          retention-days: 1
       # The extra screen on KDE, with the app just built: windows on the virtual monitor, checked by the frames of the
       # video (scripts/kde-display). KWin screencasts only with OpenGL: vgem gives it a GPU to draw with, and Mesa
       # draws on the CPU.
