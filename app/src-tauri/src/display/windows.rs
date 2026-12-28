@@ -357,6 +357,8 @@ pub(super) async fn start_capture(
             .stderr(Stdio::piped())
             .kill_on_drop(true)
             .creation_flags(super::CREATE_NO_WINDOW);
+        // A capture that the sign-out ended starts again when the sign-out is cancelled
+        crate::session_goes_on().await;
         let mut child = command
             .spawn()
             .map_err(|e| format!("ffmpeg を起動できません（{e}）"))?;

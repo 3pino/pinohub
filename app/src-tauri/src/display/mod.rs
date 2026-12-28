@@ -429,6 +429,22 @@ impl Display {
     }
 }
 
+/// For `session_end_test.rs`: the ways of the extra screen that start a process, after Windows asked whether the
+/// session may end.
+#[cfg(all(test, windows))]
+pub(crate) fn everything_that_starts_a_process() {
+    // The end of Pinohub while a use is going: the virtual monitor
+    let display = Display::new();
+    display.inner.lock().unwrap().stop = Some(watch::channel(false).0);
+    display.stop_now();
+    // adb, of a use and of the watch of the cable
+    let adb = adb::Adb::new(std::path::Path::new(r"C:\no-such-folder\adb.exe"));
+    assert!(adb
+        .devices()
+        .is_err_and(|why| why.contains("session is ending")));
+    adb.kill_server();
+}
+
 #[tauri::command]
 pub fn display_status(display: State<'_, Display>) -> Status {
     display.status()

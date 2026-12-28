@@ -231,7 +231,8 @@ fn powershell(script: &str, limit: Duration) -> Result<String, String> {
         .flat_map(|u| u.to_le_bytes())
         .collect();
     let encoded = base64::engine::general_purpose::STANDARD.encode(utf16);
-    let mut child = Command::new("powershell.exe")
+    let mut command = Command::new("powershell.exe");
+    command
         .args([
             "-NoProfile",
             "-NonInteractive",
@@ -243,8 +244,8 @@ fn powershell(script: &str, limit: Duration) -> Result<String, String> {
         .creation_flags(super::CREATE_NO_WINDOW)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
+        .stderr(Stdio::null());
+    let mut child = tauri_kit::session_end::spawn(&mut command)
         .map_err(|e| format!("PowerShell を実行できません（{e}）"))?;
     let mut stdout = child.stdout.take().ok_or("PowerShell の出力がありません")?;
     let reading = std::thread::spawn(move || {

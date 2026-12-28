@@ -18,9 +18,7 @@ const INSTALL: &str = "/usr/lib/pinohub/install-display";
 /// Runs a program of the package as the administrator: the desktop asks for the password, and says what for
 /// (`linux/dev.pinohub.app.policy`). Blocks.
 pub(super) fn elevated(program: &str) -> Result<(), String> {
-    let out = Command::new("pkexec")
-        .arg(program)
-        .output()
+    let out = tauri_kit::session_end::output(Command::new("pkexec").arg(program))
         .map_err(|e| format!("pkexec を実行できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),

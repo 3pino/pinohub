@@ -140,8 +140,7 @@ fn extract(zip: &Path, to: &Path) -> Result<(), String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(super::CREATE_NO_WINDOW);
     }
-    let out = command
-        .output()
+    let out = tauri_kit::session_end::output(&mut command)
         .map_err(|e| format!("zip を展開できません（{e}）"))?;
     if out.status.success() {
         Ok(())

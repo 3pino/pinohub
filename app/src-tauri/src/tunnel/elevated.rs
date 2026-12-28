@@ -582,51 +582,56 @@ pub fn state_script() -> String {
 mod run {
     use std::os::windows::process::CommandExt;
     use std::process::Output;
+    use tauri_kit::session_end;
 
     /// Runs a PowerShell script (no window); the output when it ran.
     pub fn powershell(script: &str) -> std::io::Result<Output> {
-        std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-EncodedCommand",
-                &super::encode_command(script),
-            ])
-            .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
-            .stdin(std::process::Stdio::null())
-            .output()
+        session_end::output(
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-EncodedCommand",
+                    &super::encode_command(script),
+                ])
+                .creation_flags(0x0800_0000) // CREATE_NO_WINDOW
+                .stdin(std::process::Stdio::null()),
+        )
     }
 
     /// The same, for a script that is a line without double quotes (as it is, `-Command`).
     pub fn powershell_line(script: &str) -> std::io::Result<Output> {
-        std::process::Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                script,
-            ])
-            .creation_flags(0x0800_0000)
-            .stdin(std::process::Stdio::null())
-            .output()
+        session_end::output(
+            std::process::Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    script,
+                ])
+                .creation_flags(0x0800_0000)
+                .stdin(std::process::Stdio::null()),
+        )
     }
 
     pub fn whoami() -> std::io::Result<Output> {
-        std::process::Command::new("whoami.exe")
-            .args(["/user", "/fo", "csv", "/nh"])
-            .creation_flags(0x0800_0000)
-            .output()
+        session_end::output(
+            std::process::Command::new("whoami.exe")
+                .args(["/user", "/fo", "csv", "/nh"])
+                .creation_flags(0x0800_0000),
+        )
     }
 
     pub fn groups() -> std::io::Result<Output> {
-        std::process::Command::new("whoami.exe")
-            .args(["/groups", "/fo", "csv", "/nh"])
-            .creation_flags(0x0800_0000)
-            .output()
+        session_end::output(
+            std::process::Command::new("whoami.exe")
+                .args(["/groups", "/fo", "csv", "/nh"])
+                .creation_flags(0x0800_0000),
+        )
     }
 }
 
@@ -684,8 +689,8 @@ pub fn service_running(name: &str) -> bool {
         use std::os::windows::process::CommandExt;
         cmd.creation_flags(0x0800_0000);
     }
-    cmd.args(["query", name])
-        .output()
+    cmd.args(["query", name]);
+    tauri_kit::session_end::output(&mut cmd)
         .map(|o| String::from_utf8_lossy(&o.stdout).contains("RUNNING"))
         .unwrap_or(false)
 }

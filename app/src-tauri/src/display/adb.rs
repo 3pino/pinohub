@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::mpsc;
 use std::time::{Duration, Instant};
+use tauri_kit::session_end;
 
 /// adb's server port for Pinohub on Windows (the usual one is 5037).
 #[cfg(windows)]
@@ -94,14 +95,14 @@ impl Adb {
     /// [run], with the time it may take. When it takes longer the command is ended, and so is adb's server (it does
     /// not answer): the next command starts a new one.
     pub fn run_within(&self, args: &[&str], limit: Duration) -> Result<String, String> {
-        let mut child = self
-            .command()
+        let mut command = self.command();
+        command
             .args(args)
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .spawn()
-            .map_err(|e| format!("adb を実行できません（{e}）"))?;
+            .stderr(Stdio::piped());
+        let mut child =
+            session_end::spawn(&mut command).map_err(|e| format!("adb を実行できません（{e}）"))?;
         let stdout = drain(child.stdout.take());
         let stderr = drain(child.stderr.take());
         let deadline = Instant::now() + limit;

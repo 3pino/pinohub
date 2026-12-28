@@ -301,6 +301,7 @@ mod platform {
     use super::*;
     use crate::tunnel::run_elevated;
     use std::time::{Duration, Instant};
+    use tauri_kit::session_end;
     use windows_sys::Win32::Devices::Display::{
         DisplayConfigGetDeviceInfo, GetDisplayConfigBufferSizes, QueryDisplayConfig,
         SetDisplayConfig, DISPLAYCONFIG_DEVICE_INFO_GET_SOURCE_NAME, DISPLAYCONFIG_MODE_INFO,
@@ -317,15 +318,16 @@ mod platform {
 
     fn run_hidden(program: &str, args: &[&str]) -> Result<bool, String> {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new(program)
-            .args(args)
-            .creation_flags(super::super::CREATE_NO_WINDOW)
-            .stdin(std::process::Stdio::null())
-            .stdout(std::process::Stdio::null())
-            .stderr(std::process::Stdio::null())
-            .status()
-            .map(|s| s.success())
-            .map_err(|e| format!("{program} を実行できません（{e}）"))
+        session_end::status(
+            std::process::Command::new(program)
+                .args(args)
+                .creation_flags(super::super::CREATE_NO_WINDOW)
+                .stdin(std::process::Stdio::null())
+                .stdout(std::process::Stdio::null())
+                .stderr(std::process::Stdio::null()),
+        )
+        .map(|s| s.success())
+        .map_err(|e| format!("{program} を実行できません（{e}）"))
     }
 
     /// Whether the approval has been given (the tasks exist).
@@ -520,10 +522,11 @@ mod platform {
         let exe = system
             .map(|s| s.join("System32").join("DisplaySwitch.exe"))
             .unwrap_or_else(|| PathBuf::from("DisplaySwitch.exe"));
-        let _ = std::process::Command::new(exe)
-            .arg("/extend")
-            .creation_flags(super::super::CREATE_NO_WINDOW)
-            .status();
+        let _ = session_end::status(
+            std::process::Command::new(exe)
+                .arg("/extend")
+                .creation_flags(super::super::CREATE_NO_WINDOW),
+        );
     }
 
     /// The monitor with the mode, ready to be captured. Blocks. The mode turned a quarter is put in the driver's
