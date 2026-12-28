@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.21-beta.3
+最終更新: v0.3.21
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -157,7 +157,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 15 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）
-- **ファイル**: `~/.3pino-works/pinohub/` の `secrets/core.json`・`secrets/tailscale-state/`（ノードの状態）・`logs/core*.log`・`local/core.pid`（[data.md](data.md)）
+- **ファイル**: `~/.3pino-works/pinohub/app/` の `secrets/core.json`・`secrets/tailscale-state/`（ノードの状態）・`logs/core*.log`・`local/core.pid`（[data.md](data.md)）
 - **tun**: 常に使います（設定はありません。以前の設定ファイルの `tunnel.tun` は無視します）。tailnet のアドレスと DNS のみを tun に入れます。tailnet からこの PC のアプリに接続できます。Pinohub 自身のプロキシと管理用 API を除き、`127.0.0.1` のみで待ち受けるアプリにも接続できます。接続できる相手は tailnet のアクセスルールで制限してください。権限が無くて tun を作れないときは、プロキシのみで動き、着信を受け付けません。
 - **画面の「他のアプリケーション」の行**: ホームと「設定」→「tailnet」では、許可が必要なとき（`tun` が `setup`・`outdated`）と、使えないとき（`unavailable`）のみ表示します。判定には `tun` のみを使い、接続の状態（`state`。「tailnet」の行が示す）は使わないので、起動や再接続で行が表示されたり消えたりしません。作成できなかった tun を再試行する間は、コアが起動するまで `tun` を変えません。初期設定の画面では、常に表示します。
 - **Tailscale アプリ**: 動作中は内蔵コアを起動せず（状態 `conflict`）、通信を OS に任せます。Tailscale が止まると、自動で起動します。「Tailscale を終了」はサービスを停止しますが、自動起動は無効にしません。
@@ -207,7 +207,7 @@ Pinohub と 3pino Works のアプリで出すデバイスの名前は、tailnet 
 
 - **`pinohub-`**: コアが tailnet に登録する名前の先頭の `pinohub-` は、出さず、対象外の条件でも比べない（OS の Tailscale が動作中の間と同じ名前になる）。
 - **出どころ**: コアの状態の `selfDns` の最初の区切り（PC は `device_name.rs`、Android は `DeviceName.kt`）。PC で内蔵コアを使わない間（OS の Tailscale が動作中など）は、`tailscale status --json` に聞く。
-- **保存**: 最後に分かった名前を保存し（PC は `local/device.json` の `tailnet_name`、Android は本体のプロセスの設定）、未接続の間はそれを使う。一度も分かっていなければ、OS の名前（PC はホスト名、Android は機種名）。
+- **保存**: 最後に分かった名前を保存し（PC は `app/local/device.json` の `tailnet_name`、Android は本体のプロセスの設定）、未接続の間はそれを使う。一度も分かっていなければ、OS の名前（PC はホスト名、Android は機種名）。
 - **改名**: 状態を読み直して変わっていれば、サーバーにつなぎ直して `hello` で伝え、Sync にも渡す。Android は、接続中は 10 分ごとにも読む。
 - **一覧**: tailnet のデバイスの一覧も、それぞれの `dns` の最初の区切りで出す（`devices.ts` の `shortName`）。
 
