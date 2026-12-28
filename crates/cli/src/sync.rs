@@ -1,11 +1,11 @@
 //! `dev pinohub sync`: the status of Pinohub Sync, which the app writes to `<data>/local/sync/status.json`
-//! (app/src-tauri/src/sync).
+//! (app/src-tauri/src/sync). `local/` is under `app/` once it has moved there.
 
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
-use app_paths::WorksHome;
+use app_paths::{AppPaths, WorksHome};
 use serde_json::{json, Value};
 
 pub fn status_file() -> Option<PathBuf> {
@@ -19,7 +19,8 @@ pub fn status_file() -> Option<PathBuf> {
             .root()
             .to_path_buf(),
     };
-    Some(data.join("local").join("sync").join("status.json"))
+    let local = AppPaths::from_root(&data).map_or_else(|_| data.join("local"), |app| app.local_dir());
+    Some(local.join("sync").join("status.json"))
 }
 
 /// No file: there has never been a sync folder.

@@ -75,8 +75,10 @@ fn matters(root: &Path, excludes: &Excludes, app_settings: bool, path: &Path) ->
     }
     // An app which records a migration may have become ready to be synchronised. Its logs and caches, which
     // change all the time, must not keep the folder from ever being still.
-    matches!(parts[..], [_, "local", "migration-state.json"])
-        || !excludes.is_excluded(&path, false)
+    matches!(
+        parts[..],
+        [_, "local", "migration-state.json"] | [_, "app", "local", "migration-state.json"]
+    ) || !excludes.is_excluded(&path, false)
         || !excludes.is_excluded(&path, true)
 }
 
@@ -349,6 +351,7 @@ mod tests {
             "disnans/drafts",
             "fixplor/settings.jsonc",
             "fixplor/local/migration-state.json",
+            "fixplor/app/local/migration-state.json",
         ] {
             assert!(matters(path), "{path}");
         }

@@ -61,6 +61,11 @@ impl Roots {
             config,
         })
     }
+
+    /// The paths in the unified folder, whether it is in use or not.
+    fn unified_paths(&self) -> Option<AppPaths> {
+        AppPaths::from_root(self.unified.as_ref()?).ok()
+    }
 }
 
 /// Which folders are in use.
@@ -112,8 +117,8 @@ impl Layout {
         if let Some(app) = &self.unified {
             return app.logs_dir();
         }
-        match &self.roots.unified {
-            Some(root) if app_paths::fs::ensure_dir(&root.join("logs")).is_ok() => root.join("logs"),
+        match self.roots.unified_paths().map(|app| app.logs_dir()) {
+            Some(dir) if app_paths::fs::ensure_dir(&dir).is_ok() => dir,
             _ => self.roots.config.join("logs"),
         }
     }
@@ -124,10 +129,8 @@ impl Layout {
         if let Some(app) = &self.unified {
             return app.local_dir().join("sync");
         }
-        match &self.roots.unified {
-            Some(root) if app_paths::fs::ensure_dir(&root.join("local")).is_ok() => {
-                root.join("local").join("sync")
-            }
+        match self.roots.unified_paths().map(|app| app.local_dir()) {
+            Some(local) if app_paths::fs::ensure_dir(&local).is_ok() => local.join("sync"),
             _ => self.roots.config.join("sync"),
         }
     }
@@ -168,6 +171,15 @@ impl Layout {
             None => self.display_tools_dir().join("last-error.txt"),
         }
     }
+}
+
+/// Marks that this process uses the unified folder ([`app_paths::layout::hold`]). For the start, before any path
+/// of the folder is kept; keep the result while the app runs.
+pub(crate) fn hold() -> Option<app_paths::layout::InUse> {
+    let app = Roots::from_env()?.unified_paths()?;
+    app_paths::layout::hold(&app)
+        .map_err(|e| eprintln!("pinohub: cannot mark the data folder in use ({e})"))
+        .ok()
 }
 
 static CURRENT: RwLock<Option<Layout>> = RwLock::new(None);
