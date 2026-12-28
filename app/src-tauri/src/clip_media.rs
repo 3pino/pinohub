@@ -1,4 +1,5 @@
-//! A clip's content for the screen's previews of a video or a PDF, read a part at a time (development/push.md).
+//! A clip's content for the screen (development/push.md): the text of a clip the history came without, and for the
+//! previews of a video or a PDF an address which reads a part at a time.
 //! The viewers read with `fetch` and `<video>`, and must be able to stop a download: Tauri's own protocols answer
 //! with the whole body, and WebKitGTK plays no video from them. So it is HTTP on 127.0.0.1, as Fixplor's relay of
 //! videos, on a PC and on Android alike.
@@ -46,10 +47,19 @@ pub async fn clip_media<R: Runtime>(
     app: AppHandle<R>,
     id: String,
 ) -> Result<Option<String>, String> {
+    media(&app).open(&id).await
+}
+
+/// The content of a text clip (the history comes without the text of a large one).
+#[tauri::command]
+pub async fn clip_text<R: Runtime>(app: AppHandle<R>, id: String) -> Result<String, String> {
+    media(&app).text(&id).await
+}
+
+fn media<R: Runtime>(app: &AppHandle<R>) -> Media {
     // The first call's one stays
     app.manage(Media::new(upstream(app.clone())));
-    let media = app.state::<Media>().inner().clone();
-    media.open(&id).await
+    app.state::<Media>().inner().clone()
 }
 
 #[cfg(any(windows, target_os = "linux"))]
@@ -125,15 +135,25 @@ impl Media {
 
     /// The request to the server for the content of the clip `id`.
     async fn data(&self, id: &str) -> Result<reqwest::RequestBuilder, String> {
+        // Nothing but an ID: it goes into the path of the request
+        if !(1..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err("クリップの ID が不正です".into());
+        }
         let (server, client) = (self.0.upstream)().await?;
         Ok(client.get(format!("{server}/pinohub/api/clips/{id}/data")))
     }
 
+    async fn text(&self, id: &str) -> Result<String, String> {
+        let failed = |e: reqwest::Error| format!("テキストを取得できません（{}）", e.without_url());
+        let res = self.data(id).await?.send().await.map_err(failed)?;
+        res.error_for_status()
+            .map_err(failed)?
+            .text()
+            .await
+            .map_err(failed)
+    }
+
     async fn open(&self, id: &str) -> Result<Option<String>, String> {
-        // Nothing but an ID: it goes into the path of the request to the server
-        if !(1..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err("クリップの ID が不正です".into());
-        }
         // One byte is asked for first: a server which does not read parts answers with the whole file, which is then
         // left unread
         let res = self
@@ -441,6 +461,16 @@ mod tests {
         // Not an ID, or a clip the server does not have
         for id in ["", "../me", "a/b", "a?b", "02XYZ"] {
             assert!(media.open(id).await.is_err(), "{id}");
+            assert!(media.text(id).await.is_err(), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_the_text_of_a_clip() {
+        // With and without a server which reads parts
+        for ranges in [false, true] {
+            let media = relay(Arc::new(AtomicBool::new(ranges))).await;
+            assert_eq!(media.text("01ABC").await.unwrap(), "0123456789");
         }
     }
 }

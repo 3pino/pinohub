@@ -80,6 +80,36 @@
     if (clips.some((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX)) untrack(() => void loadPreviews());
   });
 
+  /** The texts the history came without (large ones), by clip ID; null: it cannot be read. Read apart from the
+      images, so that a text does not wait for them. */
+  let texts = $state<Record<string, string | null>>({});
+  const textTried = new Set<string>();
+  let readingTexts = false;
+  const textless = (c: Clip) => c.kind === 'text' && c.text == null;
+
+  async function loadTexts() {
+    if (readingTexts) return;
+    readingTexts = true;
+    try {
+      for (;;) {
+        const next = clips.find((c) => textless(c) && !textTried.has(c.id));
+        if (!next) break;
+        textTried.add(next.id);
+        try {
+          texts[next.id] = await native.clipText(next.id);
+        } catch {
+          texts[next.id] = null;
+        }
+      }
+    } finally {
+      readingTexts = false;
+    }
+  }
+
+  $effect(() => {
+    if (clips.some(textless)) untrack(() => void loadTexts());
+  });
+
   /** Videos and PDFs are read a part at a time: the address of each, by clip ID. A clip with none shows its name. */
   let media = $state<Record<string, string>>({});
   const mediaTried = new Set<string>();
@@ -134,7 +164,14 @@
     try {
       const [list, others] = await Promise.all([native.clipsList(), native.clipsUsers()]);
       me = list.login;
-      for (const c of clips) if (!media[c.id]) mediaTried.delete(c.id);
+      // What could not be read is asked for again
+      for (const c of clips) {
+        if (!media[c.id]) mediaTried.delete(c.id);
+        if (texts[c.id] === null) {
+          delete texts[c.id];
+          textTried.delete(c.id);
+        }
+      }
       // A refresh keeps the older pages already read
       clips = merge(clips, list.clips);
       more = clips.length >= PAGE && (more || list.clips.length >= PAGE);
@@ -387,6 +424,7 @@
         <ClipCard
           {clip}
           who={partner(clip, me, users)}
+          text={clip.text ?? texts[clip.id]}
           preview={previews[clip.id]}
           pending={pending(clip)}
           media={media[clip.id] ? { kind: previewKind(clip)!, url: media[clip.id] } : undefined}
