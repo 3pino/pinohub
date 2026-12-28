@@ -81,9 +81,12 @@ class TunnelSettings(private val context: Context) {
         get() = dev.pinohub.hub.display.DisplayChoices.scale(prefs.getInt("display_scale", 0))
         set(v) = prefs.edit().putInt("display_scale", dev.pinohub.hub.display.DisplayChoices.scale(v)).apply()
 
-    var displayFps: Int
-        get() = dev.pinohub.hub.display.DisplayChoices.fps(prefs.getInt("display_fps", 0))
-        set(v) = prefs.edit().putInt("display_fps", dev.pinohub.hub.display.DisplayChoices.fps(v)).apply()
+    /** The Hz the user chose; 0: none, and setting 0 leaves what was chosen. */
+    var displayHz: Int
+        get() = dev.pinohub.hub.display.DisplayChoices.hz(prefs.getInt("display_hz", 0), prefs.getInt("display_fps", 0))
+        set(v) {
+            if (v in dev.pinohub.hub.display.DisplayChoices.RATES) prefs.edit().putInt("display_hz", v).apply()
+        }
 
     /** The way up the extra screen is held in (a [dev.pinohub.hub.display.DisplayOrientation] word). */
     var displayOrientation: String

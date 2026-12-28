@@ -1,5 +1,6 @@
 //! What of a use is Linux's (`session`): KDE Plasma 6 on Wayland, the only desktop it works with. The virtual
-//! monitor is KWin's (`kwin`, asked for by a process of its own: `monitor`), its picture is encoded by GStreamer (`video`), the touches go to KWin and the pen
+//! monitor is KWin's (`kwin`, asked for by a process of its own: `monitor`; its Hz: `rate`), its picture is encoded
+//! by GStreamer (`video`), the touches go to KWin and the pen
 //! to a pen tablet that is made here (`input`, `tablet`). What is missing of GStreamer is installed (`setup`). A
 //! device that is joined is asked about with a notification (`notify`).
 
@@ -7,6 +8,7 @@ mod input;
 mod kwin;
 mod monitor;
 pub(super) mod notify;
+mod rate;
 mod report;
 mod setup;
 mod tablet;
@@ -23,9 +25,6 @@ pub(crate) use monitor::process as monitor_process;
 pub(super) use report::report;
 use setup::elevated;
 pub(super) use tablet::{allowed as pen_allowed, permit as permit_pen};
-
-/// The virtual monitor is this often; KWin does more, and its picture then lags behind.
-const MONITOR_HZ: u32 = 60;
 
 /// Whether this desktop gives the app what the screen needs: KDE Plasma 6 on Wayland.
 pub(super) fn supported() -> bool {
@@ -94,22 +93,28 @@ impl Host {
     ) -> Result<vdd::Mode, String> {
         self.name = monitor_name(&device.serial);
         self.description = device.name();
-        let mode = vdd::Mode {
-            hz: MONITOR_HZ,
-            ..base
-        };
-        self.turn(mode).await?;
-        Ok(mode)
+        let hz = self.make(base).await?;
+        Ok(vdd::Mode { hz, ..base })
     }
 
     /// The monitor takes the shape of `mode`: it is made again (the one of before goes).
     pub(super) async fn turn(&mut self, mode: vdd::Mode) -> Result<(), String> {
+        self.make(mode).await.map(|_| ())
+    }
+
+    /// Makes the monitor of `mode`; the Hz it took.
+    async fn make(&mut self, mode: vdd::Mode) -> Result<u32, String> {
         let (kwin, name, description) = (
             self.kwin.clone(),
             self.name.clone(),
             self.description.clone(),
         );
-        blocking(move || kwin.make(&name, &description, mode.width, mode.height)).await?
+        blocking(move || -> Result<u32, String> {
+            kwin.make(&name, &description, mode.width, mode.height)?;
+            let output = kwin.output().ok_or("仮想モニターがありません")?;
+            Ok(rate::set(&output, mode.width, mode.height, mode.hz))
+        })
+        .await?
     }
 
     pub(super) async fn input(&mut self) -> Result<Arc<Input>, String> {

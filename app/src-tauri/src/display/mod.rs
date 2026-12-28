@@ -518,10 +518,23 @@ pub fn display_stop(display: State<'_, Display>) {
     display.stop();
 }
 
-/// What the user chose for the picture; it is used when the next use starts.
+/// What the user chose for the picture (it is used when the next use starts), and whether 120 Hz is a choice: the
+/// device on USB shows it, or there is none to ask (adb is not taken for the question).
 #[tauri::command]
-pub fn display_options() -> Chosen {
-    Chosen::read()
+pub async fn display_options() -> options::Choices {
+    let screen = session::blocking(|| {
+        let exe = tools::adb_exe(&tools::dir()?);
+        exe.exists()
+            .then(|| adb::Adb::new(&exe).fastest_hz())
+            .flatten()
+    })
+    .await
+    .ok()
+    .flatten();
+    options::Choices {
+        options: Chosen::read(),
+        fast: screen.is_none_or(|hz| hz >= options::FAST),
+    }
 }
 
 /// What a screen shows of an error: the first line, short (adb can say a whole stack trace).

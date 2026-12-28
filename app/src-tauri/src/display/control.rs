@@ -4,7 +4,7 @@
 //!
 //! Lines, tab separated, one per line:
 //!
-//! - device -> PC `start <scale> <fps>`, `cancel`, `who <address,address...>` (its addresses on the tailnet)
+//! - device -> PC `start <scale> <hz> hz` (hz 0: none chosen), `cancel`, `who <address,address...>` (its addresses on the tailnet)
 //! - PC -> device `state <off|preparing|running|error> <progress 0..100> <message>` when it changed, `who <address>`
 //!   (this PC's address on the tailnet), and `ping` when nothing was said for a moment (the device takes a silent
 //!   line for gone)
@@ -40,8 +40,14 @@ pub fn parse_command(line: &str) -> Option<Command> {
     match words.next()? {
         "start" => {
             let scale = words.next()?.parse().ok()?;
-            let fps = words.next()?.parse().ok()?;
-            Some(Command::Start(Options { scale, fps }))
+            let rate: u32 = words.next()?.parse().ok()?;
+            let hz = match words.next() {
+                Some("hz") => (rate > 0).then_some(rate),
+                // A device from before says pictures a second, 60 whether or not it was chosen: only 30 says what
+                // was wanted, the lighter choice
+                _ => (rate == 30).then_some(super::options::PLAIN),
+            };
+            Some(Command::Start(Options { scale, hz }))
         }
         "cancel" => Some(Command::Cancel),
         "who" => Some(Command::Who(
@@ -206,10 +212,18 @@ mod tests {
 
     #[test]
     fn the_device_starts_with_its_choices_or_cancels() {
-        assert_eq!(
-            parse_command("start\t75\t30\n"),
-            Some(Command::Start(Options { scale: 75, fps: 30 }))
-        );
+        let start = |line: &str, hz| {
+            assert_eq!(
+                parse_command(line),
+                Some(Command::Start(Options { scale: 75, hz }))
+            );
+        };
+        start("start\t75\t120\thz\n", Some(120));
+        start("start\t75\t60\thz\n", Some(60));
+        start("start\t75\t0\thz\n", None);
+        // A device from before
+        start("start\t75\t60\n", None);
+        start("start\t75\t30\n", Some(60));
         assert_eq!(parse_command("cancel\r\n"), Some(Command::Cancel));
         assert_eq!(parse_command("start\t75"), None);
         assert_eq!(parse_command("start\tmany\t30"), None);
