@@ -1,10 +1,11 @@
 //! What of a use is Linux's (`session`): KDE Plasma 6 on Wayland, the only desktop it works with. The virtual
-//! monitor is KWin's (`kwin`), its picture is encoded by GStreamer (`video`), the touches go to KWin and the pen
+//! monitor is KWin's (`kwin`, asked for by a process of its own: `monitor`), its picture is encoded by GStreamer (`video`), the touches go to KWin and the pen
 //! to a pen tablet that is made here (`input`, `tablet`). What is missing of GStreamer is installed (`setup`). A
 //! device that is joined is asked about with a notification (`notify`).
 
 mod input;
 mod kwin;
+mod monitor;
 pub(super) mod notify;
 mod report;
 mod setup;
@@ -18,6 +19,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::Arc;
 
 pub(super) use input::Input;
+pub(crate) use monitor::process as monitor_process;
 pub(super) use report::report;
 use setup::elevated;
 pub(super) use tablet::{allowed as pen_allowed, permit as permit_pen};

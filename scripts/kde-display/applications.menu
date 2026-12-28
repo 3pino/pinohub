@@ -1,0 +1,10 @@
+<!DOCTYPE Menu PUBLIC "-//freedesktop//DTD Menu 1.0//EN" "http://www.freedesktop.org/standards/menu-spec/1.0/menu.dtd">
+<!-- KDE reads the .desktop files, and so KWin what Pinohub's asks for, only where there is an application menu:
+     Plasma's own is not there on every machine. -->
+<Menu>
+  <Name>Applications</Name>
+  <DefaultAppDirs/>
+  <Include>
+    <All/>
+  </Include>
+</Menu>
