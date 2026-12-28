@@ -416,6 +416,7 @@ mod tests {
             at_ms: 0,
             author: Author {
                 device: "a".into(),
+                device_id: "a".into(),
                 user: String::new(),
                 via: Via::Device,
             },
