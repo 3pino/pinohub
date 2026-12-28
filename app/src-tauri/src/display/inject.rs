@@ -334,10 +334,12 @@ mod platform {
             match message {
                 Ok(Message::Touch(touch)) => frame = fingers.handle(touch),
                 Ok(Message::Pen(sample, read)) => {
+                    let call = Instant::now();
                     from_pen.extend(pen.handle(sample, monitor));
+                    let called = call.elapsed();
                     let behind = queued.waiting.fetch_sub(1, Ordering::Relaxed);
                     if let Ok(mut delay) = queued.delay.lock() {
-                        delay.sample(read.elapsed(), behind.saturating_sub(1));
+                        delay.sample(read.elapsed(), called, behind.saturating_sub(1));
                     }
                     pen_due = Instant::now() + KEEP_ALIVE;
                 }

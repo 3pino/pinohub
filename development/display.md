@@ -203,8 +203,10 @@ PC がペンを入力できるとき、デバイスのペンは、指ではな�
 | 項目 | 意味 |
 | --- | --- |
 | `read to Windows`・`waiting` | PC がペンの値を読んでから Windows に渡すまでの時間と、待っていた数 |
+| `in Windows' call` | そのうち、Windows の注入の呼び出し 1 回にかかった時間の最大 |
 | `pictures`・`at most … in a second` | 取り込んだ枚数と、1 秒の最大 |
 | `behind the quickest` | 取り込みから PC が受け取るまでの、一番速い 1 枚との差（ffmpeg の中で待った時間） |
+| `over 50 ms behind` | 50 ms より大きく遅れた絵が続いた回数と、一番遅れた回の中身。`after the screen moved again from … still` は、200 ms 以上絵がなかったあと、取り込みが動き出してからの時間と、止まっていた長さ |
 | `sending` | 1 枚をデバイスへの接続に書く時間の最大 |
 
 ## adb と ffmpeg
