@@ -83,8 +83,10 @@ class Pc:
                 kind, length = struct.unpack(">BI", exact(5))
                 payload = exact(length)
                 if kind == HELLO:
-                    # 800x1280 at 60 fps; 3: kept while hidden, the pen is taken
-                    send(CONFIG, struct.pack(">BHHBB", 3, 800, 1280, 60, 3))
+                    # A picture that covers the screen as it is held (the hello says how), at 60 fps; 3: kept while
+                    # hidden, the pen is taken
+                    width, height = (1280, 800) if payload[1] == 1 else (800, 1280)
+                    send(CONFIG, struct.pack(">BHHBB", 3, width, height, 60, 3))
                     threading.Thread(target=ping, daemon=True).start()
                 elif kind == PEN:
                     action, eraser, buttons, x, y, pressure, tilt_x, tilt_y = struct.unpack(">BBBHHHbb", payload[:11])
@@ -243,8 +245,9 @@ def main():
     check("with its pressure", bool(pressed) and pressed[0] > 10000 and pressed[-1] > pressed[0], told)
     check("and its tilt", any(f["tilt"] != (0, 0) for f in of(told, "pen", "move")), told)
     down, move = of(told, "pen", "down"), of(told, "pen", "move")
-    check("from left to right and top to bottom", bool(down) and bool(move) and move[-1]["x"] > down[0]["x"]
-          and move[-1]["y"] > down[0]["y"], told)
+    # Which way on the screen the panel's axes go depends on how the emulator's screen is held
+    check("and it moves across the screen", bool(down) and bool(move) and move[-1]["x"] != down[0]["x"]
+          and move[-1]["y"] != down[0]["y"], told)
 
     print("the pen without hovering first", flush=True)
     devices.frame(Devices.PEN, (ABS, ABS_X, 2000), (ABS, ABS_Y, 2000), (ABS, ABS_PRESSURE, 2000),
