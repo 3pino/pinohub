@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
+import { invoke } from '@tauri-apps/api/core';
 import Diagnostics from './Diagnostics.svelte';
 import { native } from '../lib/native';
 import type { ConnectionResult, DisplayStatus } from '../lib/native';
@@ -51,6 +52,21 @@ function open(): void {
   page = mount(Diagnostics, { target: document.body, props: { onback: () => {} } });
   flushSync();
 }
+
+describe('Diagnostics report', () => {
+  const builds = () => vi.mocked(invoke).mock.calls.filter(([cmd]) => cmd === 'plugin:diag|diag_build').length;
+
+  it('is built only when asked for, not on opening or after a check', async () => {
+    vi.mocked(native.connectionTest).mockResolvedValueOnce({ ok: true, checked: ['直接接続'], failed: [] });
+    open();
+    button('通信テスト').click();
+    await vi.waitFor(() => expect(result('通信テスト')).toBe('直接接続: 成功'));
+    expect(builds()).toBe(0);
+
+    [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === '作成')!.click();
+    await vi.waitFor(() => expect(builds()).toBe(1));
+  });
+});
 
 describe('Diagnostics checks', () => {
   it('runs one check at a time, and says in its row what the connection test checked and how it ended', async () => {
