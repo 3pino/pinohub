@@ -153,6 +153,10 @@ mod tests {
         )
         .unwrap();
         assert!(not_ready(root).is_empty());
+        // the record is read where the app keeps it: `app/local/` once that is there
+        fs::create_dir(root.join("fixplor/app")).unwrap();
+        fs::rename(root.join("fixplor/local"), root.join("fixplor/app/local")).unwrap();
+        assert!(not_ready(root).is_empty());
         // one which cannot be read says nothing about what was done
         fs::write(root.join("disnans/local/migration-state.json"), "{").unwrap();
         assert_eq!(not_ready(root), ["disnans"]);

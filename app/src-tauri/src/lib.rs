@@ -48,6 +48,10 @@ pub fn run() {
         std::process::exit(code);
     }
 
+    // Held while this process runs: a later version does not move the data folder into `app/` meanwhile
+    #[cfg(any(windows, target_os = "linux"))]
+    let _in_use = data::hold();
+
     // Single instance first (desktop only; the shared part is in tauri-kit).
     let builder = tauri::Builder::default();
     // A second launch opens the window (a PC: it is made again when it was closed)
