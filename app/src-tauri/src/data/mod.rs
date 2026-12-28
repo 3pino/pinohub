@@ -179,6 +179,7 @@ impl Layout {
 pub(crate) fn move_into_app() -> Option<String> {
     let app = Roots::from_env()?.unified_paths()?;
     let stop = || {
+        app_paths::layout::alone()?;
         // What a run left behind when it ended without stopping it keeps files of the folder open
         crate::tunnel::stop_left_core(&app.local_dir().join("core.pid")).map_err(std::io::Error::other)?;
         crate::display::kill_left_adb(&app.tools_dir());
