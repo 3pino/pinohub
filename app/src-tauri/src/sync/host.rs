@@ -891,7 +891,7 @@ impl Inner {
     }
 
     /// The apps whose settings are not synchronised here as their version is an older one.
-    fn outdated(&self, root: &Path) -> Vec<&'static str> {
+    fn older_apps(&self, root: &Path) -> Vec<&'static str> {
         match &self.options.phone_apps {
             Some(ask) => {
                 let outdated = ask().outdated;
@@ -1206,7 +1206,7 @@ impl SyncHost {
                 let live = lock(&folder.live);
                 let heard = lock(&folder.remote.heard);
                 let outdated = if folder.app_settings {
-                    self.inner.outdated(&record.root)
+                    self.inner.older_apps(&record.root)
                 } else {
                     Vec::new()
                 };
@@ -1503,7 +1503,7 @@ impl SyncHost {
             upload: found.local_only,
             download: found.remote_only,
             different_paths: found.different_paths,
-            outdated: self.inner.outdated(&root),
+            outdated: self.inner.older_apps(&root),
             tools: detect::other_tools(&root, &detect::onedrive_folders()),
         })
     }
