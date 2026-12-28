@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.16-beta.8
+最終更新: v0.3.20-beta.8
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -204,6 +204,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 
 Pinohub と 3pino Works のアプリで出すデバイスの名前は、tailnet の名前（MagicDNS の短い名前。例: `kaz-win10`）です。
 
+- **`pinohub-`**: コアが tailnet に登録する名前の先頭の `pinohub-` は、出さず、対象外の条件でも比べない（OS の Tailscale が動作中の間と同じ名前になる）。
 - **出どころ**: コアの状態の `selfDns` の最初の区切り（PC は `device_name.rs`、Android は `DeviceName.kt`）。PC で内蔵コアを使わない間（OS の Tailscale が動作中など）は、`tailscale status --json` に聞く。
 - **保存**: 最後に分かった名前を保存し（PC は `local/device.json` の `tailnet_name`、Android は本体のプロセスの設定）、未接続の間はそれを使う。一度も分かっていなければ、OS の名前（PC はホスト名、Android は機種名）。
 - **改名**: 状態を読み直して変わっていれば、サーバーにつなぎ直して `hello` で伝え、Sync にも渡す。Android は、接続中は 10 分ごとにも読む。
