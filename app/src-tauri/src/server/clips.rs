@@ -9,7 +9,8 @@ use std::collections::BTreeSet;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard};
 use std::time::Duration;
-use tauri::{AppHandle, State};
+use tauri::image::JsImage;
+use tauri::{AppHandle, Manager, State, Webview};
 use tauri_plugin_update_restart::{UpdateRestartExt, WorkKind};
 use tokio::io::AsyncWriteExt;
 
@@ -232,15 +233,22 @@ pub async fn clip_copy(
     link: State<'_, ServerLink>,
     id: String,
 ) -> Result<(), String> {
-    use tauri_plugin_clipboard_manager::ClipboardExt;
     let clip = link.clip(&id).await?;
     let text = match clip.get("text").and_then(Value::as_str) {
         Some(t) => t.to_owned(),
         None => link.data(&id).await?.text().await.map_err(request_error)?,
     };
-    app.clipboard()
-        .write_text(text)
-        .map_err(|e| format!("クリップボードに書けません（{e}）"))
+    // Not a new copy: it is not sent again
+    super::clipsync::put(&app, text)
+}
+
+/// Puts a picture of the history on this PC's clipboard, drawn to pixels by the screen (lib/clipImage.ts).
+#[tauri::command]
+pub async fn clip_write_image(webview: Webview, image: JsImage) -> Result<(), String> {
+    // The pixels stay in the webview's table while they are written (nothing here waits)
+    let resources = webview.resources_table();
+    let image = image.into_img(&resources).map_err(|e| e.to_string())?;
+    super::clipsync::put_image(webview.app_handle(), &image)
 }
 
 /// The type of an image clip, for its `data:` address: `image/<name>` and nothing else in it (the

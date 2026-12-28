@@ -237,6 +237,14 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: app/src-tauri
         if: runner.os == 'Linux'
+      # Pinohub Clip's watch of the clipboard, on an X server and a KWin without a screen (Windows: in cargo test)
+      - name: Clipboard on X11 and Wayland (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y kwin-wayland wl-clipboard xvfb xauth xclip dbus
+          scripts/test-clipboard.sh
+        timeout-minutes: 10
       # The extra screen on KDE, with the app just built: windows on the virtual monitor, checked by the frames of the
       # video (scripts/kde-display). KWin screencasts only with OpenGL: vgem gives it a GPU to draw with, and Mesa
       # draws on the CPU.
