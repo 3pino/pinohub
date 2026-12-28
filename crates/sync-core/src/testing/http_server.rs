@@ -23,8 +23,6 @@ use crate::HttpRemote;
 
 pub struct HttpMemoryServer {
     memory: MemoryServer,
-    /// What the API of 「アプリの設定」 serves: one user's.
-    app_settings: MemoryServer,
     address: SocketAddr,
     stop: Arc<AtomicBool>,
     thread: Option<JoinHandle<()>>,
@@ -248,12 +246,13 @@ fn serve(memory: &MemoryServer, app_settings: &MemoryServer, stream: TcpStream) 
 impl HttpMemoryServer {
     pub fn new() -> Self {
         let memory = MemoryServer::new();
+        // what the API of 「アプリの設定」 serves: one user's
         let app_settings = MemoryServer::new();
         let listener = TcpListener::bind("127.0.0.1:0").expect("listen");
         let address = listener.local_addr().expect("address");
         let stop = Arc::new(AtomicBool::new(false));
         let thread = thread::spawn({
-            let (memory, app_settings) = (memory.clone(), app_settings.clone());
+            let memory = memory.clone();
             let stop = stop.clone();
             move || {
                 for stream in listener.incoming() {
@@ -271,7 +270,6 @@ impl HttpMemoryServer {
         });
         Self {
             memory,
-            app_settings,
             address,
             stop,
             thread: Some(thread),
