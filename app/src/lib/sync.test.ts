@@ -172,8 +172,8 @@ describe('entryTitle', () => {
 
 describe('what is not synchronised', () => {
   it('names its conditions, and finds the names of no device', () => {
-    expect(['', 'self', 'android', 'not @desk'].map(conditionLabel)).toEqual(['すべて', 'このデバイス', 'Android', 'not @desk']);
-    expect(missingNames(['Desk', 'phone'], ['desk'])).toEqual(['phone']);
+    expect(['', 'this', 'android', 'not @desk'].map(conditionLabel)).toEqual(['すべて', 'このデバイス', 'Android', 'not @desk']);
+    expect(missingNames(['Desk', 'phone', 'pinohub-desk'], ['desk'])).toEqual(['phone']);
     // not connected: nothing is said to be missing
     expect(missingNames(['phone'], null)).toEqual([]);
   });

@@ -323,11 +323,17 @@ impl App {
                 let choice: Option<JoinChoice> = arg(args, "choice")?;
                 value(host.add_with(&root, &path, arg(args, "ifEmpty")?, choice, chosen)?)
             }
-            "sync_excludes" => value(host.excludes(maybe_id()?.as_deref())?),
+            "sync_excludes" => value(host.excludes(maybe_id()?.as_deref(), arg(args, "chosen")?)?),
+            "sync_parted" => {
+                let list: Vec<String> = arg(args, "list")?;
+                let base: Vec<String> = arg(args, "base")?;
+                value(host.parted(&list, &base)?)
+            }
             "sync_excluded" => value(host.excluded(&id()?)?),
             "sync_set_excludes" => {
+                let list: Vec<String> = arg(args, "list")?;
                 let base: Vec<String> = arg(args, "base")?;
-                value(host.set_excludes(&id()?, arg(args, "all")?, arg(args, "here")?, &base)?)
+                value(host.set_excludes(&id()?, &list, &base)?)
             }
             "sync_turn" => value(host::turn(
                 &arg::<Vec<String>>(args, "list")?,
@@ -342,15 +348,13 @@ impl App {
                 if let Some(root) = &root {
                     self.picked.check(root)?;
                 }
-                let all: Vec<String> = arg(args, "all")?;
-                let here: Vec<String> = arg(args, "here")?;
+                let list: Vec<String> = arg(args, "list")?;
                 let open: Vec<String> = arg(args, "open")?;
                 let selection: String = arg(args, "selection")?;
                 value(host.tree(
                     maybe_id()?.as_deref(),
                     root.as_deref(),
-                    &all,
-                    &here,
+                    &list,
                     &selection,
                     &open,
                     arg(args, "fresh")?,

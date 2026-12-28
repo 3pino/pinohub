@@ -3,7 +3,8 @@
 use std::fs;
 
 use pinohub_sync_core::testing::{Device, HttpMemoryServer, Rig};
-use pinohub_sync_core::{Engine, JoinChoice, ProblemKind};
+use pinohub_sync_core::{Engine, JoinChoice, ProblemKind, Status};
+use pinohub_sync_protocol::{ConflictPolicy, FolderSettings};
 
 const FIXPLOR: &str = "fixplor/settings.jsonc";
 const OFFSAVE: &str = "offsave/settings.jsonc";
@@ -189,6 +190,111 @@ fn an_app_of_an_older_version_is_left_alone() {
     assert_eq!(b.read(FIXPLOR).as_deref(), Some(A));
     assert_eq!(rig.share()[FIXPLOR], A);
     assert!(rig.server_has(B));
+}
+
+#[test]
+fn a_reset_app_takes_the_settings_of_the_others() {
+    let rig = rig();
+    let mut a = device(&rig, "a");
+    let mut b = device(&rig, "b");
+    a.write(FIXPLOR, A);
+    a.sync_ok();
+    b.sync_ok();
+
+    // the app's folder is deleted on one device, and the app makes it again when it starts
+    a.remove("fixplor");
+    a.sync_ok();
+    assert_eq!(rig.share()[FIXPLOR], A, "no deletion is sent");
+    migrated(&a);
+    a.write(FIXPLOR, B);
+    a.sync_ok();
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(rig.share()[FIXPLOR], A);
+    assert_eq!(a.read(FIXPLOR).as_deref(), Some(A));
+    assert_eq!(b.read(FIXPLOR).as_deref(), Some(A));
+    assert!(rig.server_has(B), "what it made is kept");
+}
+
+#[test]
+fn a_deleted_settings_file_is_put_back_and_a_deleted_draft_is_not() {
+    let rig = rig();
+    let mut a = device(&rig, "a");
+    let mut b = device(&rig, "b");
+    for path in [FIXPLOR, OFFSAVE, DRAFT] {
+        a.write(path, A);
+    }
+    a.sync_ok();
+    b.sync_ok();
+
+    a.remove(FIXPLOR);
+    a.remove("offsave");
+    a.remove(DRAFT);
+    a.sync_ok();
+    a.sync_ok();
+    b.sync_ok();
+    for path in [FIXPLOR, OFFSAVE] {
+        assert_eq!(rig.share()[path], A, "{path}");
+        assert_eq!(a.read(path).as_deref(), Some(A), "{path}");
+        assert_eq!(b.read(path).as_deref(), Some(A), "{path}");
+    }
+    assert!(!rig.share().contains_key(DRAFT));
+    assert!(!a.exists(DRAFT));
+    assert!(!b.exists(DRAFT));
+}
+
+/// The server goes back to an earlier state: what is newer here is asked about before it is replaced, in a folder
+/// as in the apps' settings.
+#[test]
+fn after_the_server_goes_back_nothing_of_the_settings_is_replaced_unasked() {
+    for app_settings in [false, true] {
+        for undo in [false, true] {
+            let rig = Rig::with(
+                HttpMemoryServer::start(),
+                FolderSettings {
+                    conflict: ConflictPolicy::Latest,
+                    ..FolderSettings::default()
+                },
+            );
+            let make = |name: &str| {
+                if app_settings {
+                    device(&rig, name)
+                } else {
+                    rig.device(name)
+                }
+            };
+            let mut a = make("a");
+            let mut b = make("b");
+            a.write(FIXPLOR, A);
+            a.sync_ok();
+            b.sync_ok();
+
+            let snapshot = rig.server.snapshot();
+            b.write(FIXPLOR, B);
+            b.sync_ok();
+            rig.server.restore(snapshot);
+            rig.server
+                .share_write_unnoticed(&rig.folder, FIXPLOR, A.as_bytes());
+            rig.server.share_notice(&rig.folder);
+
+            let report = b.sync();
+            let Status::NeedsConfirm(change) = report.status else {
+                panic!("not asked: {report:?}");
+            };
+            assert_eq!(b.read(FIXPLOR).as_deref(), Some(B), "kept until answered");
+            let expected = if undo {
+                b.engine().revert(&change.token).expect("undo");
+                B
+            } else {
+                b.engine().approve(&change.token).expect("approve");
+                A
+            };
+            b.sync();
+            b.sync();
+            assert_eq!(b.read(FIXPLOR).as_deref(), Some(expected), "undo: {undo}");
+            assert_eq!(rig.share()[FIXPLOR], expected, "undo: {undo}");
+        }
+    }
 }
 
 #[test]

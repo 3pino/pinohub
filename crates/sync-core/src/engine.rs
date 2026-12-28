@@ -970,7 +970,11 @@ impl Engine {
         self.db.batch(|db| {
             for (path, base) in db.base_all()? {
                 if server.excludes.is_excluded(&path, base.dir) {
-                    if !base.dir {
+                    // An app which was reset makes its settings anew: what was here before says nothing
+                    // about that file, so the server's stays.
+                    let reset =
+                        self.config.app_settings && !join_rel(&self.config.root, &path).exists();
+                    if !base.dir && !reset {
                         db.set_excluded(&path, &base)?;
                     }
                     db.remove_base(&path)?;
@@ -1041,10 +1045,17 @@ impl Engine {
             };
             let known = base.get(&path);
             // Another device may have made the same content: only what this one wrote counts (by its id: two
-            // devices may go by the same name, and one may be renamed).
+            // devices may go by the same name, and one may be renamed). A record without an id, as a server of
+            // before the ids gives it, is told by the name.
+            let me = self.remote.device_id();
             let ours = |author: &Author, content: &Option<Content>| {
+                let mine = if author.device_id.is_empty() {
+                    author.device == self.config.device
+                } else {
+                    author.device_id == me
+                };
                 author.via == Via::Device
-                    && author.device_id == self.remote.device_id()
+                    && mine
                     && content.as_ref().is_some_and(|c| c.hash == hash)
             };
             if ours(&entry.author, &entry.content) {

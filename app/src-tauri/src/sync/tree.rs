@@ -3,6 +3,9 @@
 //! ([`pinohub_sync_core::protocol::exclude::conditions`]). Files are chosen for all devices or under one condition:
 //! choosing a file or a folder adds the line which is exactly it, and choosing it back takes that line away or, where
 //! another line of the same condition matches too, adds the `!` of it.
+//!
+//! The screen has one list. Its lines under `this:` are this device's own: they are kept on the device and never
+//! written into the folder's list ([`joined`], [`parted`]).
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -14,25 +17,41 @@ use serde::Serialize;
 
 use conditions::{Condition, Rule, Term};
 
-/// The word the screen has for 「このデバイス」, among conditions.
-pub(crate) const OWN: &str = "self";
+/// The condition under which the screen has what this device leaves out by itself (「このデバイス」).
+pub(crate) const THIS: &str = "this";
+
+pub(crate) fn this() -> Condition {
+    Condition {
+        not: false,
+        any: vec![Term::Unknown(THIS.to_owned())],
+    }
+}
+
+/// The folder's list and this device's own lines as the screen has them: one list.
+pub(crate) fn joined(all: &[String], here: &[String]) -> Vec<String> {
+    let mut list = all.to_vec();
+    conditions::put_block(&mut list, &this(), here);
+    list
+}
+
+/// The other way round: the folder's list and this device's own lines.
+pub(crate) fn parted(list: &[String]) -> (Vec<String>, Vec<String>) {
+    conditions::split_off(list, &this())
+}
 
 /// Under which condition files are being chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// 「すべて」: the lines without a condition.
     All,
-    /// 「このデバイス」: the lines of its name, and its own list until that is moved there.
-    Own,
     Of(Condition),
 }
 
 impl Selection {
-    /// `""`, [`OWN`] or a condition as it is written.
+    /// `""` or a condition as it is written ([`THIS`] among them).
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "" => Some(Self::All),
-            OWN => Some(Self::Own),
             text => Condition::parse(text).map(Self::Of),
         }
     }
@@ -52,7 +71,7 @@ pub(crate) struct Row {
     pub excluded: bool,
     /// Excluded by a folder above it, or under a condition by the lines of all devices: not to be chosen here.
     pub locked: bool,
-    /// The other conditions under which it is not synchronised ([`OWN`]: this device).
+    /// The other conditions under which it is not synchronised ([`THIS`]: this device).
     pub tags: Vec<String>,
 }
 
@@ -64,14 +83,9 @@ pub(crate) struct Level {
     pub rows: Vec<Row>,
 }
 
-/// The lists to show the tree with.
+/// The list to show the tree with, as the screen has it.
 pub(crate) struct Lists<'a> {
-    /// The folder's.
-    pub all: &'a [String],
-    /// This device's own, until it is moved into the folder's.
-    pub here: &'a [String],
-    /// The condition of this device's name, when there is one.
-    pub own: Option<&'a Condition>,
+    pub list: &'a [String],
 }
 
 /// The lines of one condition, as a matcher of nothing else.
@@ -80,9 +94,9 @@ fn matcher<S: AsRef<str>>(patterns: &[S]) -> Result<Excludes, ExcludeError> {
 }
 
 /// The key of a condition among the matchers and the tags.
-fn key_of(condition: &Condition, own: Option<&Condition>) -> String {
-    if own.is_some_and(|own| own.same(condition)) {
-        OWN.to_owned()
+fn key_of(condition: &Condition) -> String {
+    if condition.same(&this()) {
+        THIS.to_owned()
     } else {
         condition.to_string()
     }
@@ -91,36 +105,24 @@ fn key_of(condition: &Condition, own: Option<&Condition>) -> String {
 impl Lists<'_> {
     /// What the lines without a condition leave out, and the lines of each condition by its key.
     fn matchers(&self) -> Result<(Excludes, Vec<(String, Excludes)>), ExcludeError> {
-        let mut groups: Vec<(Option<Condition>, String, Vec<String>)> = Vec::new();
+        let mut groups: Vec<(Condition, Vec<String>)> = Vec::new();
         for Rule {
             condition, pattern, ..
-        } in conditions::rules(self.all)
+        } in conditions::rules(self.list)
         {
             let Some(condition) = condition else {
                 continue;
             };
-            let found = groups
-                .iter_mut()
-                .find(|(of, ..)| of.as_ref().is_some_and(|of| of.same(&condition)));
-            match found {
-                Some((.., patterns)) => patterns.push(pattern),
-                None => {
-                    let key = key_of(&condition, self.own);
-                    groups.push((Some(condition), key, vec![pattern]));
-                }
-            }
-        }
-        if !self.here.is_empty() {
-            match groups.iter_mut().find(|(_, key, _)| key == OWN) {
-                Some((.., patterns)) => patterns.extend(self.here.iter().cloned()),
-                None => groups.push((None, OWN.to_owned(), self.here.to_vec())),
+            match groups.iter_mut().find(|(of, _)| of.same(&condition)) {
+                Some((_, patterns)) => patterns.push(pattern),
+                None => groups.push((condition, vec![pattern])),
             }
         }
         let groups = groups
             .into_iter()
-            .map(|(_, key, patterns)| Ok((key, matcher(&patterns)?)))
+            .map(|(condition, patterns)| Ok((key_of(&condition), matcher(&patterns)?)))
             .collect::<Result<_, ExcludeError>>()?;
-        Ok((Excludes::new(self.all)?, groups))
+        Ok((Excludes::new(self.list)?, groups))
     }
 }
 
@@ -171,7 +173,7 @@ pub(crate) fn turn(
 }
 
 /// The conditions of a list which the screen does not offer by itself, as they are written.
-pub(crate) fn other_conditions(list: &[String], own: Option<&Condition>) -> Vec<String> {
+pub(crate) fn other_conditions(list: &[String]) -> Vec<String> {
     let offered = |condition: &Condition| {
         !condition.not
             && matches!(
@@ -181,7 +183,7 @@ pub(crate) fn other_conditions(list: &[String], own: Option<&Condition>) -> Vec<
     };
     conditions::conditions(list)
         .into_iter()
-        .filter(|c| c.is_known() && !offered(c) && !own.is_some_and(|own| own.same(c)))
+        .filter(|c| c.is_known() && !offered(c))
         .map(|c| c.to_string())
         .collect()
 }
@@ -291,8 +293,7 @@ impl Listing {
         let (always, groups) = lists.matchers()?;
         let chosen = match selection {
             Selection::All => None,
-            Selection::Own => Some(OWN.to_owned()),
-            Selection::Of(condition) => Some(key_of(condition, lists.own)),
+            Selection::Of(condition) => Some(key_of(condition)),
         };
         let own_lines = groups
             .iter()
@@ -411,13 +412,9 @@ mod tests {
             "android: a.md",
             "@Desk: /notes/video/",
         ]);
-        let here = lists(&["/.obsidian/"]);
-        let desk = Condition::device("desk");
-        let lists = Lists {
-            all: &all,
-            here: &here,
-            own: Some(&desk),
-        };
+        let list = joined(&all, &lists(&["/.obsidian/"]));
+        assert_eq!(parted(&list), (all.clone(), lists(&["/.obsidian/"])));
+        let lists = Lists { list: &list };
         let shown = |dir: &str, of: &str| {
             listing
                 .level(dir, &lists, &selection(of))
@@ -433,7 +430,7 @@ mod tests {
         assert_eq!(
             shown("", ""),
             [
-                row(".obsidian", false, false, "self"),
+                row(".obsidian", false, false, "this"),
                 row("notes", false, false, ""),
                 row("c.tmp", true, false, ""),
             ]
@@ -441,15 +438,13 @@ mod tests {
         assert_eq!(
             shown("notes", ""),
             [
-                row("video", false, false, "self"),
+                row("video", false, false, "@Desk"),
                 row("a.md", false, false, "android"),
             ]
         );
-        // this device's: the lines of its name and what is still in its own list
-        assert_eq!(shown("", "self")[0], row(".obsidian", true, false, ""));
-        assert_eq!(shown("", "@desk")[0], row(".obsidian", true, false, ""));
+        assert_eq!(shown("", "this")[0], row(".obsidian", true, false, ""));
         assert_eq!(
-            shown("notes", "self"),
+            shown("notes", "@desk"),
             [
                 row("video", true, false, ""),
                 row("a.md", false, false, "android"),
@@ -457,7 +452,10 @@ mod tests {
         );
         assert_eq!(shown("notes", "android")[1], row("a.md", true, false, ""));
         // under what is left out, and what all devices leave out: not chosen here
-        assert_eq!(shown("notes/video", "self"), [row("b.mp4", true, true, "")]);
+        assert_eq!(
+            shown("notes/video", "@desk"),
+            [row("b.mp4", true, true, "")]
+        );
         assert_eq!(shown("", "android")[2], row("c.tmp", true, true, ""));
     }
 
@@ -501,11 +499,7 @@ mod tests {
             };
             let mut list = lists(&start);
             for (name, after) in steps {
-                let shown = Lists {
-                    all: &list,
-                    here: &[],
-                    own: None,
-                };
+                let shown = Lists { list: &list };
                 let level = listing.level("a", &shown, &selection).unwrap();
                 let row = level.rows.into_iter().find(|r| r.name == name).unwrap();
                 assert!(!row.locked, "{of} {name}");
@@ -526,10 +520,9 @@ mod tests {
             "windows: e",
             "ios: f",
         ]);
-        let desk = Condition::device("desk");
         assert_eq!(
-            other_conditions(&list, Some(&desk)),
-            ["not android", "@phone, linux"]
+            other_conditions(&list),
+            ["not android", "@Desk", "@phone, linux"]
         );
         assert_eq!(device_names(&list), ["Desk", "phone"]);
     }

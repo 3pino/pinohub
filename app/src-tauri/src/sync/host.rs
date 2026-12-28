@@ -34,7 +34,7 @@ use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
 use super::tree::{self, Level, Listing, Lists, Selection};
-use super::view::{folder_view, state_of, who, Live, Parts, ProblemView, State, SyncView, Who};
+use super::view::{folder_view, state_of, who, Live, Me, Parts, ProblemView, State, SyncView, Who};
 
 /// When a PC synchronises by itself: at an interval, and once local files have been still for a moment. A push and a
 /// new connection ask for a cycle besides these.
@@ -189,7 +189,7 @@ pub(crate) struct AppSettingsCheck {
 }
 
 /// What a folder being added leaves out, as chosen on its screen.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Chosen {
     /// For all devices; None: as the folder has it.
     pub all: Option<Vec<String>>,
@@ -198,19 +198,15 @@ pub(crate) struct Chosen {
     pub here: Vec<String>,
 }
 
-/// The lists of what a folder does not synchronise.
+/// What a folder does not synchronise.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExcludeLists {
-    /// The folder's, for all devices, with conditions.
-    pub all: Vec<String>,
-    /// This device's own, until it is moved into `all` ([`Inner::move_own_list`]).
-    pub here: Vec<String>,
-    /// What the folder's list starts as.
+    /// The folder's list, with conditions, and this device's own lines among them ([`tree::joined`]).
+    pub list: Vec<String>,
+    /// What the list starts as; this device's own lines stay.
     pub defaults: Vec<String>,
-    /// The condition which 「このデバイス」 writes into the folder's list; None: it writes `here`.
-    pub own: Option<String>,
-    /// The other devices whose app is of before the conditions: a condition in the list stops them.
+    /// The other devices whose app is of before the conditions: a condition in the folder's list stops them.
     pub outdated: Vec<String>,
 }
 
@@ -547,21 +543,36 @@ fn resolve_folder(path: &Path) -> Option<PathBuf> {
 }
 
 /// What a device leaves out by the two lists; an error for a line which is not a pattern.
-fn excludes_of(
-    all: &[String],
-    here: &[String],
-    device: &exclude::Device,
-) -> Result<Excludes, String> {
+fn excludes_of(all: &[String], here: &[String], names: &Names) -> Result<Excludes, String> {
+    let device = exclude::Device {
+        platform: Platform::current(),
+        name: names.tailnet.clone(),
+    };
     Excludes::new(all)
-        .and_then(|list| list.and_conditions(all, device))
+        .and_then(|list| list.and_conditions(all, &device))
         .and_then(|list| list.and_here(here))
         .map_err(|_| BAD_PATTERN.into())
 }
 
+/// Both lists as one which leaves out all that either does: without their `!` lines.
+fn either(a: &[String], b: &[String]) -> Vec<String> {
+    let lines = a.iter().chain(b);
+    lines.filter(|l| !l.starts_with('!')).cloned().collect()
+}
+
 /// The mistakes of a list, by line, to show before it is saved.
 pub(crate) fn mistakes(list: &[String]) -> Vec<String> {
+    // `this:` is the screen's own condition; only alone
+    let ours = |line: &str| {
+        let head = line.split_once(':').map(|(head, _)| head.trim());
+        head.is_some_and(|head| head.eq_ignore_ascii_case(tree::THIS))
+    };
     let mut found: Vec<(usize, String)> = conditions::check(list)
         .into_iter()
+        .filter(|issue| {
+            !matches!(&issue.problem, conditions::Problem::UnknownCondition(word)
+                if word.eq_ignore_ascii_case(tree::THIS) && ours(&list[issue.line - 1]))
+        })
         .map(|issue| (issue.line, issue.problem.to_string()))
         .collect();
     for rule in conditions::rules(list) {
@@ -587,9 +598,17 @@ pub(crate) fn turn(
     let condition = match Selection::parse(condition) {
         Some(Selection::All) => None,
         Some(Selection::Of(condition)) => Some(condition),
-        Some(Selection::Own) | None => return Err(BAD_PATTERN.into()),
+        None => return Err(BAD_PATTERN.into()),
     };
-    tree::turn(list, condition.as_ref(), path, dir, excluded).map_err(|_| BAD_PATTERN.into())
+    let (all, here) = tree::parted(list);
+    // the two are changed apart, so that no line gets into the other's part
+    let turned = match condition {
+        Some(c) if c.same(&tree::this()) => {
+            tree::turn(&here, None, path, dir, excluded).map(|here| tree::joined(&all, &here))
+        }
+        c => tree::turn(&all, c.as_ref(), path, dir, excluded).map(|all| tree::joined(&all, &here)),
+    };
+    turned.map_err(|_| BAD_PATTERN.into())
 }
 
 /// Writes a folder's list, only while the folder still has `base`. A server which does not keep such a list, or
@@ -710,9 +729,12 @@ impl Inner {
         (self.options.changed)();
     }
 
-    /// This device's Pinohub id: what tells its own versions from the others'.
-    fn me(&self) -> String {
-        self.options.server.device_id()
+    /// What tells this device's own versions from the others'.
+    fn me(&self) -> Me {
+        Me {
+            id: self.options.server.device_id(),
+            name: lock(&self.names).device.clone(),
+        }
     }
 
     fn save(&self) -> Result<(), String> {
@@ -959,10 +981,6 @@ impl Inner {
             self.check_removed(&folder);
         }
         if came_through {
-            let heard = lock(&folder.remote.heard).folder.clone();
-            if let Some(info) = heard {
-                self.move_own_list(&folder, &info);
-            }
             let complete = matches!(&result, Ok(r) if r.status == Status::UpToDate);
             // Outside the record's lock: it asks the connection
             let server = self.options.server.url();
@@ -977,14 +995,6 @@ impl Inner {
         self.changed();
     }
 
-    /// This device, as the conditions of a list see it.
-    fn on_device(&self) -> exclude::Device {
-        exclude::Device {
-            platform: Platform::current(),
-            name: lock(&self.names).tailnet.clone(),
-        }
-    }
-
     /// The other devices of a folder whose apps are of before the conditions.
     fn outdated(&self, info: &FolderInfo) -> Vec<String> {
         let own = self.options.server.device_id();
@@ -993,56 +1003,6 @@ impl Inner {
             .filter(|d| d.outdated && d.id != own)
             .map(|d| d.name.clone())
             .collect()
-    }
-
-    /// The condition of this device's name, where lines under it can be added to a folder's list without
-    /// stopping another device: its name is known, the server knows conditions, and either every other device's
-    /// app does too or the list has conditions already.
-    fn own_condition(&self, info: &FolderInfo) -> Option<conditions::Condition> {
-        let name = lock(&self.names).tailnet.clone()?;
-        let stops = !exclude::has_conditions(&info.settings) && !self.outdated(info).is_empty();
-        (info.conditions && !stops).then(|| conditions::Condition::device(&name))
-    }
-
-    /// Moves this device's own list into the folder's, as lines under its name, once that stops no other device
-    /// ([`Self::own_condition`]). Until then the list works where it is. Returns the folder as written.
-    fn move_own_list(&self, folder: &Folder, info: &FolderInfo) -> Option<FolderInfo> {
-        let here = lock(&folder.record).ignore.clone();
-        if here.is_empty() {
-            return None;
-        }
-        let own = self.own_condition(info)?;
-        let list = patterns(&info.settings);
-        let mut moved = list.clone();
-        conditions::append(&mut moved, &own, &here);
-        // One which is there already was written before, and Pinohub ended before it was noted
-        let written = if moved == list {
-            None
-        } else {
-            match write_list(&folder.remote, info, &moved, &list) {
-                Ok(written) => Some(written),
-                Err(e) => {
-                    crate::diag::info("sync", &format!("a list is not moved yet: {e}"));
-                    return None;
-                }
-            }
-        };
-        {
-            let mut record = lock(&folder.record);
-            if record.ignore != here {
-                return written;
-            }
-            record.ignore.clear();
-        }
-        if let Err(e) = self.save() {
-            crate::diag::warn("sync", &e);
-        }
-        if let Some(runner) = &*lock(&folder.runner) {
-            runner.run(|engine| {
-                let _ = engine.set_ignore_here(Vec::new());
-            });
-        }
-        written
     }
 
     /// Stops a folder which was removed for all devices; its files stay. A folder which the server
@@ -1794,7 +1754,7 @@ impl SyncHost {
             let settings = existing.as_ref().map(|f| f.settings.clone());
             patterns(&settings.unwrap_or_default())
         });
-        let excludes = excludes_of(&all, &chosen.here, &self.inner.on_device())?;
+        let excludes = excludes_of(&all, &chosen.here, &lock(&self.inner.names))?;
         let missing = !root.exists();
         if missing {
             self.check_missing_place(&root)?;
@@ -1887,7 +1847,7 @@ impl SyncHost {
         excludes_of(
             chosen.all.as_deref().unwrap_or_default(),
             &chosen.here,
-            &self.inner.on_device(),
+            &lock(&self.inner.names),
         )?;
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {
@@ -2058,11 +2018,15 @@ impl SyncHost {
         Ok(response)
     }
 
-    /// The lists of what is not synchronised. `id`: a sync folder, also one which is not on this device; None: a new
-    /// one.
-    pub fn excludes(&self, id: Option<&str>) -> Result<ExcludeLists, String> {
+    /// What is not synchronised. `id`: a sync folder, also one which is not on this device; None: a new one.
+    /// `chosen`: of a folder which is being added, what was chosen for it so far.
+    pub fn excludes(
+        &self,
+        id: Option<&str>,
+        chosen: Option<Chosen>,
+    ) -> Result<ExcludeLists, String> {
         let local = id.and_then(|id| self.inner.find(id));
-        let mut info = match id {
+        let info = match id {
             None => None,
             Some(id) => {
                 // Asked, as another device may have changed them; offline, what was heard last
@@ -2082,27 +2046,21 @@ impl SyncHost {
                 }
             }
         };
-        if let (Some(folder), Some(found)) = (&local, &info) {
-            if let Some(written) = self.inner.move_own_list(folder, found) {
-                info = Some(written);
-            }
-        }
-        let here = local
+        let mut here = local
             .as_ref()
             .map_or_else(Vec::new, |f| lock(&f.record).ignore.clone());
-        let own = info
-            .as_ref()
-            .filter(|_| here.is_empty())
-            .and_then(|info| self.inner.own_condition(info))
-            .map(|condition| condition.to_string());
+        let mut all = info.as_ref().map_or_else(
+            || patterns(&FolderSettings::default()),
+            |i| patterns(&i.settings),
+        );
+        if let Some(chosen) = chosen {
+            all = chosen.all.unwrap_or(all);
+            here = chosen.here;
+        }
+        let defaults: Vec<String> = DEFAULT_EXCLUDES.iter().map(|l| (*l).to_owned()).collect();
         Ok(ExcludeLists {
-            all: info.as_ref().map_or_else(
-                || patterns(&FolderSettings::default()),
-                |i| patterns(&i.settings),
-            ),
-            here,
-            defaults: DEFAULT_EXCLUDES.iter().map(|l| (*l).to_owned()).collect(),
-            own,
+            list: tree::joined(&all, &here),
+            defaults: tree::joined(&defaults, &here),
             // once the list has conditions they are stopped already
             outdated: info
                 .as_ref()
@@ -2111,14 +2069,23 @@ impl SyncHost {
         })
     }
 
+    /// The list of a folder being added, back in its two parts; `all` is None while it is as `base` had it.
+    /// An error for a line which is not a pattern.
+    pub fn parted(&self, list: &[String], base: &[String]) -> Result<Chosen, String> {
+        let (all, here) = tree::parted(list);
+        excludes_of(&all, &here, &lock(&self.inner.names))?;
+        let all = (all != tree::parted(base).0).then_some(all);
+        Ok(Chosen { all, here })
+    }
+
     /// How many files of either side a folder of this device does not synchronise.
     pub fn excluded(&self, id: &str) -> Result<Excluded, String> {
-        let lists = self.excludes(Some(id))?;
-        let excludes = excludes_of(&lists.all, &lists.here, &self.inner.on_device())?;
+        let (all, here) = tree::parted(&self.excludes(Some(id), None)?.list);
+        let excludes = excludes_of(&all, &here, &lock(&self.inner.names))?;
         let ((files, _), _) = self.listing(Some(id), None, true)?.count(&excludes);
         Ok(Excluded {
             files,
-            names: tree::device_names(&lists.all),
+            names: tree::device_names(&all),
         })
     }
 
@@ -2162,25 +2129,19 @@ impl SyncHost {
         Ok(listing)
     }
 
-    /// Writes the lists of a folder of this device. None: that list stays. `base`: the folder's list as it was
-    /// shown, which `all` is a change of; the folder's is not written once it is another one.
-    pub fn set_excludes(
-        &self,
-        id: &str,
-        all: Option<Vec<String>>,
-        here: Option<Vec<String>>,
-        base: &[String],
-    ) -> Result<(), String> {
+    /// Writes what a folder of this device leaves out: `list` as the screen has it, `base` as it was shown. The
+    /// folder's list and this device's own lines are kept apart ([`tree::parted`]); the folder's is written only
+    /// when it changed, and not once the server has another one than `base`.
+    pub fn set_excludes(&self, id: &str, list: &[String], base: &[String]) -> Result<(), String> {
         let folder = self.folder(id)?;
         if folder.app_settings {
             return Err(FIXED.into());
         }
-        excludes_of(
-            all.as_deref().unwrap_or_default(),
-            here.as_deref().unwrap_or_default(),
-            &self.inner.on_device(),
-        )?;
-        if let Some(all) = all {
+        let (all, here) = tree::parted(list);
+        let (base, _) = tree::parted(base);
+        excludes_of(&all, &here, &lock(&self.inner.names))?;
+        let before = lock(&folder.record).ignore.clone();
+        if all != base {
             let info = folder
                 .remote
                 .folders()
@@ -2188,19 +2149,41 @@ impl SyncHost {
                 .into_iter()
                 .find(|f| f.id == id)
                 .ok_or("フォルダが見つかりません")?;
-            write_list(&folder.remote, &info, &all, base)?;
-        }
-        if let Some(here) = here {
-            lock(&folder.record).ignore = here.clone();
-            self.inner.save()?;
-            if let Some(runner) = &*lock(&folder.runner) {
-                runner.run(move |engine| {
-                    let _ = engine.set_ignore_here(here);
-                });
+            // Until both are written, what either state leaves out is left out: a line which moves from one
+            // to the other is at no time in neither
+            if here != before {
+                self.keep_here(&folder, either(&before, &here))?;
             }
+            if let Err(e) = write_list(&folder.remote, &info, &all, &base) {
+                self.keep_here(&folder, before)?;
+                return Err(e);
+            }
+        }
+        if lock(&folder.record).ignore != here {
+            self.keep_here(&folder, here)?;
         }
         self.inner.changed();
         self.sync_now(Some(id));
+        Ok(())
+    }
+
+    /// What this device leaves out by itself becomes `lines`, for every cycle from the return on.
+    fn keep_here(&self, folder: &Folder, lines: Vec<String>) -> Result<(), String> {
+        lock(&folder.record).ignore.clone_from(&lines);
+        self.inner.save()?;
+        // the lock is not held while waiting: the engine's thread takes it too
+        let applied = lock(&folder.runner).as_ref().map(|runner| {
+            let (done, applied) = mpsc::channel();
+            runner.interrupt_then(move |engine| {
+                let _ = engine.set_ignore_here(lines);
+                let _ = done.send(());
+            });
+            applied
+        });
+        if let Some(applied) = applied {
+            // an end without a word: the folder is being removed
+            let _ = applied.recv();
+        }
         Ok(())
     }
 
@@ -2211,23 +2194,13 @@ impl SyncHost {
         &self,
         id: Option<&str>,
         root: Option<&str>,
-        all: &[String],
-        here: &[String],
+        list: &[String],
         selection: &str,
         open: &[String],
         fresh: bool,
     ) -> Result<TreeView, String> {
         let listing = self.listing(id, root, fresh)?;
-        let own = self
-            .inner
-            .on_device()
-            .name
-            .map(|name| conditions::Condition::device(&name));
-        let lists = Lists {
-            all,
-            here,
-            own: own.as_ref(),
-        };
+        let lists = Lists { list };
         let selection = Selection::parse(selection).ok_or(BAD_PATTERN)?;
         let levels = std::iter::once("")
             .chain(open.iter().map(String::as_str))
@@ -2239,8 +2212,8 @@ impl SyncHost {
             .collect::<Result<_, _>>()?;
         Ok(TreeView {
             levels,
-            conditions: tree::other_conditions(all, own.as_ref()),
-            names: tree::device_names(all),
+            conditions: tree::other_conditions(list),
+            names: tree::device_names(list),
         })
     }
 

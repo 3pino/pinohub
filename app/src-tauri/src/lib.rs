@@ -201,6 +201,7 @@ pub fn run() {
             sync::pc::sync_set_excludes,
             sync::pc::sync_turn,
             sync::pc::sync_check_list,
+            sync::pc::sync_parted,
             sync::pc::sync_tree,
             sync::pc::sync_cancel_add,
             sync::pc::sync_open,

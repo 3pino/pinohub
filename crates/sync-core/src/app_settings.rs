@@ -70,6 +70,7 @@ fn says(bytes: &[u8]) -> Says {
 /// Keeps the settings files which say nothing from being sent: one which cannot be read is left as it is, and one
 /// without a setting gives way to the server's.
 pub(crate) fn check_files(root: &Path, scan: &mut Scan) {
+    scan.app_settings = true;
     let files: Vec<(String, String)> = scan
         .files
         .iter()

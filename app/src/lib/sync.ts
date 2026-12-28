@@ -1,4 +1,5 @@
 // Pinohub Sync: what the Rust says of the sync folders (src-tauri/src/sync), and how the screen words it.
+import { plainName } from './devices';
 
 export type SyncState =
   | 'up_to_date'
@@ -109,18 +110,23 @@ export interface AppSettingsCheck {
   tools: string[];
 }
 
-/** The lists of what is not synchronised. */
+/** What a folder of this device does not synchronise, as its screen has it. */
 export interface ExcludeLists {
-  /** The folder's, for all devices; lines may have a condition on the device. */
-  all: string[];
-  /** This device's own, until it can be written into `all` under its name. */
-  here: string[];
-  /** What the folder's list starts as. */
+  /**
+   * The folder's lines, for all devices, which may have a condition on the device; then this device's own, under
+   * `this:`.
+   */
+  list: string[];
+  /** What 「初期値に戻す」 gives. */
   defaults: string[];
-  /** The condition 「このデバイス」 writes into `all` (`@name`); null: it writes `here`. */
-  own: string | null;
   /** The other devices whose app is of before the conditions: a condition stops them. */
   outdated: string[];
+}
+
+/** What was chosen for a folder being added: the lines for all devices (null: as the folder has it), and this device's. */
+export interface Chosen {
+  all: string[] | null;
+  here: string[];
 }
 
 export interface ExcludeRow {
@@ -158,10 +164,10 @@ export interface Excluded {
   names: string[];
 }
 
-/** Under which condition files are chosen: "" for all devices, `self` for this one, or a condition of the list. */
+/** Under which condition files are chosen: "" for all devices, `this` for this one, or a condition of the list. */
 export const CONDITIONS = [
   { value: '', label: 'すべて' },
-  { value: 'self', label: 'このデバイス' },
+  { value: 'this', label: 'このデバイス' },
   { value: 'desktop', label: 'デスクトップ' },
   { value: 'mobile', label: 'モバイル' },
   { value: 'android', label: 'Android' },
@@ -174,7 +180,7 @@ export const conditionLabel = (condition: string): string =>
 
 /** The names which are of no device of the tailnet; none while the tailnet's devices are not known. */
 export const missingNames = (names: string[], known: string[] | null): string[] =>
-  known ? names.filter((name) => !known.some((k) => k.toLowerCase() === name.toLowerCase())) : [];
+  known ? names.filter((name) => !known.some((k) => k.toLowerCase() === plainName(name).toLowerCase())) : [];
 
 /** The lines of a list written as text; the empty ones at the end are not lines. */
 export function listLines(text: string): string[] {

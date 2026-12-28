@@ -112,11 +112,23 @@ pub(crate) struct Who {
     pub this_device: bool,
 }
 
-/// [me]: this device's Pinohub id (a name says nothing about which device it was).
-pub(crate) fn who(author: &Author, me: &str) -> Who {
+/// This device, as authors are compared with it.
+pub(crate) struct Me {
+    /// Its Pinohub id (a name says nothing about which device it was).
+    pub id: String,
+    pub name: String,
+}
+
+/// An author without an id, as a server of before the ids gives it, is told by the name.
+pub(crate) fn who(author: &Author, me: &Me) -> Who {
     let share = author.via == Via::Share;
+    let mine = if author.device_id.is_empty() {
+        author.device == me.name
+    } else {
+        author.device_id == me.id
+    };
     Who {
-        this_device: !share && author.device_id == me,
+        this_device: !share && mine,
         device: if share {
             String::new()
         } else {

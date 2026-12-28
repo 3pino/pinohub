@@ -13,6 +13,10 @@ describe('devices', () => {
     const list = devices('main-host', '100.1.1.1', 'main.t.ts.net', [{ ...peers[0], name: 'LegTaby700-5', dns: 'legtaby700-5.t.ts.net' }]);
     expect(list.map((d) => d.name)).toEqual(['main', 'legtaby700-5']);
   });
+  it('shows a device which Pinohub joined by the name it has without that', () => {
+    const list = devices('main', '100.1.1.1', 'pinohub-main.t.ts.net', [{ ...peers[0], name: 'pinohub-pc', dns: '' }]);
+    expect(list.map((d) => d.name)).toEqual(['main', 'pc']);
+  });
   it('has no row for this device while it is unknown', () => {
     expect(devices('', '', '', peers).map((d) => d.name)).toEqual(['pixei9']);
     // An older answer has no full name

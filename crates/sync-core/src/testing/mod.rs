@@ -445,6 +445,8 @@ pub struct Wrapped {
     pub failing: Vec<(String, Failure)>,
     /// The server is not reached at all.
     pub offline: bool,
+    /// Authors name no device id, as of a server before it recorded one (v0.3.18).
+    pub strip_ids: bool,
 }
 
 impl Wrapped {
@@ -459,6 +461,7 @@ impl Wrapped {
             extra_entries: Vec::new(),
             failing: Vec::new(),
             offline: false,
+            strip_ids: false,
         }
     }
 }
@@ -485,6 +488,11 @@ impl Remote for Wrapped {
         }
         let mut response = self.inner.changes(folder, query)?;
         response.changes.extend(self.extra_entries.iter().cloned());
+        if self.strip_ids {
+            for entry in &mut response.changes {
+                entry.author.device_id.clear();
+            }
+        }
         Ok(response)
     }
     fn missing_content(&self, folder: &str, hashes: &[String]) -> RemoteResult<Vec<String>> {
@@ -547,7 +555,13 @@ impl Remote for Wrapped {
         self.inner.resolve(folder, conflict, request)
     }
     fn versions(&self, folder: &str, path: &str) -> RemoteResult<Vec<Version>> {
-        self.inner.versions(folder, path)
+        let mut versions = self.inner.versions(folder, path)?;
+        if self.strip_ids {
+            for version in &mut versions {
+                version.author.device_id.clear();
+            }
+        }
+        Ok(versions)
     }
     fn versions_page(
         &self,

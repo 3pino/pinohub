@@ -108,7 +108,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "conditions"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?rev=f0c8e8e5a7cbf5b6ad06deed632383f016d87349#f0c8e8e5a7cbf5b6ad06deed632383f016d87349"
 
 [[package]]
 name = "cpufeatures"

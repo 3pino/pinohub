@@ -1,6 +1,6 @@
-<!-- What a sync folder does not synchronise: one list for all devices, whose lines may have a condition on the
-     device. Chosen from its files or written as patterns. Leaving out deletes nothing. `adding`: of a folder being
-     added, kept with it until it starts. -->
+<!-- What a sync folder does not synchronise: one list, whose lines may have a condition on the device; the lines
+     under `this:` are this device's own. Chosen from its files or written as patterns. Leaving out deletes nothing.
+     `adding`: of a folder being added, kept with it until it starts. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -38,11 +38,9 @@
   let lists = $state<ExcludeLists | null>(null);
   let tree = $state<ExcludeTree | null>(null);
   let open = $state<string[]>([]);
-  /** The text of the lists, kept while the files are shown. */
+  /** The text of the list, kept while the files are shown. */
   let draft = $state('');
-  let ownDraft = $state('');
   let mistakes = $state<string[]>([]);
-  let ownMistakes = $state<string[]>([]);
   let saving = $state(false);
   let error = $state<string | null>(null);
   let asked = 0;
@@ -60,8 +58,7 @@
     native.syncTree({
       id,
       root: adding ? (setup.place?.root ?? null) : null,
-      all: [...of.all],
-      here: [...of.here],
+      list: [...of.list],
       selection,
       open: [...open],
       fresh,
@@ -81,14 +78,9 @@
   }
 
   async function read() {
-    const found = await native.syncExcludes(id);
-    if (adding) {
-      if (setup.all) found.all = [...setup.all];
-      found.here = [...setup.here];
-    }
-    lists = found;
-    draft = found.all.join('\n');
-    ownDraft = found.here.join('\n');
+    const chosen = adding ? { all: setup.all && [...setup.all], here: [...setup.here] } : null;
+    lists = await native.syncExcludes(id, chosen);
+    draft = lists.list.join('\n');
   }
 
   async function load() {
@@ -100,25 +92,20 @@
     }
   }
 
-  /** Writes the lists which are given; false when it is not done. */
-  async function save(next: { all?: string[]; here?: string[] }): Promise<boolean> {
+  /** Writes the list; false when it is not done. */
+  async function save(list: string[]): Promise<boolean> {
     if (!lists || saving) return false;
-    const after = { ...lists, ...next };
     saving = true;
     try {
       if (!adding && id) {
-        await native.syncSetExcludes(id, next.all ?? null, next.here ?? null, [...lists.all]);
-        // as it is now: this device's own list may have moved into the folder's
-        await read();
+        await native.syncSetExcludes(id, list, [...lists.list]);
       } else {
         // Refused here when a line is not a pattern
-        await ask(after);
-        if (next.all) setup.all = next.all;
-        if (next.here) setup.here = next.here;
-        lists = after;
-        draft = after.all.join('\n');
-        ownDraft = after.here.join('\n');
+        const chosen = await native.syncParted(list, [...lists.list]);
+        setup.all = chosen.all ?? setup.all;
+        setup.here = chosen.here;
       }
+      await read();
       await show();
       return true;
     } catch (e) {
@@ -133,13 +120,9 @@
 
   async function turn(row: ExcludeRow, box: HTMLInputElement) {
     if (!lists) return;
-    // 「このデバイス」 is a condition of the folder's list, or this device's own list until it can be
-    const own = selection === 'self' && lists.own === null;
-    const condition = selection === 'self' ? (lists.own ?? '') : selection;
     try {
-      const list = [...(own ? lists.here : lists.all)];
-      const next = await native.syncTurn(list, condition, row.path, row.dir, row.excluded);
-      if (await save(own ? { here: next } : { all: next })) return;
+      const next = await native.syncTurn([...lists.list], selection, row.path, row.dir, row.excluded);
+      if (await save(next)) return;
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }
@@ -148,18 +131,15 @@
 
   async function write() {
     if (!lists) return;
-    const all = listLines(draft);
-    const here = listLines(ownDraft);
+    const list = listLines(draft);
     try {
-      [mistakes, ownMistakes] = await Promise.all([native.syncCheckList(all), native.syncCheckList(here)]);
+      mistakes = await native.syncCheckList(list);
     } catch (e) {
       ui.toast(errorText(e), 'error');
       return;
     }
-    if (mistakes.length > 0 || ownMistakes.length > 0) return;
-    // one which did not change is not written: another device may have changed it
-    const changed = (next: string[], now: string[]) => (next.join('\n') === now.join('\n') ? undefined : next);
-    if (await save({ all: changed(all, lists.all), here: changed(here, lists.here) })) ui.toast('保存しました');
+    if (mistakes.length > 0) return;
+    if (await save(list)) ui.toast('保存しました');
   }
 
   function expand(path: string) {
@@ -247,14 +227,6 @@
     {#each mistakes as mistake (mistake)}
       <p class="error-text selectable">{mistake}</p>
     {/each}
-    {#if lists.here.length > 0}
-      <div class="own-label">このデバイスのみ</div>
-      <textarea class="textarea own" aria-label="このデバイスのみの指定" spellcheck="false" bind:value={ownDraft}
-      ></textarea>
-      {#each ownMistakes as mistake (mistake)}
-        <p class="error-text selectable">{mistake}</p>
-      {/each}
-    {/if}
     <div class="actions">
       <Button onclick={() => (draft = lists?.defaults.join('\n') ?? '')}>初期値に戻す</Button>
       <span class="grow"></span>
@@ -368,13 +340,6 @@
     font-family: var(--mono);
     font-size: var(--fs-sm);
     line-height: 1.8;
-  }
-  textarea.textarea.own {
-    min-height: 120px;
-  }
-  .own-label {
-    margin: var(--space-5) 0 var(--space-3);
-    font-size: var(--fs-sm);
   }
   .actions {
     display: flex;

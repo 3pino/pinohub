@@ -9,7 +9,7 @@ publish = false
 
 [dependencies]
 # The conditions on the device in an exclude list (tauri-kit/crates/conditions).
-conditions = { git = "https://github.com/3pino/tauri-kit", tag = "v0.20.0" }
+conditions = { git = "https://github.com/3pino/tauri-kit", rev = "f0c8e8e5a7cbf5b6ad06deed632383f016d87349" }
 ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"

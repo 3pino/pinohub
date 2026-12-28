@@ -8,6 +8,7 @@ import type {
   ConflictPolicy,
   ConflictSummary,
   Excluded,
+  Chosen,
   ExcludeLists,
   ExcludeTree,
   JoinChoice,
@@ -542,13 +543,17 @@ export const native = {
   syncAppSettingsCheck: () => syncCall<AppSettingsCheck>('sync_app_settings_check'),
   /** `choice`: null where the server has no settings; false: it has some by now, and nothing was started. */
   syncAppSettingsStart: (choice: JoinChoice | null) => syncCall<boolean>('sync_app_settings_start', { choice }),
-  /** The lists of what is not synchronised; `id` null: of a folder which is new. */
-  syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
+  /**
+   * What a folder does not synchronise; `id` null: of a folder which is new. `chosen`: of one being added, what was
+   * chosen for it.
+   */
+  syncExcludes: (id: string | null, chosen: Chosen | null) => syncCall<ExcludeLists>('sync_excludes', { id, chosen }),
+  /** The list of a folder being added back in its two parts; `base`: as it was read. An error for a bad line. */
+  syncParted: (list: string[], base: string[]) => syncCall<Chosen>('sync_parted', { list, base }),
   /** What a folder of this device does not synchronise. */
   syncExcluded: (id: string) => syncCall<Excluded>('sync_excluded', { id }),
-  /** null: that list stays. `base`: the folder's list as it was shown. */
-  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null, base: string[]) =>
-    syncCall<void>('sync_set_excludes', { id, all, here, base }),
+  /** `base`: the list as it was shown. */
+  syncSetExcludes: (id: string, list: string[], base: string[]) => syncCall<void>('sync_set_excludes', { id, list, base }),
   /** `list` with a file or folder turned round (`excluded` now) under `condition` ("": all devices). */
   syncTurn: (list: string[], condition: string, path: string, dir: boolean, excluded: boolean) =>
     syncCall<string[]>('sync_turn', { list, condition, path, dir, excluded }),
@@ -558,8 +563,7 @@ export const native = {
   syncTree: (of: {
     id: string | null;
     root: string | null;
-    all: string[];
-    here: string[];
+    list: string[];
     selection: string;
     open: string[];
     fresh: boolean;

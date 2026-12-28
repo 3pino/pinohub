@@ -2168,6 +2168,10 @@ pub fn conditions_delete_nothing(server: Server) {
     b.write(video, "from the phone");
     b.sync_ok();
     assert_eq!(on_share().as_deref(), Some("v2"));
+    // the name Pinohub joins the tailnet with is no other name
+    b.becomes(Platform::Android, Some("pinohub-b"));
+    b.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("v2"));
     b.becomes(Platform::Android, Some("renamed"));
     b.sync_ok();
     assert_eq!(on_share().as_deref(), Some("from the phone"));
@@ -2222,16 +2226,16 @@ pub fn conditions_delete_nothing(server: Server) {
     assert_eq!(b.read(video).as_deref(), Some("while unknown"));
     converge(&rig, &mut [&mut a, &mut b]);
 
-    // what a device left out by itself becomes a line of its name, with nothing sent or lost
+    // what a device leaves out by itself is not of the list: nobody else's edit of it takes it in
     a.leave_out(&["*.mp4"]);
     a.sync_ok();
-    list(&["@a:", "  *.mp4"]);
-    a.leave_out(&[]);
-    b.write(video, "after the move");
-    b.sync_ok();
-    assert!(!a.sync_ok().changed());
-    assert_eq!(a.read(video).as_deref(), Some("while unknown"));
-    assert_eq!(on_share().as_deref(), Some("after the move"));
+    a.write(video, "only here");
+    list(&["android: /other/"]);
+    a.sync_ok();
+    list(&[]);
+    a.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("while unknown"));
+    assert_eq!(a.read(video).as_deref(), Some("only here"));
 }
 
 /// A file which was left out before a device ever had it in common is not sent over the shared

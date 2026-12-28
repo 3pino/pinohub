@@ -21,6 +21,12 @@ pub fn is_settings(path: &str) -> bool {
     SETTINGS.contains(&path)
 }
 
+/// Whether a deletion of it is never sent: a device which lacks it gets the server's again. So the
+/// reset of an app on one device does not take the settings of the others with it.
+pub fn stays(path: &str) -> bool {
+    is_settings(path) || FOLDERS.contains(&path)
+}
+
 /// Whether a relative path is synchronised. `dir`: it is a folder.
 pub fn allowed(path: &str, dir: bool) -> bool {
     // the deletion of a folder does not say that it was one, so these are allowed either way

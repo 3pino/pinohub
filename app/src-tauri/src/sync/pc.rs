@@ -375,8 +375,18 @@ pub async fn sync_add(
 pub async fn sync_excludes(
     sync: State<'_, SyncApp>,
     id: Option<String>,
+    chosen: Option<Chosen>,
 ) -> Result<ExcludeLists, String> {
-    blocking(sync, move |host| host.excludes(id.as_deref())).await
+    blocking(sync, move |host| host.excludes(id.as_deref(), chosen)).await
+}
+
+#[tauri::command]
+pub async fn sync_parted(
+    sync: State<'_, SyncApp>,
+    list: Vec<String>,
+    base: Vec<String>,
+) -> Result<Chosen, String> {
+    blocking(sync, move |host| host.parted(&list, &base)).await
 }
 
 #[tauri::command]
@@ -388,11 +398,10 @@ pub async fn sync_excluded(sync: State<'_, SyncApp>, id: String) -> Result<Exclu
 pub async fn sync_set_excludes(
     sync: State<'_, SyncApp>,
     id: String,
-    all: Option<Vec<String>>,
-    here: Option<Vec<String>>,
+    list: Vec<String>,
     base: Vec<String>,
 ) -> Result<(), String> {
-    blocking(sync, move |host| host.set_excludes(&id, all, here, &base)).await
+    blocking(sync, move |host| host.set_excludes(&id, &list, &base)).await
 }
 
 #[tauri::command]
@@ -417,8 +426,7 @@ pub async fn sync_tree(
     sync: State<'_, SyncApp>,
     id: Option<String>,
     root: Option<String>,
-    all: Vec<String>,
-    here: Vec<String>,
+    list: Vec<String>,
     selection: String,
     open: Vec<String>,
     fresh: bool,
@@ -430,8 +438,7 @@ pub async fn sync_tree(
         host.tree(
             id.as_deref(),
             root.as_deref(),
-            &all,
-            &here,
+            &list,
             &selection,
             &open,
             fresh,

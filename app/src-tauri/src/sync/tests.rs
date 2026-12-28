@@ -9,16 +9,16 @@ use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
-use pinohub_sync_core::protocol::api::{ChangesQuery, Choice, RevertMode};
+use pinohub_sync_core::protocol::api::{ChangesQuery, Choice, RevertMode, UpdateFolder};
 use pinohub_sync_core::protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_core::protocol::{
-    ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction,
+    ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction, FolderSettings,
 };
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{Gate, Hold, HttpRemote, JoinChoice, Remote, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{Chosen, Compare, Mounted, Options, SideRef, SyncHost};
+use super::host::{mistakes, turn, Chosen, Compare, Mounted, Options, SideRef, SyncHost};
 use super::pc::private_dirs;
 use super::remote::{lock, Server};
 use super::view::{FolderView, State};
@@ -910,62 +910,123 @@ fn an_entry_of_the_history_lists_every_file() {
     assert_eq!(all_files(&pc, &id, &history.changes[0].id).len(), 230);
 }
 
+fn lines(list: &[&str]) -> Vec<String> {
+    list.iter().map(|l| (*l).to_owned()).collect()
+}
+
+/// The screen's list of a new folder, with these lines of this device's own.
+fn with_own(pc: &Pc, own: &[&str]) -> Vec<String> {
+    let mut list = pc.host().excludes(None, None).unwrap().list;
+    list.push("this:".into());
+    list.extend(own.iter().map(|l| format!("  {l}")));
+    list
+}
+
+/// What was chosen for a folder which is being added: these lines of this device's own.
+fn own(here: &[&str]) -> Chosen {
+    Chosen {
+        all: None,
+        here: lines(here),
+    }
+}
+
+/// The folder's list as the server has it.
+fn shared_list(server: &Arc<dyn TestServer>, id: &str) -> Vec<String> {
+    let folders = server.remote("observer").folders().unwrap();
+    let folder = folders.into_iter().find(|f| f.id == id).unwrap();
+    folder.settings.ignore.unwrap_or_default()
+}
+
+/// Another participant writes the folder's list.
+fn write_shared_list(server: &Arc<dyn TestServer>, id: &str, list: &[&str]) {
+    let remote = server.remote("observer");
+    let folders = remote.folders().unwrap();
+    let folder = folders.into_iter().find(|f| f.id == id).unwrap();
+    let request = UpdateFolder {
+        settings: FolderSettings {
+            ignore: Some(lines(list)),
+            ..folder.settings
+        },
+        base: None,
+    };
+    remote.update_folder(id, &request).unwrap();
+}
+
 #[test]
-fn this_devices_list_moves_into_the_folders_once_that_stops_no_device() {
+fn what_this_device_leaves_out_by_itself_stays_on_it() {
+    let server = Arc::new(HttpMemoryServer::new());
+    let tested: Arc<dyn TestServer> = server.clone();
+    let mut pc = Pc::new("NucBox", &tested.url());
+    let root = pc.root("work");
+    fs::create_dir_all(root.join("private")).unwrap();
+    fs::write(root.join("private").join("a.txt"), "only here").unwrap();
+    fs::write(root.join("a.md"), "a").unwrap();
+    assert!(pc
+        .host()
+        .add_with(text(&root), "work", true, None, own(&["/private/"]))
+        .unwrap());
+    let id = pc.until("added", |f| f.state == State::UpToDate).id;
+    let sent = [("a.md".to_owned(), "a".to_owned())];
+    let kept_here = |pc: &Pc, what: &str| {
+        pc.host().sync_and_wait(None);
+        assert_eq!(on_server(&tested, &id), sent, "{what}");
+        let list = pc.host().excludes(Some(&id), None).unwrap().list;
+        assert_eq!(&list[list.len() - 2..], ["this:", "  /private/"], "{what}");
+    };
+    kept_here(&pc, "added");
+    assert!(!shared_list(&tested, &id).contains(&"/private/".into()));
+
+    // no name, a name, and another one (the OS's Tailscale stops and the core carries the PC)
+    for name in ["kaz-win10", "pinohub-kaz-win10"] {
+        pc.host()
+            .set_device_names("NucBox".into(), Some(name.into()));
+        kept_here(&pc, name);
+    }
+    // another participant writes the folder's list, and takes everything out of it
+    write_shared_list(&tested, &id, &[]);
+    kept_here(&pc, "emptied");
+
+    // lines of a name written by hand hold under the name with and without `pinohub-`
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(root.join("video").join("v.mp4"), "v").unwrap();
+    write_shared_list(&tested, &id, &["@kaz-win10: /video/"]);
+    kept_here(&pc, "by name");
+    // again after a start, before the name is heard and after
+    pc.end();
+    pc.start();
+    kept_here(&pc, "started");
+    pc.host()
+        .set_device_names("NucBox".into(), Some("kaz-win10".into()));
+    kept_here(&pc, "the name without it");
+
+    // taken out by the person here: it is sent then
+    let lists = pc.host().excludes(Some(&id), None).unwrap();
+    let next = lines(&["/video/"]);
+    pc.host().set_excludes(&id, &next, &lists.list).unwrap();
+    eventually("sent", || {
+        on_server(&tested, &id)
+            .iter()
+            .any(|(path, _)| path == "private/a.txt")
+    });
+}
+
+#[test]
+fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     let server = Arc::new(HttpMemoryServer::new());
     let tested: Arc<dyn TestServer> = server.clone();
     let pc = Pc::new("NucBox", &tested.url());
     let root = pc.root("work");
     fs::create_dir_all(root.join("video")).unwrap();
     fs::write(root.join("video").join("a.mp4"), "v").unwrap();
-    let chosen = Chosen {
-        all: None,
-        here: vec!["/video/".into()],
-    };
-    assert!(pc
-        .host()
-        .add_with(text(&root), "work", true, None, chosen)
-        .unwrap());
-    let id = pc.until("added", |f| f.state == State::UpToDate).id;
-
-    // another device's app is old, and a condition would stop it: the list stays this device's
-    server.set_outdated(&id, "phone", true);
-    pc.host()
-        .set_device_names("NucBox".into(), Some("nucbox".into()));
-    pc.host().sync_and_wait(None);
-    let lists = pc.host().excludes(Some(&id)).unwrap();
-    assert_eq!(lists.here, ["/video/"]);
-    assert_eq!(lists.all, lists.defaults);
-    assert_eq!(lists.own, None);
-    assert_eq!(lists.outdated, ["phone"]);
-
-    server.set_outdated(&id, "phone", false);
-    let lists = pc.host().excludes(Some(&id)).unwrap();
-    assert!(lists.here.is_empty());
-    assert_eq!(lists.own.as_deref(), Some("@nucbox"));
-    assert_eq!(
-        &lists.all[lists.defaults.len()..],
-        ["@nucbox:", "  /video/"]
-    );
-    pc.host().sync_and_wait(None);
-    assert!(on_server(&tested, &id).is_empty());
-    assert!(holds(&root.join("video").join("a.mp4"), "v"));
-}
-
-#[test]
-fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
-    let server = HttpMemoryServer::start();
-    let pc = Pc::new("NucBox", &server.url());
-    let root = pc.root("work");
-    fs::create_dir_all(root.join("video")).unwrap();
-    fs::write(root.join("video").join("a.mp4"), "v").unwrap();
     fs::write(root.join("a.md"), "a").unwrap();
 
     // Chosen before the folder is added
-    let chosen = Chosen {
-        all: None,
-        here: vec!["/video/".into()],
-    };
+    let defaults = pc.host().excludes(None, None).unwrap().list;
+    let chosen = own(&["/video/"]);
+    // on the screen of the folder being added: one list, and back in its two parts
+    let shown = pc.host().excludes(None, Some(chosen.clone())).unwrap().list;
+    assert_eq!(shown, with_own(&pc, &["/video/"]));
+    assert_eq!(pc.host().parted(&shown, &defaults).unwrap(), chosen);
     let check = pc.host().check_with(text(&root), "work", &chosen).unwrap();
     assert_eq!((check.local_files, check.excluded), (1, 1));
     assert!(pc
@@ -974,28 +1035,18 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
         .unwrap());
     let id = pc.until("added", |f| f.state == State::UpToDate).id;
     assert_eq!(
-        on_server(&server, &id),
+        on_server(&tested, &id),
         [("a.md".to_owned(), "a".to_owned())]
     );
 
     assert_eq!(pc.host().excluded(&id).unwrap().files, 1);
-    // the name is not known: this device's list stays its own
-    let lists = pc.host().excludes(Some(&id)).unwrap();
-    assert_eq!(lists.here, ["/video/"]);
-    assert_eq!(lists.all, lists.defaults);
-    assert_eq!(lists.own, None);
+    let lists = pc.host().excludes(Some(&id), None).unwrap();
+    assert_eq!(lists.list, with_own(&pc, &["/video/"]));
+    assert_eq!(lists.defaults, lists.list);
     let open = ["video".to_owned()];
     let tree = pc
         .host()
-        .tree(
-            Some(&id),
-            None,
-            &lists.all,
-            &lists.here,
-            "self",
-            &open,
-            true,
-        )
+        .tree(Some(&id), None, &lists.list, "this", &open, true)
         .unwrap();
     let shown: Vec<Vec<(&str, bool)>> = tree
         .levels
@@ -1015,20 +1066,28 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
         ]
     );
 
+    // chosen under 「このデバイス」, a line goes among this device's own
+    let turned = turn(&lists.list, "this", "a.md", false, false).unwrap();
+    assert_eq!(turned, with_own(&pc, &["/video/", "/a.md"]));
+    assert_eq!(
+        turn(&turned, "this", "a.md", false, true).unwrap(),
+        lists.list
+    );
+    assert!(mistakes(&turned).is_empty());
+    assert_eq!(mistakes(&lines(&["not this: a"])).len(), 1);
+
     // The other way round: what was left out here is sent, and what all devices leave out now stays everywhere
-    let mut all = lists.all.clone();
-    all.push("/a.md".into());
-    pc.host()
-        .set_excludes(&id, Some(all.clone()), Some(Vec::new()), &lists.all)
-        .unwrap();
-    assert_eq!(pc.host().excludes(Some(&id)).unwrap().all, all);
-    // a list which was changed meanwhile is not written over
-    assert!(pc
-        .host()
-        .set_excludes(&id, Some(lists.all.clone()), None, &lists.all)
-        .is_err());
+    let mut next = defaults.clone();
+    next.push("/a.md".into());
+    pc.host().set_excludes(&id, &next, &lists.list).unwrap();
+    assert_eq!(pc.host().excludes(Some(&id), None).unwrap().list, next);
+    // a list which was changed meanwhile is not written over, and nothing of this device's changes with it
+    let mut stale = lists.list.clone();
+    stale.insert(0, "*.bak".into());
+    assert!(pc.host().set_excludes(&id, &stale, &lists.list).is_err());
+    assert_eq!(pc.host().excludes(Some(&id), None).unwrap().list, next);
     eventually("sent", || {
-        on_server(&server, &id)
+        on_server(&tested, &id)
             .iter()
             .any(|(path, _)| path == "video/a.mp4")
     });
@@ -1312,10 +1371,7 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     // it has no way out, and its lists are fixed
     assert!(second.host().remove(&id).is_err());
     assert!(second.host().remove_all(&id).is_err());
-    assert!(second
-        .host()
-        .set_excludes(&id, Some(Vec::new()), None, &[])
-        .is_err());
+    assert!(second.host().set_excludes(&id, &[], &[]).is_err());
 
     // what was replaced is a version of the file, and can be put back
     let page = second.host().versions(&id, SETTINGS, None).unwrap();

@@ -72,6 +72,8 @@ pub(crate) struct Scan {
     pub unknown_under: BTreeSet<String>,
     /// Settings files without a setting (「アプリの設定」): never sent.
     pub blank: BTreeSet<String>,
+    /// The folder is 「アプリの設定」: what [`app_settings::stays`] names is put back once it is gone.
+    pub app_settings: bool,
     pub problems: Vec<Problem>,
     /// Files being written: left for a later cycle.
     pub pending: u32,
