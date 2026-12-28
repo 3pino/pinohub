@@ -23,8 +23,9 @@ def write(name, value):
 if args == ["devices", "-l"]:
     print("List of devices attached")
     print("FAKE1234      device usb:1-9 product:fake model:Fake_Tab device:fake transport_id:1")
-elif args[:3] == ["shell", "wm", "size"]:
-    print("Physical size: 1904x3040")
+elif args[:3] == ["shell", "dumpsys", "display"]:
+    print('  mBaseDisplayInfo=DisplayInfo{"Built-in Screen", displayId 0, real 1904 x 3040, supportedModes '
+          '[{id=1, width=1904, height=3040, fps=120.00001}, {id=2, width=1904, height=3040, fps=60.000004}]}')
 elif args[:2] == ["shell", "am"] and args[2] == "broadcast":
     write("control.port", port_after("control"))
     print("Broadcast completed: result=0")

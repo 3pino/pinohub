@@ -50,7 +50,7 @@ class DisplayControlTest {
 
     @Test
     fun theWordsTheDeviceSaysEndWithALineBreak() {
-        assertEquals("start\t75\t30\n", DisplayControl.startLine(75, 30))
+        assertEquals("start\t75\t120\thz\n", DisplayControl.startLine(75, 120))
         assertEquals("cancel\n", DisplayControl.CANCEL_LINE)
     }
 
@@ -76,8 +76,16 @@ class DisplayControlTest {
         assertEquals(100, DisplayChoices.scale(0))
         assertEquals(75, DisplayChoices.scale(75))
         assertEquals(100, DisplayChoices.scale(60))
-        assertEquals(60, DisplayChoices.fps(0))
-        assertEquals(30, DisplayChoices.fps(30))
-        assertEquals(60, DisplayChoices.fps(144))
+    }
+
+    @Test
+    fun theHzIsOnlyWhatWasChosen() {
+        assertEquals(0, DisplayChoices.hz(0, 0))
+        assertEquals(120, DisplayChoices.hz(120, 0))
+        assertEquals(60, DisplayChoices.hz(60, 30))
+        assertEquals(0, DisplayChoices.hz(144, 0))
+        // The key of before: 60 was written without being chosen, 30 was chosen
+        assertEquals(0, DisplayChoices.hz(0, 60))
+        assertEquals(60, DisplayChoices.hz(0, 30))
     }
 }

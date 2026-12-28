@@ -1,7 +1,9 @@
 #!/usr/bin/python3
-"""A stand-in for the Android device (a 1904x3040 screen held upright, at 50%), which looks into the video it gets.
+"""A stand-in for the Android device (a 1904x3040 screen of 120 Hz held upright, at 50%), which looks into the video
+it gets.
 Windows are put on the virtual monitor as a user would put them there (KWin moves them, by its scripting), and after
 each thing the newest frame is decoded: the window must be in it."""
+import json
 import os
 import re
 import signal
@@ -93,6 +95,14 @@ def monitor_there():
     return OUTPUT in listed
 
 
+def monitor_hz():
+    said = subprocess.run(["kscreen-doctor", "-j"], capture_output=True, text=True, check=True).stdout
+    for output in json.loads(said)["outputs"]:
+        if output["name"] == OUTPUT:
+            return round(next(m["refreshRate"] for m in output["modes"] if m["id"] == output["currentModeId"]))
+    return None
+
+
 def monitor_processes():
     found = subprocess.run(["pgrep", "-f", "--", "--virtual-monitor"], capture_output=True, text=True).stdout
     return found.split()
@@ -130,6 +140,7 @@ class Screen:
         self.sock.settimeout(None)
         self.lock = threading.Lock()
         self.configs = []
+        self.fps = None
         self.pictures = []  # since the last CONFIG
         self.closed = False
         # The version, held upright, no diagnosis
@@ -166,6 +177,7 @@ class Screen:
                 if kind == CONFIG:
                     _, width, height, fps, _ = struct.unpack(">BHHBB", payload)
                     say(f"CONFIG {width}x{height} at {fps} fps")
+                    self.fps = fps
                     self.pictures = []
                     self.configs.append((width, height))
                 elif kind == VIDEO:
@@ -230,19 +242,22 @@ def main():
     control.send("who\t100.64.0.2")
     time.sleep(3)
 
-    def start():
+    def start(hz):
         if os.path.exists(f"{FAKE}/screen.port"):
             os.remove(f"{FAKE}/screen.port")
-        control.send("start\t50\t60")
+        control.send(f"start\t50\t{hz}\thz")
         screen = Screen(int(wait("the screen did not start", lambda: read("screen.port"), 90)))
         wait("no CONFIG", lambda: screen.configs, 40)
         wait("no picture", lambda: screen.pictures, 20)
         return screen
 
-    screen = start()
+    # None chosen: the fastest the device shows
+    screen = start(0)
     time.sleep(2)
     empty = screen.frame("0-empty")
     check("the monitor is 800x1280", screen.configs[-1] == (800, 1280), str(screen.configs[-1]))
+    check("the monitor and the pictures are at 120 Hz", (monitor_hz(), screen.fps) == (120, 120),
+          f"monitor {monitor_hz()} Hz, {screen.fps} fps")
     check("nothing is on the monitor at first", share(empty, MAGENTA, (0, 0, 800, 1280)) == 0)
 
     # The boxes are inside the window, below its title bar
@@ -290,14 +305,17 @@ def main():
     look(screen, "8-turned", "after a turn, a window on the monitor is in the picture", MAGENTA, (620, 160, 1180, 340))
     check("the turn leaves no process of the monitor before it", len(monitor_processes()) <= 1,
           f"{monitor_processes()}")
+    check("the turned monitor is at 120 Hz", monitor_hz() == 120, f"{monitor_hz()} Hz")
 
     screen.leave()
     wait_gone = lambda: not monitor_there() and not monitor_processes()
     time.sleep(3)
     check("the monitor goes when the device leaves", wait_gone())
 
-    screen = start()
+    screen = start(60)
     check("the monitor is back for the next use", monitor_there())
+    check("and at the 60 Hz that was chosen now", (monitor_hz(), screen.fps) == (60, 60),
+          f"monitor {monitor_hz()} Hz, {screen.fps} fps")
     os.kill(APP, signal.SIGKILL)
     time.sleep(3)
     check("the monitor goes when Pinohub is killed", wait_gone())

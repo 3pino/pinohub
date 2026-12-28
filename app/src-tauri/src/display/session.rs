@@ -327,21 +327,27 @@ where
         // The screen is on before it is asked: the way up it is held in is the one of its lock screen otherwise
         blocking(move || {
             adb.wake(&serial);
-            adb.screen_size(&serial)
+            adb.screen(&serial)
         })
         .await??
     };
     let options = Options::read();
     // The shape the device has now; the way up its screen opens in may be the other (the user's setting)
-    let base = vdd::fit_mode(screen, options.scale);
+    let base = vdd::Mode {
+        hz: options.rate(screen.hz),
+        ..vdd::fit_mode(screen.size, options.scale)
+    };
     super::log::line(&format!(
-        "start: {} ({}), screen {}x{} now, {}% at {} fps, monitor {}x{}",
+        "start: {} ({}), screen {}x{} now, up to {} Hz, {}% at {} Hz, monitor {}x{}",
         device.name(),
         serial,
-        screen.0,
-        screen.1,
+        screen.size.0,
+        screen.size.1,
+        screen
+            .hz
+            .map_or_else(|| "?".to_string(), |hz| hz.to_string()),
         options.scale,
-        options.fps,
+        base.hz,
         base.width,
         base.height
     ));
@@ -356,6 +362,8 @@ where
         monitor: Some(host.closer()),
     };
     let base = host.open(base, &device).await?;
+    // The Hz the monitor took: the pictures are sent at most as often, and the device's screen is asked for it
+    let fps = base.hz;
     progress(82);
 
     // The device reaches this port through adb. 127.0.0.1 only: nothing else on the network can.
@@ -516,12 +524,12 @@ where
         .write_all(&protocol::config(
             mode.width as u16,
             mode.height as u16,
-            options.fps as u8,
+            fps as u8,
             told_pen,
         ))
         .await
         .map_err(|e| e.to_string())?;
-    let mut capture = match host.capture(mode, options.fps).await {
+    let mut capture = match host.capture(mode, fps).await {
         Ok(capture) => capture,
         Err(why) => {
             touches.abort();
@@ -533,8 +541,8 @@ where
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut settle = Still(Settle::new(
-        encoder::bitrate_kbps(mode.width, mode.height, options.fps),
-        options.fps,
+        encoder::bitrate_kbps(mode.width, mode.height, fps),
+        fps,
     ));
     // The way the device is held, for when a hidden screen is shown again
     let mut held = landscape;
@@ -573,7 +581,7 @@ where
                             ended.last_line()
                         ));
                         step("仮想モニターを作成中");
-                        match host.capture_again(mode, options.fps).await {
+                        match host.capture_again(mode, fps).await {
                             Ok(mut next) => {
                                 settle.0.reset();
                                 since = Instant::now();
@@ -621,9 +629,9 @@ where
                         "the monitor turns: {}x{} -> {}x{}",
                         mode.width, mode.height, wanted.width, wanted.height
                     ));
-                    host.turned_capture(wanted, options.fps).await
+                    host.turned_capture(wanted, fps).await
                 } else {
-                    host.capture_again(mode, options.fps).await
+                    host.capture_again(mode, fps).await
                 };
                 match next {
                     Ok(mut next) => {
@@ -640,7 +648,7 @@ where
                         let config = protocol::config(
                             mode.width as u16,
                             mode.height as u16,
-                            options.fps as u8,
+                            fps as u8,
                             told_pen,
                         );
                         if writer.write_all(&config).await.is_err() {
@@ -680,7 +688,7 @@ where
                     super::desktop::step("measuring");
                     let taken = host
                         .measure(Measure {
-                            fps: options.fps,
+                            fps,
                             mode,
                             writer: &writer,
                             sayings: &mut sayings,
