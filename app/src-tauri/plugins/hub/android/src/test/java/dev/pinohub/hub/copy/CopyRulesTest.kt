@@ -44,6 +44,14 @@ class CopyRulesTest {
         )
     }
 
+    @Test fun whatPinohubPutThereIsKnownByItsAddress() {
+        val pkg = "dev.pinohub.app"
+        assertTrue(CopyRules.isOwnAddress("content://dev.pinohub.app.fileprovider/my_cache_images/clip-copy/01H/image.png", pkg))
+        assertFalse(CopyRules.isOwnAddress("content://media/external/images/media/1", pkg))
+        assertFalse(CopyRules.isOwnAddress("content://dev.pinohub.app.fileprovider.other/x", pkg))
+        assertFalse(CopyRules.isOwnAddress(null, pkg))
+    }
+
     @Test fun ownCopyWindowSuppressesImmediateEvents() {
         assertFalse(CopyRules.isWithinOwnCopy(elapsedMs = 1_000, ownAtMs = null))
         assertTrue(CopyRules.isWithinOwnCopy(elapsedMs = 3_999, ownAtMs = 1_000))

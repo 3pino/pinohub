@@ -53,4 +53,13 @@ class ClipRequestsTest {
         assertEquals("01H", ClipRequests.fileNameOf("", "01H"))
         assertEquals("01H", ClipRequests.fileNameOf("..", "01H"))
     }
+
+    @Test fun aPictureInTheCacheHasItsExtension() {
+        assertEquals("image.png", ClipRequests.fileNameOf("image.png", "01H", "image/png"))
+        assertEquals("IMG.JPEG", ClipRequests.fileNameOf("IMG.JPEG", "01H", "image/jpeg"))
+        assertEquals("1000012345.jpg", ClipRequests.fileNameOf("1000012345", "01H", "image/jpeg"))
+        assertEquals("01H.webp", ClipRequests.fileNameOf("", "01H", "image/webp"))
+        assertEquals("a.tmp.png", ClipRequests.fileNameOf("a.tmp", "01H", "IMAGE/PNG"))
+        assertEquals("report", ClipRequests.fileNameOf("report", "01H", "application/pdf"))
+    }
 }

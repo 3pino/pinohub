@@ -1,6 +1,7 @@
 //! The shared clipboard and files of the server's users (development/push.md) on a PC: the screen's history,
 //! sending, copying and saving. The same commands and answers as Android (HubPlugin.kt, push/Clips.kt).
 
+use super::clipsync::Received;
 use super::protocol::{self, api_url, clip_path};
 use super::ServerLink;
 use futures_util::{Stream, StreamExt};
@@ -79,6 +80,30 @@ impl ServerLink {
         }
         let id = clip.get("id").and_then(Value::as_str).unwrap_or("");
         self.data(id).await?.text().await.map_err(request_error)
+    }
+
+    /// Reads a synced clip (`messages::is_synced`) and puts it on this PC's clipboard; `number`: from
+    /// `clipsync::expect`.
+    pub(super) async fn receive(
+        &self,
+        app: &AppHandle,
+        clip: &Value,
+        number: u64,
+    ) -> Result<(), String> {
+        let received = if clip["kind"] == "image" {
+            let id = clip.get("id").and_then(Value::as_str).unwrap_or("");
+            let file = self.data(id).await?.bytes().await.map_err(request_error)?;
+            Received::Picture(file.into())
+        } else {
+            Received::Text(self.clip_text(clip).await?)
+        };
+        let app = app.clone();
+        // A large picture takes a while to decode
+        tauri::async_runtime::spawn_blocking(move || {
+            super::clipsync::put_received(&app, number, received)
+        })
+        .await
+        .map_err(|e| e.to_string())?
     }
 
     async fn data(&self, id: &str) -> Result<reqwest::Response, String> {

@@ -33,11 +33,29 @@ object ClipRequests {
     /** `image` for pictures, else `file` (texts are sent as `text`). */
     fun kindOf(mime: String): String = if (mime.lowercase().startsWith("image/")) "image" else "file"
 
-    /** A file name safe to make in the cache: no folders, no dots at the start; the ID when nothing is left. */
-    fun fileNameOf(name: String, id: String): String {
-        val base = name.substringAfterLast('/').substringAfterLast('\\').trim().trimStart('.')
-        return base.ifEmpty { id }
+    /**
+     * A file name safe to make in the cache: no folders, no dots at the start; the ID when nothing is left. A picture
+     * without a picture's extension gets the one of [mime]: the apps which paste it learn its type from the name.
+     */
+    fun fileNameOf(name: String, id: String, mime: String = ""): String {
+        val base = name.substringAfterLast('/').substringAfterLast('\\').trim().trimStart('.').ifEmpty { id }
+        val extension = PICTURES[mime.lowercase()] ?: return base
+        val named = base.substringAfterLast('.', "").lowercase()
+        return if (named in PICTURES.values || named == "jpeg" || named == "tiff") base else "$base.$extension"
     }
+
+    private val PICTURES = mapOf(
+        "image/png" to "png",
+        "image/jpeg" to "jpg",
+        "image/gif" to "gif",
+        "image/webp" to "webp",
+        "image/bmp" to "bmp",
+        "image/heic" to "heic",
+        "image/heif" to "heif",
+        "image/avif" to "avif",
+        "image/svg+xml" to "svg",
+        "image/tiff" to "tif",
+    )
 
     private val ID = Regex("^[0-9A-Za-z]{1,64}$")
 
