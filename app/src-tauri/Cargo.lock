@@ -3482,7 +3482,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-app"
-version = "0.3.21-beta.2"
+version = "0.3.21-beta.3"
 dependencies = [
  "base64 0.22.1",
  "clipboard-win",
@@ -3539,7 +3539,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.21-beta.2"
+version = "0.3.21-beta.3"
 dependencies = [
  "app-paths",
  "jiff 0.2.46",
@@ -3556,7 +3556,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.21-beta.2"
+version = "0.3.21-beta.3"
 dependencies = [
  "conditions",
  "ignore",
