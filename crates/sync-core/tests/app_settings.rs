@@ -729,6 +729,9 @@ fn the_words_of_a_joining_pc_and_the_servers_are_all_kept() {
         a.sync_ok();
         let mut b = kakiume(&rig, "b");
         b.write(WORDS, &words("b\n"));
+        // 「開始」 does not ask which of the two lists to use
+        let found = pinohub_sync_core::preview(&b.config(), b.remote.as_ref()).expect("preview");
+        assert!(found.different_paths.is_empty(), "{found:?}");
         if let Some(choice) = choice {
             b.engine().set_join_choice(choice).expect("choose");
         }

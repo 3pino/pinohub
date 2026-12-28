@@ -1912,7 +1912,12 @@ pub fn preview_listed(
                     preview.local_only += 1;
                     preview.local_only_bytes += size;
                 }
-                Some(other) if other.hash != *hash => {
+                // neither side's replaces the other's in a list of words of 「アプリの設定」: it gets both
+                Some(other)
+                    if other.hash != *hash
+                        && !(config.app_settings
+                            && pinohub_sync_protocol::app_settings::is_merged(path)) =>
+                {
                     preview.different += 1;
                     preview.different_paths.push(path.clone());
                 }
