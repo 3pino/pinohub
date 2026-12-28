@@ -622,43 +622,238 @@ fn learning_which_a_server_lost_is_sent_again() {
     assert_eq!(learned(&b), all_of(&["R\ta1", "R\ta2"]));
 }
 
+/// A list of words as Kakiume writes it.
+fn words(lines: &str) -> String {
+    format!("# kakiume-user-dictionary 1\n{lines}")
+}
+
+fn assert_words(devices: &[&Device], lines: &str) {
+    for device in devices {
+        assert_eq!(device.read(WORDS), Some(words(lines)), "{}", device.name);
+    }
+}
+
 #[test]
 fn a_removed_word_does_not_come_back_with_another_devices_change() {
     let rig = rig();
     let mut a = kakiume(&rig, "a");
     let mut b = kakiume(&rig, "b");
-    a.write(WORDS, "x\ny\n");
+    a.write(WORDS, &words("x\ny\n"));
     a.sync_ok();
     b.sync_ok();
-    assert_eq!(b.read(WORDS).as_deref(), Some("x\ny\n"));
+    assert_words(&[&b], "x\ny\n");
 
-    a.write(WORDS, "y\n");
-    b.write(WORDS, "x\ny\nz\n");
+    a.write(WORDS, &words("y\n"));
+    b.write(WORDS, &words("x\ny\nz\n"));
     a.sync_ok();
     b.sync_ok();
     a.sync_ok();
-    for device in [&a, &b] {
-        assert_eq!(
-            device.read(WORDS).as_deref(),
-            Some("y\nz\n"),
-            "{}",
-            device.name
-        );
-    }
+    assert_words(&[&a, &b], "y\nz\n");
 
     // the other way round: the one which adds is first
-    a.write(WORDS, "y\nz\nw\n");
-    b.write(WORDS, "z\n");
+    a.write(WORDS, &words("y\nz\nw\n"));
+    b.write(WORDS, &words("z\n"));
     a.sync_ok();
     b.sync_ok();
     a.sync_ok();
+    assert_words(&[&a, &b], "z\nw\n");
+}
+
+const TABLE: &str = "kakiume/user/romaji.tsv";
+const DICTIONARY: &str = "kakiume/app/dictionaries/one.kdict";
+const KAKIUME_SETTINGS: &str = "kakiume/settings.jsonc";
+const SYNC_RECORD: &str = "{\"schemaVersion\":1,\"migratedIds\":[\"sync\"]}";
+
+#[test]
+fn a_kakiume_whose_files_have_not_moved_is_left_until_they_have() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    a.write(KAKIUME_SETTINGS, A);
+    a.write(WORDS, &words("a\n"));
+    a.write(TABLE, "a's table\n");
+    learn(&a, "R\ta1\n");
+    a.sync_ok();
+
+    // The version which this needs has run, with the files still where a version before the move keeps them.
+    let mut b = device(&rig, "b");
+    let old = [
+        ("kakiume/local/migration-state.json", SYNC_RECORD.to_owned()),
+        (KAKIUME_SETTINGS, B.to_owned()),
+        ("kakiume/user_dictionary.tsv", words("b\n")),
+        ("kakiume/learning.tsv", format!("{HEAD}R\tb1\n")),
+        ("kakiume/romaji.tsv", "b's table\n".to_owned()),
+    ];
+    for (path, content) in &old {
+        b.write(path, content);
+    }
+    b.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    for (path, content) in &old {
+        assert_eq!(b.read(path).as_ref(), Some(content), "{path}");
+    }
+    for made in ["kakiume/app", "kakiume/user"] {
+        assert!(!b.exists(made), "{made}");
+    }
+    assert_words(&[&a], "a\n");
+
+    // Kakiume moves them
+    b.mkdir("kakiume/app");
+    b.mkdir("kakiume/user");
+    for (from, to) in [
+        ("kakiume/local", "kakiume/app/local"),
+        ("kakiume/user_dictionary.tsv", WORDS),
+        ("kakiume/learning.tsv", LEARNING),
+        ("kakiume/romaji.tsv", TABLE),
+    ] {
+        fs::rename(b.path(from), b.path(to)).unwrap();
+    }
+    b.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    assert_words(&[&a, &b], "a\nb\n");
     for device in [&a, &b] {
-        assert_eq!(
-            device.read(WORDS).as_deref(),
-            Some("z\nw\n"),
-            "{}",
-            device.name
+        assert_eq!(learned(device), all_of(&["R\ta1", "R\tb1"]));
+        assert_eq!(device.read(TABLE).as_deref(), Some("a's table\n"));
+        assert_eq!(device.read(KAKIUME_SETTINGS).as_deref(), Some(A));
+    }
+    assert!(rig.server_has("b's table\n") && rig.server_has(B));
+}
+
+#[test]
+fn the_words_of_a_joining_pc_and_the_servers_are_all_kept() {
+    for choice in [None, Some(JoinChoice::Download), Some(JoinChoice::Upload)] {
+        let rig = rig();
+        let mut a = kakiume(&rig, "a");
+        a.write(WORDS, &words("a\n"));
+        a.sync_ok();
+        let mut b = kakiume(&rig, "b");
+        b.write(WORDS, &words("b\n"));
+        if let Some(choice) = choice {
+            b.engine().set_join_choice(choice).expect("choose");
+        }
+        b.sync_ok();
+        b.sync_ok();
+        a.sync_ok();
+        assert_words(&[&a, &b], "a\nb\n");
+        assert!(rig.conflicts().is_empty(), "{choice:?}");
+    }
+}
+
+#[test]
+fn the_first_words_of_two_pcs_are_both_kept() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    a.write(KAKIUME_SETTINGS, A);
+    a.sync_ok();
+    b.sync_ok();
+    // both have started, neither has a list yet
+    a.write(WORDS, &words("a\n"));
+    b.write(WORDS, &words("b\n"));
+    a.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    assert_words(&[&a, &b], "a\nb\n");
+}
+
+#[test]
+fn a_folder_made_anew_takes_what_the_others_have_and_takes_nothing_from_them() {
+    let files = [
+        (KAKIUME_SETTINGS, A),
+        (TABLE, "a's table\n"),
+        (DICTIONARY, "dictionary"),
+    ];
+    // with empty folders, and with the files an installation starts with
+    for defaults in [false, true] {
+        let rig = rig();
+        let mut a = kakiume(&rig, "a");
+        for (path, content) in files {
+            a.write(path, content);
+        }
+        a.write(WORDS, &words("a\n"));
+        learn(&a, "R\ta1\n");
+        a.sync_ok();
+        let mut b = kakiume(&rig, "b");
+        b.sync_ok();
+        b.sync_ok();
+        assert!(b.exists(DICTIONARY));
+
+        // removed and set up again while Pinohub does not run
+        b.remove("kakiume");
+        b.write("kakiume/app/local/migration-state.json", SYNC_RECORD);
+        b.mkdir("kakiume/user");
+        b.mkdir("kakiume/app/dictionaries");
+        if defaults {
+            b.write(KAKIUME_SETTINGS, B);
+            b.write(TABLE, "default\n");
+            b.write(WORDS, &words(""));
+            b.write(LEARNING, HEAD);
+        }
+        b.sync_ok();
+        b.sync_ok();
+        a.sync_ok();
+        assert_words(&[&a, &b], "a\n");
+        for device in [&a, &b] {
+            for (path, content) in files {
+                let found = device.read(path);
+                assert_eq!(found.as_deref(), Some(content), "{} {path}", device.name);
+            }
+            assert_eq!(learned(device), all_of(&["R\ta1"]), "{}", device.name);
+        }
+    }
+}
+
+#[test]
+fn a_list_of_words_which_is_empty_or_broken_takes_nothing_from_the_others() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    a.write(WORDS, &words("x\ny\n"));
+    a.sync_ok();
+    b.sync_ok();
+    for empty in ["", "\n"] {
+        b.write(WORDS, empty);
+        b.sync_ok();
+        a.sync_ok();
+        assert_words(&[&a, &b], "x\ny\n");
+    }
+    for broken in ["\0\0\0\0", "# kakiume-user-dic"] {
+        b.write(WORDS, broken);
+        let report = b.sync();
+        assert!(
+            report
+                .problems
+                .iter()
+                .any(|p| p.path == WORDS && p.kind == ProblemKind::Unreadable),
+            "{report:?}"
         );
+        a.sync_ok();
+        assert_words(&[&a], "x\ny\n");
+        // it is left as it is
+        assert_eq!(b.read(WORDS).as_deref(), Some(broken));
+    }
+}
+
+/// A copy of the learning which was cut off takes no line from the others, and a broken line stops nothing.
+#[test]
+fn a_cut_off_copy_of_the_learning_loses_nothing() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    learn(&a, "R\ta1\nT\t1-2\nR\ta2\n");
+    a.sync_ok();
+    b.sync_ok();
+    b.write(LEARNING, &format!("{HEAD}R\ta1\nT\t1"));
+    b.sync_ok();
+    learn(&b, "R\tb1\n");
+    b.sync_ok();
+    a.sync_ok();
+    for line in ["R\ta1", "T\t1-2", "R\ta2", "R\tb1"] {
+        for device in [&a, &b] {
+            let lines = learned(device);
+            assert!(lines.iter().any(|l| l == line), "{} {line}", device.name);
+        }
     }
 }
 

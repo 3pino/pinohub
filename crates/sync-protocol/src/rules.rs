@@ -157,8 +157,9 @@ pub fn decide_put(
             if incoming.base_hash == Some(incoming.hash) {
                 return PutDecision::KeepInHistory;
             }
-            // Both sides changed. Lines are merged when what both started from is known.
-            if incoming.merge && incoming.base_hash.is_some() {
+            // Both sides changed. Lines are merged, from nothing when what both started from is not known: lines
+            // which one side removed may come back then, and none is lost.
+            if incoming.merge {
                 return PutDecision::Merge;
             }
             match policy {
@@ -269,8 +270,16 @@ mod tests {
                 PutDecision::KeepInHistory
             );
             assert_eq!(decide(Some("base"), "theirs", None), PutDecision::Unchanged);
-            // what it was changed from is not known: lines cannot be told removed from added
-            assert_ne!(decide(None, "new", Some(9)), PutDecision::Merge);
+            // what it was changed from is not known: the lines of both, not one side's
+            assert_eq!(decide(None, "new", Some(1)), PutDecision::Merge);
+            let unbased = Incoming {
+                merge: true,
+                ..put("a", None, Some(9))
+            };
+            assert_eq!(
+                decide_put(policy, &unbased, Some(file("v2", "theirs", Some(5)))),
+                PutDecision::Merge
+            );
         }
     }
 

@@ -740,6 +740,14 @@ describe('the apps’ settings', () => {
     expect(text()).toContain('Fixplor・Widfull の更新が必要');
   });
 
+  it('says what starts Kakiume, whose files have not moved yet', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor', 'kakiume-layout'] })] };
+    await open();
+    expect(text()).toContain('Fixplor の更新が必要');
+    expect(text()).toContain('サインインし直して Kakiume を開くと同期開始');
+    expect(text()).not.toContain('kakiume-layout');
+  });
+
   it('has no way to leave it, to open it or to choose what it holds', async () => {
     view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor'] })] };
     server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };

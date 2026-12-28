@@ -786,6 +786,11 @@ impl Engine {
         let mut server = self.receive_server(&mut report.problems)?;
         report.conflicts = server.folder.conflicts;
         if self.config.app_settings {
+            // A folder of Kakiume which was made anew is compared as on a device which joins: nothing which is missing
+            // or new in it is a change made here.
+            if !app_settings::handed_over(&self.config.root)? {
+                self.db.forget_below("kakiume")?;
+            }
             // before anything of Kakiume arrives or leaves
             app_settings::hand_over(&self.config.apps, &self.config.root, &server.folder.apps)?;
         }
@@ -813,6 +818,15 @@ impl Engine {
         }
         self.step(Step::Scanned);
         self.check_folder()?;
+        // Kakiume's folder was removed while it was read: the next cycle sees it anew.
+        if self.config.app_settings
+            && !server.excludes.is_excluded("kakiume", true)
+            && !app_settings::handed_over(&self.config.root)?
+        {
+            report.pending += 1;
+            report.at_once = true;
+            return Ok(());
+        }
         look.plan
             .actions
             .retain(|a| !within(a.path(), &held) && !within(a.path(), &server.unusable));
@@ -1292,6 +1306,11 @@ impl Engine {
             // files a copy of older ones: the server's stays also after joining.
             let settings = self.config.app_settings
                 && pinohub_sync_protocol::app_settings::keeps_theirs(&path);
+            // But a list of words which is based on nothing is joined with the server's, whatever was chosen for
+            // the rest: neither side loses a word.
+            let joined = self.config.app_settings
+                && base.is_none()
+                && pinohub_sync_protocol::app_settings::is_merged(&path);
             let unbased = (joining || settings) && base.is_none() && other.is_some();
             // A joining device does not know what its content is based on, and an old copy may
             // have a new time: the current content stays and this one goes into the history,
@@ -1302,12 +1321,12 @@ impl Engine {
             // The same for a file taken back in after it was left out.
             let returned = latest && base.is_none() && other.is_some();
             let keep_theirs =
-                (unbased && keep_theirs) || (returned && look.unbased.contains(&path));
+                !joined && ((unbased && keep_theirs) || (returned && look.unbased.contains(&path)));
             ops.push(if keep_theirs {
                 Op::Archive { path, content }
             } else {
                 let base = match other {
-                    Some(other) if unbased && choice == Some(JoinChoice::Upload) => {
+                    Some(other) if unbased && !joined && choice == Some(JoinChoice::Upload) => {
                         Some(other.version.clone())
                     }
                     _ => (*base).clone(),

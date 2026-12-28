@@ -22,7 +22,7 @@
     deviceState,
     lastSyncText,
     missingNames,
-    outdatedText,
+    outdatedTexts,
     rowStatus,
     startsAgain,
     stateText,
@@ -47,7 +47,7 @@
       ? stateText(folder.state, folder.appSettings)
       : null,
   );
-  const outdated = $derived(outdatedText(folder.outdated));
+  const outdated = $derived(outdatedTexts(folder.outdated));
 
   const devices = $derived(
     (folder.appSettings
@@ -157,9 +157,9 @@
         {/snippet}
       </SettingRow>
     {/if}
-    {#if outdated}
-      <SettingRow name={outdated} icon={CircleAlert} class="check-warn" />
-    {/if}
+    {#each outdated as text (text)}
+      <SettingRow name={text} icon={CircleAlert} class="check-warn" />
+    {/each}
     <!-- Android: its interval is not shown -->
     {#if folder.watchFailed && !isAndroid}
       <SettingRow name="変更の送信に最大 10 分" icon={CircleAlert} class="check-warn" />

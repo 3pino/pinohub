@@ -52,9 +52,21 @@ pub fn is_settings(path: &str) -> bool {
 }
 
 /// Whether changes of both sides are merged line by line ([`crate::lines::three_way`]): a list of words, of which one
-/// which was removed must not come back with another's change.
+/// which was removed must not come back with another's change. Without what both started from, as where a device joins,
+/// it has the words of both.
 pub fn is_merged(path: &str) -> bool {
     path == "kakiume/user/user_dictionary.tsv"
+}
+
+/// The first line of Kakiume's list of words.
+const WORDS_HEADER: &[u8] = b"# kakiume-user-dictionary 1";
+
+/// Whether a content is such a list: an empty, broken or half written one is not sent and not taken, as it would take
+/// every word from the other devices.
+pub fn is_word_list(bytes: &[u8]) -> bool {
+    let text = bytes.strip_prefix("\u{feff}".as_bytes()).unwrap_or(bytes);
+    let first = text.split(|&byte| byte == b'\n').next().unwrap_or_default();
+    first.strip_suffix(b"\r").unwrap_or(first) == WORDS_HEADER
 }
 
 /// Whether a file of which a device has no record, and which the server has otherwise, takes the server's: what is
@@ -122,6 +134,27 @@ mod tests {
 
     const DRAFT: &str =
         "disnans/drafts/0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef.json";
+
+    #[test]
+    fn a_list_of_words_begins_with_its_line() {
+        for text in [
+            "# kakiume-user-dictionary 1\n",
+            "# kakiume-user-dictionary 1",
+            "\u{feff}# kakiume-user-dictionary 1\r\nx\n",
+        ] {
+            assert!(is_word_list(text.as_bytes()), "{text:?}");
+        }
+        for text in [
+            "",
+            "\0\0\0\0",
+            "x\ty\t名詞\n",
+            "\n# kakiume-user-dictionary 1\n",
+            "# kakiume-user-dic",
+            "# kakiume-user-dictionary 12\n",
+        ] {
+            assert!(!is_word_list(text.as_bytes()), "{text:?}");
+        }
+    }
 
     #[test]
     fn only_the_listed_files_are_synchronised() {
