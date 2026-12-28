@@ -24,6 +24,9 @@ const FIRST_PICTURE: Duration = Duration::from_secs(15);
 /// How many times ffmpeg is started for the first picture.
 const CAPTURE_TRIES: u32 = 8;
 
+/// How many of them take the capture inside the graph (`QsvGpu`) before the capture as ffmpeg's input is taken.
+const GRAPH_TRIES: u32 = 4;
+
 /// What the screen says when the check of the encoder does not end (the graphics driver does not answer).
 const GRAPHICS_NOT_ANSWERING: &str = "グラフィックスが応答しません";
 
@@ -331,6 +334,7 @@ pub(super) async fn start_capture(
     first_index: usize,
 ) -> Result<Capture, String> {
     let mut output_index = first_index;
+    let mut used = encoder;
     for attempt in 1..=CAPTURE_TRIES {
         if attempt > 1 {
             tokio::time::sleep(Duration::from_secs(1)).await;
@@ -338,8 +342,12 @@ pub(super) async fn start_capture(
                 output_index = monitor.output_index;
             }
         }
+        if attempt > GRAPH_TRIES && used == encoder::Encoder::QsvGpu {
+            super::log::line("no picture from the capture inside the graph: the capture as the input");
+            used = encoder::Encoder::QsvInput;
+        }
         let args = encoder::capture_args(
-            encoder,
+            used,
             &Settings {
                 output_index,
                 width: mode.width,
@@ -397,6 +405,13 @@ pub(super) async fn start_capture(
             }
             Err(_) => {
                 let _ = child.kill().await;
+                if used == encoder::Encoder::QsvGpu {
+                    super::log::line(
+                        "the capture inside the graph does not answer: the capture as the input",
+                    );
+                    used = encoder::Encoder::QsvInput;
+                    continue;
+                }
                 return Err("画面を取り込めません（応答がありません）".to_string());
             }
         }
