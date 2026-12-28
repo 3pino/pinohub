@@ -63,7 +63,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "serde",
  "serde_json",
@@ -882,7 +882,7 @@ dependencies = [
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "libc",
  "serde",
@@ -894,7 +894,7 @@ dependencies = [
 [[package]]
 name = "diag-log"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "app-paths",
  "libc",
@@ -4904,7 +4904,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "app-paths",
  "notify",
@@ -4952,7 +4952,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-apk-updater"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "serde",
  "tauri",
@@ -4991,7 +4991,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-dev"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "base64 0.22.1",
  "dev-ipc",
@@ -5010,7 +5010,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-diag"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "diag-log",
  "reqwest 0.12.28",
@@ -5126,7 +5126,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-shared-settings"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5135,7 +5135,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-shizuku"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5160,7 +5160,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-update-restart"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.21.0#18a6193a4f9f1c3c866df3435644225fc05f2f90"
 dependencies = [
  "app-paths",
  "dev-ipc",
