@@ -82,7 +82,8 @@ def kwin(script):
                                path_of_object, "--method", method, *args],
                               capture_output=True, text=True, check=True).stdout
 
-    loaded = call("/Scripting", "org.kde.kwin.Scripting.loadScript", path, f"test{scripts}")
+    # KWin keeps a loaded script by its name: one of a run before would be in the way
+    loaded = call("/Scripting", "org.kde.kwin.Scripting.loadScript", path, f"pinohub-test-{os.getpid()}-{scripts}")
     number = int(re.search(r"-?\d+", loaded).group())
     call(f"/Scripting/Script{number}", "org.kde.kwin.Script.run")
 
