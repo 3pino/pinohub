@@ -147,7 +147,12 @@ impl Media {
         match res.status() {
             StatusCode::PARTIAL_CONTENT => {}
             StatusCode::OK => return Ok(None),
-            code => return Err(format!("プレビューを取得できません（HTTP {}）", code.as_u16())),
+            code => {
+                return Err(format!(
+                    "プレビューを取得できません（HTTP {}）",
+                    code.as_u16()
+                ))
+            }
         }
         let port = *self
             .0
