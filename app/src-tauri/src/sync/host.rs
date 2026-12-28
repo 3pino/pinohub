@@ -1866,8 +1866,10 @@ impl SyncHost {
             here,
             defaults: DEFAULT_EXCLUDES.iter().map(|l| (*l).to_owned()).collect(),
             own,
+            // once the list has conditions they are stopped already
             outdated: info
                 .as_ref()
+                .filter(|info| !exclude::has_conditions(&info.settings))
                 .map_or_else(Vec::new, |info| self.inner.outdated(info)),
         })
     }
