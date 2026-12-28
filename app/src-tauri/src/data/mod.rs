@@ -173,6 +173,25 @@ impl Layout {
     }
 }
 
+/// Moves what Pinohub manages into `app/` of the unified folder ([`app_paths::layout::move_into_app`]), when no
+/// other process uses it. For the start, before [`hold`] and before any path of the folder is kept. What cannot be
+/// moved is used where it is, and a later start tries again: then this returns a line for the diagnostic log.
+pub(crate) fn move_into_app() -> Option<String> {
+    let app = Roots::from_env()?.unified_paths()?;
+    let stop = || {
+        app_paths::layout::alone()?;
+        // What a run left behind when it ended without stopping it keeps files of the folder open
+        crate::tunnel::stop_left_core(&app.local_dir().join("core.pid")).map_err(std::io::Error::other)?;
+        crate::display::kill_left_adb(&app.tools_dir());
+        Ok(())
+    };
+    match app_paths::layout::move_into_app(&app, &[], stop) {
+        Ok(done) if done.left.is_empty() => None,
+        Ok(done) => Some(format!("not moved into app/: {:?}", done.left)),
+        Err(e) => Some(format!("not moved into app/: {e}")),
+    }
+}
+
 /// Marks that this process uses the unified folder ([`app_paths::layout::hold`]). For the start, before any path
 /// of the folder is kept; keep the result while the app runs.
 pub(crate) fn hold() -> Option<app_paths::layout::InUse> {

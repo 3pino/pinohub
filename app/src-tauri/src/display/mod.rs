@@ -84,6 +84,14 @@ pub fn supported() -> bool {
     }
 }
 
+/// Ends the adb server which a run left running from `tools` (Windows: it keeps the files there open).
+pub(crate) fn kill_left_adb(tools: &std::path::Path) {
+    let exe = tools::adb_exe(&tools.join("display"));
+    if exe.is_file() {
+        adb::Adb::new(&exe).kill_server();
+    }
+}
+
 /// What the session tells while it goes.
 pub enum Update {
     /// What it is doing (the screen shows it as it is).
