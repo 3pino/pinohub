@@ -1229,7 +1229,9 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     let server = HttpMemoryServer::start();
     let first = Pc::made("NucBox", &server.url(), true);
     let theirs = apps_of(&first, HERE);
-    first.host().start_app_settings().unwrap();
+    let check = first.host().check_app_settings().unwrap();
+    assert!(!check.exists && check.upload == 1 && check.download == 0);
+    assert!(first.host().start_app_settings(None).unwrap());
     let folder = first.until("started", |f| f.state == State::UpToDate);
     assert!(folder.app_settings && folder.name == "アプリの設定");
     // only the settings, and in no folder of the share
@@ -1239,13 +1241,19 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
         [(SETTINGS.to_owned(), HERE.to_owned())]
     );
     assert_eq!(
-        first.host().start_app_settings().unwrap_err(),
+        first.host().start_app_settings(None).unwrap_err(),
         "追加済みです"
     );
 
     let second = Pc::made("MINI-S", &server.url(), true);
     let own = apps_of(&second, THERE);
-    second.host().start_app_settings().unwrap();
+    let check = second.host().check_app_settings().unwrap();
+    assert!(check.exists && check.different_paths == [SETTINGS]);
+    // a screen which showed an empty server is not taken for the choice
+    assert!(!second.host().start_app_settings(None).unwrap());
+    assert!(second.host().view().folders.is_empty() && holds(&own, THERE));
+    let download = Some(JoinChoice::Download);
+    assert!(second.host().start_app_settings(download).unwrap());
     let id = second.until("taken", |f| f.state == State::UpToDate).id;
     eventually("the server's", || holds(&own, HERE));
     assert!(holds(&theirs, HERE));
@@ -1273,6 +1281,16 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
         .unwrap();
     second.host().sync_now(None);
     eventually("put back", || holds(&own, THERE));
+
+    // one which is to keep its own puts them over the others'
+    let third = Pc::made("Desk", &server.url(), true);
+    let mine = "{\"version\":1,\"places\":[]}";
+    apps_of(&third, mine);
+    let upload = Some(JoinChoice::Upload);
+    assert!(third.host().start_app_settings(upload).unwrap());
+    eventually("its own", || {
+        app_settings_on(&server) == [(SETTINGS.to_owned(), mine.to_owned())]
+    });
 }
 
 #[test]
@@ -1282,7 +1300,11 @@ fn an_app_of_an_older_version_is_named_and_left_alone() {
     let file = pc.works().join(SETTINGS);
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, HERE).unwrap();
-    pc.host().start_app_settings().unwrap();
+    assert_eq!(
+        pc.host().check_app_settings().unwrap().outdated,
+        ["fixplor"]
+    );
+    assert!(pc.host().start_app_settings(None).unwrap());
     let folder = pc.until("started", |f| f.state == State::UpToDate);
     assert_eq!(folder.outdated, ["fixplor"]);
     assert!(app_settings_on(&server).is_empty());
@@ -1298,7 +1320,7 @@ fn app_settings_are_kept_apart_and_can_be_started_anew() {
     let server = HttpMemoryServer::start();
     let mut pc = Pc::made("NucBox", &server.url(), true);
     let file = apps_of(&pc, HERE);
-    pc.host().start_app_settings().unwrap();
+    assert!(pc.host().start_app_settings(None).unwrap());
     pc.until("started", |f| f.state == State::UpToDate);
 
     // a version before this one reads the list of folders, which does not have it
@@ -1320,7 +1342,7 @@ fn app_settings_are_kept_apart_and_can_be_started_anew() {
     *lock(&pc.address.0) = other.url();
     pc.host().sync_now(None);
     pc.until("gone", |f| f.state == State::ServerChanged);
-    pc.host().start_app_settings().unwrap();
+    assert!(pc.host().start_app_settings(None).unwrap());
     pc.until("again", |f| f.state == State::UpToDate);
     assert_eq!(pc.host().view().folders.len(), 1);
     eventually("sent", || !app_settings_on(&other).is_empty());
@@ -1334,7 +1356,7 @@ fn a_server_without_app_settings_is_said() {
     let view = pc.host().server();
     assert_eq!(view.app_settings.map(|a| a.state), Some("unsupported"));
     assert_eq!(
-        pc.host().start_app_settings().unwrap_err(),
+        pc.host().start_app_settings(None).unwrap_err(),
         "サーバーが未対応です"
     );
     assert!(pc.host().view().folders.is_empty());

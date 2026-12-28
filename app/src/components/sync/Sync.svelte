@@ -14,6 +14,7 @@
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncAppSettings from './SyncAppSettings.svelte';
+  import SyncAppSettingsStart from './SyncAppSettingsStart.svelte';
   import SyncCard from './SyncCard.svelte';
   import SyncConfirm from './SyncConfirm.svelte';
   import SyncConflict from './SyncConflict.svelte';
@@ -129,6 +130,8 @@
   {/key}
 {:else if page?.name === 'share'}
   <SyncShare />
+{:else if page?.name === 'appSettings'}
+  <SyncAppSettingsStart />
 {:else if page?.name === 'exclude' && (page.adding || folder)}
   <SyncExclude id={page.id} adding={page.adding} />
 {:else if page && folder}

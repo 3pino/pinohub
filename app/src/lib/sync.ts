@@ -95,6 +95,20 @@ export interface SyncCheck {
   policy: ConflictPolicy | null;
 }
 
+/** What 「開始」 of 「アプリの設定」 would do. */
+export interface AppSettingsCheck {
+  /** The server has settings of another device. */
+  exists: boolean;
+  /** The files which only this device has, and which only the server has. */
+  upload: number;
+  download: number;
+  /** The files with other contents on both sides. */
+  differentPaths: string[];
+  /** The apps whose settings are left alone here, as their version is an older one. */
+  outdated: string[];
+  tools: string[];
+}
+
 /** A list of what is not synchronised: the folder's for all devices, or this device's besides it. */
 export type ExcludeScope = 'all' | 'here';
 

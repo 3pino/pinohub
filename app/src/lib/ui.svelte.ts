@@ -4,11 +4,13 @@ import type { ChangedFile, HistoryEntry } from './sync';
 
 export type Tab = 'home' | 'clips' | 'sync' | 'apps' | 'settings';
 /** Sub-pages inside the sync tab, each opened from the one before. `id`: a sync folder. `add`: a new sync folder;
- *  `share`: choosing where it is on the share; `download`: a folder of the server onto this device. */
+ *  `share`: choosing where it is on the share; `download`: a folder of the server onto this device;
+ *  `appSettings`: 「開始」 of 「アプリの設定」. */
 export type SyncPage =
   | { name: 'add' }
   | { name: 'share' }
   | { name: 'download'; id: string }
+  | { name: 'appSettings' }
   | { name: 'folder'; id: string }
   | { name: 'exclude'; id: string | null; adding: boolean }
   | { name: 'conflicts'; id: string }

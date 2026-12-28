@@ -2,27 +2,14 @@
 <script lang="ts">
   import Settings from '@lucide/svelte/icons/settings';
   import Button from '@3pino/ui-kit-web/Button.svelte';
-  import { startAppSettings } from '../../lib/appSettings';
   import { sync } from '../../lib/syncState.svelte';
+  import { ui } from '../../lib/ui.svelte';
 
   const offered = $derived(sync.server?.appSettings ?? null);
   const note = $derived.by(() => {
     if (offered?.state === 'unsupported') return 'サーバーが未対応';
-    if (offered?.state === 'update_required') return '更新が必要';
-    // Another device started it: this one's settings are replaced by them
-    return offered?.folder ? 'サーバーの設定にそろえます' : null;
+    return offered?.state === 'update_required' ? '更新が必要' : null;
   });
-
-  let busy = $state(false);
-
-  async function start() {
-    busy = true;
-    try {
-      await startAppSettings();
-    } finally {
-      busy = false;
-    }
-  }
 </script>
 
 <div class="app-settings" role="group" aria-label="アプリの設定">
@@ -31,7 +18,11 @@
     <div class="name">アプリの設定</div>
     {#if note}<div class="note">{note}</div>{/if}
   </div>
-  <Button variant="primary" {busy} disabled={busy || offered?.state !== 'ok' || !!sync.view?.unreadable} onclick={start}>
+  <Button
+    variant="primary"
+    disabled={offered?.state !== 'ok' || !!sync.view?.unreadable}
+    onclick={() => ui.openSyncPage({ name: 'appSettings' })}
+  >
     開始
   </Button>
 </div>

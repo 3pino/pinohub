@@ -2,6 +2,7 @@
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
 import type {
+  AppSettingsCheck,
   ConflictChoice,
   ConflictDetail,
   ConflictPolicy,
@@ -525,10 +526,10 @@ export const native = {
     here: string[],
   ) => syncCall<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
-  /** The other synchronisation tools which keep the apps' common folder. A PC only, as 「開始」 below. */
-  syncAppSettingsTools: () => syncCall<string[]>('sync_app_settings_tools'),
-  /** 「開始」 of 「アプリの設定」. */
-  syncAppSettingsStart: () => syncCall<void>('sync_app_settings_start'),
+  /** What 「開始」 of 「アプリの設定」 would do. A PC only, as 「開始」 below. */
+  syncAppSettingsCheck: () => syncCall<AppSettingsCheck>('sync_app_settings_check'),
+  /** `choice`: null where the server has no settings; false: it has some by now, and nothing was started. */
+  syncAppSettingsStart: (choice: JoinChoice | null) => syncCall<boolean>('sync_app_settings_start', { choice }),
   /** The lists of what is not synchronised; `id` null: of a folder which is new. */
   syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
   /** How many files a folder of this device does not synchronise. */

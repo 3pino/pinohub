@@ -167,6 +167,23 @@ pub(crate) struct Check {
     pub policy: Option<ConflictPolicy>,
 }
 
+/// What 「開始」 of 「アプリの設定」 would do.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppSettingsCheck {
+    /// The server has settings of another device.
+    pub exists: bool,
+    /// The files which only this device has, and which only the server has.
+    pub upload: u64,
+    pub download: u64,
+    /// The files with other contents on both sides: one side's replaces the other's.
+    pub different_paths: Vec<String>,
+    /// The apps whose settings are left alone here, as their version is an older one.
+    pub outdated: Vec<&'static str>,
+    /// Other synchronisation tools which keep the apps' common folder.
+    pub tools: Vec<&'static str>,
+}
+
 /// What a folder being added leaves out, as chosen on its screen.
 #[derive(Debug, Clone, Default, Deserialize)]
 pub(crate) struct Chosen {
@@ -1312,19 +1329,43 @@ impl SyncHost {
         Ok(thread::spawn(move || inner.finish_removal(&folder)))
     }
 
-    /// The other synchronisation tools which keep the apps' common folder, to be told before 「開始」.
+    /// What 「開始」 of 「アプリの設定」 would do, shown before it; changes nothing, here or on the server.
     #[cfg_attr(target_os = "android", allow(dead_code))]
-    pub fn app_settings_tools(&self) -> Vec<&'static str> {
-        let works = self.inner.options.works.as_deref();
-        works.map_or_else(Vec::new, |works| {
-            detect::other_tools(works, &detect::onedrive_folders())
+    pub fn check_app_settings(&self) -> Result<AppSettingsCheck, String> {
+        self.check_access()?;
+        let root = self.inner.options.works.clone().ok_or(REFUSED_FOLDER)?;
+        let remote = LinkRemote::app_settings(self.inner.options.server.clone());
+        let folders = remote.folders().map_err(|e| error_text(&e))?;
+        let existing = folders.into_iter().find(|f| f.path == app_settings::PATH);
+        let found = if root.is_dir() {
+            let id = existing.as_ref().map_or("new", |f| f.id.as_str());
+            let config = self.inner.config(id, &root, true);
+            match &existing {
+                Some(_) => preview_listed(&config, &remote, None),
+                None => preview_listed(&config, &NewFolder, None),
+            }
+            .map_err(|e| engine_text(&e))?
+        } else {
+            Preview {
+                remote_only: existing.as_ref().map_or(0, |f| f.files),
+                ..Preview::default()
+            }
+        };
+        Ok(AppSettingsCheck {
+            exists: existing.is_some_and(|f| f.files > 0),
+            upload: found.local_only,
+            download: found.remote_only,
+            different_paths: found.different_paths,
+            outdated: outdated_apps(&root),
+            tools: detect::other_tools(&root, &detect::onedrive_folders()),
         })
     }
 
-    /// 「開始」 of 「アプリの設定」. Where another device has started it, this one takes the server's settings, and
-    /// its own which differ stay in the history. Also again, once what it synchronised with is gone.
+    /// 「開始」 of 「アプリの設定」. `choice`: whose content is taken where the two differ; what is replaced stays in the
+    /// history. None: the screen showed that the server has no settings; false: it has some by now, and nothing was
+    /// started. Also again, once what it synchronised with is gone.
     #[cfg_attr(target_os = "android", allow(dead_code))]
-    pub fn start_app_settings(&self) -> Result<(), String> {
+    pub fn start_app_settings(&self, choice: Option<JoinChoice>) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {
             return Err(UNREADABLE.into());
@@ -1353,6 +1394,9 @@ impl SyncHost {
         if !usable_id(&info.id) {
             return Err("サーバーのフォルダを使えません".into());
         }
+        if choice.is_none() && info.files > 0 {
+            return Ok(false);
+        }
         // What stopped is left only once the server answered
         if let Some(folder) = current {
             lock(&folder.record).removing = true;
@@ -1380,7 +1424,7 @@ impl SyncHost {
         let config = self.inner.config(&info.id, &root, true);
         let engine = Engine::add(config, folder.remote.clone())
             .and_then(|mut engine| {
-                engine.set_join_choice(JoinChoice::Download)?;
+                engine.set_join_choice(choice.unwrap_or(JoinChoice::Download))?;
                 Ok(engine)
             })
             .map_err(|e| {
@@ -1400,7 +1444,7 @@ impl SyncHost {
         *lock(&folder.runner) = Some(runner);
         self.inner.tick();
         self.inner.changed();
-        Ok(())
+        Ok(true)
     }
 
     /// Whether what a folder synchronised with is gone (the server's folder, or the marker here): it stays

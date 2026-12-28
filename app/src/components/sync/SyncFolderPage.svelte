@@ -14,7 +14,6 @@
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
-  import { startAppSettings } from '../../lib/appSettings';
   import { errorText } from '../../lib/errors';
   import { isAndroid, native } from '../../lib/native';
   import {
@@ -86,17 +85,6 @@
     }
   }
 
-  async function startAgain() {
-    busy = true;
-    try {
-      await startAppSettings();
-      // The new folder has another id
-      ui.syncPages = [];
-    } finally {
-      busy = false;
-    }
-  }
-
   async function leave() {
     const ok = await ui.confirm({
       title: 'このデバイスで解除しますか？',
@@ -160,7 +148,7 @@
       >
         {#snippet control()}
           {#if startsAgain(folder)}
-            <Button variant="primary" {busy} disabled={busy} onclick={startAgain}>開始</Button>
+            <Button variant="primary" onclick={() => ui.openSyncPage({ name: 'appSettings' })}>開始</Button>
           {/if}
         {/snippet}
       </SettingRow>

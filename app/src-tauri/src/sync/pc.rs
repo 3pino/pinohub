@@ -14,8 +14,9 @@ use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
 use super::host::{
-    self, Affected, ChangeFiles, ChangePage, Check, Chosen, Compare, ConflictDetail,
-    ConflictSummary, ExcludeLists, ListedFile, Options, ServerView, SideRef, SyncHost, Versions,
+    self, Affected, AppSettingsCheck, ChangeFiles, ChangePage, Check, Chosen, Compare,
+    ConflictDetail, ConflictSummary, ExcludeLists, ListedFile, Options, ServerView, SideRef,
+    SyncHost, Versions,
 };
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
@@ -432,18 +433,19 @@ pub async fn sync_cancel_add(sync: State<'_, SyncApp>) -> Result<(), String> {
     .await
 }
 
-/// The other synchronisation tools which keep the apps' common folder.
+/// What 「開始」 of 「アプリの設定」 would do.
 #[tauri::command]
-pub async fn sync_app_settings_tools(
-    sync: State<'_, SyncApp>,
-) -> Result<Vec<&'static str>, String> {
-    blocking(sync, |host| Ok(host.app_settings_tools())).await
+pub async fn sync_app_settings_check(sync: State<'_, SyncApp>) -> Result<AppSettingsCheck, String> {
+    blocking(sync, |host| host.check_app_settings()).await
 }
 
 /// 「開始」 of 「アプリの設定」.
 #[tauri::command]
-pub async fn sync_app_settings_start(sync: State<'_, SyncApp>) -> Result<(), String> {
-    blocking(sync, |host| host.start_app_settings()).await
+pub async fn sync_app_settings_start(
+    sync: State<'_, SyncApp>,
+    choice: Option<JoinChoice>,
+) -> Result<bool, String> {
+    blocking(sync, move |host| host.start_app_settings(choice)).await
 }
 
 #[tauri::command]

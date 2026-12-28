@@ -6,6 +6,7 @@ import { native } from '../../lib/native';
 import { sync } from '../../lib/syncState.svelte';
 import { ui } from '../../lib/ui.svelte';
 import type {
+  AppSettingsCheck,
   ChangedFile,
   Confirm,
   Device,
@@ -48,7 +49,7 @@ vi.mock('../../lib/native', () => ({
     syncSetPaused: vi.fn(async () => {}),
     syncRemove: vi.fn(async () => {}),
     syncRemoveAll: vi.fn(async () => {}),
-    syncAppSettingsTools: vi.fn(),
+    syncAppSettingsCheck: vi.fn(),
     syncAppSettingsStart: vi.fn(),
   },
 }));
@@ -124,6 +125,17 @@ const nothing: SyncCheck = {
   policy: null,
 };
 
+/** What 「開始」 of 「アプリの設定」 would do. */
+const checked = (over: Partial<AppSettingsCheck> = {}): AppSettingsCheck => ({
+  exists: false,
+  upload: 0,
+  download: 0,
+  differentPaths: [],
+  outdated: [],
+  tools: [],
+  ...over,
+});
+
 let view: SyncView;
 let server: ServerView;
 let page: ReturnType<typeof mount> | undefined;
@@ -137,8 +149,8 @@ beforeEach(() => {
   vi.mocked(native.syncCancelAdd).mockResolvedValue(undefined);
   vi.mocked(native.syncExcluded).mockResolvedValue(0);
   vi.mocked(native.syncSetExcludes).mockResolvedValue(undefined);
-  vi.mocked(native.syncAppSettingsTools).mockResolvedValue([]);
-  vi.mocked(native.syncAppSettingsStart).mockResolvedValue(undefined);
+  vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked());
+  vi.mocked(native.syncAppSettingsStart).mockResolvedValue(true);
 });
 
 afterEach(async () => {
@@ -618,29 +630,54 @@ describe('the apps’ settings', () => {
       outdated: [],
       ...over,
     });
-  const start = () => button('開始', '.app-settings');
-
-  it('is always in the list, and is started with one press', async () => {
-    server.appSettings = { state: 'ok', folder: null };
+  /** The page of 「開始」, from the list. */
+  async function startPage(): Promise<void> {
     await open();
-    await vi.waitFor(() => expect(start().disabled).toBe(false));
-    expect(text()).not.toContain('サーバーの設定にそろえます');
-    start().click();
-    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(button('開始', '.app-settings').disabled).toBe(false));
+    press('開始', '.app-settings');
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+  }
+
+  it('is always in the list, and shows what 「開始」 does on the first device', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked({ upload: 3 }));
+    await startPage();
+    expect(text()).toContain('このデバイスの設定を、他のデバイスで使います');
+    expect(text()).toContain('アップロード 3 件');
+    expect(native.syncAppSettingsStart).not.toHaveBeenCalled();
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledWith(null));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
   });
 
-  it('says that the server’s are taken, and asks where another tool keeps the folder', async () => {
+  it('takes the others’ settings on another device, unless this one’s are chosen', async () => {
     server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
-    vi.mocked(native.syncAppSettingsTools).mockResolvedValue(['Syncthing']);
-    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(false);
-    await open();
-    await vi.waitFor(() => expect(text()).toContain('サーバーの設定にそろえます'));
-    flushSync();
-    start().click();
-    await vi.waitFor(() =>
-      expect(asked).toHaveBeenCalledWith(expect.objectContaining({ body: 'Syncthing が同期しているフォルダです' })),
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(
+      checked({ exists: true, download: 1, differentPaths: ['fixplor/settings.jsonc'], tools: ['Syncthing'] }),
     );
-    expect(native.syncAppSettingsStart).not.toHaveBeenCalled();
+    await startPage();
+    expect(text()).toContain('内容が違う 1 件は、以前の版に残ります');
+    expect(text()).toContain('Syncthing が同期しているフォルダです');
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenLastCalledWith('download'));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
+
+    flushSync();
+    press('開始', '.app-settings');
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+    press('このデバイス', '.differs');
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenLastCalledWith('upload'));
+  });
+
+  it('counts again where another device started it meanwhile', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    vi.mocked(native.syncAppSettingsStart).mockResolvedValue(false);
+    await startPage();
+    vi.mocked(native.syncAppSettingsCheck).mockResolvedValue(checked({ exists: true, download: 2 }));
+    press('開始');
+    await vi.waitFor(() => expect(text()).toContain('他のデバイスの設定を使います'));
+    expect(ui.syncPages).toEqual([{ name: 'appSettings' }]);
   });
 
   it('has no way to leave it, to open it or to choose what it holds', async () => {
@@ -662,7 +699,9 @@ describe('the apps’ settings', () => {
     card('アプリの設定');
     expect(text()).toContain('サーバーのフォルダが見つかりません');
     press('開始');
-    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(button('開始').disabled).toBe(false));
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledWith(null));
     await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
   });
 });
