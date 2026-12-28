@@ -232,7 +232,7 @@ export interface ServerView {
   /** This device's id. */
   me: string;
   folders: ServerFolder[];
-  /** 「アプリの設定」 of this user; `folder` null: no device has started it. Not there on Android. */
+  /** 「アプリの設定」 of this user; `folder` null: no device has started it. */
   appSettings?: { state: ServerSyncState; folder: ServerFolder | null } | null;
 }
 
@@ -435,7 +435,7 @@ export const stateText = (state: SyncState, appSettings = false) =>
 export const startsAgain = (folder: SyncFolder) =>
   !!folder.appSettings && ['local_missing', 'remote_missing', 'server_changed'].includes(folder.state);
 
-const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans' };
+const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans', widfull: 'Widfull' };
 
 /** 「Fixplor の更新が必要」; null: every app is synchronised. */
 export const outdatedText = (apps: string[] | undefined) =>

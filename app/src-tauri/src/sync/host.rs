@@ -24,9 +24,9 @@ use pinohub_sync_core::protocol::{
     ConflictPolicy, Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
-    check_new_root, outdated_apps, preview_listed, AddError, Engine, EngineConfig, EngineError,
-    Gate, Hold, Interrupt, JoinChoice, Observer, Preview, Remote, RemoteError, Runner, Status,
-    Step, SyncReport, Triggers,
+    check_new_root, outdated_apps, preview_listed, AddError, Apps, Engine, EngineConfig,
+    EngineError, Gate, Hold, Interrupt, JoinChoice, Observer, Preview, Remote, RemoteError,
+    Runner, Status, Step, SyncReport, Triggers,
 };
 use serde::{Deserialize, Serialize};
 
@@ -90,9 +90,23 @@ pub(crate) struct Options {
     pub system: Option<PathBuf>,
     /// The apps' common folder, which 「アプリの設定」 synchronises. None: it is not offered.
     pub works: Option<PathBuf>,
+    /// Android: what it says of the apps of 「アプリの設定」, asked whenever it matters. None (a PC): the common
+    /// folder says it.
+    pub phone_apps: Option<AskApps>,
 }
 
 pub(crate) type Mounted = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
+
+pub(crate) type AskApps = Arc<dyn Fn() -> PhoneApps + Send + Sync>;
+
+/// The apps of 「アプリの設定」 on a phone (by [`app_settings::PHONE_APPS`]), by the versions installed.
+#[derive(Debug, Default, Deserialize)]
+pub(crate) struct PhoneApps {
+    /// Synchronised.
+    pub ready: Vec<String>,
+    /// Left out until they are updated.
+    pub outdated: Vec<String>,
+}
 
 struct Folder {
     id: String,
@@ -854,6 +868,9 @@ impl Inner {
         let mut config = EngineConfig::new(id, root, self.store.state_db(id), names.device);
         config.tailnet_name = names.tailnet;
         config.app_settings = app_settings;
+        if let Some(ask) = self.options.phone_apps.clone() {
+            config.apps = Apps::phone(move || ask().ready);
+        }
         config.quiet = self.options.quiet;
         config.gate = self.options.gate.clone();
         if self.options.system.as_ref().is_some_and(|system| !root.starts_with(system)) {
@@ -871,6 +888,20 @@ impl Inner {
             }
         }
         config
+    }
+
+    /// The apps whose settings are not synchronised here as their version is an older one.
+    fn outdated(&self, root: &Path) -> Vec<&'static str> {
+        match &self.options.phone_apps {
+            Some(ask) => {
+                let outdated = ask().outdated;
+                app_settings::PHONE_APPS
+                    .into_iter()
+                    .filter(|app| outdated.iter().any(|o| o == app))
+                    .collect()
+            }
+            None => outdated_apps(root),
+        }
     }
 
     /// Opens the engine of a folder and puts it on its thread.
@@ -1175,7 +1206,7 @@ impl SyncHost {
                 let live = lock(&folder.live);
                 let heard = lock(&folder.remote.heard);
                 let outdated = if folder.app_settings {
-                    outdated_apps(&record.root)
+                    self.inner.outdated(&record.root)
                 } else {
                     Vec::new()
                 };
@@ -1447,7 +1478,6 @@ impl SyncHost {
     }
 
     /// What 「開始」 of 「アプリの設定」 would do, shown before it; changes nothing, here or on the server.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn check_app_settings(&self) -> Result<AppSettingsCheck, String> {
         self.check_access()?;
         let root = self.inner.options.works.clone().ok_or(REFUSED_FOLDER)?;
@@ -1473,7 +1503,7 @@ impl SyncHost {
             upload: found.local_only,
             download: found.remote_only,
             different_paths: found.different_paths,
-            outdated: outdated_apps(&root),
+            outdated: self.inner.outdated(&root),
             tools: detect::other_tools(&root, &detect::onedrive_folders()),
         })
     }
@@ -1481,7 +1511,6 @@ impl SyncHost {
     /// 「開始」 of 「アプリの設定」. `choice`: whose content is taken where the two differ; what is replaced stays in the
     /// history. None: the screen showed that the server has no settings; false: it has some by now, and nothing was
     /// started. Also again, once what it synchronised with is gone.
-    #[cfg_attr(target_os = "android", allow(dead_code))]
     pub fn start_app_settings(&self, choice: Option<JoinChoice>) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {

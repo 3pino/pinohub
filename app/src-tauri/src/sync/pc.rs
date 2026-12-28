@@ -177,6 +177,7 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         mounted: None,
         after_sleep: true,
         system: None,
+        phone_apps: None,
         works: app_paths::WorksHome::resolve()
             .ok()
             .map(|works| works.root().to_path_buf()),

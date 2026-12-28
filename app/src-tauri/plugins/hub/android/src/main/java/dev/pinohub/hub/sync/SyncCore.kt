@@ -150,9 +150,15 @@ object SyncCore {
     private fun tell(ctx: Context, method: String, args: JSONObject = JSONObject()): JSONObject =
         Core.ask(ctx, Core.syncAuthority(ctx), method, args)
 
-    /** A list which cannot be read may hold folders. */
-    internal fun hasFolders(list: File): Boolean =
-        list.exists() && runCatching { JSONObject(list.readText()).getJSONArray("folders").length() > 0 }.getOrDefault(true)
+    /**
+     * [dir]: `local/sync`, with the list of folders and the record of 「アプリの設定」, which is a folder too. A list
+     * which cannot be read may hold folders.
+     */
+    internal fun hasFolders(dir: File): Boolean {
+        if (File(dir, "app-settings.json").exists()) return true
+        val list = File(dir, "folders.json")
+        return list.exists() && runCatching { JSONObject(list.readText()).getJSONArray("folders").length() > 0 }.getOrDefault(true)
+    }
 
-    internal fun hasFolders(ctx: Context) = hasFolders(File(DataFolder.root(ctx.filesDir), "local/sync/folders.json"))
+    internal fun hasFolders(ctx: Context) = hasFolders(File(DataFolder.root(ctx.filesDir), "local/sync"))
 }

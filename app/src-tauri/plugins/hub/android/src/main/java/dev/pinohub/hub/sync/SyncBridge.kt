@@ -6,6 +6,7 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
 
@@ -13,6 +14,9 @@ import dev.pinohub.hub.R
 internal class SyncBridge(private val context: Context) {
     /** The server's address and the proxy to reach it through (the service's, while it runs). */
     fun route(): String = runCatching { SyncEngine.env(context).toString() }.getOrDefault("{}")
+
+    /** The apps of 「アプリの設定」 to synchronise, and those to be updated first ([SyncApps]). */
+    fun apps(): String = runCatching { SyncApps.said { Companions.versionName(context, it) }.toString() }.getOrDefault("{}")
 
     /** 0: synchronise; 1: the access to all files is not granted; 2: wait (a metered network). */
     fun gate(): Int = runCatching { SyncEngine.gate() }.getOrDefault(SyncEngine.WAIT)

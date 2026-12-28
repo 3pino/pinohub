@@ -5,16 +5,25 @@
 /// The folder of `public/` it is, in the user's own storage on the server.
 pub const PATH: &str = "apps";
 
+/// The apps of the list.
+pub const APPS: [&str; 4] = ["fixplor", "offsave", "disnans", "widfull"];
+/// Those a server takes which does not say which ([`crate::FolderInfo::apps`]).
+pub const FIRST_APPS: [&str; 3] = ["fixplor", "offsave", "disnans"];
+/// Those whose settings are in a phone's shared storage. Nothing else of the list is synchronised on a phone, and
+/// Kakiume's is not to be.
+pub const PHONE_APPS: [&str; 2] = ["fixplor", "widfull"];
+
 /// The settings files, each of one app.
-const SETTINGS: [&str; 3] = [
+const SETTINGS: [&str; 4] = [
     "fixplor/settings.jsonc",
     "offsave/settings.jsonc",
     "disnans/settings.jsonc",
+    "widfull/settings.jsonc",
 ];
 /// The texts which are written and not sent, one file each.
 const DRAFTS: &str = "disnans/drafts";
 /// The folders which hold the above.
-const FOLDERS: [&str; 4] = ["fixplor", "offsave", "disnans", DRAFTS];
+const FOLDERS: [&str; 5] = ["fixplor", "offsave", "disnans", "widfull", DRAFTS];
 
 /// Whether a path is the settings file of an app.
 pub fn is_settings(path: &str) -> bool {
@@ -77,7 +86,7 @@ mod tests {
             "pinohub/secrets/tailscale.json",
             "kakiume/settings.jsonc",
             "kakiume/diag/keys.log",
-            "widfull/settings.jsonc",
+            "widfull/local/device.json",
             "offsave/secrets/token",
             "disnans/local/device.json",
             "disnans/drafts/notes.txt",
@@ -99,6 +108,18 @@ mod tests {
         }
         // a folder at the place of a file is not one
         assert!(excludes.is_excluded("fixplor/settings.jsonc", true));
+    }
+
+    #[test]
+    fn every_file_of_the_list_is_of_an_app_which_can_be_skipped() {
+        for path in SETTINGS.iter().chain(FOLDERS.iter()) {
+            let app = path.split('/').next().unwrap_or_default();
+            assert!(APPS.contains(&app), "{path}");
+        }
+        for app in FIRST_APPS.iter().chain(PHONE_APPS.iter()) {
+            assert!(APPS.contains(app), "{app}");
+        }
+        assert!(!PHONE_APPS.contains(&"kakiume"));
     }
 
     #[test]

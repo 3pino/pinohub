@@ -27,12 +27,12 @@ use pinohub_sync_protocol::exclude::{patterns, Device, ExcludeError, Excludes, P
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::{
     hash, rules, Author, Conflict, ConflictPolicy, Content, Entry, EntryKind, FolderInfo,
-    FolderSettings, FolderState, MassCounts, Version, Via,
+    FolderState, MassCounts, Version, Via,
 };
 use serde::{Deserialize, Serialize};
 
 use self::mass::{destructive, Key};
-use crate::app_settings;
+use crate::app_settings::{self, Apps};
 use crate::apply::{DirRemoval, Local, Refused};
 use crate::db::{BaseEntry, Db, DbError, Intent};
 use crate::fsutil::{self, join_rel};
@@ -81,6 +81,8 @@ pub struct EngineConfig {
     /// The folder is the apps' common folder, synchronised as 「アプリの設定」: only what
     /// [`pinohub_sync_protocol::app_settings`] lists, of the apps which are ready for it here.
     pub app_settings: bool,
+    /// Of it: which apps are ready here. The host of a phone says them.
+    pub apps: Apps,
 }
 
 /// Why the host holds a folder's cycles back.
@@ -134,16 +136,17 @@ fn left_out_here(config: &EngineConfig) -> Vec<&str> {
 }
 
 /// What the folder leaves out on all devices, and what it does on this one. `list`: the folder's
-/// list where it is about to be written; None: as `settings` has it.
+/// list where it is about to be written; None: as the folder has it.
 fn exclusions(
     config: &EngineConfig,
-    settings: &FolderSettings,
+    folder: &FolderInfo,
     list: Option<&[String]>,
 ) -> Result<(Excludes, Excludes), ExcludeError> {
     if config.app_settings {
-        let fixed = Excludes::app_settings(&app_settings::not_ready(&config.root));
+        let fixed = app_settings::excludes(&config.apps, &config.root, &folder.apps);
         return Ok((fixed.clone(), fixed));
     }
+    let settings = &folder.settings;
     let list = list.map_or_else(|| patterns(settings), <[String]>::to_vec);
     let all = Excludes::new(&list)?;
     let device = Device {
@@ -180,6 +183,7 @@ impl EngineConfig {
             removable: false,
             media_store: cfg!(target_os = "android"),
             app_settings: false,
+            apps: Apps::default(),
         }
     }
 }
@@ -875,7 +879,7 @@ impl Engine {
             }
         }
         let failed = |e: ExcludeError| Stop::Status(Status::Failed(e.to_string()));
-        let (all, excludes) = exclusions(&self.config, &folder.settings, None).map_err(failed)?;
+        let (all, excludes) = exclusions(&self.config, &folder, None).map_err(failed)?;
         let (entries, unusable, left_out) = self.server_view(&all, &excludes, problems)?;
         Ok(ServerSide {
             folder,
@@ -1790,7 +1794,7 @@ pub fn preview_listed(
         }
         since = response.next;
     };
-    let (_, excludes) = exclusions(config, &folder.settings, list)
+    let (_, excludes) = exclusions(config, &folder, list)
         .map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()

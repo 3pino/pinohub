@@ -405,7 +405,7 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 
 ## アプリの設定
 
-各アプリの設定（`~/.3pino-works/` の中）を、利用者の PC の間でそろえる（Windows・Linux）。Sync の一覧に固定の項目として常にあり、デバイスごとに 1 回「開始」する。
+各アプリの設定を、利用者のデバイスの間でそろえる（Windows・Linux・Android 11 以降）。PC は `~/.3pino-works/`、Android は各アプリが共有ストレージに置くコピー（`/storage/emulated/0/.3pino-works/`。tauri-kit の `shared-settings`）が対象。Sync の一覧に固定の項目として常にあり、デバイスごとに 1 回「開始」する。
 
 | 場所 | 中身 |
 | --- | --- |
@@ -413,16 +413,18 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 | `sync-core` の `app_settings` | そろえるアプリと、中身のある設定ファイルの判定 |
 
 - **サーバー**: 利用者ごとの API `/pinohub/api/sync/private`（内容は `/pinohub/api/sync` と同じ；`HttpRemote::app_settings`）の、同期フォルダ `apps` 1 つ。原本は共有の外にある。この同期フォルダは解除できない。
-- **そろえるファイル**: `fixplor/settings.jsonc`、`offsave/settings.jsonc`、`disnans/settings.jsonc`、`disnans/drafts/<SHA-256>.json`。他はすべて対象外で、デバイスとサーバーの両方が拒否する（パスワードと鍵の `secrets/`、デバイスごとの `local/`、`cache/`、`logs/` など）。対象外の一覧は画面に出さず、変えられない。監視も対象外の変化を無視する。
-- **前の版のアプリ**: `<アプリ>/local/migration-state.json` に記録が無いアプリの分は、そろえない（Fixplor は `index-ignore`、Disnans は `settings`）。前の版は、更新のときの移行で、届いた設定を古い設定で置き換えるため。設定ファイルがある場合は「<アプリ> の更新が必要」を出す。
+- **そろえるファイル**: `fixplor/settings.jsonc`、`offsave/settings.jsonc`、`disnans/settings.jsonc`、`widfull/settings.jsonc`、`disnans/drafts/<SHA-256>.json`。他はすべて対象外で、デバイスとサーバーの両方が拒否する（パスワードと鍵の `secrets/`、デバイスごとの `local/`、`cache/`、`logs/` など）。対象外の一覧は画面に出さず、変えられない。監視も対象外の変化を無視する。
+- **Android のアプリ**: 共有ストレージにコピーを置く Fixplor と Widfull のみ（`PHONE_APPS`）。Disnans と Offsave は置かないため送受信せず、Kakiume は Android では常に対象外。
+- **サーバーが受け付けるアプリ**: 同期フォルダの `apps`。空なら `FIRST_APPS`（Fixplor・Offsave・Disnans）だけを同期する（前の版のサーバーは他を拒否するため）。
+- **前の版のアプリ**: PC は、`<アプリ>/local/migration-state.json` に記録が無いアプリの分をそろえない（Fixplor は `index-ignore`、Disnans は `settings`）。前の版は、更新のときの移行で、届いた設定を古い設定で置き換えるため。Android は記録が各アプリの内部領域にあるため、入っている版で判定する（`sync/SyncApps.kt`。Fixplor 0.1.80-beta.5、Widfull 0.0.4-beta.1 以降）。前の版は、このデバイスだけの値をコピーに書くため。入っていないアプリの分はそろえる。どちらも、更新が必要な場合は「<アプリ> の更新が必要」を出す。
 - **中身の無い設定**: JSONC のオブジェクトとして読めない設定ファイルは、送らず、置き換えない（`ProblemKind::Unreadable`）。空か、`version`・`schemaVersion`・null の値のみのファイルは送らず、サーバーの内容にする。
 - **開始**: サーバーに設定が無ければ、このデバイスの設定を送る。ある場合は、内容が違うファイルについて、サーバーの内容（初期値）かこのデバイスの内容かを選ぶ（`JoinChoice`）。置き換わる内容は版に残る。
 - **競合**: 初期値は「最新を採用」。「両方を残す」は無い（別の名前のファイルは読まれない）。
 - **削除**: 設定ファイルとフォルダの削除は送らず、サーバーのものを受け取り直す（1 台でアプリを初期化しても、全デバイスの設定は置き換わらない）。下書き（`disnans/drafts/`）の削除は送る。
-- **デバイスの記録**: `local/sync/app-settings.json`（前の版の Pinohub は読まない）。同期していた相手（サーバーのフォルダ、印）が無くなった場合やサーバーを変えた場合は、「開始」し直す。
+- **デバイスの記録**: `local/sync/app-settings.json`（前の版の Pinohub は読まない）。Android の常駐のプロセスは、この記録も同期フォルダとして数える（`SyncCore.hasFolders`）。同期していた相手（サーバーのフォルダ、印）が無くなった場合やサーバーを変えた場合は、「開始」し直す。
 - **他の同期ツール**: `.3pino-works` を同期している場合は、「開始」の画面で警告する。`.3pino-works` を手で選んで追加することはできない。
 
-試験は `crates/sync-core/tests/app_settings.rs` と、`app/src-tauri/src/sync/tests.rs`。
+試験は `crates/sync-core/tests/app_settings.rs`、`app/src-tauri/src/sync/tests.rs`、`plugins/hub` の `sync/SyncTest.kt`。
 
 ## 試験
 
