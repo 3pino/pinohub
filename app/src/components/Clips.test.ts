@@ -1,0 +1,176 @@
+// @vitest-environment jsdom
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { mount, tick, unmount } from 'svelte';
+import Clips from './Clips.svelte';
+import { native } from '../lib/native';
+import { ui } from '../lib/ui.svelte';
+import type { Clip } from '../lib/clips';
+
+vi.mock('../lib/native', () => ({
+  isAndroid: true,
+  native: { clipsList: vi.fn(), clipsUsers: vi.fn(), clipPreview: vi.fn(), clipMedia: vi.fn(), clipCopy: vi.fn(), clipSave: vi.fn() },
+}));
+vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), pushLayer: vi.fn(() => () => {}), shared: null } }));
+vi.mock('../lib/hub.svelte', () => ({ hub: { server: { state: 'connected' } } }));
+
+let screen: ReturnType<typeof mount> | undefined;
+afterEach(async () => {
+  if (screen) await unmount(screen);
+  screen = undefined;
+  document.body.innerHTML = '';
+  ui.shared = null;
+  vi.clearAllMocks();
+});
+
+const base = { fromDevice: null, mime: '', size: 5, name: '', at: Date.now(), from: 'me', fromName: 'Me', to: ['me'] };
+const clips: Clip[] = [
+  { ...base, id: '05', kind: 'text', text: '\n\nメモ\n' },
+  { ...base, id: '04', kind: 'image', name: 'photo.jpg', size: 2 * 1024 * 1024 },
+  { ...base, id: '03', kind: 'image', name: 'large.png', size: 6 * 1024 * 1024 },
+  { ...base, id: '02', kind: 'file', name: 'report.pdf', size: 2048, from: 'bob', fromName: 'Bob', to: ['me', 'bob'] },
+  { ...base, id: '01', kind: 'text', size: 100_000 },
+];
+
+async function show(list: Clip[], preview: string | null = 'data:image/png;base64,AA==', media: string | null = null) {
+  vi.mocked(native.clipMedia).mockResolvedValue(media);
+  vi.mocked(native.clipsList).mockResolvedValue({ clips: list, login: 'me' });
+  vi.mocked(native.clipsUsers).mockResolvedValue([{ login: 'bob', name: 'Bob' }]);
+  vi.mocked(native.clipPreview).mockResolvedValue(preview);
+  screen = mount(Clips, { target: document.body });
+  await vi.waitFor(() => expect(document.querySelectorAll('article')).toHaveLength(list.length));
+  await tick();
+}
+
+const cards = () => [...document.querySelectorAll('article')];
+const labels = (card: Element) => [...card.querySelectorAll('button')].map((b) => b.getAttribute('aria-label') ?? b.textContent?.trim());
+
+describe('the history cards', () => {
+  it('show the content and one line, without kind, size, direction or delete', async () => {
+    await show(clips);
+    await vi.waitFor(() => expect(cards()[1].querySelector('img')).not.toBeNull());
+    const [text, photo, large, file, long] = cards();
+    expect(text.querySelector('p')?.textContent).toBe('メモ');
+    // The image's name is on the picture
+    expect(photo.querySelector('.name')?.textContent).toBe('photo.jpg');
+    expect(labels(large)).toEqual(['表示', 'コピー', '保存']);
+    expect(file.textContent).toContain('report.pdf');
+    // Another user's name, and nothing for my own devices
+    expect(file.querySelector('.line')?.textContent).toBe('Bob・今');
+    expect(text.querySelector('.line')?.textContent).toBe('今');
+    // A text too long to come with the list
+    expect(long.textContent).toContain('テキスト');
+    const all = document.body.textContent ?? '';
+    for (const word of ['自分のデバイス', ' MB', ' KB', '画像', 'ファイル 2', '30 日', '履歴', '送る', '削除']) expect(all).not.toContain(word);
+    expect(cards().flatMap(labels)).not.toContain('削除');
+  });
+
+  it('show the name of an image which cannot be shown', async () => {
+    await show([clips[1]], null);
+    await vi.waitFor(() => expect(cards()[0].querySelector('.picture')).toBeNull());
+    expect(cards()[0].querySelector('.file')?.textContent).toContain('photo.jpg');
+  });
+
+  it('show a loader while an image is read, and read a large one on 「表示」', async () => {
+    vi.mocked(native.clipPreview).mockReturnValue(new Promise(() => {}));
+    vi.mocked(native.clipsList).mockResolvedValue({ clips: [clips[1], clips[2]], login: 'me' });
+    vi.mocked(native.clipsUsers).mockResolvedValue([]);
+    screen = mount(Clips, { target: document.body });
+    await vi.waitFor(() => expect(cards()).toHaveLength(2));
+    expect(cards()[0].querySelector('.picture .loader')).not.toBeNull();
+    expect(native.clipPreview).toHaveBeenCalledTimes(1);
+    cards()[1].querySelector<HTMLButtonElement>('.picture button')!.click();
+    await tick();
+    expect(native.clipPreview).toHaveBeenLastCalledWith('03');
+    expect(cards()[1].querySelector('.picture button')?.getAttribute('aria-busy')).toBe('true');
+  });
+
+  it('copy a clip', async () => {
+    await show([clips[0]]);
+    cards()[0].querySelector<HTMLButtonElement>('button[aria-label="コピー"]')!.click();
+    await vi.waitFor(() => expect(ui.toast).toHaveBeenCalledWith('コピーしました'));
+    expect(native.clipCopy).toHaveBeenCalledWith('05');
+  });
+
+  it('open a long text and close it again', async () => {
+    // jsdom lays nothing out: say that the closed text is cut off
+    const height = vi.spyOn(HTMLElement.prototype, 'scrollHeight', 'get').mockReturnValue(400);
+    await show([clips[0]]);
+    await tick();
+    const button = () => cards()[0].querySelector<HTMLButtonElement>('button[aria-expanded]')!;
+    expect(button().textContent).toBe('続きを読む');
+    button().click();
+    await tick();
+    expect(button().textContent).toBe('閉じる');
+    expect(cards()[0].querySelector('p')?.classList.contains('closed')).toBe(false);
+    button().click();
+    await tick();
+    expect(button().textContent).toBe('続きを読む');
+    height.mockRestore();
+  });
+
+  it('have no 「続きを読む」 for a text which fits', async () => {
+    await show([clips[0]]);
+    expect(cards()[0].querySelector('button[aria-expanded]')).toBeNull();
+  });
+});
+
+describe('a video and a PDF', () => {
+  const media: Clip[] = [
+    { ...base, id: '12', kind: 'file', name: 'movie.mp4', mime: 'video/mp4', size: 500 * 1024 * 1024 },
+    { ...base, id: '11', kind: 'file', name: 'report.PDF', size: 2048 },
+    { ...base, id: '10', kind: 'file', name: 'data.zip', mime: 'application/zip', size: 2048 },
+  ];
+
+  it('have a picture with their name on it, read a part at a time; other files have their name only', async () => {
+    await show(media, null, 'http://127.0.0.1:1234/abc');
+    await vi.waitFor(() => expect(document.querySelectorAll('button.picture')).toHaveLength(2));
+    const [movie, report, zip] = cards();
+    expect(movie.querySelector('.picture .video-thumb')).not.toBeNull();
+    expect(movie.querySelector('.name')?.textContent).toBe('movie.mp4');
+    expect(report.querySelector('.picture .pdf-thumb')).not.toBeNull();
+    expect(zip.querySelector('.picture')).toBeNull();
+    expect(native.clipMedia).toHaveBeenCalledTimes(2);
+    // Neither is downloaded for the list
+    expect(native.clipPreview).not.toHaveBeenCalled();
+  });
+
+  it('have their name only while the server gives no parts, and are not asked for one by one', async () => {
+    await show(media, null, null);
+    await vi.waitFor(() => expect(native.clipMedia).toHaveBeenCalled());
+    await tick();
+    expect(document.querySelector('.picture')).toBeNull();
+    expect(cards()[0].querySelector('.file')?.textContent).toContain('movie.mp4');
+    expect(native.clipMedia).toHaveBeenCalledTimes(1);
+  });
+
+  it('open large when pressed; back closes it, and 保存 saves', async () => {
+    vi.mocked(native.clipSave).mockResolvedValue('Download/pinohub-clip/movie.mp4');
+    await show(media.slice(0, 1), null, 'http://127.0.0.1:1234/abc');
+    await vi.waitFor(() => expect(document.querySelector('button.picture')).not.toBeNull());
+    expect(document.querySelector('.lightbox')).toBeNull();
+    document.querySelector<HTMLButtonElement>('button.picture')!.click();
+    await tick();
+    expect(document.querySelector('.lightbox video')?.getAttribute('src')).toBe('http://127.0.0.1:1234/abc');
+    expect(ui.pushLayer).toHaveBeenCalledTimes(1);
+    vi.mocked(ui.pushLayer).mock.calls[0][0]();
+    await tick();
+    expect(document.querySelector('.lightbox')).toBeNull();
+    document.querySelector<HTMLButtonElement>('button.picture')!.click();
+    await tick();
+    document.querySelector<HTMLAnchorElement>('.lightbox-download')!.click();
+    await vi.waitFor(() => expect(native.clipSave).toHaveBeenCalledWith('12'));
+  });
+});
+
+describe('what another app shared', () => {
+  it('is its text and files, without their sizes', async () => {
+    ui.shared = { text: 'https://example.com', files: [{ name: 'a.jpg', mime: 'image/jpeg', size: 2048 }] };
+    await show([]);
+    // An empty history, once read
+    await vi.waitFor(() => expect(document.body.textContent).toContain('まだありません。'));
+    const text = document.body.textContent ?? '';
+    expect(text).toContain('https://example.com');
+    expect(text).toContain('a.jpg');
+    expect(text).not.toContain('KB');
+  });
+});
