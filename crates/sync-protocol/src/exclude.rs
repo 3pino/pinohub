@@ -3,12 +3,21 @@
 //!
 //! A sync folder has one list for all devices ([`patterns`]), which starts as [`DEFAULT_EXCLUDES`]
 //! and can be edited. The sync's own folder is excluded besides it, whatever the list says.
+//!
+//! A line of the list can hold on some devices only (`android: videos/`, [`conditions`]). Such
+//! lines leave more out on those devices and nothing on the server. Read as plain gitignore, as
+//! an app or a server of before the conditions does, they match no name which is synchronised (it
+//! holds no `:` and does not start with a space).
 
 use std::fmt;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::{path, FolderSettings};
+
+/// The syntax of the conditions, for those who read and edit a list.
+pub use ::conditions;
+pub use ::conditions::{Device, Platform};
 
 /// Never synchronised, and not part of any list.
 const FIXED: &[&str] = &[path::MARKER_DIR];
@@ -56,14 +65,24 @@ pub fn patterns(settings: &FolderSettings) -> Vec<String> {
     }
 }
 
-/// The fixed exclusions and a list, and what one device leaves out besides. They are separate, so
-/// that no `!` pattern of one brings back what another excludes. A default pattern is matched
-/// without case, as Windows does.
+/// Whether a sync folder's list has lines which hold on some devices only.
+pub fn has_conditions(settings: &FolderSettings) -> bool {
+    conditions::has_conditions(&patterns(settings))
+}
+
+/// The fixed exclusions and a list, and what one device leaves out besides: by the list's lines
+/// with a condition, and by its own. They are separate, so that no `!` pattern of one brings back
+/// what another excludes. A default pattern is matched without case, as Windows does.
 #[derive(Debug, Clone)]
 pub struct Excludes {
     fixed: Gitignore,
     list: Gitignore,
+    conditional: Option<Gitignore>,
     here: Option<Gitignore>,
+}
+
+fn is_default(line: &str) -> bool {
+    DEFAULT_EXCLUDES.contains(&line)
 }
 
 /// `plain`: whether a line is matched without case.
@@ -82,19 +101,39 @@ fn build<S: AsRef<str>>(
 }
 
 impl Excludes {
-    /// The fixed exclusions and `list`.
+    /// The fixed exclusions and the lines of `list` which are for all devices. The lines with a
+    /// condition are checked too, so that no device is given a list it cannot read.
     pub fn new<S: AsRef<str>>(list: &[S]) -> Result<Self, ExcludeError> {
+        let (mut all, mut some) = (Vec::new(), Vec::new());
+        for rule in conditions::rules(list) {
+            match rule.condition {
+                None => all.push(rule.pattern),
+                Some(_) => some.push(rule.pattern),
+            }
+        }
+        build(&some, is_default)?;
         Ok(Self {
             fixed: build(FIXED, |_| true)?,
-            list: build(list, |line| DEFAULT_EXCLUDES.contains(&line))?,
+            list: build(&all, is_default)?,
+            conditional: None,
             here: None,
         })
     }
 
+    /// With the lines of `list` whose conditions hold on `device`, or cannot be told there.
+    pub fn and_conditions<S: AsRef<str>>(
+        mut self,
+        list: &[S],
+        device: &Device,
+    ) -> Result<Self, ExcludeError> {
+        let lines = conditions::resolve(list, device).here;
+        self.conditional = Some(build(&lines, is_default)?);
+        Ok(self)
+    }
+
     /// With what one device leaves out too.
     pub fn and_here<S: AsRef<str>>(mut self, lines: &[S]) -> Result<Self, ExcludeError> {
-        let plain = |line: &str| DEFAULT_EXCLUDES.contains(&line);
-        self.here = Some(build(lines, plain)?);
+        self.here = Some(build(lines, is_default)?);
         Ok(self)
     }
 
@@ -109,10 +148,15 @@ impl Excludes {
     }
 
     fn matches(&self, path: &str, is_dir: bool) -> bool {
-        [Some(&self.fixed), Some(&self.list), self.here.as_ref()]
-            .into_iter()
-            .flatten()
-            .any(|list| list.matched(path, is_dir).is_ignore())
+        [
+            Some(&self.fixed),
+            Some(&self.list),
+            self.conditional.as_ref(),
+            self.here.as_ref(),
+        ]
+        .into_iter()
+        .flatten()
+        .any(|list| list.matched(path, is_dir).is_ignore())
     }
 }
 
@@ -204,6 +248,68 @@ mod tests {
         let nothing = Excludes::of(&settings(&[], Some(&[]))).unwrap();
         assert!(!excluded(&nothing, "a.tmp"));
         assert!(excluded(&nothing, ".pino-sync/folder.json"));
+    }
+
+    const CONDITIONAL: &[&str] = &[
+        "*.tmp",
+        "android: videos/",
+        "android: /top/",
+        "not @desk: a/b",
+        "@desk: *.iso",
+        "mobile: **/deep",
+        "windows, linux:",
+        "  *.apk",
+        "  /build/",
+        "  **/out",
+        "  !keep.apk",
+    ];
+
+    const UNDER_CONDITIONS: &[&str] = &[
+        "videos/a", "top/a", "a/b", "x.iso", "d/deep", "x.apk", "build/a", "d/out",
+    ];
+
+    #[test]
+    fn lines_with_a_condition_are_for_their_devices() {
+        let list = settings(&[], Some(CONDITIONAL));
+        let all = Excludes::of(&list).unwrap();
+        for p in UNDER_CONDITIONS {
+            assert!(!excluded(&all, p), "{p}");
+        }
+        assert!(excluded(&all, "x.tmp"));
+        let on = |platform, name: &str| {
+            let device = Device {
+                platform,
+                name: Some(name.to_owned()),
+            };
+            let e = all
+                .clone()
+                .and_conditions(&patterns(&list), &device)
+                .unwrap();
+            UNDER_CONDITIONS
+                .iter()
+                .filter(|p| excluded(&e, p))
+                .copied()
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            on(Platform::Android, "phone"),
+            ["videos/a", "top/a", "a/b", "d/deep"]
+        );
+        assert_eq!(
+            on(Platform::Linux, "desk"),
+            ["x.iso", "x.apk", "build/a", "d/out"]
+        );
+    }
+
+    #[test]
+    fn read_without_conditions_they_match_nothing() {
+        // what an app or a server of before the conditions makes of the lines
+        let plain = build(CONDITIONAL, is_default).unwrap();
+        for p in UNDER_CONDITIONS.iter().chain(&["keep.apk", "d/keep.apk"]) {
+            let found = path::ancestors(p).any(|dir| plain.matched(dir, true).is_ignore())
+                || plain.matched(p, false).is_ignore();
+            assert!(!found, "{p}");
+        }
     }
 
     #[test]

@@ -21,7 +21,6 @@ use reqwest::blocking::Client;
 use super::host::{Chosen, Compare, Mounted, Options, SideRef, SyncHost};
 use super::pc::private_dirs;
 use super::remote::{lock, Server};
-use super::tree::Scope;
 use super::view::{FolderView, State};
 use super::Picked;
 
@@ -890,6 +889,48 @@ fn an_entry_of_the_history_lists_every_file() {
 }
 
 #[test]
+fn this_devices_list_moves_into_the_folders_once_that_stops_no_device() {
+    let server = Arc::new(HttpMemoryServer::new());
+    let tested: Arc<dyn TestServer> = server.clone();
+    let pc = Pc::new("NucBox", &tested.url());
+    let root = pc.root("work");
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(root.join("video").join("a.mp4"), "v").unwrap();
+    let chosen = Chosen {
+        all: None,
+        here: vec!["/video/".into()],
+    };
+    assert!(pc
+        .host()
+        .add_with(text(&root), "work", true, None, chosen)
+        .unwrap());
+    let id = pc.until("added", |f| f.state == State::UpToDate).id;
+
+    // another device's app is old, and a condition would stop it: the list stays this device's
+    server.set_outdated(&id, "phone", true);
+    pc.host()
+        .set_device_names("NucBox".into(), Some("nucbox".into()));
+    pc.host().sync_and_wait(None);
+    let lists = pc.host().excludes(Some(&id)).unwrap();
+    assert_eq!(lists.here, ["/video/"]);
+    assert_eq!(lists.all, lists.defaults);
+    assert_eq!(lists.own, None);
+    assert_eq!(lists.outdated, ["phone"]);
+
+    server.set_outdated(&id, "phone", false);
+    let lists = pc.host().excludes(Some(&id)).unwrap();
+    assert!(lists.here.is_empty());
+    assert_eq!(lists.own.as_deref(), Some("@nucbox"));
+    assert_eq!(
+        &lists.all[lists.defaults.len()..],
+        ["@nucbox:", "  /video/"]
+    );
+    pc.host().sync_and_wait(None);
+    assert!(on_server(&tested, &id).is_empty());
+    assert!(holds(&root.join("video").join("a.mp4"), "v"));
+}
+
+#[test]
 fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
@@ -915,24 +956,27 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
         [("a.md".to_owned(), "a".to_owned())]
     );
 
-    assert_eq!(pc.host().excluded(&id).unwrap(), 1);
+    assert_eq!(pc.host().excluded(&id).unwrap().files, 1);
+    // the name is not known: this device's list stays its own
     let lists = pc.host().excludes(Some(&id)).unwrap();
     assert_eq!(lists.here, ["/video/"]);
     assert_eq!(lists.all, lists.defaults);
+    assert_eq!(lists.own, None);
     let open = ["video".to_owned()];
-    let levels = pc
+    let tree = pc
         .host()
         .tree(
             Some(&id),
             None,
             &lists.all,
             &lists.here,
-            Scope::Here,
+            "self",
             &open,
             true,
         )
         .unwrap();
-    let shown: Vec<Vec<(&str, bool)>> = levels
+    let shown: Vec<Vec<(&str, bool)>> = tree
+        .levels
         .iter()
         .map(|l| {
             l.rows
@@ -953,9 +997,14 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     let mut all = lists.all.clone();
     all.push("/a.md".into());
     pc.host()
-        .set_excludes(&id, Some(all.clone()), Some(Vec::new()))
+        .set_excludes(&id, Some(all.clone()), Some(Vec::new()), &lists.all)
         .unwrap();
     assert_eq!(pc.host().excludes(Some(&id)).unwrap().all, all);
+    // a list which was changed meanwhile is not written over
+    assert!(pc
+        .host()
+        .set_excludes(&id, Some(lists.all.clone()), None, &lists.all)
+        .is_err());
     eventually("sent", || {
         on_server(&server, &id)
             .iter()

@@ -15,11 +15,11 @@ use tauri_kit::app_paths;
 
 use super::host::{
     self, Affected, ChangeFiles, ChangePage, Check, Chosen, Compare, ConflictDetail,
-    ConflictSummary, ExcludeLists, ListedFile, Options, ServerView, SideRef, SyncHost, Versions,
+    ConflictSummary, ExcludeLists, Excluded, ListedFile, Options, ServerView, SideRef, SyncHost,
+    TreeView, Versions,
 };
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
-use super::tree::{Level, Scope};
 use super::view::{ProblemView, SyncView};
 use super::{Picked, Place};
 use crate::device_name;
@@ -377,7 +377,7 @@ pub async fn sync_excludes(
 }
 
 #[tauri::command]
-pub async fn sync_excluded(sync: State<'_, SyncApp>, id: String) -> Result<u64, String> {
+pub async fn sync_excluded(sync: State<'_, SyncApp>, id: String) -> Result<Excluded, String> {
     blocking(sync, move |host| host.excluded(&id)).await
 }
 
@@ -387,8 +387,25 @@ pub async fn sync_set_excludes(
     id: String,
     all: Option<Vec<String>>,
     here: Option<Vec<String>>,
+    base: Vec<String>,
 ) -> Result<(), String> {
-    blocking(sync, move |host| host.set_excludes(&id, all, here)).await
+    blocking(sync, move |host| host.set_excludes(&id, all, here, &base)).await
+}
+
+#[tauri::command]
+pub fn sync_turn(
+    list: Vec<String>,
+    condition: String,
+    path: String,
+    dir: bool,
+    excluded: bool,
+) -> Result<Vec<String>, String> {
+    host::turn(&list, &condition, &path, dir, excluded)
+}
+
+#[tauri::command]
+pub fn sync_check_list(list: Vec<String>) -> Vec<String> {
+    host::mistakes(&list)
 }
 
 #[tauri::command]
@@ -399,10 +416,10 @@ pub async fn sync_tree(
     root: Option<String>,
     all: Vec<String>,
     here: Vec<String>,
-    scope: Scope,
+    selection: String,
     open: Vec<String>,
     fresh: bool,
-) -> Result<Vec<Level>, String> {
+) -> Result<TreeView, String> {
     if let Some(root) = &root {
         sync.picked.check(root)?;
     }
@@ -412,7 +429,7 @@ pub async fn sync_tree(
             root.as_deref(),
             &all,
             &here,
-            scope,
+            &selection,
             &open,
             fresh,
         )

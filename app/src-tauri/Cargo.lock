@@ -611,6 +611,11 @@ dependencies = [
 ]
 
 [[package]]
+name = "conditions"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?rev=4081a4d51536ea47d53cf15e402aec797131bae7#4081a4d51536ea47d53cf15e402aec797131bae7"
+
+[[package]]
 name = "const-oid"
 version = "0.10.3"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -3536,6 +3541,7 @@ dependencies = [
 name = "pinohub-sync-protocol"
 version = "0.3.20-beta.3"
 dependencies = [
+ "conditions",
  "ignore",
  "serde",
  "sha2 0.10.9",

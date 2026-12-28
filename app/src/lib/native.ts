@@ -6,9 +6,9 @@ import type {
   ConflictDetail,
   ConflictPolicy,
   ConflictSummary,
-  ExcludeLevel,
+  Excluded,
   ExcludeLists,
-  ExcludeScope,
+  ExcludeTree,
   JoinChoice,
   Place,
   RevertMode,
@@ -527,21 +527,26 @@ export const native = {
   syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
   /** The lists of what is not synchronised; `id` null: of a folder which is new. */
   syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
-  /** How many files a folder of this device does not synchronise. */
-  syncExcluded: (id: string) => syncCall<number>('sync_excluded', { id }),
-  /** null: that list stays. */
-  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null) =>
-    syncCall<void>('sync_set_excludes', { id, all, here }),
+  /** What a folder of this device does not synchronise. */
+  syncExcluded: (id: string) => syncCall<Excluded>('sync_excluded', { id }),
+  /** null: that list stays. `base`: the folder's list as it was shown. */
+  syncSetExcludes: (id: string, all: string[] | null, here: string[] | null, base: string[]) =>
+    syncCall<void>('sync_set_excludes', { id, all, here, base }),
+  /** `list` with a file or folder turned round (`excluded` now) under `condition` ("": all devices). */
+  syncTurn: (list: string[], condition: string, path: string, dir: boolean, excluded: boolean) =>
+    syncCall<string[]>('sync_turn', { list, condition, path, dir, excluded }),
+  /** The mistakes of a list, by line. */
+  syncCheckList: (list: string[]) => syncCall<string[]>('sync_check_list', { list }),
   /** The files of a folder, for the folders `open` besides the top; `root`: the one of a folder being added. */
   syncTree: (of: {
     id: string | null;
     root: string | null;
     all: string[];
     here: string[];
-    scope: ExcludeScope;
+    selection: string;
     open: string[];
     fresh: boolean;
-  }) => syncCall<ExcludeLevel[]>('sync_tree', of),
+  }) => syncCall<ExcludeTree>('sync_tree', of),
   syncOpen: (id: string) => (isAndroid ? invoke<void>('plugin:hub|sync_open', { id }) : invoke<void>('sync_open', { id })),
   /** null: every folder. */
   syncNow: (id: string | null) => syncCall<void>('sync_now', { id }),

@@ -65,11 +65,13 @@ CREATE TABLE IF NOT EXISTS cache (path TEXT PRIMARY KEY, size INTEGER NOT NULL, 
 CREATE TABLE IF NOT EXISTS intent (path TEXT PRIMARY KEY, hash TEXT NOT NULL, seen TEXT);
 CREATE TABLE IF NOT EXISTS kept (path TEXT PRIMARY KEY);
 CREATE TABLE IF NOT EXISTS undo (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
+CREATE TABLE IF NOT EXISTS excluded (path TEXT PRIMARY KEY, entry TEXT NOT NULL);
 ";
 
 /// Everything which says what was in common with the server, and what was decided on that ground.
 const FORGET: &str = "
     DELETE FROM base; DELETE FROM remote; DELETE FROM intent; DELETE FROM kept; DELETE FROM undo;
+    DELETE FROM excluded;
     DELETE FROM meta WHERE key IN
         ('cursor', 'head', 'pending', 'approved', 'joined', 'rolled_back', 'applied');
 ";
@@ -370,6 +372,35 @@ impl Db {
     pub fn remove_kept(&self, path: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM kept WHERE path = ?1", [path])?;
+        Ok(())
+    }
+
+    /// The files which were left out and are not compared since, by path: what both sides had when
+    /// each was left out, or None where they never had agreed.
+    pub fn excluded(&self) -> Result<BTreeMap<String, Option<BaseEntry>>> {
+        self.entries("excluded")
+    }
+
+    pub fn set_excluded(&self, path: &str, had: &BaseEntry) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR REPLACE INTO excluded (path, entry) VALUES (?1, ?2)",
+            [path, &to_json(&Some(had))?],
+        )?;
+        Ok(())
+    }
+
+    /// For a path without a record: what was had of it stays.
+    pub fn add_excluded(&self, path: &str) -> Result<()> {
+        self.conn.execute(
+            "INSERT OR IGNORE INTO excluded (path, entry) VALUES (?1, 'null')",
+            [path],
+        )?;
+        Ok(())
+    }
+
+    pub fn remove_excluded(&self, path: &str) -> Result<()> {
+        self.conn
+            .execute("DELETE FROM excluded WHERE path = ?1", [path])?;
         Ok(())
     }
 

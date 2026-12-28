@@ -19,6 +19,11 @@ export function devices(selfName: string, selfIp: string, selfDns: string, peers
   return [...self, ...peers.map((p) => ({ name: shortName(p.dns ?? '', p.name), ip: p.ip, dns: p.dns ?? '', online: p.online, path: p.path, self: false, os: p.os ?? '' }))];
 }
 
+/** The names of the tailnet's devices, this one's among them, as the conditions of an exclude list write them. */
+export function tailnetNames(selfDns: string, peers: Peer[]): string[] {
+  return [selfDns, ...peers.map((p) => p.dns ?? '')].map((dns) => dns.split('.')[0]).filter(Boolean);
+}
+
 /** The name a device is shown by: its name on the tailnet (the MagicDNS short name); the host's while it has none. */
 export function shortName(dns: string, host: string): string {
   return dns.split('.')[0] || host;

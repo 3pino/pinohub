@@ -270,6 +270,11 @@ impl HttpMemoryServer {
     pub fn start() -> Arc<dyn TestServer> {
         Arc::new(Self::new())
     }
+
+    /// A device of the folder whose app is of before the conditions; false: it is updated.
+    pub fn set_outdated(&self, folder: &str, device: &str, outdated: bool) {
+        self.memory.set_outdated(folder, device, outdated);
+    }
 }
 
 impl Default for HttpMemoryServer {

@@ -413,7 +413,13 @@ fn run(server: Arc<dyn TestServer>, seed: u64) {
                 };
                 world
                     .remote
-                    .update_folder(&rig.folder, &UpdateFolder { settings })
+                    .update_folder(
+                        &rig.folder,
+                        &UpdateFolder {
+                            settings,
+                            base: None,
+                        },
+                    )
                     .expect("settings");
             }
             _ => {
