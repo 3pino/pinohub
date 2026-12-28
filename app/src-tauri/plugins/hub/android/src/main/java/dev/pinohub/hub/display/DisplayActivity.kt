@@ -109,6 +109,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         spin(true)
         setContentView(root)
         hideBars()
+        preferRefresh()
         port = intent.getIntExtra(EXTRA_PORT, 0)
     }
 
@@ -401,14 +402,18 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("DEPRECATION")
     private fun screen(): Display? = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
 
-    /** Asks for the screen's highest refresh rate in its resolution ([highest]), or lets Android choose. */
-    private fun preferRefresh(highest: Boolean) {
+    /**
+     * Asks for the rate the extra screen is shown at ([DisplayRefresh]) in the screen's resolution, or for the
+     * fastest one ([highest]). The wish is this window's: it holds while this screen is in front and ends with it.
+     */
+    private fun preferRefresh(highest: Boolean = false) {
         val screen = screen() ?: return
         val now = screen.mode
-        val best = screen.supportedModes
+        val modes = screen.supportedModes
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
-            .maxByOrNull { it.refreshRate }
-        val wanted = if (highest) best?.modeId ?: 0 else 0
+        val rates = modes.map { it.refreshRate }
+        val chosen = if (highest) DisplayRefresh.fastest(rates) else DisplayRefresh.choose(rates)
+        val wanted = modes.getOrNull(chosen)?.modeId ?: return
         val attributes = window.attributes
         if (attributes.preferredDisplayModeId != wanted) {
             attributes.preferredDisplayModeId = wanted
@@ -623,12 +628,13 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 val description = "${made.describe()}, low latency keys taken ${made.tookKeys}"
                 AppLog.i(TAG, description, change = true)
                 send(DisplayProtocol.info(description))
-                if (measuring != null) {
-                    // The screen takes a moment to change its rate
-                    activity.root.postDelayed({
-                        send(DisplayProtocol.info("at flags ${measuring.flags}: the screen runs at ${activity.screen()?.refreshRate?.toInt()} Hz"))
-                    }, 1000)
-                }
+                // For the logs: the screen takes a moment to change its rate
+                val of = measuring?.let { "at flags ${it.flags}: " }.orEmpty()
+                activity.root.postDelayed({
+                    val line = "${of}the screen runs at ${activity.screen()?.refreshRate?.let { Math.round(it) }} Hz"
+                    AppLog.i(TAG, line, change = true)
+                    send(DisplayProtocol.info(line))
+                }, 1000)
             }
         }
 

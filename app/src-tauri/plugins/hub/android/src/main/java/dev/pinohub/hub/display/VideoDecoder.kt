@@ -12,8 +12,9 @@ import java.util.concurrent.atomic.AtomicInteger
 
 /**
  * An H.264 decoder that draws on [surface] as soon as a picture is ready (no waiting for the picture's time:
- * the extra screen is worth more when it is quick). [feed] takes one access unit; a second thread hands the
- * decoded pictures to the surface. [onFirstPicture] is called (on the thread that hands them over) once the first
+ * the extra screen is worth more when it is quick; of pictures that are ready before the screen's next refresh,
+ * only the newest is shown). [feed] takes one access unit; a second thread hands the decoded pictures to the
+ * surface. [onFirstPicture] is called (on the thread that hands them over) once the first
  * picture has been drawn.
  *
  * [lowLatencyKeys] asks for the chips' own low-latency modes; a decoder that refuses them is made without (one that
@@ -141,8 +142,15 @@ class VideoDecoder(
                     val picture = info.size != 0
                     val out = System.nanoTime()
                     if (picture) records?.output(info.presentationTimeUs, out, fed.get() - drawnCount.get() - 1)
-                    codec.releaseOutputBuffer(index, true)
-                    if (picture) drawnCount.incrementAndGet()
+                    if (picture) {
+                        // Asked for now: Android leaves out the older of two pictures that are due before one
+                        // refresh of the screen. With the picture's own time (`true`), which is far from the
+                        // clock's, it shows every one, and a burst stays as a queue that keeps the screen behind
+                        codec.releaseOutputBuffer(index, out)
+                        drawnCount.incrementAndGet()
+                    } else {
+                        codec.releaseOutputBuffer(index, false)
+                    }
                     if (picture && !drawn) {
                         drawn = true
                         firstMs = (System.nanoTime() - made) / 1_000_000
