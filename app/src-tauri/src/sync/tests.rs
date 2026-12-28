@@ -26,8 +26,8 @@ use super::view::{FolderView, State};
 use super::Picked;
 
 /// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
-/// go on.
-struct Address(Mutex<String>, Mutex<()>, AtomicUsize);
+/// go on. The last: the PC's id.
+struct Address(Mutex<String>, Mutex<()>, AtomicUsize, &'static str);
 
 impl Server for Address {
     fn url(&self) -> String {
@@ -42,7 +42,7 @@ impl Server for Address {
             .map_err(|e| e.to_string())
     }
     fn device_id(&self) -> String {
-        "test-pc".into()
+        self.3.into()
     }
 }
 
@@ -67,6 +67,7 @@ impl Pc {
                 Mutex::new(server.to_owned()),
                 Mutex::default(),
                 AtomicUsize::default(),
+                name,
             )),
             held: Arc::default(),
             card: None,
@@ -1045,6 +1046,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
             Mutex::new(server.url()),
             Mutex::default(),
             AtomicUsize::default(),
+            "NucBox",
         )),
         device: "NucBox".into(),
         tailnet_name: None,

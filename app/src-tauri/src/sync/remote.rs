@@ -270,6 +270,10 @@ impl Remote for LinkRemote {
     fn leave_folder(&self, folder: &str) -> Result<(), RemoteError> {
         self.send(|r| r.leave_folder(folder))
     }
+
+    fn device_id(&self) -> String {
+        self.server.device_id()
+    }
 }
 
 /// A sync folder which is not registered yet, for the counts before it is added: the server's side is empty.
@@ -363,5 +367,8 @@ impl Remote for NewFolder {
     }
     fn leave_folder(&self, _: &str) -> Result<(), RemoteError> {
         Err(RemoteError::NotFound)
+    }
+    fn device_id(&self) -> String {
+        String::new()
     }
 }

@@ -109,10 +109,11 @@ pub(crate) struct Who {
     pub this_device: bool,
 }
 
-pub(crate) fn who(author: &Author, device: &str) -> Who {
+/// [me]: this device's Pinohub id (a name says nothing about which device it was).
+pub(crate) fn who(author: &Author, me: &str) -> Who {
     let share = author.via == Via::Share;
     Who {
-        this_device: !share && author.device == device,
+        this_device: !share && author.device_id == me,
         device: if share {
             String::new()
         } else {

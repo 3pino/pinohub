@@ -45,9 +45,11 @@ fn refuse(status: u16, code: &str) -> RemoteError {
     }
 }
 
+/// This server knows a device by one string: its id, and its name unless a commit names another.
 fn author(device: &str, via: Via) -> Author {
     Author {
         device: device.to_owned(),
+        device_id: device.to_owned(),
         user: String::new(),
         via,
     }
@@ -705,7 +707,7 @@ impl State {
         })
     }
 
-    fn apply(&mut self, id: &str, device: &str, op: &Op) -> RemoteResult<OpResult> {
+    fn apply(&mut self, id: &str, by: &Author, op: &Op) -> RemoteResult<OpResult> {
         let content = match op {
             Op::Put { content, .. } | Op::Archive { content, .. } => self.content(content),
             _ => None,
@@ -730,7 +732,7 @@ impl State {
         {
             return Ok(rejected(code::NAME_TAKEN));
         }
-        let by = author(device, Via::Device);
+        let by = by.clone();
         let entry = folder.entries.get(path).cloned();
         let stale = || OpResult::Stale {
             current: entry.clone().filter(Entry::is_live),
@@ -1150,12 +1152,15 @@ impl Remote for MemoryRemote {
                 });
             }
         }
-        let by = author(&request.device, Via::Device);
-        folder.begin(ChangeKind::Sync, &self.device, by);
+        let by = Author {
+            device_id: self.device.clone(),
+            ..author(&request.device, Via::Device)
+        };
+        folder.begin(ChangeKind::Sync, &self.device, by.clone());
         let results = request
             .ops
             .iter()
-            .map(|op| state.apply(id, &request.device, op))
+            .map(|op| state.apply(id, &by, op))
             .collect::<RemoteResult<Vec<_>>>()?;
         Ok(CommitResponse {
             results,
@@ -1452,5 +1457,9 @@ impl Remote for MemoryRemote {
         let mut state = lock(&self.state);
         state.folder(id)?.devices.remove(&self.device);
         Ok(())
+    }
+
+    fn device_id(&self) -> String {
+        self.device.clone()
     }
 }

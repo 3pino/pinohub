@@ -572,6 +572,9 @@ impl Remote for Wrapped {
     fn leave_folder(&self, folder: &str) -> RemoteResult<()> {
         self.inner.leave_folder(folder)
     }
+    fn device_id(&self) -> String {
+        self.inner.device_id()
+    }
 }
 
 /// What a child process of [`scenarios::killed_at_every_step`] is told.
