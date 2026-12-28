@@ -108,7 +108,7 @@ checksum = "4e7648175b45a9a48536d676f68d918270699102aa8dab5496df06904c914600"
 [[package]]
 name = "conditions"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?rev=4081a4d51536ea47d53cf15e402aec797131bae7#4081a4d51536ea47d53cf15e402aec797131bae7"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.20.0#c37c8000ee9b36f4a9757b56efb42e0ee103966f"
 
 [[package]]
 name = "cpufeatures"
@@ -760,7 +760,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.20-beta.5"
+version = "0.3.20-beta.6"
 dependencies = [
  "app-paths",
  "jiff",
@@ -778,7 +778,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.20-beta.5"
+version = "0.3.20-beta.6"
 dependencies = [
  "conditions",
  "ignore",
