@@ -10,7 +10,7 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
-  import { outdatedText, type AppSettingsCheck, type JoinChoice } from '../../lib/sync';
+  import { outdatedTexts, type AppSettingsCheck, type JoinChoice } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncFiles from './SyncFiles.svelte';
@@ -24,7 +24,7 @@
   let starting = $state(false);
   let error = $state<string | null>(null);
 
-  const outdated = $derived(outdatedText(check?.outdated));
+  const outdated = $derived(outdatedTexts(check?.outdated));
 
   async function count() {
     check = null;
@@ -101,9 +101,9 @@
         <dd>{check.upload.toLocaleString()} 件</dd>
       {/if}
     </dl>
-    {#if outdated}
-      <StatusLine kind="warn" icon={TriangleAlert}>{outdated}</StatusLine>
-    {/if}
+    {#each outdated as text (text)}
+      <StatusLine kind="warn" icon={TriangleAlert}>{text}</StatusLine>
+    {/each}
     {#if check.tools.length > 0}
       <StatusLine kind="warn" icon={TriangleAlert}>{check.tools.join('、')} が同期しているフォルダです</StatusLine>
     {/if}

@@ -10,15 +10,15 @@ use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 
 use pinohub_sync_protocol::api::{
-    self, code, ChangesQuery, ConflictList, ErrorBody, FolderList, MissingRequest, MissingResponse,
-    ShareEntries,
+    self, code, ChangesQuery, ConflictList, ErrorBody, FolderList, JournalQuery, MissingRequest,
+    MissingResponse, ShareEntries,
 };
 use serde::de::DeserializeOwned;
 use serde::Serialize;
 
 use super::memory::MemoryServer;
 use super::TestServer;
-use crate::remote::{Remote, RemoteError, RemoteResult};
+use crate::remote::{JournalPart, Remote, RemoteError, RemoteResult};
 use crate::HttpRemote;
 
 pub struct HttpMemoryServer {
@@ -166,6 +166,39 @@ fn route(
     }
 }
 
+/// `GET` or `POST /folders/{id}/journal`.
+fn journal(
+    remote: &impl Remote,
+    method: &str,
+    target: &str,
+    content: Vec<u8>,
+) -> RemoteResult<JournalPart> {
+    let url = reqwest::Url::parse(&format!("http://server{target}")).map_err(bad_request)?;
+    let rest = url
+        .path()
+        .strip_prefix(api::APP_SETTINGS_BASE)
+        .or_else(|| url.path().strip_prefix(api::BASE))
+        .ok_or(RemoteError::NotFound)?;
+    let parts: Vec<&str> = rest.trim_matches('/').split('/').collect();
+    let value = |name: &str| {
+        url.query_pairs()
+            .find(|(k, _)| k == name)
+            .map(|(_, v)| v.into_owned())
+    };
+    let query = JournalQuery {
+        path: value("path").ok_or_else(|| bad_request("path"))?,
+        from: value("from")
+            .and_then(|from| from.parse().ok())
+            .ok_or_else(|| bad_request("from"))?,
+        last: value("last").unwrap_or_default(),
+    };
+    match (method, parts.as_slice()) {
+        ("GET", ["folders", id, "journal"]) => remote.journal(id, &query),
+        ("POST", ["folders", id, "journal"]) => remote.append_journal(id, &query, content),
+        _ => Err(RemoteError::NotFound),
+    }
+}
+
 struct Request {
     method: String,
     target: String,
@@ -226,13 +259,22 @@ fn serve(memory: &MemoryServer, app_settings: &MemoryServer, stream: TcpStream) 
             memory
         };
         let remote = served.connect(&request.device);
-        let (status, body) = if request.protocol == api::PROTOCOL_VERSION.to_string() {
-            route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error)
-        } else {
+        let mut headers = String::new();
+        let (status, body) = if request.protocol != api::PROTOCOL_VERSION.to_string() {
             error(RemoteError::UpgradeRequired)
+        } else if request.target.contains("/journal?") {
+            match journal(&remote, &request.method, &request.target, request.body) {
+                Ok(part) => {
+                    headers = format!("{}: {}\r\n", api::JOURNAL_FROM_HEADER, part.from);
+                    (200, part.bytes)
+                }
+                Err(e) => error(e),
+            }
+        } else {
+            route(&remote, &request.method, &request.target, request.body).unwrap_or_else(error)
         };
         let head = format!(
-            "HTTP/1.1 {status} -\r\ncontent-length: {}\r\n\r\n",
+            "HTTP/1.1 {status} -\r\ncontent-length: {}\r\n{headers}\r\n",
             body.len()
         );
         // in one write: a second one would wait for the client's delayed acknowledgement

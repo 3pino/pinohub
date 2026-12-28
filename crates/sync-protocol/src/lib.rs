@@ -6,6 +6,7 @@ pub mod app_settings;
 pub mod exclude;
 pub mod hash;
 pub mod history;
+pub mod lines;
 pub mod path;
 pub mod rules;
 mod types;

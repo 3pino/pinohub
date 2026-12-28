@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use pinohub_sync_protocol::api::{
     self, code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest,
-    CommitResponse, ConflictList, CreateFolder, DeviceReport, ErrorBody, FolderList,
+    CommitResponse, ConflictList, CreateFolder, DeviceReport, ErrorBody, FolderList, JournalQuery,
     MissingRequest, MissingResponse, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
     RevertResponse, ShareEntries, UpdateFolder, VersionList,
 };
@@ -14,7 +14,7 @@ use reqwest::blocking::{Body, Client, RequestBuilder, Response};
 use reqwest::{Method, StatusCode};
 use serde::de::DeserializeOwned;
 
-use crate::remote::{Remote, RemoteError, RemoteResult};
+use crate::remote::{JournalPart, Remote, RemoteError, RemoteResult};
 
 /// For a request without content.
 const TIMEOUT: Duration = Duration::from_secs(120);
@@ -78,6 +78,22 @@ fn json<T: DeserializeOwned>(request: RequestBuilder) -> RemoteResult<T> {
         code: "bad_response".into(),
         message: e.to_string(),
     })
+}
+
+fn journal_part(request: RequestBuilder) -> RemoteResult<JournalPart> {
+    let response = send(request)?;
+    let from = response
+        .headers()
+        .get(api::JOURNAL_FROM_HEADER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| value.parse().ok())
+        .ok_or_else(|| RemoteError::Api {
+            status: 200,
+            code: "bad_response".into(),
+            message: "the answer does not say where the lines begin".into(),
+        })?;
+    let bytes = response.bytes().map_err(offline)?.to_vec();
+    Ok(JournalPart { from, bytes })
 }
 
 impl HttpRemote {
@@ -171,6 +187,28 @@ impl Remote for HttpRemote {
                 .timeout(DOWNLOAD_TIMEOUT),
         )?;
         response.copy_to(into).map(drop).map_err(offline)
+    }
+
+    fn journal(&self, folder: &str, query: &JournalQuery) -> RemoteResult<JournalPart> {
+        journal_part(
+            self.folder(Method::GET, folder, "/journal")
+                .query(query)
+                .timeout(DOWNLOAD_TIMEOUT),
+        )
+    }
+
+    fn append_journal(
+        &self,
+        folder: &str,
+        query: &JournalQuery,
+        lines: Vec<u8>,
+    ) -> RemoteResult<JournalPart> {
+        journal_part(
+            self.folder(Method::POST, folder, "/journal")
+                .query(query)
+                .timeout(DOWNLOAD_TIMEOUT)
+                .body(lines),
+        )
     }
 
     fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse> {

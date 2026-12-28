@@ -435,11 +435,18 @@ export const stateText = (state: SyncState, appSettings = false) =>
 export const startsAgain = (folder: SyncFolder) =>
   !!folder.appSettings && ['local_missing', 'remote_missing', 'server_changed'].includes(folder.state);
 
-const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans', widfull: 'Widfull' };
+const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans', widfull: 'Widfull', kakiume: 'Kakiume' };
 
-/** 「Fixplor の更新が必要」; null: every app is synchronised. */
-export const outdatedText = (apps: string[] | undefined) =>
-  apps?.length ? `${apps.map((app) => APP_NAMES[app] ?? app).join('・')} の更新が必要` : null;
+/** `kakiume-layout`: its files have not moved yet, which it does when opened after signing in anew. */
+const UNMOVED_TEXT: Record<string, string> = { 'kakiume-layout': 'サインインし直して Kakiume を開くと同期開始' };
+
+/** What is left alone here: 「Fixplor の更新が必要」, and what starts the synchronisation of one which has not moved its
+ * files. Empty: every app is synchronised. */
+export function outdatedTexts(apps: string[] | undefined): string[] {
+  const older = (apps ?? []).filter((app) => !UNMOVED_TEXT[app]).map((app) => APP_NAMES[app] ?? app);
+  const unmoved = (apps ?? []).flatMap((app) => UNMOVED_TEXT[app] ?? []);
+  return [...(older.length ? [`${older.join('・')} の更新が必要`] : []), ...unmoved];
+}
 
 export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
 
@@ -450,7 +457,7 @@ export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
   if (stopped(folder.state)) return { text: stateText(folder.state, folder.appSettings), tone: 'warn' };
   if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
-  const outdated = outdatedText(folder.outdated);
+  const [outdated] = outdatedTexts(folder.outdated);
   if (outdated && folder.state === 'up_to_date') return { text: outdated, tone: 'warn' };
   if (folder.state === 'syncing') {
     return { text: folder.transferred > 0 ? `同期中 ${folder.transferred} 件` : '同期中', tone: 'busy' };

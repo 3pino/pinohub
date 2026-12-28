@@ -404,6 +404,29 @@ impl Db {
         Ok(())
     }
 
+    /// Forgets what both sides had of everything below a folder, its journals included, so that it is compared as on a
+    /// device which joins. What the server has is still known.
+    pub fn forget_below(&self, folder: &str) -> Result<()> {
+        // '0' is the character after '/'
+        const BELOW: &str = "(path = ?1 OR (path >= ?1 || '/' AND path < ?1 || '0'))";
+        self.batch(|db| {
+            for table in ["base", "intent", "kept", "undo"] {
+                db.conn
+                    .execute(&format!("DELETE FROM {table} WHERE {BELOW}"), [folder])?;
+            }
+            // one without a record says nothing of what was had
+            db.conn.execute(
+                &format!("DELETE FROM excluded WHERE {BELOW} AND entry != 'null'"),
+                [folder],
+            )?;
+            db.conn.execute(
+                "DELETE FROM meta WHERE key >= 'journal:' || ?1 || '/' AND key < 'journal:' || ?1 || '0'",
+                [folder],
+            )?;
+            Ok(())
+        })
+    }
+
     /// What "undo" still has to do, by path.
     pub fn undo<T: serde::de::DeserializeOwned>(&self) -> Result<BTreeMap<String, T>> {
         self.entries("undo")

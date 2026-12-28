@@ -18,8 +18,8 @@ use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
     ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
-    CreateFolder, DeviceReport, OpResult, PendingRequest, ResolveRequest, RestoreRequest,
-    RevertRequest, RevertResponse, UpdateFolder, VersionList,
+    CreateFolder, DeviceReport, JournalQuery, OpResult, PendingRequest, ResolveRequest,
+    RestoreRequest, RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::{Excludes, Platform};
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
@@ -35,7 +35,7 @@ pub fn as_on_windows() -> impl Drop {
     crate::fsutil::as_windows::begin()
 }
 
-use crate::remote::{Remote, RemoteResult};
+use crate::remote::{JournalPart, Remote, RemoteResult};
 use crate::{Apps, Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
 
 /// A server the scenarios run against.
@@ -563,6 +563,21 @@ impl Remote for Wrapped {
             return Err(crate::RemoteError::Offline("the answer was lost".into()));
         }
         Ok(response)
+    }
+    fn journal(&self, folder: &str, query: &JournalQuery) -> RemoteResult<JournalPart> {
+        self.inner.journal(folder, query)
+    }
+    fn append_journal(
+        &self,
+        folder: &str,
+        query: &JournalQuery,
+        lines: Vec<u8>,
+    ) -> RemoteResult<JournalPart> {
+        let part = self.inner.append_journal(folder, query, lines)?;
+        if self.lose_answers {
+            return Err(crate::RemoteError::Offline("the answer was lost".into()));
+        }
+        Ok(part)
     }
     fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>> {
         self.inner.conflicts(folder)

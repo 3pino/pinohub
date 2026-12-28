@@ -8,14 +8,14 @@ use std::time::Duration;
 
 use pinohub_sync_core::protocol::api::{
     code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
-    CreateFolder, DeviceReport, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
-    RevertResponse, UpdateFolder, VersionList,
+    CreateFolder, DeviceReport, JournalQuery, PendingRequest, ResolveRequest, RestoreRequest,
+    RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_core::protocol::{
     app_settings, Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareEntry, ShareSummary,
     Version,
 };
-use pinohub_sync_core::{HttpRemote, Remote, RemoteError};
+use pinohub_sync_core::{HttpRemote, JournalPart, Remote, RemoteError};
 use reqwest::blocking::Client;
 
 pub(crate) trait Server: Send + Sync + 'static {
@@ -211,6 +211,19 @@ impl Remote for LinkRemote {
         self.call(|r| r.download(folder, hash, into))
     }
 
+    fn journal(&self, folder: &str, query: &JournalQuery) -> Result<JournalPart, RemoteError> {
+        self.call(|r| r.journal(folder, query))
+    }
+
+    fn append_journal(
+        &self,
+        folder: &str,
+        query: &JournalQuery,
+        lines: Vec<u8>,
+    ) -> Result<JournalPart, RemoteError> {
+        self.call(|r| r.append_journal(folder, query, lines))
+    }
+
     fn commit(&self, folder: &str, request: &CommitRequest) -> Result<CommitResponse, RemoteError> {
         self.call(|r| r.commit(folder, request))
     }
@@ -344,6 +357,17 @@ impl Remote for NewFolder {
         Err(RemoteError::NotFound)
     }
     fn commit(&self, _: &str, _: &CommitRequest) -> Result<CommitResponse, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn journal(&self, _: &str, _: &JournalQuery) -> Result<JournalPart, RemoteError> {
+        Err(RemoteError::NotFound)
+    }
+    fn append_journal(
+        &self,
+        _: &str,
+        _: &JournalQuery,
+        _: Vec<u8>,
+    ) -> Result<JournalPart, RemoteError> {
         Err(RemoteError::NotFound)
     }
     fn conflicts(&self, _: &str) -> Result<Vec<Conflict>, RemoteError> {

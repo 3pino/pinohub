@@ -33,7 +33,7 @@ pub use engine::{
 #[cfg(feature = "http")]
 pub use http::HttpRemote;
 pub use pinohub_sync_protocol as protocol;
-pub use remote::{Remote, RemoteError};
+pub use remote::{JournalPart, Remote, RemoteError};
 pub use runner::{Runner, Triggers};
 pub use scan::{Problem, ProblemKind};
 
@@ -58,6 +58,8 @@ pub enum Step<'a> {
     /// A name is about to change its case.
     Renaming(&'a str),
     Recording(&'a str),
+    /// The server has answered for a journal, and this device's file has not been appended to yet.
+    Journal(&'a str),
     /// Content was taken away from a path (it went to the trash).
     Removed {
         path: &'a str,

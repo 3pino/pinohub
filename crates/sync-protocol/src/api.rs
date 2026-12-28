@@ -23,8 +23,23 @@ pub const PROTOCOL_VERSION: u32 = 1;
 /// some ([`crate::exclude::has_conditions`]) is refused with `upgrade_required` to one which does
 /// not send it: it would send and receive what is left out on it.
 pub const CONDITIONS_HEADER: &str = "x-pino-sync-conditions";
-/// The largest commit request the server has to accept.
+/// The largest commit request the server has to accept. A part of a journal is no larger either.
 pub const MAX_COMMIT_BYTES: usize = 32 * 1024 * 1024;
+/// Where the bytes of the answer to [`JournalQuery`] begin in the journal.
+pub const JOURNAL_FROM_HEADER: &str = "x-pino-journal-from";
+
+/// `POST /folders/{id}/journal`: the body is lines which the server adds to the journal, those it lacks; the answer's
+/// body is the journal from `from`, where the device had read it, with them. A journal of 「アプリの設定」
+/// ([`crate::app_settings::JOURNALS`]) has no versions, conflicts or history.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct JournalQuery {
+    pub path: String,
+    pub from: u64,
+    /// The hash of the line which ends at `from`: a journal which does not have it there (the server went back)
+    /// is answered from the start ([`crate::lines::resume`]).
+    #[serde(default)]
+    pub last: String,
+}
 /// The push which tells devices that a sync folder changed: this `app`, [`Notice`] as `data`.
 pub const PUSH_APP: &str = "pinohub";
 /// How long the server keeps such a push for a device which is away.
@@ -234,6 +249,13 @@ pub enum OpResult {
     /// The content is kept in the history; `current` is newer (`latest` policy).
     Superseded {
         current: Entry,
+    },
+    /// Both sides had changed a list of lines ([`crate::app_settings::is_merged`]): `current` has the lines of both.
+    /// The content which was sent is the version `kept`, on which later changes of the device are based until it has
+    /// `current`.
+    Merged {
+        current: Entry,
+        kept: String,
     },
     /// Not applied: the path is no longer as the operation expects.
     Stale {
