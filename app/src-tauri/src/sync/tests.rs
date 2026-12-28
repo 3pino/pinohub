@@ -1312,7 +1312,7 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     assert!(second.host().remove_all(&id).is_err());
     assert!(second
         .host()
-        .set_excludes(&id, Some(Vec::new()), None)
+        .set_excludes(&id, Some(Vec::new()), None, &[])
         .is_err());
 
     // what was replaced is a version of the file, and can be put back
