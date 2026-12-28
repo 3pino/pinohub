@@ -36,11 +36,13 @@ cp "$(command -v kwin_wayland)" "$state/kwin_wayland"
 # What the package's pinohub-app.desktop asks of KWin, for this binary
 printf '[Desktop Entry]\nType=Application\nName=pinohub\nExec=%s\nNoDisplay=true\nX-KDE-Wayland-Interfaces=zkde_screencast_unstable_v1,org_kde_kwin_fake_input\n' \
   "$app" >"$state/data/applications/pinohub-app.desktop"
+# No pen tablet and no password dialog from here: what would make them is covered, where it is there
+set --
+[ ! -e /dev/uinput ] || set -- "$@" --ro-bind "$state/blocked" /dev/uinput
+[ ! -e /usr/bin/pkexec ] || set -- "$@" --ro-bind "$state/pkexec" /usr/bin/pkexec
 status=0
 bwrap --dev-bind / / --unshare-pid --proc /proc --unshare-net --die-with-parent \
-  --tmpfs /run/user --tmpfs /run/dbus \
-  --ro-bind "$state/blocked" /dev/uinput \
-  --ro-bind "$state/pkexec" /usr/bin/pkexec \
+  --tmpfs /run/user --tmpfs /run/dbus "$@" \
   --bind "$state/usb" /sys/bus/usb/devices \
   env -i PATH=/usr/bin:/bin HOME="$state/home" LANG=C.UTF-8 ${CI:+CI="$CI"} \
   XDG_RUNTIME_DIR="$state/run" XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" \
