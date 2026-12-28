@@ -1,6 +1,6 @@
 # 診断ログ
 
-最終更新: v0.3.19-beta.5
+最終更新: v0.3.21-beta.2
 
 不具合を調べるためのログと、そのレポート。画面は「設定」→「アプリについて」→「診断ログ」（PC・Android）。全アプリ共通の部品（tauri-kit の `tauri-plugin-diag`、app-kit-web の `diag`）を使い、Pinohub の分のみを足す。
 
