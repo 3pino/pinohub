@@ -12,8 +12,13 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
+  import ImageViewer from '@3pino/viewer-kit-web/viewers/ImageViewer.svelte';
+  import LightboxView from '@3pino/viewer-kit-web/viewers/LightboxView.svelte';
+  import PdfViewer from '@3pino/viewer-kit-web/viewers/PdfViewer.svelte';
+  import VideoViewer from '@3pino/viewer-kit-web/viewers/VideoViewer.svelte';
+  import type { LightboxItem } from '@3pino/viewer-kit-web/viewers/types';
   import ClipCard from './ClipCard.svelte';
-  import { merge, partner, sharedFiles, toggle, type Clip, type ClipUser } from '../lib/clips';
+  import { merge, partner, previewKind, sharedFiles, toggle, type Clip, type ClipUser } from '../lib/clips';
   import { copyImage } from '../lib/clipImage';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
@@ -75,6 +80,50 @@
     if (clips.some((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX)) untrack(() => void loadPreviews());
   });
 
+  /** Videos and PDFs are read a part at a time: the address of each, by clip ID. A clip with none shows its name. */
+  let media = $state<Record<string, string>>({});
+  const mediaTried = new Set<string>();
+  let openingMedia = false;
+
+  async function loadMedia() {
+    if (openingMedia) return;
+    openingMedia = true;
+    try {
+      for (;;) {
+        const next = clips.find((c) => previewKind(c) && !mediaTried.has(c.id));
+        if (!next) break;
+        mediaTried.add(next.id);
+        try {
+          const url = await native.clipMedia(next.id);
+          // The server gives no parts: none of the others would get one now
+          if (url === null) break;
+          media[next.id] = url;
+        } catch {
+          // No preview for this one (its name is shown); it is asked for again with the next 更新
+        }
+      }
+    } finally {
+      openingMedia = false;
+    }
+  }
+
+  $effect(() => {
+    if (clips.some((c) => previewKind(c))) untrack(() => void loadMedia());
+  });
+
+  /** The clip shown large. */
+  let viewing = $state<{ clip: Clip; item: LightboxItem } | null>(null);
+  const viewers = { image: ImageViewer, pdf: PdfViewer, video: VideoViewer };
+
+  function view(clip: Clip) {
+    const kind = previewKind(clip);
+    const src = kind ? media[clip.id] : previews[clip.id];
+    if (src) viewing = { clip, item: { src, alt: clip.name || '画像', downloadUrl: src, kind: kind ?? 'image' } };
+  }
+
+  // Back (Android's, and Alt+Left) closes it
+  $effect(() => (viewing ? ui.pushLayer(() => (viewing = null)) : undefined));
+
   const connected = $derived(hub.server?.state === 'connected');
   /** A PC: files are being dragged over the window. */
   let dragging = $state(false);
@@ -85,6 +134,7 @@
     try {
       const [list, others] = await Promise.all([native.clipsList(), native.clipsUsers()]);
       me = list.login;
+      for (const c of clips) if (!media[c.id]) mediaTried.delete(c.id);
       // A refresh keeps the older pages already read
       clips = merge(clips, list.clips);
       more = clips.length >= PAGE && (more || list.clips.length >= PAGE);
@@ -339,9 +389,11 @@
           who={partner(clip, me, users)}
           preview={previews[clip.id]}
           pending={pending(clip)}
+          media={media[clip.id] ? { kind: previewKind(clip)!, url: media[clip.id] } : undefined}
           busy={busy === clip.id}
           showing={showing === clip.id}
           canCopy={canCopy(clip)}
+          onopen={() => view(clip)}
           onshow={() => show(clip)}
           onbroken={() => broken(clip)}
           oncopy={() => copy(clip)}
@@ -357,6 +409,18 @@
     </div>
   {/if}
 </Page>
+
+<LightboxView
+  item={viewing?.item ?? null}
+  {viewers}
+  openLabel="保存"
+  ondownload={(ev) => {
+    ev.preventDefault();
+    if (viewing) void save(viewing.clip);
+    return true;
+  }}
+  onclose={() => (viewing = null)}
+/>
 
 <style>
   .note {

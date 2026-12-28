@@ -245,8 +245,8 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - `restore`: `currentVersion` が今の版でなければ `stale`。指定した版の内容を今の版にする。
 - `resolve`: `currentVersion`（見ていた今の版。削除されていれば無し）が違えば `stale`。`conflict` は競合の内容を今の版にする。`both` は `path::conflict_name(名前, 競合を送ったデバイス, "MM-DD HH.MM", n)` の空いている名前に置く。
 - `restore` と `resolve` も、大文字小文字（と Unicode の正規化）のみ違う名前を作らない。`restore` と `conflict` は、そのパスが今は無く、違う表記の名前がパスか親にあれば `name_taken`。`both` は、親の表記が違う場合は `name_taken`（競合は残す）。空いている名前を探す回数には上限を付ける。
-- `author.device` は、`commit` の `device`。`resolve`・`restore` は、`x-pino-device` のデバイスが `hello` で伝えた名前。
-- `author.deviceId` は、書いたデバイスの `x-pino-device`（返さないサーバーと、記録の無いものは空）。
+- `author.deviceId` は、書いたデバイスの `x-pino-device`。`author.device` は表示する名前で、`deviceId` のデバイスの今の名前（pinohub のデバイスの一覧）。一覧に無いデバイスと、`deviceId` の無い記録は、記録した名前のまま（`commit` の `device`。`resolve`・`restore` は、`hello` で伝えた名前）。
+- デバイスが同じかどうかは `deviceId` で決める（「このデバイス」の表示と、結果を受け取れなかった内容の引き取り）。名前は判定に使わない。`deviceId` を返さないサーバーでは、どの記録もこのデバイスのものと扱わない。
 - 段階 1 は、版と内容を削除しない。
 - 段階 2 の版の整理で、競合で今の版にならなかった内容と、`base` が違う `put` で置き換えた版を、30 日より早く消さない（「最新を採用」で負けた内容は、今の版だった時間が短いことがある）。
 

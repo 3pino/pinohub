@@ -1,7 +1,7 @@
 {
   "name": "pinohub-app",
   "private": true,
-  "version": "0.3.20-beta.4",
+  "version": "0.3.20-beta.5",
   "type": "module",
   "scripts": {
     "dev": "vite",
@@ -13,16 +13,18 @@
     "tauri:dev": "tauri dev"
   },
   "dependencies": {
-    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.24.0",
+    "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.26.0",
     "@3pino/design-system": "github:3pino/design-system#v0.11.0",
     "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.7.0",
+    "@3pino/viewer-kit-web": "github:3pino/viewer-kit-web#v0.2.11",
     "@lucide/svelte": "^1.53.0",
     "@tauri-apps/api": "^2.12.2",
     "@tauri-apps/plugin-clipboard-manager": "^2.5.0",
     "@tauri-apps/plugin-opener": "^2.7.0",
     "@tauri-apps/plugin-process": "^2.4.0",
     "@tauri-apps/plugin-updater": "^2.13.2",
-    "lucide": "^1.53.0"
+    "lucide": "^1.53.0",
+    "pdfjs-dist": "4.10.38"
   },
   "devDependencies": {
     "@sveltejs/vite-plugin-svelte": "^7.3.1",

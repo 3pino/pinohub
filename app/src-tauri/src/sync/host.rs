@@ -710,8 +710,9 @@ impl Inner {
         (self.options.changed)();
     }
 
-    fn device(&self) -> String {
-        lock(&self.names).device.clone()
+    /// This device's Pinohub id: what tells its own versions from the others'.
+    fn me(&self) -> String {
+        self.options.server.device_id()
     }
 
     fn save(&self) -> Result<(), String> {
@@ -2261,10 +2262,11 @@ impl SyncHost {
         let conflicts = folder.remote.conflicts(id).map_err(|e| error_text(&e))?;
         lock(&folder.live).conflicts = conflicts.len() as u64;
         self.inner.changed();
+        let me = self.inner.me();
         Ok(conflicts
             .into_iter()
             .map(|c| ConflictSummary {
-                who: who(&c.author, &self.inner.device()),
+                who: who(&c.author, &me),
                 id: c.id,
                 path: c.path,
                 at_ms: c.at_ms,
@@ -2284,7 +2286,7 @@ impl SyncHost {
             })
             .flatten();
         Side {
-            who: who(author, &self.inner.device()),
+            who: who(author, &self.inner.me()),
             time_ms: content.edited_ms.unwrap_or(content.modified_ms),
             size: content.size,
             text,
@@ -2339,7 +2341,7 @@ impl SyncHost {
 
     fn change_view(&self, change: Change) -> ChangeView {
         ChangeView {
-            who: who(&change.author, &self.inner.device()),
+            who: who(&change.author, &self.inner.me()),
             id: change.id,
             kind: change.kind,
             at_ms: change.at_ms,
@@ -2389,10 +2391,11 @@ impl SyncHost {
         files.retain(|e| e.is_live() || !parents.contains(&e.path));
         // All of them: a file which is not listed cannot have its versions brought back
         files.sort_by_key(|e| std::cmp::Reverse((e.at_ms, e.seq)));
+        let me = self.inner.me();
         Ok(files
             .into_iter()
             .map(|e| ListedFile {
-                who: who(&e.author, &self.inner.device()),
+                who: who(&e.author, &me),
                 deleted: !e.is_live(),
                 path: e.path,
                 at_ms: e.at_ms,
@@ -2492,11 +2495,12 @@ impl SyncHost {
             .remote
             .versions_page(id, path, before)
             .map_err(|e| error_text(&e))?;
+        let me = self.inner.me();
         let versions = page
             .versions
             .into_iter()
             .map(|v| VersionView {
-                who: who(&v.author, &self.inner.device()),
+                who: who(&v.author, &me),
                 size: v.content.map(|c| c.size),
                 version: v.version,
                 at_ms: v.at_ms,

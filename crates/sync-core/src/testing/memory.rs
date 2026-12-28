@@ -1487,4 +1487,8 @@ impl Remote for MemoryRemote {
         state.folder(id)?.devices.remove(&self.device);
         Ok(())
     }
+
+    fn device_id(&self) -> String {
+        self.device.clone()
+    }
 }
