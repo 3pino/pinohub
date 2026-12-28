@@ -848,8 +848,13 @@ impl State {
                             .as_ref()
                             .map(|c| c.hash.clone())
                             .ok_or(refuse(500, "internal"))?;
+                        // without a base, the lines of both
+                        let before: &[u8] = match base_hash.as_deref() {
+                            Some(hash) => bytes(hash)?,
+                            None => b"",
+                        };
                         let merged = lines::three_way(
-                            bytes(base_hash.as_deref().unwrap_or_default())?,
+                            before,
                             bytes(&their_hash)?,
                             bytes(&content.hash)?,
                         );
