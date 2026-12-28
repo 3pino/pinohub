@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { canDelete, describe, direction, formatSize, merge, sharedSummary, title, toggle, when, type Clip, type ClipUser } from './clips';
+import { formatSize, merge, partner, sharedFiles, toggle, when, type Clip, type ClipUser } from './clips';
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const users: ClipUser[] = [
@@ -34,29 +34,13 @@ group('formatSize', () => {
   });
 });
 
-group('direction', () => {
-  it('received, sent to friends, or to my own devices', () => {
-    expect(direction(clip({ from: 'bob@github', fromName: 'Bob' }), 'alice@github', users)).toBe('Bob から');
-    expect(direction(clip({ to: ['alice@github', 'bob@github', 'carol@github'] }), 'alice@github', users)).toBe('Bob・Carol へ');
-    expect(direction(clip({}), 'alice@github', users)).toBe('自分のデバイスへ');
+group('partner', () => {
+  it('names the other user, and nothing between my own devices', () => {
+    expect(partner(clip({ from: 'bob@github', fromName: 'Bob' }), 'alice@github', users)).toBe('Bob');
+    expect(partner(clip({ to: ['alice@github', 'bob@github', 'carol@github'] }), 'alice@github', users)).toBe('Bob・Carol');
+    expect(partner(clip({}), 'alice@github', users)).toBe('');
     // A user the list does not know (left the server): the login name
-    expect(direction(clip({ to: ['alice@github', 'dave@github'] }), 'alice@github', users)).toBe('dave@github へ');
-  });
-});
-
-group('describe and title', () => {
-  it('a text', () => {
-    expect(describe(clip({}), 'alice@github', users, NOW)).toBe('自分のデバイスへ・テキスト・今');
-    expect(title(clip({ text: '  line 1\n line 2 ' }))).toBe('line 1 line 2');
-    expect(title(clip({ text: 'x'.repeat(100) }))).toBe(`${'x'.repeat(80)}…`);
-    // A long text comes without its body
-    expect(title(clip({ text: undefined, size: 9000 }))).toBe('テキスト（8.8 KB）');
-  });
-
-  it('a file', () => {
-    const f = clip({ kind: 'file', name: 'report.pdf', size: 2048, text: undefined, from: 'bob@github', fromName: 'Bob' });
-    expect(title(f)).toBe('report.pdf');
-    expect(describe(f, 'alice@github', users, NOW)).toBe('Bob から・ファイル 2.0 KB・今');
+    expect(partner(clip({ to: ['alice@github', 'dave@github'] }), 'alice@github', users)).toBe('dave@github');
   });
 });
 
@@ -80,26 +64,23 @@ group('merge', () => {
 });
 
 group('the rest', () => {
-  it('only the sender deletes; recipients toggle', () => {
-    expect(canDelete(clip({}), 'alice@github')).toBe(true);
-    expect(canDelete(clip({}), 'bob@github')).toBe(false);
+  it('recipients toggle', () => {
     expect(toggle([], 'bob@github')).toEqual(['bob@github']);
     expect(toggle(['bob@github', 'carol@github'], 'bob@github')).toEqual(['carol@github']);
   });
 });
 
-group('sharedSummary', () => {
-  it('a text, one file, several files', () => {
-    expect(sharedSummary({ text: 'x', files: [] })).toBe('テキスト');
-    expect(sharedSummary({ text: null, files: [{ name: '写真.jpg', mime: 'image/jpeg', size: 1536 }] })).toBe('写真.jpg（1.5 KB）');
+group('sharedFiles', () => {
+  it('one file by its name, several by their number', () => {
+    expect(sharedFiles({ text: null, files: [{ name: '写真.jpg', mime: 'image/jpeg', size: 1536 }] })).toBe('写真.jpg');
     expect(
-      sharedSummary({
+      sharedFiles({
         text: 'https://example.com',
         files: [
           { name: 'a', mime: '', size: 1024 },
           { name: 'b', mime: '', size: 1024 },
         ],
       }),
-    ).toBe('テキストとファイル 2 個（2.0 KB）');
+    ).toBe('ファイル 2 個');
   });
 });
