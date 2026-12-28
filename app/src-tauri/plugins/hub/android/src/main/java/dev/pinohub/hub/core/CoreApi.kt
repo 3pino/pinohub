@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.PowerManager
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.Downloads
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.copy.CopyFeature
@@ -364,7 +365,7 @@ object CoreApi {
         if (TunnelService.state != CoreState.Running) refuse("先に Pinohub を起動してください")
         val ts = Diagnostics.tailscale()
         if (!ts.running) refuse("先に tailnet にログインしてください")
-        val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(it.name, it.ip, it.dns) }
+        val devices = ts.peers.filter { it.online }.map { ServerFinder.Device(DeviceName.short(it.dns) ?: it.name, it.ip, it.dns) }
         val found = ServerFinder.find(devices, (TunnelService.runningOptions ?: s.options).proxyPort, typedPort, s.serverUrl)
         val list = JSONArray()
         found.forEach {

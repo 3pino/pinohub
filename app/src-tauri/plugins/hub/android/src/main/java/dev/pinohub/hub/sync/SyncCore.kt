@@ -8,6 +8,7 @@ import android.os.Build
 import android.os.IBinder
 import android.os.RemoteException
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.core.Core
 import dev.pinohub.hub.data.DataFolder
 import dev.pinohub.hub.diag.DiagReport
@@ -142,6 +143,8 @@ object SyncCore {
             .put("proxy", proxy ?: JSONObject.NULL)
             .put("mobile", settings.syncMobile)
             .put("deviceId", settings.deviceId)
+            .put("device", DeviceName.shown(ctx))
+            .put("tailnetName", DeviceName.tailnet(ctx) ?: JSONObject.NULL)
     }
 
     private fun tell(ctx: Context, method: String, args: JSONObject = JSONObject()): JSONObject =

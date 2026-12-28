@@ -191,7 +191,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **CI**: Linux は、本物のコアが権限なしで失敗し、`CAP_NET_ADMIN` ありで tun の経路を作ることを確認する（`scripts/test-tun-privilege.sh`）。Windows は、管理者のランナーで、設定・タスクの起動・更新後に前のコアが動くこと・許可での置き換え・アンインストールのコマンド、利用者の `AutoRun` が実行されないこと、設定の失敗で前のコアが残ること、タスクの削除・ポートの使用中・読めない設定でプロキシに戻ること、`display` フォルダが先にある状態での設定と追加ディスプレイの設定を確認する（`privileged_windows_…`）。UAC の画面・管理者でないユーザー・NSIS のアンインストーラーは、実機で確認する。
 - **他の 3pino のアプリは tun を前提にする**（アプリの通信は webview の `fetch` で、リクエストごとに SOCKS を指定できないため）。受け渡しの `proxy` は、いまは Pinohub 自身のみが使う
 - **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` のみで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
-- **デバイスの名前**: 既定は `pinohub-<PC の名前>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
+- **tailnet に登録する名前**: 既定は `pinohub-<PC のホスト名>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
 - **配布と更新**: `.deb` と NSIS のインストーラーのみ（`release.yml` の `bundles: deb nsis`）。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
 - **設定のスクリプト**: `%ProgramData%\Pinohub` は、先に誰が作っていても、所有者と権限を置き換える（利用者は読むのみ。追加ディスプレイの設定も同じ）。新しいコアは別の名前でコピーし、アプリが許可を求めたときのハッシュと比べてから置き換える。置き換えの途中で失敗したら、前のコア・`config.json`・`setup.json` に戻す。
 - **アンインストール**: NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` では動かない）、UAC の承認を得て、タスクと `%ProgramData%\Pinohub` を消します。
@@ -199,6 +199,15 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **設定の失敗**: 管理者権限での設定（`tunnel/elevated.rs`）の記録は `%TEMP%\pinohub-setup.log`。コアのファイルが使用中で上書きできないことがあるので、コアを止めたあと、解放を待ってからコピーし直します。
 - **コアの大きさ**: Linux・Windows とも約 60 MB（使わない機能は、ビルドのタグで外してあります）。ビルドは GitHub Actions のみ（`core/build.sh desktop`、`core.yml`）。タグ `core-N` を公開し、`core/core.release` を上げます。
 - **開発**: `scripts/fetch-core.sh --desktop` で `app/src-tauri/binaries/` に置く（ビルドと `cargo test` にも要る）。コアを使わずに試すときは、`PINOHUB_CORE`（コアのパス）で差し替えられる
+
+## デバイスの名前
+
+Pinohub と 3pino Works のアプリで出すデバイスの名前は、tailnet の名前（MagicDNS の短い名前。例: `kaz-win10`）です。
+
+- **出どころ**: コアの状態の `selfDns` の最初の区切り（PC は `device_name.rs`、Android は `DeviceName.kt`）。PC で内蔵コアを使わない間（OS の Tailscale が動作中など）は、`tailscale status --json` に聞く。
+- **保存**: 最後に分かった名前を保存し（PC は `local/device.json` の `tailnet_name`、Android は本体のプロセスの設定）、未接続の間はそれを使う。一度も分かっていなければ、OS の名前（PC はホスト名、Android は機種名）。
+- **改名**: 状態を読み直して変わっていれば、サーバーにつなぎ直して `hello` で伝え、Sync にも渡す。Android は、接続中は 10 分ごとにも読む。
+- **一覧**: tailnet のデバイスの一覧も、それぞれの `dns` の最初の区切りで出す（`devices.ts` の `shortName`）。
 
 ## コア（libbox.aar）
 

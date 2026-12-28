@@ -12,6 +12,7 @@
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { pcTunnelLabel } from '../lib/checks';
+  import { shortName } from '../lib/devices';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native } from '../lib/native';
@@ -157,7 +158,7 @@
           {#if tunnel}
             <SettingRow
               name={pcTunnelLabel(tunnel)}
-              description={tunnel.state === 'running' ? [tunnel.hostname, tunnel.network].filter(Boolean).join('  ') : undefined}
+              description={tunnel.state === 'running' ? [shortName(tunnel.selfDns, tunnel.hostname), tunnel.network].filter(Boolean).join('  ') : undefined}
               icon={done ? CircleCheck : undefined}
               busy={tunnel.state === 'starting'}
               class={done ? 'check-ok' : ''}

@@ -89,6 +89,7 @@ impl Pc {
             dir: self.dir.path().join("data").join("sync"),
             server: self.address.clone(),
             device: self.name.into(),
+            tailnet_name: None,
             home: Some(self.dir.path().join("home")),
             private: vec![self.dir.path().join("data")],
             // Cycles only when the test asks
@@ -1046,6 +1047,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
             AtomicUsize::default(),
         )),
         device: "NucBox".into(),
+        tailnet_name: None,
         home: Some(home.clone()),
         private,
         triggers: Triggers::default(),

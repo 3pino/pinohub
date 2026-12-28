@@ -71,7 +71,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 - 内蔵コアが動作中なら、WebSocket と HTTP はコアの SOCKS5 プロキシを通る。Tailscale アプリが動作中、または内蔵コアが無い場合は OS のネットワークを使う（[PC の経路](tunnel.md#pc)）。
 - Pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。閉じたウィンドウは、隠さずに WebView ごと破棄する（隠した WebView は、接続を続けるのみのときも数百 MB を持つ）。開くときに作り直す（トレイの「開く」・2 回目の起動）。ログイン時の起動（`--hidden`）では、ウィンドウを作らない。ウィンドウの設定は `tauri.linux.conf.json` と `tauri.windows.conf.json`（`create: false`）に置き、Android は `tauri.conf.json` のまま。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
 - 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）
-- `hello` の `platform` は `linux` か `windows`、`name` はホスト名
+- `hello` の `platform` は `linux` か `windows`、`name` は[デバイスの名前](tunnel.md#デバイスの名前)（変わったら、つなぎ直す）
 - `pinohub` 宛て: クリップとテストは、OS の通知にする（ボタンは無い。コピーと保存は画面で）。自分の PC から送ったものは出さない。自分の他のデバイスから来たテキストは、通知せずにクリップボードに入れる。クリップが来た・消えたときは、画面に `pinohub://clips` を送り、開いている履歴を読み直す
 - 他のアプリ宛て: 起動していれば、ローカルのソケット（Windows は名前付きパイプ）でそのアプリに渡す（[link.md](link.md) の「起動しているアプリとの受け渡し（PC）」）。起動していなければ渡さない。どちらも `ack` する
 - アプリの `up` は、この接続で送る（サーバーが `ready` で `"up": true` と言ったときのみ）

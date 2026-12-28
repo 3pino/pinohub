@@ -36,7 +36,7 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
                 .try_state::<crate::server::ServerLink>()
                 .and_then(|link| link.proxy_url())
         })
-        .device_label(|_| Some(crate::server::device_name()))
+        .device_label(|_| Some(crate::device_name::shown()))
         .context(|ctx| Some(masked(&context(ctx.app))))
         .extra_logs(|_| extra_logs(&sources(), &masked))
         .extra_sections(|ctx| vec![sync(ctx.app), extra_screen(ctx.app)])

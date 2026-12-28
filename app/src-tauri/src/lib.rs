@@ -4,6 +4,9 @@ mod apps;
 // Where a PC keeps its settings and files (~/.3pino-works/pinohub/), and the move there from the old folders.
 #[cfg(any(windows, target_os = "linux"))]
 mod data;
+// A PC's name, the one on the tailnet (Android: the Kotlin plugin's DeviceName.kt).
+#[cfg(any(windows, target_os = "linux"))]
+mod device_name;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;

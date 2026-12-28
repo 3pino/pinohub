@@ -116,7 +116,7 @@ impl Options {
 
     fn node_name(&self) -> String {
         if self.hostname.is_empty() {
-            config::default_hostname(&crate::server::device_name())
+            config::default_hostname(&crate::device_name::os_name())
         } else {
             self.hostname.clone()
         }
@@ -899,8 +899,13 @@ async fn run(
                     }
                 });
                 tunnel.set_route(Route::Direct);
-                if options.changed().await.is_err() {
-                    return;
+                tokio::select! {
+                    changed = options.changed() => {
+                        if changed.is_err() {
+                            return;
+                        }
+                    }
+                    _ = crate::device_name::follow_os_tailscale() => {}
                 }
                 continue;
             }
@@ -929,6 +934,7 @@ async fn run(
                         return;
                     }
                 }
+                _ = crate::device_name::follow_os_tailscale() => {}
             }
             continue;
         }
@@ -1427,6 +1433,10 @@ fn apply(
         };
         s.error.clear();
     });
+    // Before the route: the connection to the server which it starts says the name
+    if state == "running" {
+        crate::device_name::seen(&backend.self_dns);
+    }
     tunnel.set_route(route);
     if state == "running" {
         search_domain(tunnel, dns_suffix(&backend.self_dns));
