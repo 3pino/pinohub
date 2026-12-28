@@ -5,7 +5,7 @@
 //! The frames keep to it whatever the device says, and say it again for a pen that is silent (`keep_alive`): Windows
 //! ends one itself after about half a second, on the screen or near it.
 
-use super::protocol::{Pen, PenAction};
+use super::protocol::{Pen, PenAction, Touch, TouchAction};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PenPhase {
@@ -59,6 +59,25 @@ impl PenFrame {
             barrel: pen.barrel,
             barrel2: pen.barrel2,
         }
+    }
+
+    /// The contact as the finger `pointer`'s, for a pen that Windows does not take (`inject`). A pen that is only
+    /// near is nothing to a finger.
+    pub fn as_finger(&self, pointer: u8) -> Option<Touch> {
+        let action = match self.phase {
+            // A finger that is down already is moved by a down (`touch::Fingers`), and one that is not comes down:
+            // the pen may be refused in the middle of a contact
+            PenPhase::Down | PenPhase::Update => TouchAction::Down,
+            PenPhase::Up => TouchAction::Up,
+            PenPhase::Cancel => TouchAction::Cancel,
+            PenPhase::Hover | PenPhase::Leave => return None,
+        };
+        Some(Touch {
+            action,
+            pointer,
+            x: self.x,
+            y: self.y,
+        })
     }
 
     /// The same place, in another phase that does not press.
@@ -352,6 +371,36 @@ mod tests {
         state.handle(pen(PenAction::Hover, 4, 0));
         assert_eq!(told(state.release()), vec![(PenPhase::Leave, 4, 0)]);
         assert!(state.release().is_empty());
+    }
+
+    #[test]
+    fn a_pen_that_is_refused_is_a_finger_while_it_touches() {
+        let mut state = PenState::default();
+        let finger = |frames: Vec<PenFrame>| -> Vec<(TouchAction, u8, u16)> {
+            frames
+                .iter()
+                .filter_map(|f| f.as_finger(9))
+                .map(|t| (t.action, t.pointer, t.x))
+                .collect()
+        };
+        // Near: nothing
+        assert!(finger(state.handle(pen(PenAction::Hover, 1, 0))).is_empty());
+        assert_eq!(
+            finger(state.handle(pen(PenAction::Down, 2, 100))),
+            vec![(TouchAction::Down, 9, 2)]
+        );
+        // A move is told as a down too: a finger that is not down yet comes down with it
+        assert_eq!(
+            finger(state.handle(pen(PenAction::Move, 3, 100))),
+            vec![(TouchAction::Down, 9, 3)]
+        );
+        assert_eq!(
+            finger(state.handle(pen(PenAction::Up, 4, 0))),
+            vec![(TouchAction::Up, 9, 3)]
+        );
+        assert!(finger(state.handle(pen(PenAction::Leave, 4, 0))).is_empty());
+        state.handle(pen(PenAction::Down, 5, 100));
+        assert_eq!(finger(state.release()), vec![(TouchAction::Cancel, 9, 5)]);
     }
 
     #[test]

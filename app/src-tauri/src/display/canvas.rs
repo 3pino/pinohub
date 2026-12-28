@@ -584,7 +584,7 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::inject::Input;
+    use crate::display::inject::{Input, REFUSE_PEN};
     use crate::display::protocol::{Pen, PenAction, Touch, TouchAction};
     use crate::display::vdd::Monitor;
     use std::sync::atomic::{AtomicIsize, Ordering};
@@ -592,7 +592,7 @@ mod tests {
     use windows_sys::Win32::UI::Input::Pointer::{GetPointerPenInfo, POINTER_PEN_INFO};
     use windows_sys::Win32::UI::WindowsAndMessaging::{
         CallWindowProcW, FindWindowW, PostMessageW, SetWindowLongPtrW, GWLP_WNDPROC,
-        PEN_FLAG_ERASER, PEN_FLAG_INVERTED, WNDPROC,
+        PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PT_PEN, PT_TOUCH, WNDPROC,
     };
 
     /// What the window got of a pen.
@@ -605,6 +605,10 @@ mod tests {
     }
 
     static PEN_SEEN: Mutex<Vec<PenSeen>> = Mutex::new(Vec::new());
+    /// The pointer messages the window got: the message and the kind of pointer.
+    static POINTERS_SEEN: Mutex<Vec<(u32, i32)>> = Mutex::new(Vec::new());
+    /// The mouse messages a window got that knows no pen: the message and where in the window.
+    static MOUSE_SEEN: Mutex<Vec<(u32, i32, i32)>> = Mutex::new(Vec::new());
     /// The window procedure of the test screen, behind the one that listens.
     static BEFORE: AtomicIsize = AtomicIsize::new(0);
 
@@ -615,6 +619,16 @@ mod tests {
         lparam: LPARAM,
     ) -> LRESULT {
         if matches!(message, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+            // SAFETY: a zeroed POINTER_INFO is what the call fills
+            unsafe {
+                let mut info: POINTER_INFO = std::mem::zeroed();
+                if GetPointerInfo((wparam & 0xffff) as u32, &mut info) != 0 {
+                    POINTERS_SEEN
+                        .lock()
+                        .unwrap()
+                        .push((message, info.pointerType));
+                }
+            }
             // SAFETY: a zeroed POINTER_PEN_INFO is what the call fills; it fails for a pointer that is not a pen
             unsafe {
                 let mut info: POINTER_PEN_INFO = std::mem::zeroed();
@@ -635,20 +649,146 @@ mod tests {
         }
     }
 
-    /// The pen arrives as a pen with its pressure and tilt, and stays on the screen while the device is silent
-    /// (Windows ends a pen after about half a second).
-    fn a_pen_arrives_as_a_pen(input: &Input) {
-        assert!(input.takes_pen());
+    /// A window that knows the mouse only, as an app that knows no pen: the pointer messages go to Windows, which
+    /// makes the mouse of them (the test screen's own procedure would take them).
+    unsafe extern "system" fn mouse_only(
+        window: HWND,
+        message: u32,
+        wparam: WPARAM,
+        lparam: LPARAM,
+    ) -> LRESULT {
+        if matches!(message, WM_POINTERDOWN | WM_POINTERUPDATE | WM_POINTERUP) {
+            // SAFETY: the arguments of this procedure
+            return unsafe { DefWindowProcW(window, message, wparam, lparam) };
+        }
+        // The left button: MK_LBUTTON while it moves
+        if matches!(message, WM_LBUTTONDOWN | WM_LBUTTONUP)
+            || (message == WM_MOUSEMOVE && wparam & 1 != 0)
+        {
+            MOUSE_SEEN.lock().unwrap().push((
+                message,
+                i32::from(lparam as u16 as i16),
+                i32::from((lparam >> 16) as u16 as i16),
+            ));
+        }
+        // SAFETY: the procedure the window had, which `SetWindowLongPtrW` gave, and the arguments of this one
+        unsafe {
+            let before = std::mem::transmute::<isize, WNDPROC>(BEFORE.load(Ordering::SeqCst));
+            CallWindowProcW(before, window, message, wparam, lparam)
+        }
+    }
+
+    /// Puts `listener` before the test screen's own procedure.
+    fn listen(listener: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT) {
         // SAFETY: the class name ends with 0; the window is of this process, and it lives until the test ends
         unsafe {
             let window = FindWindowW(wide("PinohubMeasure").as_ptr(), std::ptr::null());
             assert!(!window.is_null());
-            let listener: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT =
-                listening;
             let before = SetWindowLongPtrW(window, GWLP_WNDPROC, listener as *const () as isize);
             assert_ne!(before, 0);
-            BEFORE.store(before, Ordering::SeqCst);
+            // The screen's own, the first time
+            let _ = BEFORE.compare_exchange(0, before, Ordering::SeqCst, Ordering::SeqCst);
         }
+    }
+
+    /// A sample of the pen at `x` of a line a quarter down the screen.
+    fn at(action: PenAction, x: u16, pressure: u16) -> Pen {
+        Pen {
+            action,
+            eraser: false,
+            barrel: false,
+            barrel2: false,
+            x,
+            y: 16384,
+            pressure,
+            tilt_x: 0,
+            tilt_y: 0,
+        }
+    }
+
+    /// A line of the pen from a quarter across the screen to the right, as the device tells it. `middle` runs once
+    /// the pen is down.
+    fn line(input: &Input, middle: impl FnOnce()) {
+        input.pen(at(PenAction::Hover, 16384, 0));
+        input.pen(at(PenAction::Down, 16384, 32768));
+        std::thread::sleep(Duration::from_millis(100));
+        middle();
+        for step in 1..=5 {
+            input.pen(at(PenAction::Move, 16384 + step * 4000, 32768));
+            std::thread::sleep(Duration::from_millis(20));
+        }
+        input.pen(at(PenAction::Up, 36384, 0));
+        input.pen(at(PenAction::Leave, 36384, 0));
+        std::thread::sleep(Duration::from_millis(600));
+    }
+
+    /// The line of `line` was drawn with the left button: down at its start, moved, up at its end.
+    fn assert_mouse_line() {
+        let seen = std::mem::take(&mut *MOUSE_SEEN.lock().unwrap());
+        let near = |(x, y): (i32, i32), to: (i32, i32)| (x - to.0).abs() <= 2 && (y - to.1).abs() <= 2;
+        let first = seen.first().copied().unwrap_or_default();
+        let last = seen.last().copied().unwrap_or_default();
+        // The screen is 800x600 at 0,0: a quarter of it, and where the pen was lifted
+        assert!(
+            first.0 == WM_LBUTTONDOWN && near((first.1, first.2), (200, 150)),
+            "{seen:?}"
+        );
+        assert!(
+            last.0 == WM_LBUTTONUP && near((last.1, last.2), (444, 150)),
+            "{seen:?}"
+        );
+        assert!(
+            seen.iter().filter(|s| s.0 == WM_MOUSEMOVE).count() >= 3,
+            "{seen:?}"
+        );
+    }
+
+    /// An app that knows no pen draws with it: Windows makes the left button of it. A pen that Windows refuses is a
+    /// finger, from where it was, and the next contact is a pen again.
+    fn a_pen_draws_in_every_app(input: &Input) {
+        listen(mouse_only);
+        MOUSE_SEEN.lock().unwrap().clear();
+        line(input, || {});
+        assert_mouse_line();
+        REFUSE_PEN.store(true, Ordering::SeqCst);
+        line(input, || {});
+        REFUSE_PEN.store(false, Ordering::SeqCst);
+        assert_mouse_line();
+
+        listen(listening);
+        let drawn = || {
+            let seen = std::mem::take(&mut *POINTERS_SEEN.lock().unwrap());
+            let of = |message, kind| seen.iter().any(|s| *s == (message, kind));
+            (
+                of(WM_POINTERDOWN, PT_PEN),
+                of(WM_POINTERDOWN, PT_TOUCH),
+                of(WM_POINTERUP, PT_TOUCH),
+                seen,
+            )
+        };
+        POINTERS_SEEN.lock().unwrap().clear();
+        // Refused from the start: a finger
+        REFUSE_PEN.store(true, Ordering::SeqCst);
+        line(input, || {});
+        REFUSE_PEN.store(false, Ordering::SeqCst);
+        let (pen, down, up, seen) = drawn();
+        assert!(!pen && down && up, "{seen:?}");
+        // Refused in the middle of a contact: the rest of it is a finger
+        line(input, || REFUSE_PEN.store(true, Ordering::SeqCst));
+        REFUSE_PEN.store(false, Ordering::SeqCst);
+        let (pen, down, up, seen) = drawn();
+        assert!(pen && down && up, "{seen:?}");
+        // The next contact is a pen again
+        line(input, || {});
+        let (pen, down, _, seen) = drawn();
+        assert!(pen && !down, "{seen:?}");
+    }
+
+    /// The pen arrives as a pen with its pressure and tilt, and stays on the screen while the device is silent
+    /// (Windows ends a pen after about half a second).
+    fn a_pen_arrives_as_a_pen(input: &Input) {
+        assert!(input.takes_pen());
+        listen(listening);
         let pen = |action, eraser, pressure| Pen {
             action,
             eraser,
@@ -782,5 +922,6 @@ mod tests {
 
         std::thread::sleep(Duration::from_millis(500));
         a_pen_arrives_as_a_pen(&input);
+        a_pen_draws_in_every_app(&input);
     }
 }

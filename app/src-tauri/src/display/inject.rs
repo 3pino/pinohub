@@ -2,8 +2,13 @@
 //! administrator's window) does not take either way: Windows keeps input from a lower one out.
 //!
 //! - touch (`InjectTouchInput`): the PC gets them as the touches of a touch screen
-//! - pen (`InjectSyntheticPointerInput`, beside the touch): the device's pen as a pen, with its pressure and tilt
+//! - pen (`InjectSyntheticPointerInput`, beside the touch): the device's pen as a pen, with its pressure and tilt. A
+//!   contact that Windows refuses as a pen goes on as a finger
 //! - the mouse (`SendInput`): when the touch cannot be injected, the touches are the mouse (`touch::Gestures`)
+//!
+//! The two ways of Windows count a position from different corners: touch injection takes the pixel of the desktop
+//! (negative left of or above the main monitor), pen injection counts from the desktop's top left corner. A pen
+//! given the desktop's pixel goes nowhere when a monitor is left of or above the main one (Windows says it is done).
 
 /// Where a place on the monitor (0..=65535 on each side) is on the desktop in pixels, as touch injection wants it.
 /// The rectangle is `(left, top, width, height)` in pixels.
@@ -15,6 +20,18 @@ pub fn monitor_pixel(x: u16, y: u16, monitor: (i32, i32, i32, i32)) -> (i32, i32
         across(x, monitor.0, monitor.2),
         across(y, monitor.1, monitor.3),
     )
+}
+
+/// Where a place on the monitor is for pen injection: in pixels from the top left corner of the desktop (`desktop`:
+/// where that corner is, not 0,0 when a monitor is left of or above the main one).
+pub fn pen_pixel(
+    x: u16,
+    y: u16,
+    monitor: (i32, i32, i32, i32),
+    desktop: (i32, i32),
+) -> (i32, i32) {
+    let (x, y) = monitor_pixel(x, y, monitor);
+    (x - desktop.0, y - desktop.1)
 }
 
 /// Where a place on the monitor (0..=65535 on each side) is on the whole desktop, as `SendInput` wants it
@@ -38,6 +55,8 @@ pub fn desktop_position(
 
 #[cfg(windows)]
 pub use platform::Input;
+#[cfg(all(windows, test))]
+pub use platform::REFUSE_PEN;
 
 #[cfg(windows)]
 mod platform {
@@ -46,11 +65,17 @@ mod platform {
     use crate::display::protocol::{Pen, Touch};
     use crate::display::touch::{Contact, Fingers, Gestures, Mouse, Phase};
     use crate::display::vdd::Monitor;
+    use std::collections::VecDeque;
     use std::sync::mpsc::{self, RecvTimeoutError};
     use std::sync::Mutex;
     use std::time::{Duration, Instant};
-    use windows_sys::Win32::Foundation::{GetLastError, ERROR_NOT_READY, POINT, RECT};
+    use windows_sys::Win32::Foundation::{
+        CloseHandle, GetLastError, ERROR_NOT_READY, POINT, RECT,
+    };
     use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+    use windows_sys::Win32::System::Threading::{
+        OpenProcess, QueryFullProcessImageNameW, PROCESS_QUERY_LIMITED_INFORMATION,
+    };
     use windows_sys::Win32::UI::Controls::{
         HSYNTHETICPOINTERDEVICE, POINTER_FEEDBACK_DEFAULT, POINTER_FEEDBACK_MODE,
         POINTER_TYPE_INFO, POINTER_TYPE_INFO_0,
@@ -70,11 +95,16 @@ mod platform {
         POINTER_PEN_INFO, POINTER_TOUCH_INFO, TOUCH_FEEDBACK_NONE,
     };
     use windows_sys::Win32::UI::WindowsAndMessaging::{
-        GetSystemMetrics, PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE,
-        PEN_MASK_TILT_X, PEN_MASK_TILT_Y, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, SM_CXVIRTUALSCREEN,
+        GetAncestor, GetSystemMetrics, GetWindowThreadProcessId, WindowFromPoint, GA_ROOT,
+        PEN_FLAG_BARREL, PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PEN_MASK_PRESSURE, PEN_MASK_TILT_X,
+        PEN_MASK_TILT_Y, POINTER_INPUT_TYPE, PT_PEN, PT_TOUCH, SM_CXVIRTUALSCREEN,
         SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN, TOUCH_MASK_CONTACTAREA,
         TOUCH_MASK_ORIENTATION,
     };
+
+    /// A test makes Windows refuse the pen.
+    #[cfg(test)]
+    pub static REFUSE_PEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
     /// The touches of the device, injected the way a touch screen's are, or (when Windows does not take that) as
     /// the mouse. The monitor turns with the device while the touches go on.
@@ -177,6 +207,10 @@ mod platform {
     const NOT_READY_TRIES: u32 = 20;
     /// Failures that are written down (the rest are the same).
     const FAILURES_LOGGED: u32 = 5;
+    /// Programs under a pen contact that are written down: which app got the pen is what a report of it needs.
+    const PROGRAMS_LOGGED: u32 = 10;
+    /// The finger that a refused pen is: above the numbers Android gives the device's fingers.
+    const PEN_FINGER: u8 = (MAX_CONTACTS - 1) as u8;
 
     enum Message {
         Touch(Touch),
@@ -246,10 +280,10 @@ mod platform {
         let _ = ready.send(Ok(functions.is_ok()));
         let mut pen = Stylus {
             functions: functions.ok(),
-            device: None,
-            state: PenState::default(),
-            failures: 0,
+            ..Default::default()
         };
+        // What a refused pen is told as a finger, taken before anything else that comes
+        let mut from_pen: VecDeque<Touch> = VecDeque::new();
         let mut fingers = Fingers::default();
         let mut failures = 0u32;
         // When the fingers are to be told again because one came down
@@ -263,36 +297,38 @@ mod platform {
                 .map_or(fingers_due, |at| fingers_due.min(*at))
                 .min(pen_due);
             let mut frame = Vec::new();
-            match incoming.recv_timeout(next.saturating_duration_since(Instant::now())) {
+            let message = match from_pen.pop_front() {
+                Some(touch) => Ok(Message::Touch(touch)),
+                None => incoming.recv_timeout(next.saturating_duration_since(Instant::now())),
+            };
+            match message {
                 Ok(Message::Touch(touch)) => frame = fingers.handle(touch),
                 Ok(Message::Pen(sample)) => {
-                    pen.handle(sample, monitor);
+                    from_pen.extend(pen.handle(sample, monitor));
                     pen_due = Instant::now() + KEEP_ALIVE;
                 }
                 // The change of the monitor ends every touch (Windows does it); the state here follows
                 Ok(Message::Follow(now)) => {
                     monitor = now;
                     let _ = inject(&fingers.release(), monitor);
-                    pen.release(monitor);
+                    from_pen.extend(pen.release(monitor));
                     continue;
                 }
                 Ok(Message::Release) => {
                     frame = fingers.release();
-                    pen.release(monitor);
+                    from_pen.extend(pen.release(monitor));
                 }
                 Err(RecvTimeoutError::Timeout) => {}
                 Err(RecvTimeoutError::Disconnected) => {
                     let _ = inject(&fingers.release(), monitor);
                     pen.release(monitor);
-                    if let Some(line) = pen.state.summary() {
-                        crate::display::log::line(&line);
-                    }
+                    pen.summary();
                     return;
                 }
             }
             let now = Instant::now();
             if now >= pen_due {
-                pen.keep_alive(monitor);
+                from_pen.extend(pen.keep_alive(monitor));
                 pen_due = now + KEEP_ALIVE;
             }
             let due = now >= fingers_due || again.first().is_some_and(|at| now >= *at);
@@ -411,67 +447,164 @@ mod platform {
     }
 
     /// The pen of the injection thread: what the device says of it, and Windows' device for it.
+    #[derive(Default)]
     struct Stylus {
         functions: Option<PenFunctions>,
         device: Option<PenDevice>,
         state: PenState,
-        failures: u32,
+        /// Windows refused the pen: it is a finger until its next contact, which tries the pen again.
+        refused: bool,
+        refusals: u32,
+        /// Contacts that went on as a finger.
+        as_finger: u32,
+        /// The program the last contact was on, and how many such lines there are.
+        on: String,
+        programs_logged: u32,
     }
 
     impl Stylus {
-        fn handle(&mut self, sample: Pen, monitor: (i32, i32, i32, i32)) {
-            let Some(functions) = self.functions else {
-                return;
-            };
-            if self.device.is_none() {
-                match PenDevice::new(functions) {
-                    Ok(device) => self.device = Some(device),
-                    Err(why) => {
-                        self.failed(&format!("the pen could not be made: {why}"));
-                        return;
+        /// What is to be injected as a finger instead (nothing while Windows takes the pen).
+        fn handle(&mut self, sample: Pen, monitor: (i32, i32, i32, i32)) -> Vec<Touch> {
+            let frames = self.state.handle(sample);
+            self.tell(&frames, monitor)
+        }
+
+        fn release(&mut self, monitor: (i32, i32, i32, i32)) -> Vec<Touch> {
+            let frames = self.state.release();
+            self.tell(&frames, monitor)
+        }
+
+        fn keep_alive(&mut self, monitor: (i32, i32, i32, i32)) -> Vec<Touch> {
+            match self.state.keep_alive() {
+                Some(frame) => self.tell(&[frame], monitor),
+                None => Vec::new(),
+            }
+        }
+
+        /// The frames to Windows, in order. A contact that Windows refuses goes on as a finger.
+        fn tell(&mut self, frames: &[PenFrame], monitor: (i32, i32, i32, i32)) -> Vec<Touch> {
+            let mut touches = Vec::new();
+            for frame in frames {
+                if frame.phase == PenPhase::Down {
+                    self.refused = false;
+                    self.note_program(frame, monitor);
+                }
+                if !self.refused {
+                    if let Err(why) = self.inject(frame, monitor) {
+                        self.refused = true;
+                        // Windows lets go of what it holds of this pen
+                        self.device = None;
+                        self.refusals += 1;
+                        if self.refusals <= FAILURES_LOGGED {
+                            crate::display::log::line(&format!("{why}: it is a finger"));
+                        }
+                        if matches!(frame.phase, PenPhase::Down | PenPhase::Update) {
+                            self.as_finger += 1;
+                        }
                     }
                 }
-            }
-            let frames = self.state.handle(sample);
-            self.tell(&frames, monitor);
-        }
-
-        fn release(&mut self, monitor: (i32, i32, i32, i32)) {
-            let frames = self.state.release();
-            self.tell(&frames, monitor);
-        }
-
-        fn keep_alive(&mut self, monitor: (i32, i32, i32, i32)) {
-            if let Some(frame) = self.state.keep_alive() {
-                self.tell(&[frame], monitor);
-            }
-        }
-
-        /// The frames to Windows, in order. What Windows refuses is forgotten: the next contact starts anew, and
-        /// Windows ends by itself what it still holds (it is silent then).
-        fn tell(&mut self, frames: &[PenFrame], monitor: (i32, i32, i32, i32)) {
-            for frame in frames {
-                let Some(device) = &self.device else {
-                    return;
-                };
-                if let Err(error) = device.inject(&pen_info(frame, monitor)) {
-                    self.state.release();
-                    self.failed(&format!("the pen could not be injected: error {error}"));
-                    return;
+                if self.refused {
+                    touches.extend(frame.as_finger(PEN_FINGER));
                 }
             }
+            touches
         }
 
-        fn failed(&mut self, line: &str) {
-            self.failures += 1;
-            if self.failures <= FAILURES_LOGGED {
-                crate::display::log::line(line);
+        fn inject(
+            &mut self,
+            frame: &PenFrame,
+            monitor: (i32, i32, i32, i32),
+        ) -> Result<(), String> {
+            #[cfg(test)]
+            if REFUSE_PEN.load(std::sync::atomic::Ordering::SeqCst) {
+                return Err("the test refuses the pen".to_string());
+            }
+            if self.device.is_none() {
+                let functions = self.functions.ok_or("pen injection is not available")?;
+                let device = PenDevice::new(functions)
+                    .map_err(|why| format!("the pen could not be made: {why}"))?;
+                self.device = Some(device);
+            }
+            match &self.device {
+                Some(device) => device
+                    .inject(&pen_info(frame, monitor, desktop_origin()))
+                    .map_err(|error| format!("the pen could not be injected: error {error}")),
+                None => Ok(()),
+            }
+        }
+
+        /// Writes down the program a contact is on, when it is another one than before.
+        fn note_program(&mut self, frame: &PenFrame, monitor: (i32, i32, i32, i32)) {
+            if self.programs_logged >= PROGRAMS_LOGGED {
+                return;
+            }
+            let (x, y) = monitor_pixel(frame.x, frame.y, monitor);
+            let program = program_at(x, y).unwrap_or_else(|| "an unknown program".to_string());
+            if program != self.on {
+                let (left, top) = desktop_origin();
+                crate::display::log::line(&format!(
+                    "a pen contact on {program} at {x},{y} (the desktop starts at {left},{top})"
+                ));
+                self.on = program;
+                self.programs_logged += 1;
+            }
+        }
+
+        /// What the pen did, for the log (nothing when there was none).
+        fn summary(&self) {
+            if let Some(line) = self.state.summary() {
+                crate::display::log::line(&line);
+            }
+            if self.refusals > 0 {
+                crate::display::log::line(&format!(
+                    "pen: refused {} times, {} contacts went on as a finger",
+                    self.refusals, self.as_finger
+                ));
             }
         }
     }
 
-    fn pen_info(frame: &PenFrame, monitor: (i32, i32, i32, i32)) -> POINTER_TYPE_INFO {
-        let (x, y) = monitor_pixel(frame.x, frame.y, monitor);
+    /// The file name of the program whose window is at (`x`, `y`) of the desktop.
+    fn program_at(x: i32, y: i32) -> Option<String> {
+        // SAFETY: the calls take values and the out pointers given; the handle is closed; the buffer is as large as it
+        // is said to be
+        unsafe {
+            let window = WindowFromPoint(POINT { x, y });
+            if window.is_null() {
+                return None;
+            }
+            let mut process = 0;
+            GetWindowThreadProcessId(GetAncestor(window, GA_ROOT), &mut process);
+            let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, process);
+            if process.is_null() {
+                return None;
+            }
+            let mut buffer = [0u16; 1024];
+            let mut length = buffer.len() as u32;
+            let ok = QueryFullProcessImageNameW(process, 0, buffer.as_mut_ptr(), &mut length);
+            CloseHandle(process);
+            let path = String::from_utf16_lossy(&buffer[..length as usize]);
+            (ok != 0).then(|| path.rsplit('\\').next().unwrap_or_default().to_string())
+        }
+    }
+
+    /// Where the top left corner of the desktop is (not 0,0 when a monitor is left of or above the main one).
+    fn desktop_origin() -> (i32, i32) {
+        // SAFETY: GetSystemMetrics takes no pointers
+        unsafe {
+            (
+                GetSystemMetrics(SM_XVIRTUALSCREEN),
+                GetSystemMetrics(SM_YVIRTUALSCREEN),
+            )
+        }
+    }
+
+    fn pen_info(
+        frame: &PenFrame,
+        monitor: (i32, i32, i32, i32),
+        desktop: (i32, i32),
+    ) -> POINTER_TYPE_INFO {
+        let (x, y) = pen_pixel(frame.x, frame.y, monitor, desktop);
         let contact = matches!(frame.phase, PenPhase::Down | PenPhase::Update);
         // With the side button held the contact is the second button's: a right click
         let button = if frame.barrel {
@@ -670,6 +803,27 @@ mod tests {
         assert_eq!(monitor_pixel(65535, 0, (-800, 0, 800, 1280)), (-1, 0));
         // A monitor of no size is its first pixel
         assert_eq!(monitor_pixel(65535, 65535, (5, 6, 0, 0)), (5, 6));
+    }
+
+    #[test]
+    fn the_pen_counts_from_the_top_left_corner_of_the_desktop() {
+        // The extra monitor right of the main one: the desktop starts at 0,0, as the pixels do
+        assert_eq!(pen_pixel(0, 0, (1920, 0, 800, 1280), (0, 0)), (1920, 0));
+        // Left of it: the desktop starts at the extra monitor's own corner
+        assert_eq!(pen_pixel(0, 0, (-800, 0, 800, 1280), (-800, 0)), (0, 0));
+        assert_eq!(
+            pen_pixel(65535, 65535, (-800, 0, 800, 1280), (-800, 0)),
+            (799, 1279)
+        );
+        // Above it, and a third monitor further up and left than both
+        assert_eq!(
+            pen_pixel(0, 0, (100, -1280, 800, 1280), (0, -1280)),
+            (100, 0)
+        );
+        assert_eq!(
+            pen_pixel(0, 0, (1920, 0, 800, 1280), (-1920, -200)),
+            (3840, 200)
+        );
     }
 
     #[test]
