@@ -59,14 +59,34 @@ class SyncTest {
     fun theSyncRunsOnlyWithAFolder() {
         val dir = Files.createTempDirectory("sync").toFile()
         val list = File(dir, "folders.json")
-        assertFalse(SyncCore.hasFolders(list))
+        assertFalse(SyncCore.hasFolders(dir))
         list.writeText("""{"folders":[]}""")
-        assertFalse(SyncCore.hasFolders(list))
+        assertFalse(SyncCore.hasFolders(dir))
         list.writeText("""{"folders":[{"id":"f"}]}""")
-        assertTrue(SyncCore.hasFolders(list))
+        assertTrue(SyncCore.hasFolders(dir))
         // A list which cannot be read may hold folders
         list.writeText("{")
-        assertTrue(SyncCore.hasFolders(list))
+        assertTrue(SyncCore.hasFolders(dir))
+        // 「アプリの設定」 alone is a folder too
+        list.writeText("""{"folders":[]}""")
+        File(dir, "app-settings.json").writeText("{}")
+        assertTrue(SyncCore.hasFolders(dir))
         dir.deleteRecursively()
+    }
+
+    @Test
+    fun anOlderVersionOfAnAppIsLeftOutOfItsSettings() {
+        fun said(versions: Map<String, String>) = SyncApps.said { versions[it] }.let { said ->
+            val names = { key: String -> said.getJSONArray(key).let { a -> List(a.length()) { a.getString(it) } } }
+            names("ready") to names("outdated")
+        }
+        // not installed: there is no version which would mistake them
+        assertEquals(listOf("fixplor", "widfull") to emptyList<String>(), said(emptyMap()))
+        val old = mapOf("dev.fixplor.app" to "0.1.80-beta.4", "dev.widfull.app" to "0.0.3")
+        assertEquals(emptyList<String>() to listOf("fixplor", "widfull"), said(old))
+        val new = mapOf("dev.fixplor.app" to "0.1.80", "dev.widfull.app" to "0.0.4-beta.1")
+        assertEquals(listOf("fixplor", "widfull") to emptyList<String>(), said(new))
+        // a version which cannot be read is not taken for a new one
+        assertEquals(listOf("widfull"), said(mapOf("dev.widfull.app" to "?")).second)
     }
 }

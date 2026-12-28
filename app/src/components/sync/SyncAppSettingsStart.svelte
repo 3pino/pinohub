@@ -1,10 +1,12 @@
 <!-- 「開始」 of 「アプリの設定」: what becomes of this device's settings and the server's is shown first. -->
 <script lang="ts">
   import { onMount } from 'svelte';
+  import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import TriangleAlert from '@lucide/svelte/icons/triangle-alert';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
+  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
@@ -12,6 +14,9 @@
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
   import SyncFiles from './SyncFiles.svelte';
+
+  /** The host's word for Android's access to all files, which is granted in the settings' first page. */
+  const NO_ACCESS = '権限が必要';
 
   let check = $state<AppSettingsCheck | null>(null);
   /** Whose content is taken where the two differ. */
@@ -56,7 +61,9 @@
 </script>
 
 <Page title="アプリの設定" onback={() => ui.closeSyncPage()}>
-  {#if error}
+  {#if error === NO_ACCESS}
+    <SettingRow name={error} icon={CircleAlert} class="check-warn" onclick={() => ui.showPermissions()} />
+  {:else if error}
     <p class="error-text selectable">{error}</p>
   {/if}
   {#if check}

@@ -4,6 +4,7 @@
 //! The pen is a pen only with the user's permission; the tablet is made when the use starts with it, or when it is
 //! given while the use goes (the use then tells the device to send the pen as one).
 
+use super::super::delay::PenDelay;
 use super::super::pen::{PenFrame, PenPhase, PenState};
 use super::super::protocol::{Pen, Touch};
 use super::super::touch::{Contact, Fingers, Phase};
@@ -128,6 +129,11 @@ impl Input {
     /// Whether the pen is a pen on this PC (else the device is to send it as a finger).
     pub fn takes_pen(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
+    }
+
+    /// The log's times of the pen are taken on Windows only (`delay`).
+    pub fn pen_delay(&self) -> PenDelay {
+        PenDelay::default()
     }
 
     pub fn pen(&self, pen: Pen) {

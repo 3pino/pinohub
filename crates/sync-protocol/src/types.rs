@@ -233,6 +233,10 @@ pub struct FolderInfo {
     /// written to it.
     #[serde(default)]
     pub conditions: bool,
+    /// 「アプリの設定」: the apps whose files the server takes. Empty: it is of before it said so, and takes those of
+    /// [`crate::app_settings::FIRST_APPS`].
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub apps: Vec<String>,
 }
 
 /// How a device's folder stands to the server's.

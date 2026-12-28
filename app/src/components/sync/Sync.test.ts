@@ -711,6 +711,35 @@ describe('the apps’ settings', () => {
     expect(ui.syncPages).toEqual([{ name: 'appSettings' }]);
   });
 
+  it('tells when the start page is left, so that a phone’s sync is let go', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    await startPage();
+    expect(native.syncCancelAdd).not.toHaveBeenCalled();
+    ui.closeSyncPage();
+    flushSync();
+    expect(native.syncCancelAdd).toHaveBeenCalled();
+  });
+
+  it('leads to the permission which is missing', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    vi.mocked(native.syncAppSettingsCheck).mockRejectedValue('権限が必要');
+    const show = vi.spyOn(ui, 'showPermissions').mockImplementation(() => {});
+    await open();
+    await vi.waitFor(() => expect(button('開始', '.app-settings').disabled).toBe(false));
+    press('開始', '.app-settings');
+    await vi.waitFor(() => expect(text()).toContain('権限が必要'));
+    expect(button('開始').disabled).toBe(true);
+    document.querySelector<HTMLElement>('.check-warn')?.click();
+    expect(show).toHaveBeenCalled();
+    show.mockRestore();
+  });
+
+  it('names Widfull where it is to be updated', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor', 'widfull'] })] };
+    await open();
+    expect(text()).toContain('Fixplor・Widfull の更新が必要');
+  });
+
   it('has no way to leave it, to open it or to choose what it holds', async () => {
     view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor'] })] };
     server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };

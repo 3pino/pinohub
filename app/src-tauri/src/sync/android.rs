@@ -23,7 +23,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri_kit::app_paths;
 
-use super::host::{self, Chosen, Options, SideRef, SyncHost};
+use super::host::{self, Chosen, Options, PhoneApps, SideRef, SyncHost};
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
 use super::Picked;
@@ -55,6 +55,20 @@ impl Bridge {
             let _ = env.exception_clear();
         }
         answer.ok()
+    }
+
+    /// The apps of 「アプリの設定」 by the versions installed. Without an answer none is synchronised.
+    fn apps(&self) -> PhoneApps {
+        self.ask(|env, object| {
+            let value = env
+                .call_method(object, "apps", "()Ljava/lang/String;", &[])?
+                .l()?;
+            let value = JString::from(value);
+            let text = env.get_string(&value)?;
+            Ok(String::from(text))
+        })
+        .and_then(|text| serde_json::from_str(&text).ok())
+        .unwrap_or_default()
     }
 
     /// The server's address and the proxy to reach it through.
@@ -197,6 +211,7 @@ pub(crate) fn log(warn: bool, scope: &str, message: &str) {
 fn start(config: Config, bridge: Arc<Bridge>) {
     let gate = bridge.clone();
     let storages = bridge.clone();
+    let apps = bridge.clone();
     let host = SyncHost::start(Options {
         dir: config.dir.clone(),
         server: Arc::new(AndroidServer {
@@ -219,7 +234,9 @@ fn start(config: Config, bridge: Arc<Bridge>) {
         mounted: Some(Arc::new(move |path: &Path| storages.mounted(path))),
         after_sleep: false,
         system: Some(config.home.clone()),
-        works: None,
+        // where the apps keep the copy of their settings (tauri-kit's shared-settings)
+        works: Some(config.home.join(".3pino-works")),
+        phone_apps: Some(Arc::new(move || apps.apps())),
     });
     let told_file = config.dir.join(TOLD_FILE);
     let told = fs::read(&told_file)
@@ -380,6 +397,11 @@ impl App {
             }
             "sync_approve" => value(host.approve(&id()?, &arg::<String>(args, "token")?)?),
             "sync_revert" => value(host.revert(&id()?, &arg::<String>(args, "token")?)?),
+            "sync_app_settings_check" => value(host.check_app_settings()?),
+            "sync_app_settings_start" => {
+                let choice: Option<JoinChoice> = arg(args, "choice")?;
+                value(host.start_app_settings(choice)?)
+            }
             "sync_remove" => value(host.remove(&id()?).map(drop)?),
             "sync_remove_all" => value(host.remove_all(&id()?)?),
             "sync_revert_change" => {

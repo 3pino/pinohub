@@ -17,11 +17,12 @@
 //! and the capture's own drop).
 
 use super::adb::{Adb, Device};
+use super::delay::{self, PenDelay, PictureDelay};
 use super::host::{Closer, Ended, Host};
 use super::measure::{self, DeviceReport, DrawTouch, Exchange};
 use super::options::Options;
 use super::protocol::{self, PenAction};
-use super::settle::Settle;
+use super::settle::{Flush, Settle};
 use super::{encoder, tools, vdd, Asking, Diagnosed, Update};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::Arc;
@@ -439,8 +440,11 @@ where
     let (said, mut sayings) = tokio::sync::mpsc::unbounded_channel::<Said>();
     // Whether the user's touches are given to the PC (not while the measurement touches by itself)
     let open = Arc::new(AtomicBool::new(true));
+    // How many samples of the pen were given to the PC (`settle::Flush`)
+    let pen_samples = Arc::new(AtomicU64::new(0));
     let mut touches = tokio::spawn({
         let (input, heard, open, said) = (input.clone(), heard.clone(), open.clone(), said.clone());
+        let pen_samples = pen_samples.clone();
         async move {
             let mut received = super::input_log::Received::default();
             loop {
@@ -482,6 +486,7 @@ where
                             );
                             if ends || open.load(Ordering::Relaxed) {
                                 input.pen(pen);
+                                pen_samples.fetch_add(1, Ordering::Relaxed);
                             }
                         }
                     }
@@ -547,20 +552,31 @@ where
     super::desktop::step("running");
     let mut silence = tokio::time::interval(Duration::from_secs(1));
     silence.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut settle = Still(Settle::new(
-        encoder::bitrate_kbps(mode.width, mode.height, fps),
-        fps,
-    ));
+    let mut sent = Sent {
+        settle: Still(Settle::new(
+            encoder::bitrate_kbps(mode.width, mode.height, fps),
+            fps,
+        )),
+        flush: Flush::default(),
+        delay: PictureDelay::new(Instant::now()),
+        logged: Instant::now(),
+    };
     // The way the device is held, for when a hidden screen is shown again
     let mut held = landscape;
     let mut recoveries = 0u32;
     let mut since = Instant::now();
-    // What came with the start goes first
-    send_pictures(&writer, capture.first(), &mut settle.0).await;
+    // What came with the start goes first. Its times are not counted: it waited for the start
+    send_pictures(&writer, capture.first(), &[], &mut sent).await;
     // None while the screen is hidden on the device: nothing is taken or encoded
     let mut capture = Some(capture);
     loop {
-        let due = settle.0.due();
+        let due = [
+            sent.settle.0.due(),
+            sent.flush.due(pen_samples.load(Ordering::Relaxed)),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
         tokio::select! {
             read = async {
                 match capture.as_mut() {
@@ -569,7 +585,10 @@ where
                 }
             } => {
                 match read {
-                    Ok(pictures) => send_pictures(&writer, pictures, &mut settle.0).await,
+                    Ok(pictures) => {
+                        let stamps = capture.as_ref().map_or(&[][..], |c| c.stamps());
+                        send_pictures(&writer, pictures, stamps, &mut sent).await;
+                    }
                     Err(()) => {
                         let ended = match capture.take() {
                             Some(ended) => ended.ended().await,
@@ -590,12 +609,12 @@ where
                         step("仮想モニターを作成中");
                         match host.capture_again(mode, fps).await {
                             Ok(mut next) => {
-                                settle.0.reset();
+                                sent.another_capture();
                                 since = Instant::now();
                                 report(Update::Running(device.name()));
                                 let first = next.first();
                                 capture = Some(next);
-                                send_pictures(&writer, first, &mut settle.0).await;
+                                send_pictures(&writer, first, &[], &mut sent).await;
                             }
                             Err(why) => {
                                 touches.abort();
@@ -621,7 +640,8 @@ where
                         if let Some(hidden) = capture.take() {
                             hidden.stop().await;
                         }
-                        settle.0.reset();
+                        sent.settle.0.reset();
+                        sent.say(input.pen_delay());
                         super::log::line("the screen is hidden on the device: the capture stops");
                         continue;
                     }
@@ -649,7 +669,7 @@ where
                         });
                         mode = wanted;
                         host.follow();
-                        settle.0.reset();
+                        sent.another_capture();
                         since = Instant::now();
                         told_pen = input.takes_pen();
                         let config = protocol::config(
@@ -663,7 +683,7 @@ where
                         }
                         let first = next.first();
                         capture = Some(next);
-                        send_pictures(&writer, first, &mut settle.0).await;
+                        send_pictures(&writer, first, &[], &mut sent).await;
                     }
                     Err(why) => {
                         super::log::line(&format!("the capture could not start again: {why}"));
@@ -690,7 +710,9 @@ where
                     if let Some(old) = capture.take() {
                         old.stop().await;
                     }
-                    settle.0.reset();
+                    sent.settle.0.reset();
+                    // For the diagnosis to hold what the pen did up to now
+                    sent.say(input.pen_delay());
                     report(Update::Diagnosis(Diagnosed::Running));
                     super::desktop::step("measuring");
                     let taken = host
@@ -720,13 +742,21 @@ where
                 }
             }
             _ = tokio::time::sleep_until(due.unwrap_or_else(Instant::now).into()), if due.is_some() => {
-                if settle.0.fire(Instant::now()) {
+                if sent.settle.0.fire(Instant::now()) {
                     if let Some(capture) = &capture {
                         capture.sharpen();
                     }
                 }
+                if sent.flush.fire(Instant::now(), pen_samples.load(Ordering::Relaxed)) {
+                    if let Some(capture) = &capture {
+                        capture.flush();
+                    }
+                }
             }
             _ = silence.tick() => {
+                if sent.logged.elapsed() >= delay::EVERY {
+                    sent.say(input.pen_delay());
+                }
                 // The pen was allowed while the use goes (Linux): the device is told with a new picture
                 if capture.is_some() && input.takes_pen() != told_pen {
                     told_pen = input.takes_pen();
@@ -753,6 +783,7 @@ where
             }
         }
     }
+    sent.say(input.pen_delay());
     super::desktop::step("stopping the capture");
     if let Some(capture) = capture.take() {
         capture.stop().await;
@@ -789,14 +820,43 @@ impl Drop for Still {
     }
 }
 
-/// Sends the pictures. A write that fails is left: the loop learns of the connection from the device's side, or
-/// from the writer being stalled.
-async fn send_pictures(writer: &Writer, pictures: Vec<Vec<u8>>, settle: &mut Settle) {
-    for picture in pictures {
+/// What follows the pictures that are sent.
+struct Sent {
+    settle: Still,
+    flush: Flush,
+    delay: PictureDelay,
+    /// When the last line of the pen's delay was due.
+    logged: Instant,
+}
+
+impl Sent {
+    fn another_capture(&mut self) {
+        self.settle.0.reset();
+        self.delay.restart(Instant::now());
+    }
+
+    /// The line of the log for the time since the last one, when the pen was used in it.
+    fn say(&mut self, pen: PenDelay) {
+        if let Some(line) = self.delay.line(pen, self.logged.elapsed()) {
+            super::log::line(&line);
+        }
+        self.logged = Instant::now();
+    }
+}
+
+/// Sends the pictures, with when the capture took each (none: it does not say). A write that fails is left: the loop
+/// learns of the connection from the device's side, or from the writer being stalled.
+async fn send_pictures(writer: &Writer, pictures: Vec<Vec<u8>>, stamps: &[u32], sent: &mut Sent) {
+    let came = Instant::now();
+    for (i, picture) in pictures.into_iter().enumerate() {
+        let start = Instant::now();
         if writer.write_all(&protocol::video(&picture)).await.is_err() {
             break;
         }
-        settle.picture(Instant::now(), picture.len());
+        sent.delay
+            .picture(came, stamps.get(i).copied(), start.elapsed());
+        sent.settle.0.picture(Instant::now(), picture.len());
+        sent.flush.picture(Instant::now());
     }
 }
 

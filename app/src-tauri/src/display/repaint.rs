@@ -14,10 +14,15 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
 
 /// Paints at (`x`, `y`) of the desktop, on a thread of its own that ends with the window.
 pub fn burst(x: i32, y: i32) {
-    std::thread::spawn(move || paint(x, y));
+    std::thread::spawn(move || paint(x, y, REPAINTS));
 }
 
-fn paint(x: i32, y: i32) {
+/// Paints there once (`settle::Flush`).
+pub fn once(x: i32, y: i32) {
+    std::thread::spawn(move || paint(x, y, 1));
+}
+
+fn paint(x: i32, y: i32, times: u32) {
     // SAFETY: affects only this thread; the position is in the monitor's pixels
     unsafe { SetThreadDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2) };
     let class: Vec<u16> = "STATIC\0".encode_utf16().collect();
@@ -47,7 +52,7 @@ fn paint(x: i32, y: i32) {
         SetLayeredWindowAttributes(window, 0, 1, LWA_ALPHA);
         ShowWindow(window, SW_SHOWNOACTIVATE);
     }
-    for i in 0..REPAINTS {
+    for i in 0..times {
         // SAFETY: as above
         unsafe { SetLayeredWindowAttributes(window, 0, 1 + (i % 2) as u8, LWA_ALPHA) };
         pump();

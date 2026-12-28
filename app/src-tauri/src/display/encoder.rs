@@ -2,7 +2,7 @@
 //! Duplication) takes the picture on the GPU, and the encoder is the GPU's own when there is one (development/display.md).
 //!
 //! Only a picture that changed is taken and sent (`dup_frames=0`, `-fps_mode passthrough`): a screen that does not
-//! move costs the PC nothing. The cost of one picture is the copy from the GPU to the CPU and the change of its
+//! move costs the PC nothing. No more are taken than the screen can show (`cap`). The cost of one picture is the copy from the GPU to the CPU and the change of its
 //! colors (BGRA to NV12); the second is done on the GPU where it can be (NVENC takes the GPU's picture as it is;
 //! QSV is given the CPU's picture back as it is, and changes the colors itself).
 
@@ -72,6 +72,18 @@ pub fn bitrate_kbps(width: u32, height: u32, fps: u32) -> u32 {
     ((bits / 1000) as u32).clamp(4000, 60000)
 }
 
+/// The filter after `ddagrab` that keeps the pictures to the rate. `ddagrab`'s own (`framerate`) holds only while
+/// pictures keep coming: after a still screen it takes every change of the desktop until its clock has caught up, and a
+/// pen moves the pointer 240 times a second. `select` leaves out what comes too soon after the last one, before it is
+/// copied and encoded. Three quarters of a period: the screen's own pictures, a period apart give or take, all pass.
+fn cap(settings: &Settings) -> String {
+    let rate = settings.capture_fps.max(settings.monitor_hz).max(1);
+    format!(
+        ",select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.5})'",
+        0.75 / f64::from(rate)
+    )
+}
+
 /// The arguments of ffmpeg that capture the monitor and encode it to stdout.
 pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
     // The encoder gives each picture its share of the bitrate at the rate it is told, which is the rate of looking:
@@ -81,8 +93,10 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
         bitrate_kbps(settings.width, settings.height, settings.fps) * settings.capture_fps / comes;
     let gop = settings.fps * 2;
     let source = format!(
-        "ddagrab=output_idx={}:framerate={}:draw_mouse=true:dup_frames=0",
-        settings.output_index, settings.capture_fps
+        "ddagrab=output_idx={}:framerate={}:draw_mouse=true:dup_frames=0{}",
+        settings.output_index,
+        settings.capture_fps,
+        cap(settings)
     );
     let mut args = strings(&["-hide_banner", "-loglevel", "warning", "-nostdin"]);
     // The source is a graph of ffmpeg's own rather than an input: an input has more places where pictures wait when
@@ -411,7 +425,9 @@ mod tests {
     fn nvenc_keeps_the_frames_on_the_gpu() {
         let args = capture_args(Encoder::Nvenc, &settings());
         assert!(args.contains(
-            &"ddagrab=output_idx=2:framerate=60:draw_mouse=true:dup_frames=0[picture]".to_string()
+            &"ddagrab=output_idx=2:framerate=60:draw_mouse=true:dup_frames=0,\
+              select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.01250)'[picture]"
+                .to_string()
         ));
         assert!(args.contains(&"h264_nvenc".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
@@ -460,6 +476,23 @@ mod tests {
             assert!(args[at + 1].ends_with("[picture]"));
             assert_eq!(args[at + 2], "-map");
             assert_eq!(args[at + 3], "[picture]");
+        }
+    }
+
+    #[test]
+    fn no_more_pictures_are_taken_than_the_screen_shows() {
+        let faster_screen = Settings {
+            monitor_hz: 120,
+            ..settings()
+        };
+        for encoder in ORDER {
+            let args = capture_args(encoder, &faster_screen);
+            let source = args.iter().find(|a| a.starts_with("ddagrab=")).unwrap();
+            // Three quarters of a period of the screen, so that all of its own pictures pass
+            let cap = "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.00625)'";
+            let at = source.find(cap).unwrap();
+            // Before the copy to the CPU
+            assert!(source.find("hwdownload").is_none_or(|copy| copy > at));
         }
     }
 

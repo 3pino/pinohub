@@ -229,9 +229,19 @@ impl Capture {
         }
     }
 
+    /// When ffmpeg took each picture that the last [Capture::first] or [Capture::next] gave (`protocol::Pictures`).
+    pub(super) fn stamps(&self) -> &[u32] {
+        &self.cutter.stamps
+    }
+
     /// The screen is painted again, for the capture to give the last picture once more.
     pub(super) fn sharpen(&self) {
         repaint::burst(self.corner.0, self.corner.1);
+    }
+
+    /// The screen is painted once, for the capture to take what is there now (`settle::Flush`).
+    pub(super) fn flush(&self) {
+        repaint::once(self.corner.0, self.corner.1);
     }
 
     pub(super) async fn stop(mut self) {

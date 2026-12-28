@@ -12,7 +12,8 @@ use pinohub_sync_core::protocol::api::{
     RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_core::protocol::{
-    Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareEntry, ShareSummary, Version,
+    app_settings, Conflict, Cursor, Entry, FolderInfo, FolderSettings, ShareEntry, ShareSummary,
+    Version,
 };
 use pinohub_sync_core::{HttpRemote, Remote, RemoteError};
 use reqwest::blocking::Client;
@@ -307,6 +308,8 @@ impl Remote for NewFolder {
                 conflicts: 0,
                 devices: Vec::new(),
                 conditions: false,
+                // no server says yet: what would be sent is counted as if it took every app's
+                apps: app_settings::APPS.map(str::to_owned).to_vec(),
             },
             reset: false,
             changes: Vec::new(),

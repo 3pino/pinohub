@@ -24,7 +24,7 @@ mod scan;
 pub mod testing;
 mod transfer;
 
-pub use app_settings::outdated_apps;
+pub use app_settings::{outdated_apps, Apps};
 pub use engine::{
     check_new_root, preview, preview_listed, AddError, AffectedPath, Direction, Engine,
     EngineConfig, EngineError, Gate, Hold, Interrupt, JoinChoice, MassChange, Preview, Status,

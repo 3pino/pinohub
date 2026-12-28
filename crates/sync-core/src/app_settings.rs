@@ -1,23 +1,81 @@
 //! 「アプリの設定」 on a device ([`pinohub_sync_protocol::app_settings`]): which apps are synchronised here, and
 //! which of their settings files say something.
 
+use std::fmt;
 use std::fs;
 use std::path::Path;
+use std::sync::Arc;
 
 use app_paths::migrate::{self, ActiveSide};
 use app_paths::AppPaths;
-use pinohub_sync_protocol::app_settings::is_settings;
+use pinohub_sync_protocol::app_settings::{is_settings, APPS, FIRST_APPS, PHONE_APPS};
+use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::hash;
 
 use crate::fsutil::join_rel;
 use crate::scan::{Found, ProblemKind, Scan};
 
+/// Which apps are ready to be synchronised on this device. The default is a PC's: those which have recorded in the
+/// common folder the migration they need.
+#[derive(Clone, Default)]
+pub struct Apps(Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>);
+
+impl Apps {
+    /// A phone's: the apps keep their records in their own storage there, so the host says which are ready, asked
+    /// at each cycle. Only those of [`PHONE_APPS`] count.
+    pub fn phone(ready: impl Fn() -> Vec<String> + Send + Sync + 'static) -> Self {
+        Apps(Some(Arc::new(ready)))
+    }
+
+    fn here(&self, root: &Path) -> Vec<&'static str> {
+        match &self.0 {
+            Some(ready) => {
+                let ready = ready();
+                PHONE_APPS
+                    .into_iter()
+                    .filter(|app| ready.iter().any(|r| r == app))
+                    .collect()
+            }
+            None => {
+                let not_ready = not_ready(root);
+                APPS.into_iter()
+                    .filter(|app| !not_ready.contains(app))
+                    .collect()
+            }
+        }
+    }
+}
+
+impl fmt::Debug for Apps {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str("Apps")
+    }
+}
+
+/// What of 「アプリの設定」 is synchronised on this device: the listed files of the apps which are ready here and
+/// whose files the server takes (`server`: [`pinohub_sync_protocol::FolderInfo::apps`]).
+pub(crate) fn excludes(apps: &Apps, root: &Path, server: &[String]) -> Excludes {
+    let here = apps.here(root);
+    let taken = |app: &str| {
+        if server.is_empty() {
+            FIRST_APPS.contains(&app)
+        } else {
+            server.iter().any(|s| s == app)
+        }
+    };
+    let skip: Vec<&str> = APPS
+        .into_iter()
+        .filter(|app| !here.contains(app) || !taken(app))
+        .collect();
+    Excludes::app_settings(&skip)
+}
+
 /// An app, and the record of a migration it has to have made. An app of an older version moves its old settings over
 /// what has arrived when it is updated, so its files are left alone until then.
 const REQUIRED: [(&str, &str); 2] = [("fixplor", "index-ignore"), ("disnans", "settings")];
 
-/// The apps which are not synchronised on this device. `root`: the apps' common folder.
-pub(crate) fn not_ready(root: &Path) -> Vec<&'static str> {
+/// The apps which are not synchronised on a PC. `root`: the apps' common folder.
+fn not_ready(root: &Path) -> Vec<&'static str> {
     REQUIRED
         .iter()
         .filter(|(app, id)| !migrated(root, app, id))

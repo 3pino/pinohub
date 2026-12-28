@@ -26,6 +26,7 @@ mod adb;
 #[cfg(windows)]
 mod canvas;
 mod control;
+mod delay;
 mod desktop;
 pub mod diagnose;
 mod encoder;

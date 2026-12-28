@@ -9,7 +9,7 @@
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { errorText } from '../../lib/errors';
   import { hub } from '../../lib/hub.svelte';
-  import { isAndroid, native } from '../../lib/native';
+  import { native } from '../../lib/native';
   import type { ServerSyncState } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
@@ -72,8 +72,8 @@
   );
 
   // What was registered on the server for a new folder and not added is unregistered when its screen is left. A
-  // download tells so too: on Android, the sync's process is let go then.
-  const adding = $derived(ui.syncPages.some((p) => p.name === 'add' || p.name === 'download'));
+  // download and 「開始」 of 「アプリの設定」 tell so too: on Android, the sync's process is let go then.
+  const adding = $derived(ui.syncPages.some((p) => ['add', 'download', 'appSettings'].includes(p.name)));
   $effect(() => {
     if (!adding) return;
     return () => void native.syncCancelAdd().catch(() => {});
@@ -193,10 +193,9 @@
 
       <Section title="フォルダ">
         <div class="cards">
-          <!-- A PC only: Android has no common folder of the apps to synchronise yet -->
           {#if appSettings}
             <SyncCard folder={appSettings} remote={sync.server?.appSettings?.folder ?? null} />
-          {:else if !isAndroid}
+          {:else}
             <SyncAppSettings />
           {/if}
           {#each shared as f (f.id)}

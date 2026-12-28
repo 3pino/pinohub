@@ -13,7 +13,7 @@ use std::fs;
 use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU32, AtomicUsize, Ordering};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
@@ -36,7 +36,7 @@ pub fn as_on_windows() -> impl Drop {
 }
 
 use crate::remote::{Remote, RemoteResult};
-use crate::{Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
+use crate::{Apps, Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
 
 /// A server the scenarios run against.
 pub trait TestServer: Send + Sync {
@@ -126,6 +126,7 @@ impl Rig {
             removable: false,
             media_store: false,
             app_settings,
+            apps: Apps::default(),
             platform: Platform::Linux,
             tailnet_name: Some(name.to_owned()),
             engine: None,
@@ -222,6 +223,7 @@ pub struct Device {
     pub removable: bool,
     pub media_store: bool,
     pub app_settings: bool,
+    pub apps: Apps,
     pub platform: Platform,
     pub tailnet_name: Option<String>,
     engine: Option<Engine>,
@@ -272,9 +274,23 @@ impl Device {
         config.removable = self.removable;
         config.media_store = self.media_store;
         config.app_settings = self.app_settings;
+        config.apps = self.apps.clone();
         config.platform = self.platform;
         config.tailnet_name.clone_from(&self.tailnet_name);
         config
+    }
+
+    /// An Android phone from now on: `ready` are the apps its host says are ready, asked at each cycle.
+    pub fn on_a_phone(&mut self, ready: &Arc<Mutex<Vec<&'static str>>>) {
+        let ready = ready.clone();
+        self.apps = Apps::phone(move || {
+            let ready = ready.lock().expect("apps");
+            ready.iter().map(|app| (*app).to_owned()).collect()
+        });
+        self.platform = Platform::Android;
+        self.permissions = false;
+        self.media_store = true;
+        self.reopen();
     }
 
     /// What the conditions of a folder's list see of this device from now on.
