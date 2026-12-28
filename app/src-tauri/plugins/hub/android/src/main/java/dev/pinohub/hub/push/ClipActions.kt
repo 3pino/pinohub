@@ -8,7 +8,7 @@ import dev.pinohub.hub.R
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-/** The buttons of a clip's notification: copy a text, save a file to Download/pinohub. */
+/** The buttons of a clip's notification: copy a text, save a file to Download/pinohub-clip. */
 class ClipActions : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val clip = intent.getStringExtra(EXTRA_CLIP)?.let { runCatching { Clip.of(JSONObject(it)) }.getOrNull() } ?: return

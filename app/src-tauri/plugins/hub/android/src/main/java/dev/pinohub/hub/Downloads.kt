@@ -10,17 +10,18 @@ import java.io.File
 import java.io.OutputStream
 
 /**
- * Files pinohub hands to the user (saved clips, AdGuard's fixed settings) go to Download/pinohub,
- * where file managers and other apps' pickers find them. Writing again replaces the file; a write
- * that fails or is cancelled leaves none.
+ * Files pinohub hands to the user go to a folder of Download, where file managers and other apps'
+ * pickers find them: saved clips to Download/pinohub-clip, AdGuard's fixed settings to
+ * Download/pinohub. Writing again replaces the file; a write that fails or is cancelled leaves none.
  */
 object Downloads {
     const val DIR = "pinohub"
+    const val CLIP_DIR = "pinohub-clip"
 
     class Saved(val uri: Uri, val path: String)
 
-    fun save(ctx: Context, name: String, mime: String, write: (OutputStream) -> Unit): Saved {
-        val path = "${Environment.DIRECTORY_DOWNLOADS}/$DIR/$name"
+    fun save(ctx: Context, dir: String, name: String, mime: String, write: (OutputStream) -> Unit): Saved {
+        val path = "${Environment.DIRECTORY_DOWNLOADS}/$dir/$name"
         if (Build.VERSION.SDK_INT < 29) {
             // Before scoped storage there is no MediaStore.Downloads: the app's own folder.
             val file = File(ctx.getExternalFilesDir(null), name)
@@ -34,7 +35,7 @@ object Downloads {
         }
         val resolver = ctx.contentResolver
         val collection = MediaStore.Downloads.getContentUri(MediaStore.VOLUME_EXTERNAL_PRIMARY)
-        val relative = "${Environment.DIRECTORY_DOWNLOADS}/$DIR/"
+        val relative = "${Environment.DIRECTORY_DOWNLOADS}/$dir/"
         // Our own earlier file (apps see their own entries without any permission).
         val existing = resolver.query(
             collection,

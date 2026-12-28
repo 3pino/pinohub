@@ -133,7 +133,7 @@ object Clips {
     private const val CACHE_DIR = "clip-copy"
 
 
-    /** Saves a clip to Download/pinohub. Returns where. */
+    /** Saves a clip to Download/pinohub-clip. Returns where. */
     fun save(ctx: Context, clip: Clip): String {
         val (client, server) = http(ctx)
         val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(clip.id, data = true))).build()
@@ -144,7 +144,7 @@ object Clips {
             call.execute().use { res ->
                 if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
                 val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
-                Downloads.save(ctx, name, clip.mime) { out -> body.byteStream().copyTo(out) }.path
+                Downloads.save(ctx, Downloads.CLIP_DIR, name, clip.mime) { out -> body.byteStream().copyTo(out) }.path
             }
         }
     }

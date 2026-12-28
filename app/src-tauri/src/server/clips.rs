@@ -276,7 +276,7 @@ pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Val
     Ok(json!({ "url": url }))
 }
 
-/// Saves a clip to Downloads/pinohub (a new name when one is taken). Resolves `{ path }`; the screen offers to
+/// Saves a clip to Downloads/pinohub-clip (a new name when one is taken). Resolves `{ path }`; the screen offers to
 /// show it in the file manager (opener's `revealItemInDir`).
 #[tauri::command]
 pub async fn clip_save(
@@ -294,7 +294,7 @@ pub async fn clip_save(
     let dir = dirs::download_dir()
         .or_else(|| dirs::home_dir().map(|h| h.join("Downloads")))
         .ok_or("ダウンロードのフォルダがありません")?
-        .join("pinohub");
+        .join("pinohub-clip");
     tokio::fs::create_dir_all(&dir)
         .await
         .map_err(|e| format!("フォルダを作れません（{e}）"))?;
