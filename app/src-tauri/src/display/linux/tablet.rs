@@ -146,10 +146,46 @@ impl Tablet {
         self.device.emit(&[key(0)])
     }
 
+    /// Its name among the event devices.
+    pub fn sysname(&self) -> &str {
+        &self.sysname
+    }
+
     /// Tells the PC what the pen does.
     pub fn tell(&mut self, frame: &PenFrame) -> std::io::Result<()> {
         self.device.emit(&events(frame))
     }
+}
+
+/// Writes down what KWin says it has of the tablet `sysname`: whether it takes it for a pen, and where it puts it.
+/// Asked on a thread of its own, as this is called where nothing may wait.
+pub fn log_kwin(sysname: &str) {
+    let sysname = sysname.to_string();
+    let _ = std::thread::Builder::new()
+        .name("pinohub-pen-kwin".into())
+        .spawn(move || {
+            let line = kwin_has(&sysname).unwrap_or_else(|why| {
+                format!("KWin does not say what it has of the pen tablet ({sysname}): {why}")
+            });
+            crate::display::log::line(&line);
+        });
+}
+
+fn kwin_has(sysname: &str) -> zbus::Result<String> {
+    let bus = zbus::blocking::Connection::session()?;
+    let device = zbus::blocking::Proxy::new(
+        &bus,
+        "org.kde.KWin",
+        format!("/org/kde/KWin/InputDevice/{sysname}"),
+        "org.kde.KWin.InputDevice",
+    )?;
+    Ok(format!(
+        "KWin has the pen tablet ({sysname}): enabled {}, a pen tool {}, on \"{}\", over every screen {}",
+        device.get_property::<bool>("enabled")?,
+        device.get_property::<bool>("tabletTool")?,
+        device.get_property::<String>("outputName")?,
+        device.get_property::<bool>("mapToWorkspace")?,
+    ))
 }
 
 /// The name of the device's event node, which is there a moment after the device.

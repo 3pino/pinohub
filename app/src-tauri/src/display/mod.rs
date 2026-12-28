@@ -30,6 +30,7 @@ mod desktop;
 pub mod diagnose;
 mod encoder;
 mod inject;
+mod input_log;
 #[cfg(target_os = "linux")]
 mod linux;
 pub(crate) mod log;
