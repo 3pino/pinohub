@@ -5,6 +5,7 @@
 use super::{png_of, Copied, Picture};
 use std::io::Read;
 use std::os::fd::AsRawFd;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 use wl_clipboard_rs::paste::Seat;
 use wl_clipboard_rs::watch::{ClipboardEvent, ClipboardType, Watcher};
@@ -21,6 +22,13 @@ use x11rb::rust_connection::RustConnection;
 const STALL: Duration = Duration::from_secs(30);
 /// Before watching again after the display server was lost.
 const AGAIN: Duration = Duration::from_secs(5);
+
+/// The clipboard has a new owner which is being read.
+static READING: AtomicBool = AtomicBool::new(false);
+
+pub fn unread() -> bool {
+    READING.load(Ordering::SeqCst)
+}
 
 pub fn run(mut seen: impl FnMut(Copied, bool)) {
     loop {
@@ -52,6 +60,7 @@ fn wayland_watch(mut watcher: Watcher, seen: &mut impl FnMut(Copied, bool)) -> R
                 mut offer,
                 ..
             } => {
+                READING.store(true, Ordering::SeqCst);
                 let copied = classify(&mime_types, |mime| {
                     read_all(offer.receive(mime).map_err(|e| e.to_string())?)
                 });
@@ -59,8 +68,9 @@ fn wayland_watch(mut watcher: Watcher, seen: &mut impl FnMut(Copied, bool)) -> R
                     Ok(copied) => seen(copied, existing),
                     Err(why) => cannot_read(why),
                 }
+                READING.store(false, Ordering::SeqCst);
             }
-            ClipboardEvent::Cleared { .. } => seen(Copied::Other, existing),
+            ClipboardEvent::Cleared { .. } => seen(Copied::Empty, existing),
         }
         existing = false;
     }
@@ -117,6 +127,9 @@ fn classify(
     formats: &[String],
     mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
 ) -> Result<Copied, String> {
+    if formats.is_empty() {
+        return Ok(Copied::Empty);
+    }
     let held = |name: &&str| formats.iter().any(|f| f == name);
     for mark in SECRETS.iter().filter(|m| held(m)) {
         if read(mark)?.trim_ascii() == b"secret" {
@@ -278,7 +291,7 @@ impl X11 {
 
     fn read(&mut self) -> X11Result<Copied> {
         let Some(targets) = self.convert(self.targets)? else {
-            return Ok(Copied::Other);
+            return Ok(Copied::Empty);
         };
         let atoms: Vec<Atom> = targets.value32().into_iter().flatten().collect();
         let mut names = Vec::with_capacity(atoms.len());
@@ -312,10 +325,12 @@ fn x11_watch(seen: &mut impl FnMut(Copied, bool)) -> Result<(), String> {
     let mut x = X11::new().map_err(|e| format!("X11: {e}"))?;
     let mut existing = true;
     loop {
+        READING.store(true, Ordering::SeqCst);
         match x.read() {
             Ok(copied) => seen(copied, existing),
             Err(why) => cannot_read(why.to_string()),
         }
+        READING.store(false, Ordering::SeqCst);
         existing = false;
         x.wait().map_err(|e| format!("X11: {e}"))?;
     }
@@ -410,7 +425,7 @@ mod tests {
             set("image/png", &bytes);
             // The owner which leaves can be told of as an empty clipboard or as the content before first
             let (copied, existing) = std::iter::from_fn(|| Some(next()))
-                .find(|(c, _)| *c != Copied::Other && *c != last)
+                .find(|(c, _)| !matches!(c, Copied::Other | Copied::Empty) && *c != last)
                 .unwrap();
             assert!(!existing);
             last = Copied::Picture(Picture {
@@ -419,5 +434,23 @@ mod tests {
             });
             assert_eq!(copied, last);
         }
+
+        // What Pinohub writes (a picture from another device) is read back with the same pixels, so it is known and
+        // not sent back
+        let rgba: Vec<u8> = (0..16u8 * 4).map(|i| i.wrapping_mul(37)).collect();
+        let mut ours = arboard::Clipboard::new().unwrap();
+        ours.set_image(arboard::ImageData {
+            width: 4,
+            height: 4,
+            bytes: rgba.as_slice().into(),
+        })
+        .unwrap();
+        let (copied, _) = std::iter::from_fn(|| Some(next()))
+            .find(|(c, _)| !matches!(c, Copied::Other | Copied::Empty) && *c != last)
+            .unwrap();
+        let Copied::Picture(picture) = copied else {
+            panic!("not a picture: {copied:?}");
+        };
+        assert_eq!(super::super::pixels(&picture.bytes), Some((4, 4, rgba)));
     }
 }

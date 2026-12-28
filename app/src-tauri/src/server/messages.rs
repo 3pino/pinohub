@@ -1,8 +1,9 @@
 //! pinohub's own messages from the server, as notifications on a PC: a clip someone sent and the test
 //! message. The same words as Android (push/Messages.kt). A PC notification has no buttons: the clip
-//! is copied or saved on the Clip screen. A text from the user's own other device goes on the clipboard
-//! without a notification (`clipsync`).
+//! is copied or saved on the Clip screen. A text or a picture from the user's own other device goes on the
+//! clipboard without a notification (`clipsync`).
 
+use super::clipboard;
 use serde_json::Value;
 
 /// A notification to show.
@@ -33,9 +34,15 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
     if !own_device.is_empty() && s("fromDevice") == own_device {
         return None;
     }
-    if is_synced_text(c, own_device, login) {
+    if is_synced(c, own_device, login) {
         return None;
     }
+    Some(of_clip(c, login))
+}
+
+/// The notification of a clip (also of a synced one which could not be put on the clipboard).
+pub fn of_clip(c: &Value, login: &str) -> Notice {
+    let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
     let title = if !login.is_empty() && s("from") == login {
         // The user's other device: by its name when the server says it
         match s("fromDeviceName") {
@@ -57,7 +64,7 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
         ("image", _) => "画像".to_owned(),
         _ => "ファイル".to_owned(),
     };
-    Some(Notice { title, body })
+    Notice { title, body }
 }
 
 /// The clip of a message about a text which came without it (a large one): its text is read before the notification,
@@ -74,12 +81,18 @@ pub fn with_text(data: &Value, text: String) -> Value {
     data
 }
 
-/// A text the user copied on another of their devices: it goes on this PC's clipboard, with no notification.
-pub fn is_synced_text(c: &Value, own_device: &str, login: &str) -> bool {
+/// A text or a picture from another of the user's devices: it goes on this PC's clipboard, with no notification. A
+/// picture of a type which cannot be read here (HEIC, AVIF) is told of as a file is.
+pub fn is_synced(c: &Value, own_device: &str, login: &str) -> bool {
     let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
-    !login.is_empty()
+    let clipboard = match s("kind") {
+        "text" => true,
+        "image" => clipboard::reads(s("mime")),
+        _ => false,
+    };
+    clipboard
+        && !login.is_empty()
         && s("from") == login
-        && s("kind") == "text"
         && !s("id").is_empty()
         && (own_device.is_empty() || s("fromDevice") != own_device)
 }
@@ -161,17 +174,29 @@ mod tests {
     }
 
     #[test]
-    fn a_text_from_my_other_device_is_not_shown() {
-        let c = json!({"id": "1", "from": "alice", "fromDevice": "phone", "kind": "text", "text": "hi"});
-        assert!(is_synced_text(&c, "me", "alice"));
-        assert_eq!(notice(&msg(c), "me", "alice"), None);
-        // A friend's text is shown, and not put on the clipboard
-        let c = json!({"id": "2", "from": "bob", "fromDevice": "x", "kind": "text", "text": "hi"});
-        assert!(!is_synced_text(&c, "me", "alice"));
-        assert!(notice(&msg(c), "me", "alice").is_some());
-        // Not before the login is known
-        let c = json!({"id": "3", "from": "alice", "fromDevice": "phone", "kind": "text", "text": "hi"});
-        assert!(!is_synced_text(&c, "me", ""));
+    fn a_text_or_a_picture_from_my_other_device_is_not_shown() {
+        for c in [
+            json!({"id": "1", "from": "alice", "fromDevice": "phone", "kind": "text", "text": "hi"}),
+            json!({"id": "1", "from": "alice", "fromDevice": "phone", "kind": "image", "mime": "image/png"}),
+            // Sent by hand, from the history or a share menu: the same
+            json!({"id": "1", "from": "alice", "kind": "image", "mime": "image/webp", "name": "a.webp"}),
+        ] {
+            assert!(is_synced(&c, "me", "alice"), "{c}");
+            assert_eq!(notice(&msg(c.clone()), "me", "alice"), None, "{c}");
+            // Not before the login is known
+            assert!(!is_synced(&c, "me", ""));
+        }
+        // A friend's text and picture are shown, and not put on the clipboard; so are my files and a picture which
+        // cannot be read here
+        for c in [
+            json!({"id": "2", "from": "bob", "fromDevice": "x", "kind": "text", "text": "hi"}),
+            json!({"id": "3", "from": "bob", "fromDevice": "x", "kind": "image", "mime": "image/png"}),
+            json!({"id": "4", "from": "alice", "fromDevice": "phone", "kind": "file", "mime": "image/png"}),
+            json!({"id": "5", "from": "alice", "fromDevice": "phone", "kind": "image", "mime": "image/heic"}),
+        ] {
+            assert!(!is_synced(&c, "me", "alice"), "{c}");
+            assert!(notice(&msg(c.clone()), "me", "alice").is_some(), "{c}");
+        }
     }
 
     #[test]

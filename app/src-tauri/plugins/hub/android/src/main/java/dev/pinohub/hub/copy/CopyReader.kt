@@ -164,6 +164,11 @@ object CopyReader {
 
     private fun readAndDispatch(ctx: Context) {
         val clip = runCatching { ctx.getSystemService(ClipboardManager::class.java).primaryClip }.getOrNull()
+        val first = clip?.takeIf { it.itemCount > 0 }?.getItemAt(0)
+        if (CopyRules.isOwnAddress(first?.uri?.toString(), ctx.packageName)) {
+            AppLog.i(TAG, "not sent: put there by Pinohub", change = true)
+            return
+        }
         val snapshot = clip?.let { extract(ctx, it) }
         if (snapshot == null) {
             AppLog.i(TAG, "not sent: the clipboard gave nothing to read", change = true)

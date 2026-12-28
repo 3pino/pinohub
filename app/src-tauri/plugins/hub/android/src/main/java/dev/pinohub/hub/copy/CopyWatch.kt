@@ -160,6 +160,8 @@ object CopyWatch {
             AppLog.i(TAG, "not sent: ${now - own} ms after Pinohub's own copy", change = true)
             return
         }
+        // The user copied something: a clip from another device which is still being read does not replace it
+        dev.pinohub.hub.push.Clips.copies.next()
         cancelPendingRead()
         val capture = object : Runnable {
             override fun run() {

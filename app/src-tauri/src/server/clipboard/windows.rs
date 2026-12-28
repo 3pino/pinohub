@@ -3,11 +3,20 @@
 
 use super::{png_of, Copied, Picture};
 use clipboard_win::{formats, raw, register_format, Clipboard};
+use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Duration;
 
 const EVERY: Duration = Duration::from_millis(500);
 /// How often one change is tried before it is left: an app may hold the clipboard open, or render late.
 const TRIES: u32 = 20;
+
+/// The clipboard's number at the last read (0: not read yet).
+static READ: AtomicU32 = AtomicU32::new(0);
+
+pub fn unread() -> bool {
+    let read = READ.load(Ordering::SeqCst);
+    read != 0 && raw::seq_num().is_some_and(|n| n.get() != read)
+}
 
 pub fn run(mut seen: impl FnMut(Copied, bool)) {
     let number = || raw::seq_num().map(|n| n.get());
@@ -21,12 +30,14 @@ pub fn run(mut seen: impl FnMut(Copied, bool)) {
             match read() {
                 Ok((copied, at)) => {
                     seen(copied, first);
+                    READ.store(at.unwrap_or(0), Ordering::SeqCst);
                     (last, first, failed) = (at, false, 0);
                 }
                 Err(why) => {
                     failed += 1;
                     if failed >= TRIES {
                         crate::diag::warn_change("clip", &format!("cannot read the clipboard: {why}"));
+                        READ.store(now.unwrap_or(0), Ordering::SeqCst);
                         (last, first, failed) = (now, false, 0);
                     }
                 }
@@ -82,6 +93,9 @@ fn content() -> Result<Copied, String> {
         let mut bitmap = Vec::new();
         raw::get_bitmap(&mut bitmap).map_err(|e| format!("cannot read the bitmap: {e}"))?;
         return Ok(Copied::Picture(png_of(&bitmap)?));
+    }
+    if raw::count_formats() == Some(0) {
+        return Ok(Copied::Empty);
     }
     Ok(Copied::Other)
 }
@@ -195,7 +209,28 @@ mod tests {
         assert_eq!(both, Copied::Text("あい".into()));
         let blank = after(|| raw::set_string_with(" ", NoClear).unwrap());
         assert_eq!(blank, Copied::Other);
-        assert_eq!(after(|| {}), Copied::Other);
+        assert_eq!(after(|| {}), Copied::Empty);
+    }
+
+    /// What Pinohub writes (a picture from another device) is read back with the same pixels, so it is known and not
+    /// sent back.
+    #[test]
+    fn a_picture_pinohub_writes_is_read_back_as_it_is() {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        // With pixels which are half and fully transparent
+        let rgba: Vec<u8> = (0..16u8 * 4).map(|i| i.wrapping_mul(37)).collect();
+        arboard::Clipboard::new()
+            .unwrap()
+            .set_image(arboard::ImageData {
+                width: 4,
+                height: 4,
+                bytes: rgba.as_slice().into(),
+            })
+            .unwrap();
+        let Copied::Picture(p) = read().unwrap().0 else {
+            panic!("no picture")
+        };
+        assert_eq!(super::super::pixels(&p.bytes), Some((4, 4, rgba)));
     }
 
     #[test]

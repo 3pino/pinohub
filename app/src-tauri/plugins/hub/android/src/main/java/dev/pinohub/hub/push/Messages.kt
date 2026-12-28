@@ -16,8 +16,8 @@ import kotlin.concurrent.thread
 
 /**
  * pinohub's own messages from the server: a clip someone sent (a notification with ［コピー］ or
- * ［保存］; a text from the user's own other device goes on the clipboard instead), a clip taken back,
- * a change of a sync folder, and the test message.
+ * ［保存］; a text or a picture from the user's own other device goes on the clipboard instead), a clip taken
+ * back, a change of a sync folder, and the test message.
  */
 object Messages {
     private const val TAG = "Messages"
@@ -44,11 +44,17 @@ object Messages {
         val clip = Clip.of(c) ?: return "bad clip"
         // Sent from this device: nothing to tell
         if (clip.fromDevice == TunnelSettings(ctx).deviceId) return "own clip"
-        // A text the user copied on another of their devices: on the clipboard, with no notification
-        if (isSyncedText(clip, PushClient.login)) {
+        // A text or a picture from another of the user's devices: on the clipboard, with no notification
+        if (isSynced(clip, PushClient.login)) {
+            // Numbered now, in the order the clips come: the last one stays, however long each takes to read
+            val number = Clips.copies.next()
             thread(name = "pinohub-clip-sync") {
-                runCatching { Clips.copy(ctx, clip) }
-                    .onFailure { AppLog.w(TAG, "clip ${clip.id}: not copied (${it.javaClass.simpleName})") }
+                runCatching { Clips.copy(ctx, clip, number) }
+                    .onFailure {
+                        AppLog.w(TAG, "clip ${clip.id}: not copied (${it.javaClass.simpleName})")
+                        // A picture which could not be read is told of, with ［保存］
+                        if (clip.kind == "image") show(ctx, clip, c)
+                    }
             }
             return "clip copied"
         }
@@ -99,8 +105,12 @@ object Messages {
         manager(ctx).notify(notificationId(clip.id), n)
     }
 
-    /** From the same user (another of their devices) and a text: Pinohub Clip keeps the clipboards in step. */
-    fun isSyncedText(clip: Clip, login: String?): Boolean = !login.isNullOrEmpty() && clip.from == login && clip.kind == "text"
+    /**
+     * A text or a picture from the same user (another of their devices): Pinohub Clip keeps the clipboards in step.
+     * A picture of any type goes there, as the address of its file.
+     */
+    fun isSynced(clip: Clip, login: String?): Boolean =
+        !login.isNullOrEmpty() && clip.from == login && (clip.kind == "text" || clip.kind == "image")
 
     fun notificationId(clipId: String): Int = 2000 + (clipId.hashCode() and 0x7ffffff)
 

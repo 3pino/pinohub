@@ -3,7 +3,7 @@
 
 use super::clips::SHORT;
 use super::handoff::{server_line, Handoff};
-use super::messages::{is_synced_text, notice, textless, with_text, Notice};
+use super::messages::{is_synced, notice, of_clip, textless, with_text, Notice};
 use super::protocol::{self, Incoming};
 use super::reach::Reach;
 use super::ServerStatus;
@@ -548,20 +548,23 @@ fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data
         let _ = app.emit(CLIPS_EVENT, data);
     }
     let login = link.status().login;
-    // A text the user copied on another of their devices: on this PC's clipboard, no notification
+    // A text or a picture from another of the user's devices: on this PC's clipboard, no notification
     if kind == "clip" {
         if let Some(clip) = data
             .get("clip")
-            .filter(|c| is_synced_text(c, link.device(), &login))
+            .filter(|c| is_synced(c, link.device(), &login))
         {
-            let (app, link, clip) = (app.clone(), link.clone(), clip.clone());
+            // Numbered now, in the order the clips come: the last one stays, however long each takes to read
+            let number = super::clipsync::expect();
+            let (app, link, clip, login) = (app.clone(), link.clone(), clip.clone(), login.clone());
             tauri::async_runtime::spawn(async move {
-                let put = match link.clip_text(&clip).await {
-                    Ok(text) => super::clipsync::put(&app, text),
-                    Err(e) => Err(e),
-                };
-                if let Err(e) = put {
+                if let Err(e) = link.receive(&app, &clip, number).await {
                     crate::diag::warn("clip", &format!("cannot put a clip on the clipboard: {e}"));
+                    // A picture which cannot be put there is told of, as a file is
+                    if clip["kind"] == "image" {
+                        let n = of_clip(&clip, &login);
+                        tauri::async_runtime::spawn_blocking(move || show(&app, n));
+                    }
                 }
             });
         }

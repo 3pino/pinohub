@@ -26,6 +26,12 @@ import org.json.JSONObject
  * crates/pinohub), over the same proxy as the push connection. All calls block.
  */
 object Clips {
+    /** What came to the clipboard last (the user's copies are numbered by copy/CopyWatch too). */
+    val copies = Copies()
+
+    /** The files in the cache which are being read from the server (by clip). */
+    private val reading = mutableListOf<String>()
+
     /** The history (sent and received), newest first. */
     fun list(ctx: Context, before: String?): JSONArray = JSONArray(getText(ctx, ClipRequests.listPath(before)))
 
@@ -91,32 +97,51 @@ object Clips {
     /**
      * Puts a clip on this device's clipboard: a text as text; an image or a file as a content address of
      * a copy in the cache (the apps that paste get read access from Android; it serves as an image
-     * and as a file).
+     * and as a file). Writing needs no screen and no app in front.
+     *
+     * [number]: of a clip from another device ([Copies.next], taken when it came), which is not put there when
+     * something was copied since. Without it, the user asked for this one.
      */
-    fun copy(ctx: Context, clip: Clip) {
+    fun copy(ctx: Context, clip: Clip, number: Long? = null) {
+        val mine = number ?: copies.next()
         val manager = ctx.getSystemService(ClipboardManager::class.java)
+        fun put(write: () -> Unit) {
+            if (number == null) write() else copies.ifLatest(mine, write)
+        }
         // Not a copy of the user's: auto-send skips it and never echoes it back
         if (clip.kind == "text") {
             val text = clip.text ?: text(ctx, clip.id)
-            dev.pinohub.hub.copy.CopyWatch.ownText(text)
-            manager.setPrimaryClip(ClipData.newPlainText("pinohub", text))
+            put {
+                dev.pinohub.hub.copy.CopyWatch.ownText(text)
+                manager.setPrimaryClip(ClipData.newPlainText("pinohub", text))
+            }
             return
         }
-        val dir = java.io.File(ctx.cacheDir, CACHE_DIR)
-        // Only the latest copy stays
-        dir.deleteRecursively()
-        val file = java.io.File(dir, ClipRequests.fileNameOf(clip.name, clip.id))
-        file.parentFile?.mkdirs()
         val (client, server) = http(ctx)
         val request = Request.Builder().url(PushProtocol.apiUrl(server, ClipRequests.clipPath(clip.id, data = true))).build()
-        client.newCall(request).execute().use { res ->
-            if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
-            val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
-            file.outputStream().use { out -> body.byteStream().copyTo(out) }
+        val root = java.io.File(ctx.cacheDir, CACHE_DIR)
+        // A folder for each clip: its address is its own, and one being read does not touch another
+        val file = java.io.File(java.io.File(root, clip.id), ClipRequests.fileNameOf(clip.name, clip.id, clip.mime))
+        synchronized(reading) { reading.add(clip.id) }
+        try {
+            client.newCall(request).execute().use { res ->
+                if (!res.isSuccessful) error(ctx.getString(R.string.pinohub_clip_gone))
+                val body = res.body ?: error(ctx.getString(R.string.pinohub_clip_gone))
+                file.parentFile?.mkdirs()
+                file.outputStream().use { out -> body.byteStream().copyTo(out) }
+            }
+            val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
+            put {
+                dev.pinohub.hub.copy.CopyWatch.ownUri(uri.toString())
+                manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
+                // Only the copy which is on the clipboard stays (and those being read)
+                synchronized(reading) {
+                    root.listFiles()?.filter { it.name != clip.id && it.name !in reading }?.forEach { it.deleteRecursively() }
+                }
+            }
+        } finally {
+            synchronized(reading) { reading.remove(clip.id) }
         }
-        val uri = androidx.core.content.FileProvider.getUriForFile(ctx, "${ctx.packageName}.fileprovider", file)
-        dev.pinohub.hub.copy.CopyWatch.ownUri(uri.toString())
-        manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
     }
 
     /** The content of a text clip which came without it (a large one). */

@@ -66,13 +66,16 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
-# Pinohub Clip: コピーした画像の読み取りと変換（src/server/clipboard）
-image = { version = "0.25", default-features = false, features = ["bmp", "jpeg", "png"] }
+# Pinohub Clip: コピーした画像と、受け取った画像の読み取りと変換（src/server/clipboard）。resvg は受け取った SVG を描く
+image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
+resvg = "0.51"
 
 # Pinohub Sync の試験: メモリー上のサーバーと一時フォルダ
+# arboard: クリップボードに書く部品（tauri-plugin-clipboard-manager の中身）。書いた画像が同じ画素で読めることの試験
 [target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
 pinohub-sync-core = { path = "../../crates/sync-core", features = ["test-support"] }
 tempfile = "3"
+arboard = { version = "3", features = ["wayland-data-control"] }
 
 # Windows: サインアウトの通知を送って、プロセスが始まらないことを確認する試験（src/session_end_test.rs）
 [target.'cfg(windows)'.dev-dependencies]

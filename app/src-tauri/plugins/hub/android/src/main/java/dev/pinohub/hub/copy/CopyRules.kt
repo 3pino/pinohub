@@ -65,6 +65,12 @@ object CopyRules {
         else -> null
     }
 
+    /**
+     * Whether a clip's address is of Pinohub's own files: what it put there itself (a picture from another device, a
+     * copy from the history), which is never sent, also when the signature is forgotten (a restart).
+     */
+    fun isOwnAddress(uri: String?, pkg: String): Boolean = uri?.startsWith("content://$pkg.fileprovider/") == true
+
     /** Whether a clip's address can be opened and sent as a file; others (`https:` etc.) are sent as text. */
     fun isFileAddress(scheme: String?): Boolean = scheme == "content" || scheme == "file" || scheme == "android.resource"
 
