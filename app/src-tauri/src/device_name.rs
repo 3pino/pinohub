@@ -8,6 +8,7 @@ use crate::data::store;
 use std::process::{Command, Stdio};
 use std::sync::{Mutex, OnceLock};
 use std::time::Duration;
+use tauri_kit::session_end;
 use tokio::sync::watch;
 
 /// How often the OS's Tailscale is asked again: the user may rename the device.
@@ -113,7 +114,7 @@ fn ask_os_tailscale() -> Option<String> {
         use std::os::windows::process::CommandExt;
         command.creation_flags(crate::display::CREATE_NO_WINDOW);
     }
-    name_in_status(&command.output().ok()?.stdout)
+    name_in_status(&session_end::output(&mut command).ok()?.stdout)
 }
 
 /// This device's full name in what `tailscale status --json` says, while it is connected.

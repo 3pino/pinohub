@@ -35,6 +35,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::State;
+use tauri_kit::session_end;
 use tokio::process::Command;
 use tokio::sync::watch;
 
@@ -339,8 +340,11 @@ impl Tunnel {
         let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
         if let Some(pid) = pid {
             kill_process(pid);
-            if let Ok(paths) = Paths::new() {
-                paths.forget_pid();
+            // While the Windows session ends nothing ends it here (Windows does): the next start looks again
+            if !session_end::ending() {
+                if let Ok(paths) = Paths::new() {
+                    paths.forget_pid();
+                }
             }
         }
     }
@@ -370,6 +374,32 @@ impl Tunnel {
 
 pub fn proxy_url(port: u16) -> String {
     format!("socks5h://127.0.0.1:{port}")
+}
+
+/// For `session_end_test.rs`: the ways of the tunnel that start a process, after Windows asked whether the session may
+/// end.
+#[cfg(all(test, windows))]
+pub(crate) fn everything_that_starts_a_process() {
+    // The loop waits, and starts no core
+    let tunnel = Tunnel::start(|| {});
+    std::thread::sleep(Duration::from_secs(2));
+    // The end of Pinohub, with the elevated core and a child of its own
+    tunnel.inner.elevated.store(true, Ordering::Relaxed);
+    *tunnel.inner.pid.lock().unwrap() = Some(std::process::id());
+    tunnel.stop_now();
+    // The checks and what follows them
+    assert!(!os_tailscale());
+    assert_eq!(elevated::state(), "");
+    assert!(elevated::start().is_err());
+    elevated::set_dns_suffix();
+    assert!(elevated::run_elevated("exit 0").is_err());
+    assert!(elevated::identity().is_err());
+    assert!(!runs_as_core(std::process::id()));
+    let core = Path::new("cmd.exe");
+    tauri::async_runtime::block_on(async {
+        assert!(ask(core, 1, "secret").await.is_err());
+        assert!(api_text(core, 1, "secret", &["peers"]).await.is_none());
+    });
 }
 
 fn initial_route(options: &Options, core: bool) -> Route {
@@ -478,9 +508,7 @@ fn stop_os_tailscale() -> Result<(), String> {
     } else {
         &["systemctl", "stop", "tailscaled"]
     };
-    let out = std::process::Command::new("pkexec")
-        .args(args)
-        .output()
+    let out = session_end::output(std::process::Command::new("pkexec").args(args))
         .map_err(|e| format!("pkexec を実行できません（{e}）"))?;
     match out.status.code() {
         Some(0) => Ok(()),
@@ -804,17 +832,18 @@ fn runs_as_core(pid: u32) -> bool {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        std::process::Command::new("tasklist")
-            .args([
-                "/FI",
-                &format!("PID eq {pid}"),
-                "/FI",
-                "IMAGENAME eq pinohub-core.exe",
-                "/NH",
-            ])
-            .creation_flags(0x0800_0000)
-            .output()
-            .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("pinohub-core.exe"))
+        session_end::output(
+            std::process::Command::new("tasklist")
+                .args([
+                    "/FI",
+                    &format!("PID eq {pid}"),
+                    "/FI",
+                    "IMAGENAME eq pinohub-core.exe",
+                    "/NH",
+                ])
+                .creation_flags(0x0800_0000),
+        )
+        .is_ok_and(|out| String::from_utf8_lossy(&out.stdout).contains("pinohub-core.exe"))
     }
 }
 
@@ -826,24 +855,25 @@ fn kill_process(pid: u32) {
         let is_core = std::fs::read_to_string(format!("/proc/{pid}/comm"))
             .is_ok_and(|n| n.trim().starts_with("pinohub-core"));
         if is_core {
-            let _ = std::process::Command::new("kill")
-                .args(["-KILL", &pid.to_string()])
-                .status();
+            let _ = session_end::status(
+                std::process::Command::new("kill").args(["-KILL", &pid.to_string()]),
+            );
         }
     }
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let _ = std::process::Command::new("taskkill")
-            .args([
-                "/PID",
-                &pid.to_string(),
-                "/FI",
-                "IMAGENAME eq pinohub-core.exe",
-                "/F",
-            ])
-            .creation_flags(0x0800_0000)
-            .status();
+        let _ = session_end::status(
+            std::process::Command::new("taskkill")
+                .args([
+                    "/PID",
+                    &pid.to_string(),
+                    "/FI",
+                    "IMAGENAME eq pinohub-core.exe",
+                    "/F",
+                ])
+                .creation_flags(0x0800_0000),
+        );
     }
 }
 
@@ -883,6 +913,7 @@ async fn run(
     // Runs with the tun device that ended at once, one after another
     let mut quick_ends = 0;
     loop {
+        crate::session_goes_on().await;
         let o = options.borrow_and_update().clone();
         let node = o.node_name();
         let core = match (o.enabled, core_path()) {
@@ -986,7 +1017,9 @@ async fn run(
         };
         let stopping = tunnel.clone();
         let _ = tauri::async_runtime::spawn_blocking(move || stopping.stop_now()).await;
-        let Some(why) = why else {
+        // Nothing to say of a core that ends while the Windows session ends (Windows ends it, and what would ask of it
+        // is not started)
+        let Some(why) = why.filter(|_| !session_end::ending()) else {
             backoff = MIN_BACKOFF;
             quick_ends = 0;
             continue;
@@ -1278,7 +1311,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &T
         .stderr(stderr)
         .kill_on_drop(true);
     no_window(&mut cmd);
-    let mut child = match cmd.spawn() {
+    let mut child = match session_end::check().and_then(|()| cmd.spawn()) {
         Ok(c) => c,
         Err(e) => return format!("tailnet の接続を起動できません（{e}）"),
     };
@@ -1346,6 +1379,10 @@ async fn session_elevated(
             Ok(backend) => wait = apply(tunnel, Ok(backend), installed.proxy_port, tun),
             Err(e) => {
                 wait = POLL_STARTING;
+                // The task's state cannot be asked while the Windows session ends: what is known stays
+                if session_end::ending() {
+                    continue;
+                }
                 let state = tauri::async_runtime::spawn_blocking(elevated::state)
                     .await
                     .unwrap_or_default();
@@ -1463,12 +1500,13 @@ fn search_domain(tunnel: &Tunnel, suffix: &str) {
     let network = suffix.to_owned();
     tauri::async_runtime::spawn_blocking(move || {
         let resolvectl = |args: &[&str]| {
-            std::process::Command::new("resolvectl")
-                .args(args)
-                .stdin(Stdio::null())
-                .output()
-                .ok()
-                .filter(|o| o.status.success())
+            session_end::output(
+                std::process::Command::new("resolvectl")
+                    .args(args)
+                    .stdin(Stdio::null()),
+            )
+            .ok()
+            .filter(|o| o.status.success())
         };
         let Some(now) = resolvectl(&["domain", config::TUN_NAME]) else {
             return;
@@ -1726,6 +1764,7 @@ async fn api_text(core: &Path, api_port: u16, secret: &str, args: &[&str]) -> Op
         .stdin(Stdio::null())
         .kill_on_drop(true);
     no_window(&mut cmd);
+    session_end::check().ok()?;
     match tokio::time::timeout(POLL_TIMEOUT, cmd.output()).await {
         Ok(Ok(out)) if out.status.success() => {
             Some(String::from_utf8_lossy(&out.stdout).into_owned())
@@ -1757,6 +1796,7 @@ async fn ask(core: &Path, api_port: u16, secret: &str) -> Result<Backend, String
         .stdin(Stdio::null())
         .kill_on_drop(true);
     no_window(&mut cmd);
+    session_end::check().map_err(|e| e.to_string())?;
     let out = tokio::time::timeout(POLL_TIMEOUT, cmd.output())
         .await
         .map_err(|_| "時間切れ".to_owned())?

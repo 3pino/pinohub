@@ -14,15 +14,18 @@ use std::{
     process::{Command, Stdio},
     time::{Duration, Instant},
 };
+use tauri_kit::session_end;
 
 /// What this OS downloads for an app.
 pub const PACKAGE: Package = Package::Deb;
 
 fn deb_version(entry: &Entry) -> Option<String> {
-    let out = Command::new("dpkg-query")
-        .args(["-W", "-f=${db:Status-Abbrev}\t${Version}\n", entry.product])
-        .output()
-        .ok()?;
+    let out = session_end::output(Command::new("dpkg-query").args([
+        "-W",
+        "-f=${db:Status-Abbrev}\t${Version}\n",
+        entry.product,
+    ]))
+    .ok()?;
     parse::dpkg_version(&String::from_utf8_lossy(&out.stdout))
 }
 
@@ -117,7 +120,7 @@ pub fn install_debs(items: &[(&Entry, &str, &Path)]) -> Vec<Result<(), Failure>>
     for (_, _, file) in items {
         cmd.arg(file);
     }
-    let out = match cmd.stdin(Stdio::null()).output() {
+    let out = match session_end::output(cmd.stdin(Stdio::null())) {
         Ok(out) => out,
         Err(e) => {
             let msg = format!("pkexec を起動できません（{e}）");
@@ -178,14 +181,13 @@ pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
     if hidden {
         command.arg(crate::tray::HIDDEN_ARG);
     }
-    let mut child = super::at_home(&mut command)
+    let command = super::at_home(&mut command)
         // It outlives Pinohub and its terminal
         .process_group(0)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::null());
+    let mut child = session_end::spawn(command).map_err(|e| e.to_string())?;
     // Collect it when it ends, so it does not stay a zombie
     std::thread::spawn(move || {
         let _ = child.wait();

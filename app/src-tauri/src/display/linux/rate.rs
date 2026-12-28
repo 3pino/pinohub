@@ -104,13 +104,14 @@ fn read(output: &str) -> Result<Seen, String> {
 
 /// Runs `kscreen-doctor`; what it said. Blocks.
 fn doctor(args: &[&str]) -> Result<String, String> {
-    let mut child = Command::new(DOCTOR)
+    let mut command = Command::new(DOCTOR);
+    command
         .args(args)
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| format!("{DOCTOR}: {e}"))?;
+        .stderr(Stdio::null());
+    let mut child =
+        tauri_kit::session_end::spawn(&mut command).map_err(|e| format!("{DOCTOR}: {e}"))?;
     let mut out = child.stdout.take();
     let said = std::thread::spawn(move || {
         let mut said = String::new();

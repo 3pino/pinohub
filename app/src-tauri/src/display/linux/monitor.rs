@@ -73,12 +73,13 @@ impl Holder {
         height: u32,
         told: impl Fn(Option<Said>) + Send + 'static,
     ) -> std::io::Result<Self> {
-        let mut child = Command::new(program()?)
+        let mut command = Command::new(program()?);
+        command
             .arg(ARG)
             .args([name, description, &width.to_string(), &height.to_string()])
             .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .spawn()?;
+            .stdout(Stdio::piped());
+        let mut child = tauri_kit::session_end::spawn(&mut command)?;
         let said = child.stdout.take();
         let holder = Self { child };
         std::thread::Builder::new()

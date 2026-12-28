@@ -16,6 +16,7 @@ use std::{
     process::{Command, Stdio},
 };
 use tauri::AppHandle;
+use tauri_kit::session_end::{self, CREATE_DEFAULT_ERROR_MODE};
 use windows_sys::Win32::{
     Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT},
     System::{
@@ -49,12 +50,13 @@ fn registry(entry: &Entry) -> Option<String> {
             r"{root}\Software\Microsoft\Windows\CurrentVersion\Uninstall\{}",
             entry.product
         );
-        let out = Command::new("reg")
-            .args(["query", &key])
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .output()
-            .ok()?;
+        let out = session_end::output(
+            Command::new("reg")
+                .args(["query", &key])
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null()),
+        )
+        .ok()?;
         out.status
             .success()
             .then(|| String::from_utf8_lossy(&out.stdout).into_owned())
@@ -88,25 +90,29 @@ const CANCELLED: i32 = 1223;
 /// Runs the installer to its end, with the administrator's rights when `elevate`; its exit code.
 fn run_setup(elevate: bool, file: &Path, args: &[&str]) -> std::io::Result<i32> {
     let status = if elevate {
-        Command::new("powershell.exe")
-            .args([
-                "-NoProfile",
-                "-NonInteractive",
-                "-ExecutionPolicy",
-                "Bypass",
-                "-Command",
-                ELEVATED,
-            ])
-            .env("PINOHUB_SETUP", file)
-            .env("PINOHUB_SETUP_ARGS", args.join(" "))
-            .creation_flags(CREATE_NO_WINDOW)
-            .stdin(Stdio::null())
-            .status()?
+        session_end::status(
+            Command::new("powershell.exe")
+                .args([
+                    "-NoProfile",
+                    "-NonInteractive",
+                    "-ExecutionPolicy",
+                    "Bypass",
+                    "-Command",
+                    ELEVATED,
+                ])
+                .env("PINOHUB_SETUP", file)
+                .env("PINOHUB_SETUP_ARGS", args.join(" "))
+                .creation_flags(CREATE_NO_WINDOW)
+                .stdin(Stdio::null()),
+        )?
     } else {
-        Command::new(file)
-            .args(args)
-            .stdin(Stdio::null())
-            .status()?
+        session_end::status(
+            Command::new(file)
+                .args(args)
+                // The installer shows Windows' own dialogs as when the user starts it
+                .creation_flags(CREATE_DEFAULT_ERROR_MODE)
+                .stdin(Stdio::null()),
+        )?
     };
     Ok(status.code().unwrap_or(-1))
 }
@@ -141,30 +147,32 @@ const WATCH: &str = "Wait-Process -Id $env:PINOHUB_SETUP_PID -ErrorAction Silent
 fn watch_setup(setup: u32) -> std::io::Result<()> {
     let exe = std::env::current_exe()?;
     let name = exe.file_stem().unwrap_or_default().to_owned();
-    Command::new("powershell.exe")
-        .args(["-NoProfile", "-NonInteractive", "-Command", WATCH])
-        .env("PINOHUB_SETUP_PID", setup.to_string())
-        .env("PINOHUB_NAME", name)
-        .env("PINOHUB_EXE", &exe)
-        .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map(drop)
+    session_end::spawn(
+        Command::new("powershell.exe")
+            .args(["-NoProfile", "-NonInteractive", "-Command", WATCH])
+            .env("PINOHUB_SETUP_PID", setup.to_string())
+            .env("PINOHUB_NAME", name)
+            .env("PINOHUB_EXE", &exe)
+            .creation_flags(CREATE_NO_WINDOW | CREATE_NEW_PROCESS_GROUP)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map(drop)
 }
 
 /// Pinohub itself, once it has saved (`running::update_self`): the installer runs on its own (`/R`: it starts the new
 /// version when it is done) while this app ends (its files are replaced).
 pub fn install_self(file: &Path, app: &AppHandle) -> Result<(), Failure> {
-    let setup = Command::new(file)
-        .args(["/P", "/UPDATE", "/R"])
-        .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP)
-        .stdin(Stdio::null())
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
+    let setup = session_end::spawn(
+        Command::new(file)
+            .args(["/P", "/UPDATE", "/R"])
+            .creation_flags(DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP | CREATE_DEFAULT_ERROR_MODE)
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null()),
+    )
+    .map_err(|e| Failure::install(format!("インストーラーを起動できません（{e}）")))?;
     if let Err(e) = watch_setup(setup.id()) {
         crate::diag::warn("apps", &format!("cannot watch the installer: {e}"));
     }
@@ -307,14 +315,13 @@ pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
     if hidden {
         command.arg(crate::tray::HIDDEN_ARG);
     }
-    let mut child = super::at_home(&mut command)
-        // It outlives Pinohub and its console
-        .creation_flags(CREATE_NEW_PROCESS_GROUP)
+    let command = super::at_home(&mut command)
+        // It outlives Pinohub and its console, and shows Windows' own dialogs as when the user starts it
+        .creation_flags(CREATE_NEW_PROCESS_GROUP | CREATE_DEFAULT_ERROR_MODE)
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::null());
+    let mut child = session_end::spawn(command).map_err(|e| e.to_string())?;
     std::thread::spawn(move || {
         let _ = child.wait();
     });

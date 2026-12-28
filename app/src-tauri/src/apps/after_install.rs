@@ -12,6 +12,7 @@ use std::{
     sync::mpsc,
     time::Duration,
 };
+use tauri_kit::session_end;
 
 /// What is left to the user after an install (`INSTALL_NOTICE_TEXT` in lib/apps.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -33,12 +34,11 @@ fn left_to_do(code: Option<i32>) -> bool {
 /// Runs `command` to its end, waiting at most `limit` (after that it goes on by itself, and a thread collects it):
 /// its exit code and what it wrote to standard error.
 fn finish(command: &mut Command, limit: Duration) -> Result<(Option<i32>, String), String> {
-    let child = command
+    command
         .stdin(Stdio::null())
         .stdout(Stdio::null())
-        .stderr(Stdio::piped())
-        .spawn()
-        .map_err(|e| e.to_string())?;
+        .stderr(Stdio::piped());
+    let child = session_end::spawn(command).map_err(|e| e.to_string())?;
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
         let _ = send.send(child.wait_with_output());

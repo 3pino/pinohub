@@ -332,7 +332,7 @@ fn works(ffmpeg: &Path, encoder: Encoder) -> Probe {
         use std::os::windows::process::CommandExt;
         command.creation_flags(super::CREATE_NO_WINDOW);
     }
-    let Ok(mut child) = command.spawn() else {
+    let Ok(mut child) = tauri_kit::session_end::spawn(&mut command) else {
         return Probe::Fails;
     };
     match finished_within(&mut child, PROBE_LIMIT) {

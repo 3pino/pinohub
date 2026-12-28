@@ -33,11 +33,22 @@ mod tray;
 mod tunnel;
 // The diagnostic log (設定 → アプリについて → 診断ログ): what Pinohub gives tauri-kit's tauri-plugin-diag.
 mod diag;
+#[cfg(all(test, windows))]
+mod session_end_test;
 
 use tauri_kit::{
     platform::{PlatformInfo, DEFAULT_GLOBAL_NAME},
     BuilderExt,
 };
+
+/// Waits while the Windows session ends (sign-out, shutdown): no process is started then. Returns when the sign-out
+/// was cancelled, or at once when nothing ends.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) async fn session_goes_on() {
+    while tauri_kit::session_end::ending() {
+        tokio::time::sleep(std::time::Duration::from_secs(1)).await;
+    }
+}
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -63,6 +74,8 @@ pub fn run() {
     #[cfg(not(any(windows, target_os = "linux")))]
     let builder = builder.with_single_instance();
     let builder = builder
+        // Windows: no process starts once a sign-out or shutdown begins (it would show a dialog that holds it up)
+        .with_session_end()
         .with_platform(DEFAULT_GLOBAL_NAME, &PlatformInfo::detect())
         .plugin(tauri_plugin_opener::init())
         // Desktop self-update (updater and process). No-op on Android.

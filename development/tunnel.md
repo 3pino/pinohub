@@ -153,6 +153,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 
 - **設定**: Android の `ConfigBuilder.kt` と同じ形で、使わないものを除いたもの。`tunnel/config.rs` が作る。`core/desktop-sample.json` は、決まった入力でのその出力で、Rust の試験が一致を確認し、`core.yml` が `sing-box check` に通す（コアが拒む設定を CI で見つける）。ポートと `api` の秘密は、起動のたびに作る。設定のファイルは認証キーを含むので、本人のみが読める（0600）
 - **起動と停止**: Pinohub が動く間のみ。アプリと同じフォルダの `pinohub-core`（Tauri の `externalBin`。deb・NSIS に同梱）。落ちたら、2 秒から 1 分まで待ちを延ばして起動し直す（1 分動いたら戻す）。「設定」→「tailnet」の保存でも起動し直す。Pinohub が終わるとき（`RunEvent::Exit`）に止める。Pinohub が強制終了されて残ったプロセスは、次の起動で `core.pid` から止める（`pinohub-core` のときに限る）
+- **Windows のサインアウト・シャットダウン**: 始まった後は、Pinohub はプロセスを起動しない（起動すると `0xc0000142` のダイアログが出て、サインアウトが止まる）。コア・adb・PowerShell などの起動はすべて `tauri_kit::session_end` を通す（`spawn`・`output`・`status`。`tokio::process::Command` は直前の `check()?`）。監視のループと拡張画面の取り込みの再開は、サインアウトが取り消されるまで待つ。終了処理でできなかった分は、次の起動かサインインで行う（仮想ディスプレイのアダプターは、タスク `Pinohub Display Off` がサインインのときに無効にする）。試験は `app/src-tauri/src/session_end_test.rs`（Windows）
 - **状態**: `sing-box api tailscale status`（`BOX_API_URL`・`BOX_API_SECRET`）を、起動の直後は 1 秒おき、ログインを待つ間は 2 秒おき、動作中は 15 秒おきに実行して、`State`・`Network`・`Log in` の行を読む。`Running` になったら、プロキシを使う
 - **ログイン**: Android と同じ。`NeedsLogin` のとき、ホームの「ログイン」で認証の URL をブラウザで開く。認証キー・別のコントロールサーバー（Headscale）・名前は「設定」→「tailnet」
 - **サーバーとの接続**（`server/link.rs`）: コアが動作中なら、WebSocket と HTTP（クリップ）はプロキシを通る。コアが起動中・ログイン待ちの間は、つなごうとせず、待つ理由をホームに出す。**コアが無い**（開発のビルドで `scripts/fetch-core.sh --desktop` をしていない）なら、この PC のネットワークでつなぐ。OS の Tailscale が動作している間も同じ（下の「OS の Tailscale」）。**PC には内蔵コアをオフにする設定が無い**（以前の設定ファイルの `tunnel.enabled` は無視する）

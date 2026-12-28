@@ -48,12 +48,13 @@ fn os() -> String {
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
-        let ver = std::process::Command::new("cmd.exe")
-            .args(["/c", "ver"])
-            .creation_flags(display::CREATE_NO_WINDOW)
-            .output()
-            .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
-            .unwrap_or_default();
+        let ver = tauri_kit::session_end::output(
+            std::process::Command::new("cmd.exe")
+                .args(["/c", "ver"])
+                .creation_flags(display::CREATE_NO_WINDOW),
+        )
+        .map(|o| String::from_utf8_lossy(&o.stdout).trim().to_string())
+        .unwrap_or_default();
         if ver.is_empty() {
             "Windows".to_string()
         } else {
