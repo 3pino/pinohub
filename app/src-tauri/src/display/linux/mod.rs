@@ -200,6 +200,14 @@ impl Capture {
         self.0.sharpen();
     }
 
+    /// Windows' capture says when it took each picture; this one does not.
+    pub(super) fn stamps(&self) -> &[u32] {
+        &[]
+    }
+
+    /// Nothing is left out here: PipeWire gives the last picture.
+    pub(super) fn flush(&self) {}
+
     pub(super) async fn stop(self) {
         let _ = blocking(move || drop(self.0)).await;
     }

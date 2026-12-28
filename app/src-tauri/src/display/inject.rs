@@ -61,13 +61,15 @@ pub use platform::REFUSE_PEN;
 #[cfg(windows)]
 mod platform {
     use super::*;
+    use crate::display::delay::PenDelay;
     use crate::display::pen::{contact_pressure, PenFrame, PenPhase, PenState};
     use crate::display::protocol::{Pen, Touch};
     use crate::display::touch::{Contact, Fingers, Gestures, Mouse, Phase};
     use crate::display::vdd::Monitor;
     use std::collections::VecDeque;
+    use std::sync::atomic::{AtomicUsize, Ordering};
     use std::sync::mpsc::{self, RecvTimeoutError};
-    use std::sync::Mutex;
+    use std::sync::{Arc, Mutex};
     use std::time::{Duration, Instant};
     use windows_sys::Win32::Foundation::{
         CloseHandle, GetLastError, ERROR_NOT_READY, POINT, RECT,
@@ -162,7 +164,21 @@ mod platform {
 
         pub fn pen(&self, pen: Pen) {
             if let How::Touch(screen) = &self.how {
-                screen.send(Message::Pen(pen));
+                screen.queued.waiting.fetch_add(1, Ordering::Relaxed);
+                screen.send(Message::Pen(pen, Instant::now()));
+            }
+        }
+
+        /// How long the pen's samples waited since the last call, for the log.
+        pub fn pen_delay(&self) -> PenDelay {
+            match &self.how {
+                How::Touch(screen) => screen
+                    .queued
+                    .delay
+                    .lock()
+                    .map(|mut delay| std::mem::take(&mut *delay))
+                    .unwrap_or_default(),
+                How::Mouse(_) => PenDelay::default(),
             }
         }
 
@@ -214,7 +230,8 @@ mod platform {
 
     enum Message {
         Touch(Touch),
-        Pen(Pen),
+        /// With when it was read.
+        Pen(Pen, Instant),
         Follow((i32, i32, i32, i32)),
         Release,
     }
@@ -225,6 +242,15 @@ mod platform {
     struct TouchScreen {
         messages: mpsc::Sender<Message>,
         takes_pen: bool,
+        queued: Arc<Queued>,
+    }
+
+    /// The pen's samples on their way to the thread, for the log (`delay`).
+    #[derive(Default)]
+    struct Queued {
+        /// Sent and not yet given to Windows.
+        waiting: AtomicUsize,
+        delay: Mutex<PenDelay>,
     }
 
     impl TouchScreen {
@@ -232,14 +258,17 @@ mod platform {
             let (messages, incoming) = mpsc::channel();
             let (ready, started) = mpsc::channel();
             let monitor = rect(monitor);
+            let queued = Arc::new(Queued::default());
+            let of_thread = queued.clone();
             std::thread::Builder::new()
                 .name("pinohub-touch".into())
-                .spawn(move || serve(incoming, ready, monitor))
+                .spawn(move || serve(incoming, ready, monitor, &of_thread))
                 .map_err(|e| e.to_string())?;
             match started.recv_timeout(Duration::from_secs(5)) {
                 Ok(Ok(takes_pen)) => Ok(Self {
                     messages,
                     takes_pen,
+                    queued,
                 }),
                 Ok(Err(why)) => Err(why),
                 Err(_) => Err("no answer".to_string()),
@@ -255,6 +284,7 @@ mod platform {
         incoming: mpsc::Receiver<Message>,
         ready: mpsc::Sender<Result<bool, String>>,
         mut monitor: (i32, i32, i32, i32),
+        queued: &Queued,
     ) {
         // SAFETY: both only set what is of this thread and this process. Pixels are the monitor's own, whatever the
         // DPI of the app is
@@ -303,8 +333,12 @@ mod platform {
             };
             match message {
                 Ok(Message::Touch(touch)) => frame = fingers.handle(touch),
-                Ok(Message::Pen(sample)) => {
+                Ok(Message::Pen(sample, read)) => {
                     from_pen.extend(pen.handle(sample, monitor));
+                    let behind = queued.waiting.fetch_sub(1, Ordering::Relaxed);
+                    if let Ok(mut delay) = queued.delay.lock() {
+                        delay.sample(read.elapsed(), behind.saturating_sub(1));
+                    }
                     pen_due = Instant::now() + KEEP_ALIVE;
                 }
                 // The change of the monitor ends every touch (Windows does it); the state here follows

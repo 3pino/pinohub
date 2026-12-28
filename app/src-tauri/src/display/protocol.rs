@@ -274,6 +274,8 @@ pub struct Pictures {
     started: bool,
     /// The bytes of a NAL's length, once the stream has said its configuration (0: the pictures are Annex B).
     length_size: usize,
+    /// When ffmpeg took each picture that the last [Pictures::push] gave, in milliseconds of its own clock.
+    pub stamps: Vec<u32>,
 }
 
 /// FLV's header and the size of the tag before the first one, the header of a tag, the size after it.
@@ -290,6 +292,7 @@ impl Pictures {
     /// Takes the next bytes of the stream; the pictures that are complete now.
     pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         self.buffer.extend_from_slice(data);
+        self.stamps.clear();
         let mut at = 0;
         let mut pictures = Vec::new();
         if !self.started {
@@ -307,6 +310,8 @@ impl Pictures {
                 break;
             }
             let body = &self.buffer[start..start + size];
+            // A tag's time: 24 bits, then the 8 above them
+            let stamp = u32::from_be_bytes([head[7], head[4], head[5], head[6]]);
             // A video tag: the codec, what the packet is, the composition time, the packet
             if kind == TAG_VIDEO && body.len() > 5 {
                 let packet = &body[5..];
@@ -316,8 +321,14 @@ impl Pictures {
                     0 if packet.len() > 4 && packet[0] == 1 => {
                         self.length_size = usize::from(packet[4] & 3) + 1;
                     }
-                    1 if self.length_size == 0 => pictures.push(packet.to_vec()),
-                    1 => pictures.push(annex_b(packet, self.length_size)),
+                    1 => {
+                        pictures.push(if self.length_size == 0 {
+                            packet.to_vec()
+                        } else {
+                            annex_b(packet, self.length_size)
+                        });
+                        self.stamps.push(stamp);
+                    }
                     _ => {}
                 }
             }
@@ -511,6 +522,22 @@ mod tests {
         );
         // The end of the stream is not a picture
         assert!(pictures.push(&tag(9, &[0x17, 2, 0, 0, 0])).is_empty());
+    }
+
+    #[test]
+    fn each_picture_comes_with_its_time() {
+        let mut late = picture(2);
+        // 0x01020304 ms: the 24 low bits, then the 8 above them
+        late[4..8].copy_from_slice(&[2, 3, 4, 1]);
+        let mut stream = flv_header();
+        stream.extend(config_tag());
+        stream.extend(picture(1));
+        stream.extend(late);
+        let mut pictures = Pictures::new();
+        pictures.push(&stream);
+        assert_eq!(pictures.stamps, vec![0, 0x0102_0304]);
+        pictures.push(&[]);
+        assert!(pictures.stamps.is_empty());
     }
 
     #[test]

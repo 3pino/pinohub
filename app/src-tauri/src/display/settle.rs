@@ -86,6 +86,45 @@ impl Settle {
     }
 }
 
+/// How long no picture has to come after the pen for [Flush] to paint.
+const PEN_STILL: Duration = Duration::from_millis(60);
+
+/// A pen moves the pointer more often than pictures are taken (`encoder`'s cap), so the last change of the desktop
+/// may have been left out. Once the pictures stop after the pen moved, the screen is painted once, and the capture
+/// takes what is there.
+#[derive(Default)]
+pub struct Flush {
+    /// The pen's samples at the last painting.
+    painted: u64,
+    /// When a picture last came, or the screen was last painted.
+    last: Option<Instant>,
+}
+
+impl Flush {
+    pub fn picture(&mut self, now: Instant) {
+        self.last = Some(now);
+    }
+
+    /// When [Flush::fire] is to be called next, with `samples` of the pen so far.
+    pub fn due(&self, samples: u64) -> Option<Instant> {
+        (samples != self.painted)
+            .then(|| self.last.map(|at| at + PEN_STILL))
+            .flatten()
+    }
+
+    /// Whether the screen is to be painted now.
+    pub fn fire(&mut self, now: Instant, samples: u64) -> bool {
+        match self.due(samples) {
+            Some(at) if now >= at => {
+                self.painted = samples;
+                self.last = Some(now);
+                true
+            }
+            _ => false,
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -135,6 +174,34 @@ mod tests {
         }
         assert!(!s.fire(start + ms(800)));
         assert!(s.fire(start + ms(1000)));
+    }
+
+    #[test]
+    fn the_screen_is_painted_once_after_the_pen_and_its_pictures_stop() {
+        let start = Instant::now();
+        let mut f = Flush::default();
+        f.picture(start);
+        // No pen: nothing is painted
+        assert_eq!(f.due(0), None);
+        f.picture(start + ms(8));
+        assert_eq!(f.due(3), Some(start + ms(68)));
+        assert!(!f.fire(start + ms(40), 3));
+        assert!(f.fire(start + ms(68), 3));
+        // The painting's own picture asks for no other one
+        f.picture(start + ms(80));
+        assert_eq!(f.due(3), None);
+        // The pen moves again
+        assert_eq!(f.due(4), Some(start + ms(140)));
+    }
+
+    #[test]
+    fn a_pen_without_pictures_does_not_paint_again_and_again_at_once() {
+        let start = Instant::now();
+        let mut f = Flush::default();
+        f.picture(start);
+        assert!(f.fire(start + ms(100), 1));
+        assert!(!f.fire(start + ms(104), 2));
+        assert!(f.fire(start + ms(160), 2));
     }
 
     #[test]
