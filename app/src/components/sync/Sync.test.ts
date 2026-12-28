@@ -725,6 +725,17 @@ describe('the apps’ settings', () => {
     expect(native.syncExcluded).not.toHaveBeenCalled();
   });
 
+  it('hides no folder of the share which has its path', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings()] };
+    server.folders = [serverFolder({ id: 'g', name: 'apps', path: 'apps' })];
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    await open();
+    await vi.waitFor(() => {
+      const names = [...document.querySelectorAll('.sync-card .name')].map((n) => n.textContent);
+      expect(names).toEqual(['アプリの設定', 'apps']);
+    });
+  });
+
   it('is started again once what it synchronised with is gone', async () => {
     view = { attention: 1, unreadable: false, folders: [settings({ state: 'remote_missing' })] };
     await open();

@@ -41,7 +41,8 @@
   const server = $derived(sync.server?.state ?? null);
   /** The folders of other devices which this one does not have. */
   const others = $derived(
-    (sync.server?.folders ?? []).filter((s) => !folders.some((f) => f.id === s.id || f.path === s.path)),
+    // 「アプリの設定」 is in no folder of the share, so it hides none of the same path
+    (sync.server?.folders ?? []).filter((s) => !shared.some((f) => f.id === s.id || f.path === s.path)),
   );
   const page = $derived(ui.syncPages.at(-1) ?? null);
   const folder = $derived(
