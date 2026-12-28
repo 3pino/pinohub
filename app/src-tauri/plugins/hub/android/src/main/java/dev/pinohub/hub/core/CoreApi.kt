@@ -3,9 +3,11 @@ package dev.pinohub.hub.core
 import android.Manifest
 import android.content.Context
 import android.content.pm.PackageManager
+import android.hardware.display.DisplayManager
 import android.net.Uri
 import android.os.Build
 import android.os.PowerManager
+import android.view.Display
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 import dev.pinohub.hub.DeviceName
@@ -17,6 +19,7 @@ import dev.pinohub.hub.data.SharedCopy
 import dev.pinohub.hub.diag.DiagReport
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
+import dev.pinohub.hub.display.DisplayRefresh
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.installer.InstallJobs
 import dev.pinohub.hub.installer.Installer
@@ -108,7 +111,7 @@ object CoreApi {
         "display_status" -> displayStatus()
         "display_start" -> displayStart(ctx, a)
         "display_stop" -> JSONObject().also { DisplayControl.cancel() }
-        "display_options" -> TunnelSettings(ctx).let { JSONObject().put("scale", it.displayScale).put("fps", it.displayFps) }
+        "display_options" -> displayOptions(ctx)
         "display_dialog_requested" -> JSONObject().put("requested", DisplayControl.takeOpenRequest())
         "send_shared" -> {
             val p = ShareRequest.peek(ctx) ?: refuse("送るものがありません")
@@ -343,13 +346,25 @@ object CoreApi {
             .put("joined", JSONArray(DisplayControl.peerAddresses()))
     }
 
+    /** What the dialog shows: the choices, and whether this screen shows 120 Hz. */
+    private fun displayOptions(ctx: Context): JSONObject {
+        val s = TunnelSettings(ctx)
+        val screen = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
+        val rates = screen?.supportedModes?.map { it.refreshRate }.orEmpty()
+        val said = JSONObject().put("scale", s.displayScale)
+            .put("fast", rates.isEmpty() || DisplayRefresh.shows(rates, DisplayChoices.FAST))
+        val hz = s.displayHz
+        if (hz > 0) said.put("hz", hz)
+        return said
+    }
+
     private fun displayStart(ctx: Context, a: JSONObject): JSONObject {
         val s = TunnelSettings(ctx)
         a.optJSONObject("options")?.let {
             s.displayScale = it.optInt("scale", s.displayScale)
-            s.displayFps = it.optInt("fps", s.displayFps)
+            s.displayHz = it.optInt("hz", 0)
         }
-        DisplayControl.start(DisplayChoices.scale(s.displayScale), DisplayChoices.fps(s.displayFps))?.let { refuse(it) }
+        DisplayControl.start(DisplayChoices.scale(s.displayScale), s.displayHz)?.let { refuse(it) }
         return JSONObject()
     }
 

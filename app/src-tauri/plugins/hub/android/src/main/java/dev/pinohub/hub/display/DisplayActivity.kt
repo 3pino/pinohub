@@ -109,7 +109,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         spin(true)
         setContentView(root)
         hideBars()
-        preferRefresh()
         port = intent.getIntExtra(EXTRA_PORT, 0)
     }
 
@@ -402,17 +401,21 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("DEPRECATION")
     private fun screen(): Display? = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
 
+    /** The Hz of the use, which the PC says with the picture's size; 0: not said yet. */
+    private var useHz = 0
+
     /**
      * Asks for the rate the extra screen is shown at ([DisplayRefresh]) in the screen's resolution, or for the
      * fastest one ([highest]). The wish is this window's: it holds while this screen is in front and ends with it.
      */
     private fun preferRefresh(highest: Boolean = false) {
+        if (useHz == 0 && !highest) return
         val screen = screen() ?: return
         val now = screen.mode
         val modes = screen.supportedModes
             .filter { it.physicalWidth == now.physicalWidth && it.physicalHeight == now.physicalHeight }
         val rates = modes.map { it.refreshRate }
-        val chosen = if (highest) DisplayRefresh.fastest(rates) else DisplayRefresh.choose(rates)
+        val chosen = if (highest) DisplayRefresh.fastest(rates) else DisplayRefresh.choose(rates, useHz)
         val wanted = modes.getOrNull(chosen)?.modeId ?: return
         val attributes = window.attributes
         if (attributes.preferredDisplayModeId != wanted) {
@@ -606,6 +609,10 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             AppLog.i(TAG, "picture: ${config.width}x${config.height} at ${config.fps}", change = true)
             keeps = config.keepsHidden
             takesPen = config.takesPen
+            activity.runOnUiThread {
+                activity.useHz = config.fps
+                activity.preferRefresh(tune?.maxRefresh == true)
+            }
             synchronized(decoderLock) {
                 releaseDecoder()
                 // What was on its way when the screen was hidden: the PC sends it again when it is shown

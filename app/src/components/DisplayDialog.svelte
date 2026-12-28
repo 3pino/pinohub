@@ -21,11 +21,15 @@
     { value: '50', label: '50%' },
   ];
   const RATES = [
-    { value: '60', label: '60 fps' },
-    { value: '30', label: '30 fps' },
+    { value: '120', label: '120 Hz' },
+    { value: '60', label: '60 Hz' },
   ];
   let scale = $state('100');
-  let fps = $state('60');
+  // There is no choice when the device's screen does not show 120 Hz
+  let fast = $state(true);
+  let rate = $state('120');
+  // What the user chose; none until then, and the PC takes the fastest the device shows
+  let hz: number | undefined;
 
   let status = $state<DisplayStatus | null>(null);
   // 接続 was pressed here and the answer has not come yet
@@ -53,7 +57,9 @@
     try {
       const options = await native.displayOptions();
       scale = String(options.scale);
-      fps = String(options.fps);
+      fast = options.fast;
+      hz = options.hz;
+      rate = String(hz ?? 120);
     } catch (e) {
       ui.toast(errorText(e), 'error');
     }
@@ -66,7 +72,7 @@
     // An answer that never comes is not waited for forever
     setTimeout(() => (starting = false), 5000);
     try {
-      await native.displayStart({ scale: Number(scale), fps: Number(fps) });
+      await native.displayStart({ scale: Number(scale), hz });
     } catch (e) {
       problem = errorText(e);
       starting = false;
@@ -148,10 +154,17 @@
         <span class="field-label">解像度</span>
         <SegmentedButton label="拡張画面の解像度" options={SCALES} bind:value={scale} />
       </div>
-      <div>
-        <span class="field-label">フレームレート</span>
-        <SegmentedButton label="拡張画面のフレームレート" options={RATES} bind:value={fps} />
-      </div>
+      {#if fast}
+        <div>
+          <span class="field-label">リフレッシュレート</span>
+          <SegmentedButton
+            label="拡張画面のリフレッシュレート"
+            options={RATES}
+            bind:value={rate}
+            onchange={(value) => (hz = Number(value))}
+          />
+        </div>
+      {/if}
     </div>
     {#if status?.penPermit}
       <SettingRow name="管理者権限が必要" description="ペンの筆圧と傾きを使えません" icon={CircleAlert} class="check-warn">

@@ -18,10 +18,6 @@ pub(super) use super::inject::Input;
 /// What takes the monitor away at the end of the use.
 pub(super) type Closer = Box<dyn FnOnce() + Send>;
 
-/// The refresh rate of the virtual monitor: Windows puts the desktop together twice as often as at 60 Hz, which
-/// takes about 6 ms off what the device shows (measured). 60 Hz where the driver does not take it.
-const MONITOR_HZ: u32 = 120;
-
 /// How long ffmpeg may take to give the first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(15);
 
@@ -88,24 +84,27 @@ impl Host {
         Box::new(vdd::close)
     }
 
-    /// Makes the monitor of `base` (at 120 Hz when the driver takes it); the mode it has.
+    /// Makes the monitor of `base`; the mode it has (60 Hz when the driver does not take the one of `base`).
     pub(super) async fn open(
         &mut self,
         base: vdd::Mode,
         _device: &super::adb::Device,
     ) -> Result<vdd::Mode, String> {
-        // The modes of 60 Hz are in the driver's settings too, for when 120 Hz is not taken
-        let fast = vdd::Mode {
-            hz: MONITOR_HZ,
+        // The modes of 60 Hz are in the driver's settings too, for when a faster one is not taken
+        let plain = vdd::Mode {
+            hz: super::options::PLAIN,
             ..base
         };
-        let opened = blocking(move || vdd::open_with(fast, &[base, base.turned()])).await?;
+        let opened =
+            blocking(move || vdd::open_with(base, &[plain, plain.turned()]).map(|m| (base, m)))
+                .await?;
         let (base, monitor) = match opened {
-            Ok(monitor) => (fast, monitor),
-            Err(why) => {
-                super::log::line(&format!("the monitor does not take {MONITOR_HZ} Hz: {why}"));
-                (base, blocking(move || vdd::open(base)).await??)
+            Ok(opened) => opened,
+            Err(why) if base != plain => {
+                super::log::line(&format!("the monitor does not take {} Hz: {why}", base.hz));
+                (plain, blocking(move || vdd::open(plain)).await??)
             }
+            Err(why) => return Err(why),
         };
         self.monitor = Some(monitor);
         Ok(base)

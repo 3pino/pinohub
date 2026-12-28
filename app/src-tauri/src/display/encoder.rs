@@ -85,14 +85,22 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
         settings.output_index, settings.capture_fps
     );
     let mut args = strings(&["-hide_banner", "-loglevel", "warning", "-nostdin"]);
-    if encoder == Encoder::QsvGpu {
-        args.extend(strings(&QSV_DEVICE));
-    }
-    args.extend(strings(&["-f", "lavfi", "-i"]));
+    // The source is a graph of ffmpeg's own rather than an input: an input has more places where pictures wait when
+    // the encoder is too slow for them (16 against 4). With QSV's device it cannot be: ffmpeg gives the device to
+    // every filter of its own graphs, and `ddagrab` takes a Direct3D 11 device only
+    let graph = |filters: &str| {
+        strings(&[
+            "-filter_complex",
+            &format!("{source}{filters}[picture]"),
+            "-map",
+            "[picture]",
+        ])
+    };
+    let downloaded = ",hwdownload,format=bgra";
     match encoder {
         // The frames stay on the GPU
         Encoder::Nvenc => {
-            args.push(source);
+            args.extend(graph(""));
             args.extend(strings(&[
                 "-c:v",
                 "h264_nvenc",
@@ -111,7 +119,7 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
             ]));
         }
         Encoder::Amf => {
-            args.push(format!("{source},hwdownload,format=bgra"));
+            args.extend(graph(downloaded));
             args.extend(strings(&[
                 "-c:v",
                 "h264_amf",
@@ -131,17 +139,19 @@ pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
             // `setparams`: the stream would say that its colors are for the full range (the picture is RGB), and
             // they are not, so they come out wrong. `vpp_qsv` is not used: it keeps the last picture until the next
             // one comes, which a screen that stands still never sends.
-            args.push(format!("{source},hwdownload,format=bgra"));
+            args.extend(strings(&QSV_DEVICE));
+            args.extend(strings(&["-f", "lavfi", "-i"]));
+            args.push(format!("{source}{downloaded}"));
             args.extend(strings(&["-vf", QSV_FILTER]));
             args.extend(qsv_options());
         }
         Encoder::Qsv => {
-            args.push(format!("{source},hwdownload,format=bgra"));
+            args.extend(graph(downloaded));
             args.extend(qsv_options());
             args.extend(strings(&["-pix_fmt", "nv12"]));
         }
         Encoder::X264 => {
-            args.push(format!("{source},hwdownload,format=bgra"));
+            args.extend(graph(downloaded));
             args.extend(strings(&[
                 "-c:v",
                 "libx264",
@@ -401,7 +411,7 @@ mod tests {
     fn nvenc_keeps_the_frames_on_the_gpu() {
         let args = capture_args(Encoder::Nvenc, &settings());
         assert!(args.contains(
-            &"ddagrab=output_idx=2:framerate=60:draw_mouse=true:dup_frames=0".to_string()
+            &"ddagrab=output_idx=2:framerate=60:draw_mouse=true:dup_frames=0[picture]".to_string()
         ));
         assert!(args.contains(&"h264_nvenc".to_string()));
         assert!(!args.iter().any(|a| a.contains("hwdownload")));
@@ -413,7 +423,7 @@ mod tests {
     fn the_others_bring_the_frames_to_the_cpu() {
         for encoder in [Encoder::Amf, Encoder::QsvGpu, Encoder::Qsv, Encoder::X264] {
             let args = capture_args(encoder, &settings());
-            assert!(args.iter().any(|a| a.ends_with(",hwdownload,format=bgra")));
+            assert!(args.iter().any(|a| a.contains(",hwdownload,format=bgra")));
         }
         let x264 = capture_args(Encoder::X264, &settings());
         assert!(x264.contains(&"zerolatency".to_string()));
@@ -425,6 +435,7 @@ mod tests {
         let gpu = capture_args(Encoder::QsvGpu, &settings());
         // The device and the graph with `hwupload` are before the codec, and the graph is not the input's
         assert!(at(&gpu, "-init_hw_device").unwrap() < at(&gpu, "-i").unwrap());
+        assert!(at(&gpu, "-filter_complex").is_none());
         let filter = at(&gpu, "-vf").unwrap();
         assert!(filter > at(&gpu, "-i").unwrap());
         // The range is said (the stream is for the limited range) before the picture goes up
@@ -437,6 +448,19 @@ mod tests {
         assert!(at(&cpu, "-init_hw_device").is_none());
         assert!(at(&cpu, "-vf").is_none());
         assert_eq!(cpu[at(&cpu, "-pix_fmt").unwrap() + 1], "nv12");
+    }
+
+    #[test]
+    fn the_source_is_a_graph_of_its_own_where_it_can_be() {
+        for encoder in ORDER.into_iter().filter(|e| *e != Encoder::QsvGpu) {
+            let args = capture_args(encoder, &settings());
+            assert!(!args.contains(&"-i".to_string()));
+            let at = args.iter().position(|a| a == "-filter_complex").unwrap();
+            assert!(args[at + 1].starts_with("ddagrab="));
+            assert!(args[at + 1].ends_with("[picture]"));
+            assert_eq!(args[at + 2], "-map");
+            assert_eq!(args[at + 3], "[picture]");
+        }
     }
 
     #[test]

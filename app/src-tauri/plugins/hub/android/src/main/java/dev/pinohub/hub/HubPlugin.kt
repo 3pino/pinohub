@@ -86,7 +86,9 @@ class StartArgs {
 @InvokeArg
 class DisplayOptionsArgs {
     var scale: Int = 100
-    var fps: Int = 60
+
+    /** 0: none chosen. */
+    var hz: Int = 0
 }
 
 @InvokeArg
@@ -382,7 +384,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun displayStart(invoke: Invoke) {
         val options = invoke.parseArgs(DisplayStartArgs::class.java).options
         val args = JSONObject()
-        if (options != null) args.put("options", JSONObject().put("scale", options.scale).put("fps", options.fps))
+        if (options != null) args.put("options", JSONObject().put("scale", options.scale).put("hz", options.hz))
         core(invoke, "display_start", args)
     }
 

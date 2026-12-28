@@ -69,7 +69,8 @@ object DisplayControl {
         return State(true, words[1], progress, words.getOrElse(3) { "" })
     }
 
-    fun startLine(scale: Int, fps: Int): String = "start\t$scale\t$fps\n"
+    /** The last word says that the number is the chosen Hz (0: none chosen); a device from before says none. */
+    fun startLine(scale: Int, hz: Int): String = "start\t$scale\t$hz\thz\n"
 
     const val CANCEL_LINE = "cancel\n"
 
@@ -101,7 +102,7 @@ object DisplayControl {
     fun state(): State = if (link != null) latest else NONE
 
     /** Asks the PC to start. The error to show, or null when it was asked. */
-    fun start(scale: Int, fps: Int): String? = send(startLine(scale, fps))
+    fun start(scale: Int, hz: Int): String? = send(startLine(scale, hz))
 
     fun cancel(): String? = send(CANCEL_LINE)
 
