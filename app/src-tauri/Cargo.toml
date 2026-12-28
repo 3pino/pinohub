@@ -99,6 +99,15 @@ windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInst
 # デバイスをつないだときのトースト（拡張画面をするかの問い。トーストを引っ込められるように、通知プラグインではなく Windows の API を直接使う。通知プラグインと同じ版）
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
 
+# Clip のプレビュー（動画・PDF）の中身を、127.0.0.1 から少しずつ渡す（src/clip_media.rs）
+[target.'cfg(any(windows, target_os = "linux", target_os = "android"))'.dependencies]
+futures-util = { version = "0.3", default-features = false, features = ["std"] }
+getrandom = "0.3"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["http1", "server"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+tokio = { version = "1", features = ["macros", "net", "rt", "sync", "time"] }
+
 [target.'cfg(target_os = "android")'.dependencies]
 tauri-plugin-hub = { path = "plugins/hub" }
 # Pinohub Sync: エンジンは hub の core のプロセスで動き、Kotlin と JNI でやり取りする（src/sync/android.rs）。socks: コアのプロキシ

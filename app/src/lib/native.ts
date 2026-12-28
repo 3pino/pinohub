@@ -444,6 +444,9 @@ export const native = {
   clipCopy: (id: string) => call<void>('clip_copy', { id }),
   /** An image clip as a `data:` address; null when it is not a small ordinary image. */
   clipPreview: async (id: string) => (await call<{ url: string | null }>('clip_preview', { id })).url,
+  /** An address on this device which reads a clip's content a part at a time (a video's and a PDF's preview); null
+      when the server cannot give a part of it. The app's Rust on every OS. */
+  clipMedia: (id: string) => invoke<string | null>('clip_media', { id }),
   /** Saves to Download/pinohub-clip; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),
