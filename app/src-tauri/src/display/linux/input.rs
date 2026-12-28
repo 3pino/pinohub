@@ -4,7 +4,7 @@
 //! The pen is a pen only with the user's permission; the tablet is made when the use starts with it, or when it is
 //! given while the use goes (the use then tells the device to send the pen as one).
 
-use super::super::pen::{PenFrame, PenState};
+use super::super::pen::{PenFrame, PenPhase, PenState};
 use super::super::protocol::{Pen, Touch};
 use super::super::touch::{Contact, Fingers, Phase};
 use super::kwin::Kwin;
@@ -32,6 +32,9 @@ struct Stylus {
     state: PenState,
     tablet: Option<Tablet>,
     failures: u32,
+    /// Frames the tablet took, and whether one of them was a contact.
+    written: u64,
+    contacted: bool,
 }
 
 fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
@@ -79,9 +82,10 @@ impl Input {
         let mut pen = lock(&self.pen);
         match made {
             Ok(tablet) => {
+                crate::display::log::line("the pen is a pen tablet on the monitor");
+                tablet::log_kwin(tablet.sysname());
                 pen.tablet = Some(tablet);
                 self.ready.store(true, Ordering::SeqCst);
-                crate::display::log::line("the pen is a pen tablet on the monitor");
             }
             Err(why) => {
                 pen.failed(&format!("the pen tablet cannot be made: {why}"));
@@ -160,8 +164,13 @@ impl Input {
 impl Drop for Input {
     fn drop(&mut self) {
         self.release();
-        if let Some(line) = lock(&self.pen).state.summary() {
+        let stylus = lock(&self.pen);
+        if let Some(line) = stylus.state.summary() {
             crate::display::log::line(&line);
+            crate::display::log::line(&format!(
+                "pen: {} frames written to the pen tablet, {} failures",
+                stylus.written, stylus.failures
+            ));
         }
     }
 }
@@ -175,6 +184,17 @@ impl Stylus {
             if let Err(why) = tablet.tell(frame) {
                 self.failed(&format!("the pen could not be injected: {why}"));
                 return;
+            }
+            self.written += 1;
+            if frame.phase == PenPhase::Down && !self.contacted {
+                self.contacted = true;
+                crate::display::log::line(&format!(
+                    "the first pen contact was written to the pen tablet, at {}%,{}% of the monitor",
+                    u32::from(frame.x) * 100 / 65535,
+                    u32::from(frame.y) * 100 / 65535
+                ));
+                // Where KWin has the tablet now that the pen is used
+                tablet::log_kwin(tablet.sysname());
             }
         }
     }

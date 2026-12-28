@@ -1,6 +1,6 @@
 # 拡張画面（display）
 
-最終更新: v0.3.19-beta.5
+最終更新: v0.3.20-beta.7
 
 USB で接続した Android デバイスを、PC の拡張画面にする。映像は PC からデバイスへ、タッチはデバイスから PC へ、いずれも USB のみを通る。サーバーと tailnet は通らない。
 
@@ -283,6 +283,11 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 固まった・始まらないときは、PC とデバイスの両方で、「設定」→「アプリについて」→「診断ログ」から送る（サーバーを使えないときは「保存」・「共有」・「コピー」。[diagnostics.md](diagnostics.md)）。
 
 - `display.log`（PC）: 使い始めから終わりまでの段階（モニターの名前と位置、エンコーダ、終わりの理由、ffmpeg の停止、モニターを外したこと、`Off`、終わりにかかった時間）。
+- ペンと指の経路（ペンが効かないときに、止まった段階を見分ける）: どれも、その使用で最初のものを 1 行ずつ残し、回数は使っている間 10 秒ごとにまとめて残す。
+  - デバイスのウィンドウに来たもの（`device: input: the first stylus hover, of <装置名> …`）と、道具の種類ごとの回数、PC へ伝えたもの（`device: input so far: … ; told the PC: …`。`InputTrace.kt`。デバイスの `native.log` にも残る）。
+  - PC が受け取ったもの（`received the first pen down …`・`received from the device so far: …`。`input_log.rs`）。
+  - OS に渡したもの。Linux は `the first pen contact was written to the pen tablet …` と、KWin から見たペンタブレット（`KWin has the pen tablet …`: 有効か、ペンか、割り当てたモニター）。Windows は `the first pen contact was injected into Windows`。失敗は理由を残す。
+  - KWin からアプリのウィンドウへ届いたかは、PC の Pinohub からは分からない。
 - デスクトップの見張り（`desktop.rs`）: 使っている間と、終わってから 60 秒、別のスレッドが 0.5 秒ごとに、画面の画素を読む（`GetPixel`）。DWM が止まると、この呼び出しが返らない。3 秒返らなければ `the desktop does not answer`（どの段階のあとか）、1 秒以上かかれば `the desktop was slow`、戻れば `the desktop answers again` を書く。仮想アダプターの有無・モニターがデスクトップにあるか・モニターの数の変化（`desktop:`）も書く。
 - PC のレポート: 「extra screen」の部分（`display/diagnose.rs`。中身は [diagnostics.md](diagnostics.md#レポートの中身と大きさ)）、仮想ドライバーのログ、`display.log`、コアのログ。
 - デバイス（`native.log`。Android のレポートに入る）: 拡張画面を閉じた理由（戻る、画面が消えた、別の画面が前に出た）、隠れた・戻ったこと（隠れたときの常駐サービスの状態も）と、接続が終わった理由（PC が閉じた、8 秒何も届かない、切れた）、続いた時間、届いた映像の枚数、デコーダーの入力・待った枚数・捨てた枚数（デコーダーが 1 秒止まった）・描いた枚数・最初の 1 枚までの時間。
@@ -291,7 +296,8 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`settle.rs`（止まった画面を作り直す時期）、`touch.rs`（指の動き）、`pen.rs`（ペンの状態）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
 - Linux: `linux/` の純粋な部分（ペンのイベント、指の座標、モニターの名前）と USB の調べ方（`usb.rs`）は `cargo test`。仮想モニターの映像は、CI が `scripts/kde-display/run.sh` で確かめる。画面に出ない KWin で、ビルドした `pinohub-app` に偽の adb とデバイスをつなぎ、仮想モニターへ移したウィンドウ（別のアプリと Pinohub）、内容の変化、移動、最大化、全画面の動画が、デバイスに届くフレームに映ることを見る。手元でも同じスクリプトで動く。指は画面に出ない KWin で、ペンと `.deb` は仮想マシンで確かめる。
-- デバイス: `DisplayProtocolTest.kt`（測定の記録と通信を含む）、`PenAndFingersTest.kt`、`DisplayOrientationTest.kt`、`DisplayControlTest.kt`。
+- デバイスの画面の入力: CI が Android 16 のエミュレーターで `scripts/android-screen/run.sh` を実行する。APK の `DisplayActivity` に PC の代役をつなぎ、Android の `uinput` コマンドで作ったペン（実機のタブレットと同じく、タッチパネルとは別の装置）と指で、PC に届くものを確かめる。ホバー、接触、筆圧、傾き、側面のボタン、消しゴム、指、ペンが範囲内の間の手のひら、ログの行。手元でも、adb が root になれるエミュレーターに `test.py` を向ければ動く。
+- デバイス: `DisplayProtocolTest.kt`（測定の記録と通信を含む）、`PenAndFingersTest.kt`、`InputTraceTest.kt`、`DisplayOrientationTest.kt`、`DisplayControlTest.kt`。
 - 診断の集計と時計合わせ（`measure.rs`）も、`cargo test` で試験する。試験用の画面（`canvas.rs`）、注入した押下が 80 ms 以内にウィンドウへ届くこと、注入したペンが筆圧と傾きを持ったペンとして届き、無言の間も接触が続くこと、ペンを知らない（マウスだけの）ウィンドウでもペンで線が引けること、Windows がペンを受け取らないときは指として線が引けることは、Windows の `cargo test`（CI）で試験する。診断の流れ（`measure_run.rs`）は、Windows の実機でのみ動く。画面のボタンは `Diagnostics.test.ts`。
 - PC の、デバイスからの開始・状態の行（`control.rs`）、インターフェースの増減（`usb.rs`）、進み具合（`mod.rs`）、`PING`（`protocol.rs`）、デバイスの OS（`tunnel/mod.rs`）も、`cargo test` で試験する。
 - 確認した（画面に出ない KWin 6.6.7・Radeon 780M、CI の `.deb`、偽の adb とデバイス）: 2560×1600 は、動いている間 毎秒 56〜57 枚（38 Mbps）、止まると 8 枚送って何も送らない。通知を押すとダイアログが開き、回すとモニターが作り直され、指が指定の位置に届く。

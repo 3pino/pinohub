@@ -1,6 +1,6 @@
 # 開発の手引き
 
-最終更新: v0.3.16-beta.7
+最終更新: v0.3.20-beta.7
 
 Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [development/tunnel.md](development/tunnel.md) にあります。
 
@@ -27,7 +27,7 @@ npx --yes -p github:3pino/works#v0.28.0 check-typos
 
 push の前には、`.githooks/pre-push` が CI の検査のうちコンパイルの要らないものを動かします。
 
-[CI](.github/workflows/ci.yml) は PR と `main` への push で動きます。文書・依存・版・アプリカタログを確認し、Svelte の型検査と試験、Android のデバッグビルドと Kotlin の単体試験、Linux・Windows のビルドと Rust の試験を行います。Clippy は Linux のみです。
+[CI](.github/workflows/ci.yml) は PR と `main` への push で動きます。文書・依存・版・アプリカタログを確認し、Svelte の型検査と試験、Android のデバッグビルドと Kotlin の単体試験、エミュレーターでの拡張画面のペンと指の試験、Linux・Windows のビルドと Rust の試験を行います。Clippy は Linux のみです。
 
 ## ビルド
 
