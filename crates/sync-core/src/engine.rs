@@ -6,6 +6,7 @@
 //! and record each path only after its files are done. A cycle can stop anywhere; the next one
 //! starts from what is on disk and comes to the same result.
 
+mod journal;
 mod mass;
 mod renames;
 mod undo;
@@ -309,6 +310,8 @@ pub struct SyncReport {
     /// Paths left for a later cycle.
     pub pending: u32,
     pub problems: Vec<Problem>,
+    /// A large file was transferred and others wait for their turn, one a cycle: the next cycle runs at once.
+    pub at_once: bool,
 }
 
 impl SyncReport {
@@ -782,7 +785,12 @@ impl Engine {
         self.local().recover(&mut report.problems)?;
         let mut server = self.receive_server(&mut report.problems)?;
         report.conflicts = server.folder.conflicts;
+        if self.config.app_settings {
+            // before anything of Kakiume arrives or leaves
+            app_settings::hand_over(&self.config.apps, &self.config.root, &server.folder.apps)?;
+        }
         self.forget_excluded(&server)?;
+        self.sync_journals(&server, report)?;
         self.adopt_intents(&server.entries)?;
         let mut held = self.follow_renames(&server.entries, &mut report.problems)?;
         if self.undo_left()? {
@@ -1215,11 +1223,21 @@ impl Engine {
                 known.map(|b| b.synced_ms),
             ));
         }
+        // Of the large files of their own, one a cycle: what changes meanwhile does not wait for all of them.
+        let (mut large, mut waiting) = (false, 0);
+        puts.retain(|p| {
+            let next = !self.is_large(p.0) || !large;
+            large |= self.is_large(p.0);
+            waiting += u32::from(!next);
+            next
+        });
+        report.pending += waiting;
         let failed = self.upload(
             puts.iter().map(|p| (p.0.as_str(), p.2.as_str(), p.3)),
             report,
         )?;
         puts.retain(|p| !failed.contains(p.2.as_str()));
+        report.at_once |= waiting > 0 && puts.iter().any(|p| self.is_large(p.0));
 
         self.check_interrupt()?;
         let mut ops = Vec::new();
@@ -1270,10 +1288,10 @@ impl Engine {
                 .entries
                 .get(&path)
                 .filter(|e| e.content.as_ref().is_some_and(|c| c.hash != content.hash));
-            // An app's settings file which is based on nothing is often the one it has just made: the server's
-            // stays also after joining.
-            let settings =
-                self.config.app_settings && pinohub_sync_protocol::app_settings::is_settings(&path);
+            // An app's settings file which is based on nothing is often the one it has just made, and Kakiume's
+            // files a copy of older ones: the server's stays also after joining.
+            let settings = self.config.app_settings
+                && pinohub_sync_protocol::app_settings::keeps_theirs(&path);
             let unbased = (joining || settings) && base.is_none() && other.is_some();
             // A joining device does not know what its content is based on, and an old copy may
             // have a new time: the current content stays and this one goes into the history,
@@ -1371,6 +1389,35 @@ impl Engine {
                     },
                 )?;
                 report.uploaded += 1;
+            }
+            // The server has the lines of both. Later changes here are based on what was sent, until this device has
+            // the merged one.
+            (Op::Put { path, content, .. }, OpResult::Merged { current, kept }) => {
+                self.record(
+                    path,
+                    BaseEntry {
+                        dir: false,
+                        hash: content.hash.clone(),
+                        executable: content.executable,
+                        version: kept,
+                        synced_ms: 0,
+                    },
+                )?;
+                report.uploaded += 1;
+                let usable = current.kind == EntryKind::File
+                    && current
+                        .content
+                        .as_ref()
+                        .is_some_and(|c| hash::is_hash(&c.hash));
+                if usable {
+                    wanted.push(Wanted {
+                        path: path.clone(),
+                        entry: current,
+                        expected: Some(content.hash.clone()),
+                    });
+                } else {
+                    report.pending += 1;
+                }
             }
             // The server kept this content; this device takes the current one.
             (
@@ -1602,11 +1649,25 @@ impl Engine {
                 Err(e) => self.refused(path, e, report)?,
             }
         }
+        // the large ones after the others, and one of them a cycle
+        wanted.sort_by_key(|file| self.is_large(&file.path));
+        let mut large = false;
         for file in wanted {
+            if large && self.is_large(&file.path) {
+                report.pending += 1;
+                report.at_once = true;
+                continue;
+            }
             self.check_interrupt()?;
-            self.receive(&file, &mut sources, report)?;
+            let received = self.receive(&file, &mut sources, report)?;
+            large |= received && self.is_large(&file.path);
         }
         Ok(())
+    }
+
+    /// Whether it is a large file of its own ([`pinohub_sync_protocol::app_settings::is_bulk`]).
+    fn is_large(&self, path: &str) -> bool {
+        self.config.app_settings && pinohub_sync_protocol::app_settings::is_bulk(path)
     }
 
     fn refused(&self, path: &str, e: Refused, report: &mut SyncReport) -> Result<(), Stop> {

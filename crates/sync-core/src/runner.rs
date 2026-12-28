@@ -214,7 +214,11 @@ impl State {
                 self.cut = matches!(&result, Ok(r) if r.status == Status::Interrupted);
                 // Changes left over are looked at again once they are still. What stopped the
                 // cycle (no connection, a full disk) waits for the next trigger instead.
-                if matches!(&result, Ok(r) if r.status == Status::Syncing) {
+                if matches!(&result, Ok(r) if r.status == Status::Syncing && r.at_once) {
+                    // the next large file
+                    self.due = Some(Instant::now());
+                    self.retries = 0;
+                } else if matches!(&result, Ok(r) if r.status == Status::Syncing) {
                     if let Some(still) = self.triggers.watch {
                         self.due = Some(Instant::now() + retry_delay(still, self.retries));
                         self.retries = self.retries.saturating_add(1);

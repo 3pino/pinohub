@@ -101,6 +101,8 @@ pub struct Incoming<'a> {
     /// The hash of the content of the version `base`, if the server has that version.
     pub base_hash: Option<&'a str>,
     pub edited_ms: Option<i64>,
+    /// A list of lines of 「アプリの設定」 ([`crate::app_settings::is_merged`]).
+    pub merge: bool,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -115,6 +117,9 @@ pub enum PutDecision {
     KeepInHistory,
     /// A folder is there.
     Stale,
+    /// Both sides changed a list of lines: what becomes current has the lines of both, without those which either
+    /// removed ([`crate::lines::three_way`]).
+    Merge,
 }
 
 pub fn decide_put(
@@ -152,7 +157,10 @@ pub fn decide_put(
             if incoming.base_hash == Some(incoming.hash) {
                 return PutDecision::KeepInHistory;
             }
-            // Both sides changed.
+            // Both sides changed. Lines are merged when what both started from is known.
+            if incoming.merge && incoming.base_hash.is_some() {
+                return PutDecision::Merge;
+            }
             match policy {
                 ConflictPolicy::Latest => match (incoming.edited_ms, edited_ms) {
                     (Some(new), Some(old)) if old > new => PutDecision::KeepInHistory,
@@ -235,6 +243,34 @@ mod tests {
             base,
             base_hash: None,
             edited_ms: edited,
+            merge: false,
+        }
+    }
+
+    #[test]
+    fn changes_of_both_sides_to_a_list_are_merged() {
+        for policy in [ConflictPolicy::Manual, ConflictPolicy::Latest] {
+            let decide = |base_hash, hash, edited| {
+                let incoming = Incoming {
+                    base_hash,
+                    hash,
+                    merge: true,
+                    ..put("a", Some("v1"), edited)
+                };
+                decide_put(policy, &incoming, Some(file("v2", "theirs", Some(5))))
+            };
+            // whichever is newer
+            assert_eq!(decide(Some("base"), "new", Some(1)), PutDecision::Merge);
+            assert_eq!(decide(Some("base"), "new", Some(9)), PutDecision::Merge);
+            // one side alone changed it: as any file
+            assert_eq!(decide(Some("theirs"), "new", None), PutDecision::Write);
+            assert_eq!(
+                decide(Some("base"), "base", None),
+                PutDecision::KeepInHistory
+            );
+            assert_eq!(decide(Some("base"), "theirs", None), PutDecision::Unchanged);
+            // what it was changed from is not known: lines cannot be told removed from added
+            assert_ne!(decide(None, "new", Some(9)), PutDecision::Merge);
         }
     }
 

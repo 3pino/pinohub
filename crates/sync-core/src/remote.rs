@@ -6,8 +6,8 @@ use std::io::{Read, Write};
 
 use pinohub_sync_protocol::api::{
     ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
-    CreateFolder, DeviceReport, PendingRequest, ResolveRequest, RestoreRequest, RevertRequest,
-    RevertResponse, UpdateFolder, VersionList,
+    CreateFolder, DeviceReport, JournalQuery, PendingRequest, ResolveRequest, RestoreRequest,
+    RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::{Conflict, Entry, FolderInfo, ShareEntry, ShareSummary, Version};
 
@@ -64,6 +64,14 @@ impl std::error::Error for RemoteError {}
 
 pub type RemoteResult<T> = Result<T, RemoteError>;
 
+/// What the server answers for a journal ([`JournalQuery`]).
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct JournalPart {
+    /// Where `bytes` begin in the journal: the query's `from`, or 0 when the journal does not hold what was read.
+    pub from: u64,
+    pub bytes: Vec<u8>,
+}
+
 /// The server's API (`development/sync.md`). `folder` is a sync folder's id.
 pub trait Remote: Send + Sync {
     fn folders(&self) -> RemoteResult<Vec<FolderInfo>>;
@@ -86,6 +94,15 @@ pub trait Remote: Send + Sync {
     ) -> RemoteResult<()>;
     fn download(&self, folder: &str, hash: &str, into: &mut dyn Write) -> RemoteResult<()>;
     fn commit(&self, folder: &str, request: &CommitRequest) -> RemoteResult<CommitResponse>;
+    /// A journal from where it was read.
+    fn journal(&self, folder: &str, query: &JournalQuery) -> RemoteResult<JournalPart>;
+    /// Adds the lines which the journal lacks, and answers as [`Remote::journal`] does, with them.
+    fn append_journal(
+        &self,
+        folder: &str,
+        query: &JournalQuery,
+        lines: Vec<u8>,
+    ) -> RemoteResult<JournalPart>;
     fn conflicts(&self, folder: &str) -> RemoteResult<Vec<Conflict>>;
     fn resolve(&self, folder: &str, conflict: &str, request: &ResolveRequest) -> RemoteResult<()>;
     /// Every version of a path, the newest first.

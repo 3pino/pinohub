@@ -49,6 +49,8 @@
 | `PUT /folders/{id}/content/{hash}` | 内容（`Content-Length` あり） → 204 |
 | `GET /folders/{id}/content/{hash}` | → 内容 |
 | `POST /folders/{id}/commit` | `CommitRequest` → `CommitResponse` |
+| `GET /folders/{id}/journal?path=&from=&last=` | → 学習履歴の `from` 以降の行。開始位置は応答の `x-pino-journal-from`（「アプリの設定」のみ） |
+| `POST /folders/{id}/journal?path=&from=&last=` | 増えた行 → `GET` と同じ（追加後）。本文は `MAX_COMMIT_BYTES` 以下 |
 | `GET /folders/{id}/conflicts` | → `ConflictList`（各競合の `current` は今のエントリー） |
 | `POST /folders/{id}/conflicts/{conflict}/resolve` | `ResolveRequest` → 204 |
 | `GET /folders/{id}/versions?path=&before=` | → `VersionList`（新しい順） |
@@ -413,16 +415,28 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 | `sync-core` の `app_settings` | そろえるアプリと、中身のある設定ファイルの判定 |
 
 - **サーバー**: 利用者ごとの API `/pinohub/api/sync/private`（内容は `/pinohub/api/sync` と同じ；`HttpRemote::app_settings`）の、同期フォルダ `apps` 1 つ。原本は共有の外にある。この同期フォルダは解除できない。
-- **そろえるファイル**: `fixplor/settings.jsonc`、`offsave/settings.jsonc`、`disnans/settings.jsonc`、`widfull/settings.jsonc`、`disnans/drafts/<SHA-256>.json`。他はすべて対象外で、デバイスとサーバーの両方が拒否する（パスワードと鍵の `secrets/`、デバイスごとの `local/`、`cache/`、`logs/` など）。対象外の一覧は画面に出さず、変えられない。監視も対象外の変化を無視する。
+- **そろえるファイル**: `fixplor/settings.jsonc`、`offsave/settings.jsonc`、`disnans/settings.jsonc`、`widfull/settings.jsonc`、`disnans/drafts/<SHA-256>.json`、Kakiume の `settings.jsonc`・`user/`・`app/dictionaries/`（書きかけの一時ファイルと `.` で始まる名前を除く）。学習履歴は別の方法でそろえる（下の「Kakiume」）。他はすべて対象外で、デバイスとサーバーの両方が拒否する（パスワードと鍵の `secrets/`、デバイスごとの `local/`、`cache/`、`logs/` など）。対象外の一覧は画面に出さず、変えられない。監視も対象外の変化を無視する。
 - **Android のアプリ**: 共有ストレージにコピーを置く Fixplor と Widfull のみ（`PHONE_APPS`）。Disnans と Offsave は置かないため送受信せず、Kakiume は Android では常に対象外。
 - **サーバーが受け付けるアプリ**: 同期フォルダの `apps`。空なら `FIRST_APPS`（Fixplor・Offsave・Disnans）だけを同期する（前の版のサーバーは他を拒否するため）。
-- **前の版のアプリ**: PC は、`<アプリ>/local/migration-state.json` に記録が無いアプリの分をそろえない（Fixplor は `index-ignore`、Disnans は `settings`）。前の版は、更新のときの移行で、届いた設定を古い設定で置き換えるため。Android は記録が各アプリの内部領域にあるため、入っている版で判定する（`sync/SyncApps.kt`。Fixplor 0.1.80-beta.5、Widfull 0.0.4-beta.1 以降）。前の版は、このデバイスだけの値をコピーに書くため。入っていないアプリの分はそろえる。どちらも、更新が必要な場合は「<アプリ> の更新が必要」を出す。
+- **前の版のアプリ**: PC は、`<アプリ>/local/migration-state.json` に記録が無いアプリの分をそろえない（Fixplor は `index-ignore`、Disnans は `settings`）。前の版は、更新のときの移行で、届いた設定を古い設定で置き換えるため。Kakiume は `sync`（届いた設定と学習を、IME の再起動なしで反映する版）。Android は記録が各アプリの内部領域にあるため、入っている版で判定する（`sync/SyncApps.kt`。Fixplor 0.1.80-beta.5、Widfull 0.0.4-beta.1 以降）。前の版は、このデバイスだけの値をコピーに書くため。入っていないアプリの分はそろえる。どちらも、更新が必要な場合は「<アプリ> の更新が必要」を出す。
 - **中身の無い設定**: JSONC のオブジェクトとして読めない設定ファイルは、送らず、置き換えない（`ProblemKind::Unreadable`）。空か、`version`・`schemaVersion`・null の値のみのファイルは送らず、サーバーの内容にする。
+- **参加後に現れたファイル**: 設定ファイルと Kakiume のファイルは、記録の無いものがサーバーと違う場合、サーバーの内容にする（置き換わる内容は版に残る）。
 - **開始**: サーバーに設定が無ければ、このデバイスの設定を送る。ある場合は、内容が違うファイルについて、サーバーの内容（初期値）かこのデバイスの内容かを選ぶ（`JoinChoice`）。置き換わる内容は版に残る。
 - **競合**: 初期値は「最新を採用」。「両方を残す」は無い（別の名前のファイルは読まれない）。
 - **削除**: 設定ファイルとフォルダの削除は送らず、サーバーのものを受け取り直す（1 台でアプリを初期化しても、全デバイスの設定は置き換わらない）。下書き（`disnans/drafts/`）の削除は送る。
 - **デバイスの記録**: `local/sync/app-settings.json`（前の版の Pinohub は読まない）。Android の常駐のプロセスは、この記録も同期フォルダとして数える（`SyncCore.hasFolders`）。同期していた相手（サーバーのフォルダ、印）が無くなった場合やサーバーを変えた場合は、「開始」し直す。
 - **他の同期ツール**: `.3pino-works` を同期している場合は、「開始」の画面で警告する。`.3pino-works` を手で選んで追加することはできない。
+
+### Kakiume
+
+PC のみ。Kakiume をそろえるデバイスは、最初に `kakiume/app/local/pinohub-sync.json` を書く。dotfiles の同期（`dotfiles-sync`）は、これがあるデバイスの Kakiume を扱わない。同期を停止しても残す。
+
+- **学習履歴**（`app/learning.tsv`・`app/mode_learning.tsv`、`app_settings::JOURNALS`）: 同期のファイルではなく、行を足し合わせる。版・競合・変更履歴・画面への表示は無い。内容は入力した文章なので、ログと問題の表示に出さない。
+  - デバイスは `POST /folders/{id}/journal`（増えた行）か `GET`（増えていない場合）で送り、返った行のうち足りないものをファイルの末尾に追記する。ファイルは書き換えない（IME が同時に追記し、増えた分だけを読む）。
+  - どこまで取り込んだかは、位置とその行のハッシュで持つ。ファイルを削除した場合は全体を受け取り直し、サーバーが前の状態に戻った場合は全行を送り直す。
+  - 追記では同期もプッシュ通知も始めない。10 分ごと・起動・接続・他の変更の同期で運ぶ。
+- **登録語**（`user/user_dictionary.tsv`）: 両方で変えた場合は、サーバーが元の版との 3 方向で行を合わせる（`lines::three_way`、応答は `OpResult::Merged`）。どちらかで削除した行は戻らない。
+- **辞書**（`app/dictionaries/`）: 他のファイルの後、同期 1 回に 1 つずつ送受信し、残りは続けて次の回で運ぶ（最初は約 540 MB あり、続けて送ると他のアプリの設定がその間待つ）。
 
 試験は `crates/sync-core/tests/app_settings.rs`、`app/src-tauri/src/sync/tests.rs`、`plugins/hub` の `sync/SyncTest.kt`。
 

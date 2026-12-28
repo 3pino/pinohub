@@ -9,13 +9,14 @@ use std::sync::{Arc, Mutex, MutexGuard};
 
 use pinohub_sync_protocol::api::{
     code, ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, Choice, CommitRequest,
-    CommitResponse, CreateFolder, DeviceReport, NewContent, Op, OpResult, PendingAction,
-    PendingRequest, ResolveRequest, RestoreRequest, RevertMode, RevertRequest, RevertResponse,
-    UpdateFolder, VersionList,
+    CommitResponse, CreateFolder, DeviceReport, JournalQuery, NewContent, Op, OpResult,
+    PendingAction, PendingRequest, ResolveRequest, RestoreRequest, RevertMode, RevertRequest,
+    RevertResponse, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::app_settings::APPS;
+use pinohub_sync_protocol::app_settings::{is_merged, APPS, JOURNALS};
 use pinohub_sync_protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
 use pinohub_sync_protocol::history::{self, Item, Step};
+use pinohub_sync_protocol::lines;
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::rules::{self, Current, DeleteDecision, MkdirDecision, PutDecision};
 use pinohub_sync_protocol::{
@@ -25,7 +26,7 @@ use pinohub_sync_protocol::{
 };
 
 use crate::fsutil::now_ms;
-use crate::remote::{Remote, RemoteError, RemoteResult};
+use crate::remote::{JournalPart, Remote, RemoteError, RemoteResult};
 
 /// Small, so that the engine's reading of several pages is exercised.
 const PAGE: usize = 7;
@@ -179,6 +180,8 @@ struct Folder {
     raised: Option<BTreeSet<(String, String)>>,
     /// As a server of before it said the apps whose files it takes.
     apps_unsaid: bool,
+    /// The lines of the journals, by path.
+    journals: BTreeMap<String, Vec<u8>>,
 }
 
 impl Folder {
@@ -352,23 +355,27 @@ impl Folder {
     }
 
     /// Records content in the history without making it current.
-    fn keep(&mut self, path: &str, content: Content, by: Author) {
+    /// Returns the version which has the content.
+    fn keep(&mut self, path: &str, content: Content, by: Author) -> String {
         let there = self
             .history
             .iter()
-            .any(|(p, v)| p == path && v.content.as_ref().is_some_and(|c| c.hash == content.hash));
-        if !there {
-            self.history.push((
-                path.to_owned(),
-                Version {
-                    version: format!("kept-{}", nonce()),
-                    content: Some(content),
-                    at_ms: now_ms(),
-                    author: by,
-                    current: false,
-                },
-            ));
+            .find(|(p, v)| p == path && v.content.as_ref().is_some_and(|c| c.hash == content.hash));
+        if let Some((_, version)) = there {
+            return version.version.clone();
         }
+        let version = format!("kept-{}", nonce());
+        self.history.push((
+            path.to_owned(),
+            Version {
+                version: version.clone(),
+                content: Some(content),
+                at_ms: now_ms(),
+                author: by,
+                current: false,
+            },
+        ));
+        version
     }
 
     fn is_dir(&self, path: &str) -> bool {
@@ -724,6 +731,9 @@ impl State {
             Op::Put { content, .. } | Op::Archive { content, .. } => self.content(content),
             _ => None,
         };
+        // for a list of lines which is merged: the contents, and what the merge makes
+        let objects = is_merged(op.path()).then(|| self.objects.clone());
+        let mut made: Option<(String, Arc<Vec<u8>>)> = None;
         let folder = self.folder(id)?;
         let path = op.path();
         let rejected = |code: &str| OpResult::Rejected {
@@ -755,7 +765,7 @@ impl State {
         {
             return Ok(stale());
         }
-        Ok(match op {
+        let result = match op {
             Op::Put { base, .. } => {
                 let Some(content) = content else {
                     return Ok(OpResult::MissingContent);
@@ -775,6 +785,7 @@ impl State {
                     base: base.as_deref(),
                     base_hash: base_hash.as_deref(),
                     edited_ms: content.edited_ms,
+                    merge: is_merged(path),
                 };
                 let decision =
                     rules::decide_put(folder.settings.conflict, &incoming, folder.current(path));
@@ -824,6 +835,39 @@ impl State {
                         }
                     }
                     PutDecision::Stale => stale(),
+                    PutDecision::Merge => {
+                        let theirs = current()?;
+                        let bytes = |hash: &str| {
+                            objects
+                                .as_ref()
+                                .and_then(|objects| objects.get(hash))
+                                .ok_or(refuse(500, "internal"))
+                        };
+                        let their_hash = theirs
+                            .content
+                            .as_ref()
+                            .map(|c| c.hash.clone())
+                            .ok_or(refuse(500, "internal"))?;
+                        let merged = lines::three_way(
+                            bytes(base_hash.as_deref().unwrap_or_default())?,
+                            bytes(&their_hash)?,
+                            bytes(&content.hash)?,
+                        );
+                        let kept = folder.keep(path, content.clone(), by.clone());
+                        let hash = hash::hash_bytes(&merged);
+                        let current = if hash == their_hash {
+                            theirs
+                        } else {
+                            let merged_content = Content {
+                                hash: hash.clone(),
+                                size: merged.len() as u64,
+                                ..content
+                            };
+                            made = Some((hash, Arc::new(merged)));
+                            folder.record(path, EntryKind::File, Some(merged_content), by)
+                        };
+                        OpResult::Merged { current, kept }
+                    }
                 }
             }
             Op::Mkdir { .. } => match rules::decide_mkdir(folder.current(path)) {
@@ -862,7 +906,11 @@ impl State {
                 folder.keep(path, content, by);
                 OpResult::Archived
             }
-        })
+        };
+        if let Some((hash, bytes)) = made {
+            self.objects.insert(hash, bytes);
+        }
+        Ok(result)
     }
 }
 
@@ -1068,6 +1116,7 @@ impl Remote for MemoryRemote {
             waiting: None,
             raised: None,
             apps_unsaid: false,
+            journals: BTreeMap::new(),
         };
         let info = folder.info(&id);
         state.folders.insert(id, folder);
@@ -1477,6 +1526,42 @@ impl Remote for MemoryRemote {
     ) -> RemoteResult<RevertResponse> {
         let mut state = lock(&self.state);
         state.folder(id)?.revert(change, request, &self.device)
+    }
+
+    fn journal(&self, id: &str, query: &JournalQuery) -> RemoteResult<JournalPart> {
+        let mut state = lock(&self.state);
+        let folder = state.folder(id)?;
+        if !JOURNALS.contains(&query.path.as_str()) {
+            return Err(refuse(400, code::INVALID_PATH));
+        }
+        let journal = folder
+            .journals
+            .get(&query.path)
+            .map_or(&[][..], Vec::as_slice);
+        let from = lines::resume(journal, query.from, &query.last);
+        Ok(JournalPart {
+            from,
+            bytes: journal[from as usize..].to_vec(),
+        })
+    }
+
+    fn append_journal(
+        &self,
+        id: &str,
+        query: &JournalQuery,
+        lines: Vec<u8>,
+    ) -> RemoteResult<JournalPart> {
+        if JOURNALS.contains(&query.path.as_str()) {
+            let mut state = lock(&self.state);
+            let journal = state
+                .folder(id)?
+                .journals
+                .entry(query.path.clone())
+                .or_default();
+            let added = lines::missing(journal, &lines);
+            journal.extend_from_slice(&added);
+        }
+        self.journal(id, query)
     }
 
     fn report_device(&self, id: &str, report: &DeviceReport) -> RemoteResult<()> {

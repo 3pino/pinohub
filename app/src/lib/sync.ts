@@ -435,7 +435,7 @@ export const stateText = (state: SyncState, appSettings = false) =>
 export const startsAgain = (folder: SyncFolder) =>
   !!folder.appSettings && ['local_missing', 'remote_missing', 'server_changed'].includes(folder.state);
 
-const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans', widfull: 'Widfull' };
+const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans', widfull: 'Widfull', kakiume: 'Kakiume' };
 
 /** 「Fixplor の更新が必要」; null: every app is synchronised. */
 export const outdatedText = (apps: string[] | undefined) =>

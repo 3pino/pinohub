@@ -3,12 +3,13 @@
 
 use std::fmt;
 use std::fs;
+use std::io;
 use std::path::Path;
 use std::sync::Arc;
 
 use app_paths::migrate::{self, ActiveSide};
 use app_paths::AppPaths;
-use pinohub_sync_protocol::app_settings::{is_settings, APPS, FIRST_APPS, PHONE_APPS};
+use pinohub_sync_protocol::app_settings::{is_settings, APPS, FIRST_APPS, JOURNALS, PHONE_APPS};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::hash;
 
@@ -55,7 +56,15 @@ impl fmt::Debug for Apps {
 /// What of 「アプリの設定」 is synchronised on this device: the listed files of the apps which are ready here and
 /// whose files the server takes (`server`: [`pinohub_sync_protocol::FolderInfo::apps`]).
 pub(crate) fn excludes(apps: &Apps, root: &Path, server: &[String]) -> Excludes {
-    let here = apps.here(root);
+    let synchronised = synchronised(apps, root, server);
+    let skip: Vec<&str> = APPS
+        .into_iter()
+        .filter(|app| !synchronised.contains(app))
+        .collect();
+    Excludes::app_settings(&skip)
+}
+
+fn synchronised(apps: &Apps, root: &Path, server: &[String]) -> Vec<&'static str> {
     let taken = |app: &str| {
         if server.is_empty() {
             FIRST_APPS.contains(&app)
@@ -63,16 +72,44 @@ pub(crate) fn excludes(apps: &Apps, root: &Path, server: &[String]) -> Excludes 
             server.iter().any(|s| s == app)
         }
     };
-    let skip: Vec<&str> = APPS
-        .into_iter()
-        .filter(|app| !here.contains(app) || !taken(app))
-        .collect();
-    Excludes::app_settings(&skip)
+    let mut here = apps.here(root);
+    here.retain(|app| taken(app));
+    here
+}
+
+/// The journals which are synchronised on this device: Kakiume's, when it is.
+pub(crate) fn journals(apps: &Apps, root: &Path, server: &[String]) -> &'static [&'static str] {
+    if synchronised(apps, root, server).contains(&"kakiume") {
+        &JOURNALS
+    } else {
+        &[]
+    }
+}
+
+/// Where Kakiume's dotfiles look: while it is there, they neither write nor take Kakiume's files. It stays when the
+/// synchronisation is stopped, so that an older copy of theirs does not come back.
+const HAND_OVER: &str = "kakiume/app/local/pinohub-sync.json";
+
+/// Records that Kakiume is synchronised here, before anything of it is.
+pub(crate) fn hand_over(apps: &Apps, root: &Path, server: &[String]) -> io::Result<()> {
+    let file = root.join(HAND_OVER);
+    if !synchronised(apps, root, server).contains(&"kakiume") || file.try_exists()? {
+        return Ok(());
+    }
+    if let Some(parent) = file.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    fs::write(file, "{\"schemaVersion\":1}\n")
 }
 
 /// An app, and the record of a migration it has to have made. An app of an older version moves its old settings over
 /// what has arrived when it is updated, so its files are left alone until then.
-const REQUIRED: [(&str, &str); 2] = [("fixplor", "index-ignore"), ("disnans", "settings")];
+/// Kakiume records that a version which reads what arrives without a restart has run.
+const REQUIRED: [(&str, &str); 3] = [
+    ("fixplor", "index-ignore"),
+    ("disnans", "settings"),
+    ("kakiume", "sync"),
+];
 
 /// The apps which are not synchronised on a PC. `root`: the apps' common folder.
 fn not_ready(root: &Path) -> Vec<&'static str> {
@@ -191,9 +228,13 @@ mod tests {
     fn an_app_is_synchronised_once_it_has_migrated() {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
-        assert_eq!(not_ready(root), ["fixplor", "disnans"]);
+        assert_eq!(not_ready(root), ["fixplor", "disnans", "kakiume"]);
         assert!(outdated_apps(root).is_empty());
-        for (app, ids) in [("fixplor", "\"settings\""), ("disnans", "\"settings\"")] {
+        for (app, ids) in [
+            ("fixplor", "\"settings\""),
+            ("disnans", "\"settings\""),
+            ("kakiume", "\"sync\""),
+        ] {
             fs::create_dir_all(root.join(app).join("local")).unwrap();
             fs::write(
                 root.join(app).join("local/migration-state.json"),

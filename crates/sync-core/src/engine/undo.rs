@@ -336,7 +336,7 @@ impl Engine {
                 return Ok(true);
             }
             OpResult::Conflict { current, .. } => (current, true),
-            OpResult::Superseded { current } => (current, false),
+            OpResult::Superseded { current } | OpResult::Merged { current, .. } => (current, false),
             OpResult::Rejected { code, message } => {
                 report.problems.push(Problem {
                     path: path.to_owned(),

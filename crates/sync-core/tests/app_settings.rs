@@ -4,7 +4,7 @@ use std::fs;
 use std::sync::{Arc, Mutex};
 
 use pinohub_sync_core::testing::{Device, HttpMemoryServer, Rig};
-use pinohub_sync_core::{Engine, JoinChoice, ProblemKind, Status};
+use pinohub_sync_core::{Engine, JoinChoice, ProblemKind, Status, Step};
 use pinohub_sync_protocol::{ConflictPolicy, FolderSettings};
 
 const FIXPLOR: &str = "fixplor/settings.jsonc";
@@ -484,4 +484,244 @@ fn the_state_may_be_in_the_part_which_is_not_synchronised() {
     let mut config = a.config();
     config.app_settings = false;
     assert!(Engine::open(config, a.remote.clone()).is_err());
+}
+
+const LEARNING: &str = "kakiume/app/learning.tsv";
+const WORDS: &str = "kakiume/user/user_dictionary.tsv";
+const HEAD: &str = "# kakiume-learning 1\n";
+const MARKER: &str = "kakiume/app/local/pinohub-sync.json";
+
+/// A device on which a version of Kakiume which this needs has run.
+fn kakiume(rig: &Rig, name: &str) -> Device {
+    let device = device(rig, name);
+    device.write(
+        "kakiume/app/local/migration-state.json",
+        "{\"schemaVersion\":1,\"migratedIds\":[\"sync\"]}",
+    );
+    device
+}
+
+/// As the IME: only ever appends.
+fn learn(device: &Device, lines: &str) {
+    let text = device.read(LEARNING).unwrap_or_else(|| HEAD.to_owned());
+    device.write(LEARNING, &(text + lines));
+}
+
+fn learned(device: &Device) -> Vec<String> {
+    let mut lines: Vec<String> = device
+        .read(LEARNING)
+        .unwrap_or_default()
+        .lines()
+        .filter(|line| !line.is_empty())
+        .map(str::to_owned)
+        .collect();
+    lines.sort();
+    lines
+}
+
+fn all_of(lines: &[&str]) -> Vec<String> {
+    let mut all: Vec<String> = lines.iter().map(|line| (*line).to_owned()).collect();
+    all.push(HEAD.trim_end().to_owned());
+    all.sort();
+    all
+}
+
+#[test]
+fn what_two_devices_learned_apart_is_all_kept_on_both() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    // both typed before either synchronised
+    learn(&a, "R\ta1\nC\ta2\n");
+    learn(&b, "R\tb1\n");
+    a.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    let expected = all_of(&["R\ta1", "C\ta2", "R\tb1"]);
+    assert_eq!(learned(&a), expected);
+    assert_eq!(learned(&b), expected);
+    // what was here stays where it was: the IME reads on from there
+    assert!(a
+        .read(LEARNING)
+        .unwrap()
+        .starts_with(&format!("{HEAD}R\ta1\nC\ta2\n")));
+    assert!(b
+        .read(LEARNING)
+        .unwrap()
+        .starts_with(&format!("{HEAD}R\tb1\n")));
+    // it is not a file of the sync: no versions, and nothing of it in the folder
+    assert!(!rig.share().contains_key(LEARNING));
+
+    // and again, both while the other is away
+    learn(&a, "R\ta3\n");
+    learn(&b, "R\tb3\n");
+    b.sync_ok();
+    a.sync_ok();
+    b.sync_ok();
+    let expected = all_of(&["R\ta1", "C\ta2", "R\tb1", "R\ta3", "R\tb3"]);
+    assert_eq!(learned(&a), expected);
+    assert_eq!(learned(&b), expected);
+    let settled = a.read(LEARNING);
+    a.sync_ok();
+    assert_eq!(a.read(LEARNING), settled);
+
+    // a new device takes all of it, and one whose file was removed takes it again
+    let mut c = kakiume(&rig, "c");
+    c.sync_ok();
+    assert_eq!(learned(&c), expected);
+    a.remove(LEARNING);
+    a.sync_ok();
+    assert_eq!(learned(&a), expected);
+}
+
+#[test]
+fn what_is_typed_while_the_learning_is_synchronised_is_kept() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    learn(&a, "R\ta1\n");
+    a.sync_ok();
+    learn(&b, "R\tb1\n");
+    // the IME writes a whole line, and begins another, after the server has answered
+    let file = b.path(LEARNING);
+    b.observe(move |step| {
+        if matches!(step, Step::Journal(path) if path == LEARNING) {
+            let text = fs::read_to_string(&file).unwrap();
+            if !text.contains("R\tb2") {
+                fs::write(&file, text + "R\tb2\nR\tb").unwrap();
+            }
+        }
+    });
+    b.sync_ok();
+    b.observe(|_| {});
+    assert_eq!(learned(&b), all_of(&["R\ta1", "R\tb1", "R\tb2", "R\tb"]));
+    // what had begun stays on a line of its own, and what follows is whole
+    let text = b.read(LEARNING).unwrap();
+    b.write(LEARNING, &(text + "R\tb3\n"));
+    b.sync_ok();
+    a.sync_ok();
+    for line in ["R\ta1", "R\tb1", "R\tb2", "R\tb3"] {
+        assert!(learned(&a).iter().any(|l| l == line), "{line}");
+        assert!(learned(&b).iter().any(|l| l == line), "{line}");
+    }
+}
+
+#[test]
+fn learning_which_a_server_lost_is_sent_again() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    learn(&a, "R\ta1\n");
+    a.sync_ok();
+    let snapshot = rig.server.snapshot();
+    learn(&a, "R\ta2\n");
+    a.sync_ok();
+    rig.server.restore(snapshot);
+    a.sync_ok();
+    let mut b = kakiume(&rig, "b");
+    b.sync_ok();
+    assert_eq!(learned(&b), all_of(&["R\ta1", "R\ta2"]));
+}
+
+#[test]
+fn a_removed_word_does_not_come_back_with_another_devices_change() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    a.write(WORDS, "x\ny\n");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(b.read(WORDS).as_deref(), Some("x\ny\n"));
+
+    a.write(WORDS, "y\n");
+    b.write(WORDS, "x\ny\nz\n");
+    a.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    for device in [&a, &b] {
+        assert_eq!(
+            device.read(WORDS).as_deref(),
+            Some("y\nz\n"),
+            "{}",
+            device.name
+        );
+    }
+
+    // the other way round: the one which adds is first
+    a.write(WORDS, "y\nz\nw\n");
+    b.write(WORDS, "z\n");
+    a.sync_ok();
+    b.sync_ok();
+    a.sync_ok();
+    for device in [&a, &b] {
+        assert_eq!(
+            device.read(WORDS).as_deref(),
+            Some("z\nw\n"),
+            "{}",
+            device.name
+        );
+    }
+}
+
+#[test]
+fn kakiume_is_left_until_a_version_which_this_needs_has_run() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    a.write("kakiume/settings.jsonc", A);
+    a.write("kakiume/app/models/zenz.gguf", "model");
+    a.write("kakiume/app/old/diag/keys.log", "typed");
+    learn(&a, "R\ta1\n");
+    a.sync_ok();
+    assert!(a.exists(MARKER));
+    assert_eq!(
+        rig.share().keys().collect::<Vec<_>>(),
+        ["kakiume/settings.jsonc"]
+    );
+    assert!(!rig.server_has("model") && !rig.server_has("typed"));
+
+    let mut b = device(&rig, "b");
+    b.write("kakiume/settings.jsonc", B);
+    learn(&b, "R\tb1\n");
+    b.sync_ok();
+    assert!(!b.exists(MARKER));
+    assert_eq!(b.read("kakiume/settings.jsonc").as_deref(), Some(B));
+    assert_eq!(learned(&b), all_of(&["R\tb1"]));
+
+    // the version runs: the server's settings are taken, and the learning is joined
+    b.write(
+        "kakiume/app/local/migration-state.json",
+        "{\"schemaVersion\":1,\"migratedIds\":[\"sync\"]}",
+    );
+    b.sync_ok();
+    b.sync_ok();
+    assert!(b.exists(MARKER));
+    assert_eq!(b.read("kakiume/settings.jsonc").as_deref(), Some(A));
+    assert!(rig.server_has(B), "what was replaced is kept");
+    assert_eq!(learned(&b), all_of(&["R\ta1", "R\tb1"]));
+}
+
+#[test]
+fn dictionaries_are_transferred_one_a_cycle_after_the_other_files() {
+    let rig = rig();
+    let mut a = kakiume(&rig, "a");
+    let mut b = kakiume(&rig, "b");
+    let (one, two) = (
+        "kakiume/app/dictionaries/one.kdict",
+        "kakiume/app/dictionaries/two.kdict",
+    );
+    a.write(one, "first dictionary");
+    a.write(two, "second dictionary");
+    a.write(FIXPLOR, A);
+    let report = a.sync();
+    assert!(report.at_once, "{report:?}");
+    assert_eq!(rig.share().keys().collect::<Vec<_>>(), [FIXPLOR, one]);
+    let report = a.sync_ok();
+    assert!(!report.at_once);
+    assert_eq!(rig.share().len(), 3);
+
+    let report = b.sync();
+    assert!(report.at_once, "{report:?}");
+    assert_eq!(b.read(FIXPLOR).as_deref(), Some(A));
+    assert!(b.exists(one) && !b.exists(two));
+    b.sync_ok();
+    assert!(b.exists(two));
 }
