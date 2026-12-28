@@ -161,6 +161,34 @@ fn a_new_install_starts_in_the_unified_folder_and_makes_no_old_one() {
     assert_eq!(Pc::files(&pc.dir), before);
 }
 
+/// What a start does first (`data::move_into_app`): all but the settings goes into `app/`, and is read there
+#[test]
+fn the_moved_data_is_read_in_app() {
+    let pc = Pc::new("into-app");
+    pc.set_up_old();
+    pc.start();
+    let app = pc.app();
+    let device = json_of(&app.device_json());
+    let auth = text(&store::auth_path(&app));
+
+    let done = app_paths::layout::move_into_app(&app, &[], || Ok(())).unwrap();
+    assert!(done.left.is_empty(), "{:?}", done.left);
+    let layout = pc.start();
+    assert!(layout.unified().is_some(), "{}", layout.describe());
+    assert_eq!(layout.sync_dir(), app.app_dir().join("local").join("sync"));
+    assert_eq!(app.secrets_dir(), app.app_dir().join("secrets"));
+    assert_eq!(json_of(&app.device_json()), device);
+    assert_eq!(text(&store::auth_path(&app)), auth);
+    let node = app.secrets_dir().join(store::TAILSCALE_STATE).join("tailscaled.state");
+    assert_eq!(text(&node), "node-1");
+    let mut top: Vec<String> = std::fs::read_dir(app.root())
+        .unwrap()
+        .map(|e| e.unwrap().file_name().into_string().unwrap())
+        .collect();
+    top.sort();
+    assert_eq!(top, ["app", "settings.jsonc"]);
+}
+
 #[test]
 fn what_an_install_left_is_shown_once_after_the_restart() {
     // In the unified folder, and in the old one when the move failed

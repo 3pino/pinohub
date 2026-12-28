@@ -48,7 +48,10 @@ pub fn run() {
         std::process::exit(code);
     }
 
-    // Held while this process runs: a later version does not move the data folder into `app/` meanwhile
+    // Before anything keeps a path of the data folder: what Pinohub manages moves into its `app/`
+    #[cfg(any(windows, target_os = "linux"))]
+    let not_moved = data::move_into_app();
+    // Held while this process runs: nothing moves under it
     #[cfg(any(windows, target_os = "linux"))]
     let _in_use = data::hold();
 
@@ -93,11 +96,14 @@ pub fn run() {
                 .args([tray::HIDDEN_ARG])
                 .build(),
         )
-        .setup(|app| {
+        .setup(move |app| {
             use tauri::Manager;
             use tauri_plugin_diag::DiagExt;
             diag::start_log(app.diag());
             diag::info("app", concat!("Pinohub ", env!("CARGO_PKG_VERSION"), " starts"));
+            if let Some(line) = &not_moved {
+                diag::warn("data", line);
+            }
             // Before anything reads them: the old settings and the tailnet's state are moved, once. This is after
             // the single-instance check, so no other pinohub writes them now.
             let layout = data::init();
