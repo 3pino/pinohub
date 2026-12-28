@@ -122,8 +122,8 @@ impl ServerLink {
 
     /// What an app is told: the server, the tailnet and this PC.
     pub(super) fn line(&self, kind: &str, status: &ServerStatus, reach: &Reach) -> String {
-        let device = (self.device(), &*device_name::shown());
-        server_line(kind, status, self.proxy_url(), reach, device)
+        let name = device_name::shown();
+        server_line(kind, status, self.proxy_url(), reach, (self.device(), &name))
     }
 
     pub fn status(&self) -> ServerStatus {
