@@ -449,8 +449,10 @@ export const native = {
   clipSendFile: (to: string[]) => call<{ cancelled: true } | { cancelled: false; clip: Clip }>('clip_send_file', { to }),
   /** Android: any clip (an image or a file as a file). A PC: a text. */
   clipCopy: (id: string) => call<void>('clip_copy', { id }),
-  /** An image clip as a `data:` address; null when it is not a small ordinary image. */
-  clipPreview: async (id: string) => (await call<{ url: string | null }>('clip_preview', { id })).url,
+  /** A PC: an image clip as a `data:` address, for copying it as an image; null when it is not an image. */
+  clipPreview: async (id: string) => (await invoke<{ url: string | null }>('clip_preview', { id })).url,
+  /** An address on this device which reads an image clip, for its `<img>`. The app's Rust on every OS. */
+  clipImage: (id: string) => invoke<string>('clip_image', { id }),
   /** An address on this device which reads a clip's content a part at a time (a video's and a PDF's preview); null
       when the server cannot give a part of it. The app's Rust on every OS. */
   clipMedia: (id: string) => invoke<string | null>('clip_media', { id }),

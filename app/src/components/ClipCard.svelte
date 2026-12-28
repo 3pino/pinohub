@@ -1,10 +1,8 @@
 <script lang="ts">
   import Copy from '@lucide/svelte/icons/copy';
   import Download from '@lucide/svelte/icons/download';
-  import Eye from '@lucide/svelte/icons/eye';
   import FileIcon from '@lucide/svelte/icons/file';
   import Film from '@lucide/svelte/icons/film';
-  import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
@@ -19,14 +17,11 @@
     clip,
     who = '',
     text,
-    preview,
-    pending,
+    picture,
     media,
     busy = false,
-    showing = false,
     canCopy,
     onopen,
-    onshow,
     onbroken,
     oncopy,
     onsave,
@@ -36,21 +31,16 @@
     who?: string;
     /** A text clip's text: undefined while it is read, null when it cannot be. */
     text?: string | null;
-    /** An image's picture (a `data:` address), once read. */
-    preview?: string;
-    /** An image without its picture: being read, or too large to read by itself (its 「表示」 button does). */
-    pending?: 'loading' | 'large';
+    /** An image's address: undefined while it is taken, null when the picture cannot be read or drawn. */
+    picture?: string | null;
     /** A video or a PDF whose content can be read a part at a time. */
     media?: { kind: 'video' | 'pdf'; url: string };
     /** A button of this clip is working. */
     busy?: boolean;
-    /** The picture is being read on 「表示」. */
-    showing?: boolean;
     canCopy: boolean;
     /** The picture was pressed: show it large. */
     onopen: () => void;
-    onshow: () => void;
-    /** The picture cannot be drawn. */
+    /** The picture cannot be read or drawn. */
     onbroken: () => void;
     oncopy: () => void;
     onsave: () => void;
@@ -60,6 +50,8 @@
   let open = $state(false);
   /** The closed text does not show all of it. */
   let more = $state(false);
+  /** The picture has been read and drawn. */
+  let drawn = $state(false);
 
   const shown = $derived((text ?? '').replace(/^(\s*\n)+/, '').trimEnd());
 
@@ -89,20 +81,24 @@
       {:else}
         <span class="missing">{text === null ? '取得できません' : '空白のみ'}</span>
       {/if}
-    {:else if preview}
-      <button type="button" class="picture" onclick={onopen}>
-        <img src={preview} alt={clip.name || '画像'} onerror={onbroken} />
+    {:else if clip.kind === 'image' && picture !== null}
+      <!-- A box of one size until the picture is read; then as large as the picture -->
+      <button type="button" class="picture" class:box={!drawn} class:reading={!drawn} onclick={onopen}>
+        {#if picture}
+          <img
+            src={picture}
+            alt={clip.name || '画像'}
+            loading="lazy"
+            onload={() => (drawn = true)}
+            onerror={() => {
+              drawn = false;
+              onbroken();
+            }}
+          />
+        {/if}
+        {#if !drawn}<Loader />{/if}
         {#if clip.name}<span class="name" title={clip.name} aria-hidden="true">{clip.name}</span>{/if}
       </button>
-    {:else if pending}
-      <div class="picture box">
-        {#if pending === 'large'}
-          <Button icon={Eye} busy={showing} onclick={onshow}>表示</Button>
-        {:else}
-          <Loader />
-        {/if}
-        {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
-      </div>
     {:else if media}
       <button type="button" class="picture box" aria-label={clip.name || (media.kind === 'pdf' ? 'PDF' : '動画')} onclick={onopen}>
         {#if media.kind === 'pdf'}
@@ -218,6 +214,14 @@
     background-position:
       0 0,
       8px 8px;
+  }
+  /* Fills the box unseen, so that the box coming near the screen starts the read */
+  .reading img {
+    position: absolute;
+    inset: 0;
+    width: 100%;
+    height: 100%;
+    opacity: 0;
   }
   /* Light letters on a dark ground: readable on a light and on a dark picture */
   .name {

@@ -42,42 +42,25 @@
   /** The clip a button is working on. */
   let busy = $state<string | null>(null);
 
-  /** Image clips' previews (`data:` addresses), by clip ID. A clip with none is being read, is too big, or cannot
-      be drawn (`noPreview`). */
-  let previews = $state<Record<string, string>>({});
-  let noPreview = $state<Record<string, boolean>>({});
-  /** The large image being read on its 「表示」 button. */
-  let showing = $state<string | null>(null);
-  const previewTried = new Set<string>();
-  /** Larger images are not read by themselves (each is a download): their 「表示」 button reads one. */
-  const AUTO_PREVIEW_MAX = 4 * 1024 * 1024;
-  let previewing = false;
+  /** Image clips' addresses on this device, by clip ID. The webview reads each when its card comes near the screen,
+      whatever its size. */
+  let pictures = $state<Record<string, string>>({});
+  /** Pictures which cannot be read or drawn: the name instead. */
+  let noPicture = $state<Record<string, boolean>>({});
+  const pictureTried = new Set<string>();
 
-  /** Reads the previews of the image clips in the list, one at a time (they come over the server's link). */
-  async function loadPreviews() {
-    if (previewing) return;
-    previewing = true;
+  /** Takes the address of an image clip (nothing is read yet). */
+  async function addressPicture(id: string) {
+    pictureTried.add(id);
     try {
-      for (;;) {
-        const next = clips.find((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX && !previewTried.has(c.id));
-        if (!next) break;
-        previewTried.add(next.id);
-        try {
-          const url = await native.clipPreview(next.id);
-          if (url) previews[next.id] = url;
-          else noPreview[next.id] = true;
-        } catch {
-          // No preview for this one (its name is shown); its buttons still work
-          noPreview[next.id] = true;
-        }
-      }
-    } finally {
-      previewing = false;
+      pictures[id] = await native.clipImage(id);
+    } catch {
+      noPicture[id] = true;
     }
   }
 
   $effect(() => {
-    if (clips.some((c) => c.kind === 'image' && c.size <= AUTO_PREVIEW_MAX)) untrack(() => void loadPreviews());
+    for (const c of clips) if (c.kind === 'image' && !pictureTried.has(c.id)) untrack(() => void addressPicture(c.id));
   });
 
   /** The texts the history came without (large ones), by clip ID; null: it cannot be read. Read apart from the
@@ -147,7 +130,7 @@
 
   function view(clip: Clip) {
     const kind = previewKind(clip);
-    const src = kind ? media[clip.id] : previews[clip.id];
+    const src = kind ? media[clip.id] : pictures[clip.id];
     if (src) viewing = { clip, item: { src, alt: clip.name || '画像', downloadUrl: src, kind: kind ?? 'image' } };
   }
 
@@ -167,6 +150,10 @@
       // What could not be read is asked for again
       for (const c of clips) {
         if (!media[c.id]) mediaTried.delete(c.id);
+        if (noPicture[c.id]) {
+          delete noPicture[c.id];
+          pictureTried.delete(c.id);
+        }
         if (texts[c.id] === null) {
           delete texts[c.id];
           textTried.delete(c.id);
@@ -313,39 +300,10 @@
   /** A PC copies a text and an image (as an image); Android copies any clip (an image and a file as a file). */
   const canCopy = (clip: Clip) => clip.kind === 'text' || clip.kind === 'image' || isAndroid;
 
-  /** How an image without its preview stands: being read, or waiting for 「表示」. */
-  function pending(clip: Clip): 'loading' | 'large' | undefined {
-    if (clip.kind !== 'image' || previews[clip.id] || noPreview[clip.id]) return undefined;
-    return clip.size > AUTO_PREVIEW_MAX ? 'large' : 'loading';
-  }
-
-  /** A picture the webview cannot draw: the name instead. */
-  function broken(clip: Clip) {
-    delete previews[clip.id];
-    noPreview[clip.id] = true;
-  }
-
-  /** Reads one image for the list (a large one, on the user's word). */
-  async function show(clip: Clip) {
-    showing = clip.id;
-    try {
-      const url = await native.clipPreview(clip.id);
-      if (url) previews[clip.id] = url;
-      else {
-        noPreview[clip.id] = true;
-        throw new Error('画像として表示できません');
-      }
-    } catch (e) {
-      ui.toast(errorText(e), 'error');
-    } finally {
-      showing = null;
-    }
-  }
-
   const copy = (clip: Clip) =>
     run(clip, async () => {
       if (clip.kind === 'image' && !isAndroid) {
-        const url = previews[clip.id] ?? (await native.clipPreview(clip.id));
+        const url = await native.clipPreview(clip.id);
         if (!url) throw new Error('画像としてコピーできません。保存してください');
         await copyImage(url);
       } else {
@@ -425,15 +383,12 @@
           {clip}
           who={partner(clip, me, users)}
           text={clip.text ?? texts[clip.id]}
-          preview={previews[clip.id]}
-          pending={pending(clip)}
+          picture={noPicture[clip.id] ? null : pictures[clip.id]}
           media={media[clip.id] ? { kind: previewKind(clip)!, url: media[clip.id] } : undefined}
           busy={busy === clip.id}
-          showing={showing === clip.id}
           canCopy={canCopy(clip)}
           onopen={() => view(clip)}
-          onshow={() => show(clip)}
-          onbroken={() => broken(clip)}
+          onbroken={() => (noPicture[clip.id] = true)}
           oncopy={() => copy(clip)}
           onsave={() => save(clip)}
         />

@@ -119,17 +119,6 @@ object Clips {
         manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
     }
 
-    /**
-     * An image clip as a `data:` address for the list; null when it is not an image. No size limit (the
-     * screen decides which ones to load by itself). An SVG is an image, as in Fixplor: an `<img>` draws
-     * it, and no script runs.
-     */
-    fun preview(ctx: Context, clip: Clip): String? {
-        if (!ClipRequests.isImageClip(clip.kind, clip.mime)) return null
-        val bytes = data(ctx, clip.id)
-        return "data:${clip.mime};base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-    }
-
     private const val CACHE_DIR = "clip-copy"
 
 

@@ -10,7 +10,7 @@ mod device_name;
 // The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
-// A clip's content for the screen's previews, read a part at a time.
+// A clip's content for the screen: its pictures, previews and the text the history came without.
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 mod clip_media;
 // A device on USB as an extra screen of this PC (Windows and KDE; the device side is the Kotlin plugin's display/).
@@ -188,6 +188,7 @@ pub fn run() {
             server::clip_save,
             server::clip_delete,
             clip_media::clip_media,
+            clip_media::clip_image,
             clip_media::clip_text,
             sync::pc::sync_status,
             sync::pc::sync_server,
@@ -226,6 +227,7 @@ pub fn run() {
     let builder = builder.invoke_handler(tauri::generate_handler![
         tauri_kit::commands::open_devtools,
         clip_media::clip_media,
+        clip_media::clip_image,
         clip_media::clip_text
     ]);
 

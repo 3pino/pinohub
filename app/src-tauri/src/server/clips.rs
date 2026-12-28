@@ -259,8 +259,8 @@ fn image_mime(clip: &Value) -> Option<&str> {
     plain.then_some(mime)
 }
 
-/// An image clip as a `data:` address, for the list and for copying it as an image. No size limit (the
-/// screen decides which ones to load by itself). Resolves `{ url }`; `url` is null for a clip that is not an image.
+/// An image clip as a `data:` address, for copying it as an image. Resolves `{ url }`; `url` is null for a clip
+/// that is not an image.
 #[tauri::command]
 pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
     use base64::Engine;

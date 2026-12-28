@@ -45,15 +45,6 @@ class ClipRequestsTest {
         assertEquals("file", ClipRequests.kindOf(""))
     }
 
-    @Test fun imageClips() {
-        assertTrue(ClipRequests.isImageClip("image", "image/png"))
-        assertTrue(ClipRequests.isImageClip("image", "image/svg+xml"))
-        assertFalse(ClipRequests.isImageClip("file", "image/png"))
-        assertFalse(ClipRequests.isImageClip("image", "text/html"))
-        assertFalse(ClipRequests.isImageClip("image", "image/png,<b>"))
-        assertFalse(ClipRequests.isImageClip("image", "image/"))
-    }
-
     @Test fun cacheFileNames() {
         assertEquals("photo.png", ClipRequests.fileNameOf("photo.png", "01H"))
         assertEquals("passwd", ClipRequests.fileNameOf("../../etc/passwd", "01H"))
