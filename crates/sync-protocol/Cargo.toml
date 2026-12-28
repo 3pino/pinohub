@@ -8,9 +8,8 @@ license = "MIT"
 publish = false
 
 [dependencies]
-# The conditions on the device in an exclude list (tauri-kit/crates/conditions). A commit until it
-# has a tag.
-conditions = { git = "https://github.com/3pino/tauri-kit", rev = "4081a4d51536ea47d53cf15e402aec797131bae7" }
+# The conditions on the device in an exclude list (tauri-kit/crates/conditions).
+conditions = { git = "https://github.com/3pino/tauri-kit", tag = "v0.20.0" }
 ignore = "0.4"
 serde = { version = "1", features = ["derive"] }
 sha2 = "0.10"
