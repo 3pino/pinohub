@@ -19,6 +19,10 @@ pub const PROTOCOL_HEADER: &str = "x-pino-sync-protocol";
 /// Raised when a change of the protocol would make an older side act wrongly. A new value of an
 /// enum in a response is not such a change: it is read as `Unknown`.
 pub const PROTOCOL_VERSION: u32 = 1;
+/// Sent (`1`) by an app which knows the conditions of an exclude list. A sync folder whose list has
+/// some ([`crate::exclude::has_conditions`]) is refused with `upgrade_required` to one which does
+/// not send it: it would send and receive what is left out on it.
+pub const CONDITIONS_HEADER: &str = "x-pino-sync-conditions";
 /// The largest commit request the server has to accept.
 pub const MAX_COMMIT_BYTES: usize = 32 * 1024 * 1024;
 /// The push which tells devices that a sync folder changed: this `app`, [`Notice`] as `data`.
@@ -58,8 +62,8 @@ pub mod code {
     pub const INSUFFICIENT_STORAGE: &str = "insufficient_storage";
     /// 400.
     pub const BAD_REQUEST: &str = "bad_request";
-    /// 426: the sender's [`super::PROTOCOL_HEADER`] is missing or is another version. Nothing is
-    /// done.
+    /// 426: the sender's [`super::PROTOCOL_HEADER`] is missing or is another version, or it lacks
+    /// [`super::CONDITIONS_HEADER`] for a folder which needs it. Nothing is done.
     pub const UPGRADE_REQUIRED: &str = "upgrade_required";
     /// In a rejected operation: the path cannot be used.
     pub const INVALID_PATH: &str = "invalid_path";
@@ -101,6 +105,11 @@ pub struct CreateFolder {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateFolder {
     pub settings: FolderSettings,
+    /// The exclude list as it was read ([`crate::exclude::patterns`]): the settings are written
+    /// only while the folder still has it, else `stale`, so that two devices which change the list
+    /// at once lose no line. None: written as they are.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub base: Option<Vec<String>>,
 }
 
 /// `GET /folders/{id}/changes`: the entries after `since`, oldest first.

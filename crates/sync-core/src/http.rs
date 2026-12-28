@@ -104,6 +104,7 @@ impl HttpRemote {
             .request(method, format!("{}{path}", self.base))
             .header(api::DEVICE_HEADER, &self.device)
             .header(api::PROTOCOL_HEADER, api::PROTOCOL_VERSION.to_string())
+            .header(api::CONDITIONS_HEADER, "1")
             .timeout(TIMEOUT)
     }
 

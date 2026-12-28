@@ -21,7 +21,7 @@ use pinohub_sync_protocol::api::{
     CreateFolder, DeviceReport, OpResult, PendingRequest, ResolveRequest, RestoreRequest,
     RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
-use pinohub_sync_protocol::exclude::Excludes;
+use pinohub_sync_protocol::exclude::{Excludes, Platform};
 use pinohub_sync_protocol::path::{self as names, MARKER_DIR};
 use pinohub_sync_protocol::{
     hash, Conflict, Entry, EntryKind, Failure, FolderInfo, FolderSettings, ShareEntry,
@@ -126,6 +126,8 @@ impl Rig {
             removable: false,
             media_store: false,
             app_settings,
+            platform: Platform::Linux,
+            tailnet_name: Some(name.to_owned()),
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -220,6 +222,8 @@ pub struct Device {
     pub removable: bool,
     pub media_store: bool,
     pub app_settings: bool,
+    pub platform: Platform,
+    pub tailnet_name: Option<String>,
     engine: Option<Engine>,
 }
 
@@ -268,7 +272,16 @@ impl Device {
         config.removable = self.removable;
         config.media_store = self.media_store;
         config.app_settings = self.app_settings;
+        config.platform = self.platform;
+        config.tailnet_name.clone_from(&self.tailnet_name);
         config
+    }
+
+    /// What the conditions of a folder's list see of this device from now on.
+    pub fn becomes(&mut self, platform: Platform, name: Option<&str>) {
+        self.platform = platform;
+        self.tailnet_name = name.map(str::to_owned);
+        self.reopen();
     }
 
     /// What this device leaves out besides the folder's list.
@@ -675,6 +688,8 @@ macro_rules! sync_scenarios {
             obsidian_settings_do_not_conflict,
             excluding_does_not_delete,
             excluding_on_a_device_does_not_delete,
+            conditions_delete_nothing,
+            an_old_copy_left_out_does_not_win,
             pause_and_preview,
             confirmation_covers_only_what_was_shown,
             runner_follows_its_triggers,

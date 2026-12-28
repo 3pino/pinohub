@@ -15,6 +15,7 @@ use pinohub_sync_protocol::api::{
     Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, RevertMode,
     RevertRequest, RevertResponse, UpdateFolder,
 };
+use pinohub_sync_protocol::exclude::Platform;
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_protocol::path::MARKER_DIR;
@@ -354,7 +355,13 @@ pub fn taking_back_leaves_what_is_excluded(server: Server) {
         ..FolderSettings::default()
     };
     rig.remote()
-        .update_folder(&rig.folder, &UpdateFolder { settings })
+        .update_folder(
+            &rig.folder,
+            &UpdateFolder {
+                settings,
+                base: None,
+            },
+        )
         .expect("settings");
     let kept = |a: &Device, b: &Device| {
         let on_share = rig.entries().get("private/diary.md").map(|e| e.is_live());
@@ -971,7 +978,13 @@ pub fn an_edited_exclude_list_is_used(server: Server) {
             ..FolderSettings::default()
         };
         rig.remote()
-            .update_folder(&rig.folder, &UpdateFolder { settings })
+            .update_folder(
+                &rig.folder,
+                &UpdateFolder {
+                    settings,
+                    base: None,
+                },
+            )
             .expect("settings")
             .settings
     };
@@ -1975,7 +1988,13 @@ pub fn excluding_does_not_delete(server: Server) {
             ..FolderSettings::default()
         };
         rig.remote()
-            .update_folder(&rig.folder, &UpdateFolder { settings })
+            .update_folder(
+                &rig.folder,
+                &UpdateFolder {
+                    settings,
+                    base: None,
+                },
+            )
             .expect("settings");
     };
     exclude(&["private/"]);
@@ -2093,6 +2112,144 @@ pub fn excluding_on_a_device_does_not_delete(server: Server) {
     a.sync_ok();
     assert_eq!(on_share("x.md"), None);
     assert!(on_share("videos/v.mp4").is_some());
+}
+
+/// The folder's list becomes these lines, under this handling of conflicts.
+fn write_list(rig: &Rig, conflict: ConflictPolicy, lines: &[&str]) {
+    let settings = FolderSettings {
+        conflict,
+        ignore: Some(lines.iter().map(|l| (*l).to_owned()).collect()),
+        ..FolderSettings::default()
+    };
+    let request = UpdateFolder {
+        settings,
+        base: None,
+    };
+    rig.remote()
+        .update_folder(&rig.folder, &request)
+        .expect("settings");
+}
+
+/// Lines with a condition leave out on their devices only. Adding and removing them, and renaming
+/// a device, delete nothing, and what is taken back in brings no old content over a newer one.
+pub fn conditions_delete_nothing(server: Server) {
+    let rig = Rig::new(server);
+    let (mut a, mut b) = pair(&rig);
+    b.becomes(Platform::Android, Some("b"));
+    let on_share = || rig.share().get("videos/v.mp4").cloned();
+    let list = |lines: &[&str]| write_list(&rig, ConflictPolicy::Manual, lines);
+    let video = "videos/v.mp4";
+    a.write(video, "v");
+    a.write("x.md", "x");
+    a.sync_ok();
+    b.sync_ok();
+
+    // left out on the phone: it keeps its file, and takes nothing of what changes elsewhere
+    list(&["android: videos/"]);
+    a.sync_ok();
+    b.sync_ok();
+    a.write(video, "v2");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(b.read(video).as_deref(), Some("v"));
+    assert_eq!(on_share().as_deref(), Some("v2"));
+
+    // taken back in: the phone's file did not change, so it takes the newer one
+    list(&[]);
+    b.sync_ok();
+    assert_eq!(b.read(video).as_deref(), Some("v2"));
+    assert_eq!(on_share().as_deref(), Some("v2"));
+    assert!(rig.conflicts().is_empty());
+    converge(&rig, &mut [&mut a, &mut b]);
+
+    // changed on the phone only, and the device renamed: the phone's content is sent
+    list(&["@b: videos/"]);
+    b.sync_ok();
+    b.write(video, "from the phone");
+    b.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("v2"));
+    b.becomes(Platform::Android, Some("renamed"));
+    b.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("from the phone"));
+    assert!(rig.conflicts().is_empty());
+    converge(&rig, &mut [&mut a, &mut b]);
+
+    // changed on both sides while left out: the shared one stays, and both are kept
+    list(&["android: videos/"]);
+    b.sync_ok();
+    b.write(video, "the phone's own");
+    a.write(video, "newer");
+    a.sync_ok();
+    list(&[]);
+    b.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("newer"));
+    assert_eq!(b.read(video).as_deref(), Some("newer"));
+    assert!(rig.server_has("the phone's own"));
+    assert_eq!(rig.conflicts().len(), 1);
+
+    // deleted elsewhere while left out: the phone's file is sent again, not removed
+    list(&["android: videos/"]);
+    b.sync_ok();
+    a.remove(video);
+    a.sync_ok();
+    b.sync_ok();
+    assert!(b.exists(video));
+    list(&[]);
+    b.sync_ok();
+    a.sync_ok();
+    assert_eq!(a.read(video).as_deref(), Some("newer"));
+
+    // deleted on the phone while left out: received again, not deleted elsewhere
+    list(&["android: videos/"]);
+    b.sync_ok();
+    b.remove(video);
+    b.sync_ok();
+    list(&[]);
+    b.sync_ok();
+    a.sync_ok();
+    assert_eq!(on_share().as_deref(), Some("newer"));
+    assert_eq!(b.read(video).as_deref(), Some("newer"));
+
+    // while the name is not known, the lines of a name leave out
+    list(&["@other: videos/"]);
+    b.becomes(Platform::Android, None);
+    a.write(video, "while unknown");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(b.read(video).as_deref(), Some("newer"));
+    b.becomes(Platform::Android, Some("renamed"));
+    b.sync_ok();
+    assert_eq!(b.read(video).as_deref(), Some("while unknown"));
+    converge(&rig, &mut [&mut a, &mut b]);
+
+    // what a device left out by itself becomes a line of its name, with nothing sent or lost
+    a.leave_out(&["*.mp4"]);
+    a.sync_ok();
+    list(&["@a:", "  *.mp4"]);
+    a.leave_out(&[]);
+    b.write(video, "after the move");
+    b.sync_ok();
+    assert!(!a.sync_ok().changed());
+    assert_eq!(a.read(video).as_deref(), Some("while unknown"));
+    assert_eq!(on_share().as_deref(), Some("after the move"));
+}
+
+/// A file which was left out before a device ever had it in common is not sent over the shared
+/// one when it is taken back in, however new its time is.
+pub fn an_old_copy_left_out_does_not_win(server: Server) {
+    let rig = Rig::with(server, latest());
+    let mut a = rig.device("a");
+    a.write("videos/v.mp4", "shared");
+    a.sync_ok();
+    write_list(&rig, ConflictPolicy::Latest, &["@c: videos/"]);
+    let mut c = rig.device("c");
+    c.write("videos/v.mp4", "old copy");
+    c.sync_ok();
+    write_list(&rig, ConflictPolicy::Latest, &[]);
+    c.sync_ok();
+    assert_eq!(c.read("videos/v.mp4").as_deref(), Some("shared"));
+    assert!(rig.server_has("old copy"));
+    converge(&rig, &mut [&mut a, &mut c]);
 }
 
 pub fn pause_and_preview(server: Server) {
@@ -2451,7 +2608,13 @@ pub fn an_emptied_folder_with_left_out_files_waits(server: Server) {
         ..FolderSettings::default()
     };
     rig.remote()
-        .update_folder(&rig.folder, &UpdateFolder { settings })
+        .update_folder(
+            &rig.folder,
+            &UpdateFolder {
+                settings,
+                base: None,
+            },
+        )
         .expect("settings");
 
     // sent by a device which does not ask by itself

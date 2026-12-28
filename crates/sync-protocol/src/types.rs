@@ -228,6 +228,10 @@ pub struct FolderInfo {
     /// The devices which have the folder.
     #[serde(default)]
     pub devices: Vec<Device>,
+    /// The server knows the conditions of an exclude list: only then is a list with conditions
+    /// written to it.
+    #[serde(default)]
+    pub conditions: bool,
 }
 
 /// How a device's folder stands to the server's.
@@ -271,6 +275,9 @@ pub struct Device {
     /// When it was last the same as the server (Unix ms).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub synced_ms: Option<i64>,
+    /// Its app is of before the conditions: a folder with them is refused to it.
+    #[serde(default)]
+    pub outdated: bool,
 }
 
 /// What one entry of the history is.

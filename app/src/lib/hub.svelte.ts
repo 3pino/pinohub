@@ -1,5 +1,6 @@
 // The resident service's live state, polled while the screen is visible. A PC has no service to show: only the
 // connection to the server.
+import { tailnetNames } from './devices';
 import { errorText } from './errors';
 import { isAndroid, native, type CompanionApp, type HubStatus, type ServerStatus, type TunnelStatus } from './native';
 
@@ -20,6 +21,16 @@ class HubState {
   /** The connection to 3pino Works Server; null until read. */
   get server(): ServerStatus | null {
     return isAndroid ? (this.status?.server ?? null) : this.pcServer;
+  }
+
+  /** The names of the tailnet's devices; null while not connected. */
+  get tailnetNames(): string[] | null {
+    if (isAndroid) {
+      const t = this.status?.tailscale;
+      return t && t.state === 'Running' && !t.error ? tailnetNames(t.selfDns, t.peers) : null;
+    }
+    const t = this.pcTunnel;
+    return t?.state === 'running' ? tailnetNames(t.selfDns, t.peers) : null;
   }
 
   /** Starts polling; returns the stopper. Pauses while the page is hidden. */

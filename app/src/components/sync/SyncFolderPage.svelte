@@ -15,11 +15,13 @@
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
   import { errorText } from '../../lib/errors';
+  import { hub } from '../../lib/hub.svelte';
   import { isAndroid, native } from '../../lib/native';
   import {
     ago,
     deviceState,
     lastSyncText,
+    missingNames,
     outdatedText,
     rowStatus,
     startsAgain,
@@ -27,6 +29,7 @@
     stopped,
     working,
     type Device,
+    type Excluded,
     type SyncFolder,
   } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
@@ -62,13 +65,14 @@
 
   let busy = $state(false);
 
-  /** The files which are not synchronised; null: not counted. */
-  let excluded = $state<number | null>(null);
+  /** What is not synchronised; null: not counted. */
+  let excluded = $state<Excluded | null>(null);
+  const missing = $derived(excluded ? missingNames(excluded.names, hub.tailnetNames) : []);
   onMount(() => {
     if (folder.appSettings) return;
     void native
       .syncExcluded(folder.id)
-      .then((count) => (excluded = count))
+      .then((found) => (excluded = found))
       .catch(() => {});
   });
 
@@ -181,12 +185,14 @@
     {#if !folder.appSettings}
       <SettingRow
         name="対象外"
+        description={missing.length > 0 ? `tailnet に無いデバイス名: ${missing.join(', ')}` : undefined}
         icon={EyeOff}
+        class={missing.length > 0 ? 'check-warn' : undefined}
         onclick={() => ui.openSyncPage({ name: 'exclude', id: folder.id, adding: false })}
       >
         {#snippet control()}
           {#if excluded !== null}
-            <span class="muted">{excluded.toLocaleString()} 件</span>
+            <span class="muted">{excluded.files.toLocaleString()} 件</span>
           {/if}
         {/snippet}
       </SettingRow>

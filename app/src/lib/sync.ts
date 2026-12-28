@@ -109,20 +109,18 @@ export interface AppSettingsCheck {
   tools: string[];
 }
 
-/** A list of what is not synchronised: the folder's for all devices, or this device's besides it. */
-export type ExcludeScope = 'all' | 'here';
-
+/** The lists of what is not synchronised. */
 export interface ExcludeLists {
+  /** The folder's, for all devices; lines may have a condition on the device. */
   all: string[];
+  /** This device's own, until it can be written into `all` under its name. */
   here: string[];
-  /** What the list for all devices starts as. */
+  /** What the folder's list starts as. */
   defaults: string[];
-}
-
-/** A change of a list: every line which is `drop` leaves it, then `add` is put at its end. */
-export interface ExcludeEdit {
-  drop: string;
-  add: string | null;
+  /** The condition 「このデバイス」 writes into `all` (`@name`); null: it writes `here`. */
+  own: string | null;
+  /** The other devices whose app is of before the conditions: a condition stops them. */
+  outdated: string[];
 }
 
 export interface ExcludeRow {
@@ -133,10 +131,10 @@ export interface ExcludeRow {
   /** The files in a folder. */
   files: number;
   excluded: boolean;
-  /** Not to be chosen here: by a folder above it, or for this device by the list of all devices. */
+  /** Not to be chosen here: by a folder above it, or under a condition by the lines of all devices. */
   locked: boolean;
-  /** What turns `excluded` round. */
-  toggle: ExcludeEdit;
+  /** The other conditions under which it is not synchronised (`self`: this device). */
+  tags: string[];
 }
 
 /** The rows right under a folder ("": the top). */
@@ -145,10 +143,38 @@ export interface ExcludeLevel {
   rows: ExcludeRow[];
 }
 
-export const editedList = (list: string[], edit: ExcludeEdit) => [
-  ...list.filter((line) => line !== edit.drop),
-  ...(edit.add === null ? [] : [edit.add]),
+export interface ExcludeTree {
+  levels: ExcludeLevel[];
+  /** The conditions of the list to offer besides {@link CONDITIONS}. */
+  conditions: string[];
+  /** The device names which the list names. */
+  names: string[];
+}
+
+/** What a folder of this device does not synchronise. */
+export interface Excluded {
+  files: number;
+  /** The device names which its list names. */
+  names: string[];
+}
+
+/** Under which condition files are chosen: "" for all devices, `self` for this one, or a condition of the list. */
+export const CONDITIONS = [
+  { value: '', label: 'すべて' },
+  { value: 'self', label: 'このデバイス' },
+  { value: 'desktop', label: 'デスクトップ' },
+  { value: 'mobile', label: 'モバイル' },
+  { value: 'android', label: 'Android' },
+  { value: 'windows', label: 'Windows' },
+  { value: 'linux', label: 'Linux' },
 ];
+
+export const conditionLabel = (condition: string): string =>
+  CONDITIONS.find((c) => c.value === condition)?.label ?? condition;
+
+/** The names which are of no device of the tailnet; none while the tailnet's devices are not known. */
+export const missingNames = (names: string[], known: string[] | null): string[] =>
+  known ? names.filter((name) => !known.some((k) => k.toLowerCase() === name.toLowerCase())) : [];
 
 /** The lines of a list written as text; the empty ones at the end are not lines. */
 export function listLines(text: string): string[] {

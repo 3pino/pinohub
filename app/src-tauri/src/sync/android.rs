@@ -23,10 +23,9 @@ use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
 use tauri_kit::app_paths;
 
-use super::host::{Chosen, Options, SideRef, SyncHost};
+use super::host::{self, Chosen, Options, SideRef, SyncHost};
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
-use super::tree::Scope;
 use super::Picked;
 
 /// Local changes are synchronised once they have been still for a moment. There is no interval of its own: Android
@@ -327,8 +326,17 @@ impl App {
             "sync_excludes" => value(host.excludes(maybe_id()?.as_deref())?),
             "sync_excluded" => value(host.excluded(&id()?)?),
             "sync_set_excludes" => {
-                value(host.set_excludes(&id()?, arg(args, "all")?, arg(args, "here")?)?)
+                let base: Vec<String> = arg(args, "base")?;
+                value(host.set_excludes(&id()?, arg(args, "all")?, arg(args, "here")?, &base)?)
             }
+            "sync_turn" => value(host::turn(
+                &arg::<Vec<String>>(args, "list")?,
+                &arg::<String>(args, "condition")?,
+                &arg::<String>(args, "path")?,
+                arg(args, "dir")?,
+                arg(args, "excluded")?,
+            )?),
+            "sync_check_list" => value(host::mistakes(&arg::<Vec<String>>(args, "list")?)),
             "sync_tree" => {
                 let root: Option<String> = arg(args, "root")?;
                 if let Some(root) = &root {
@@ -337,13 +345,13 @@ impl App {
                 let all: Vec<String> = arg(args, "all")?;
                 let here: Vec<String> = arg(args, "here")?;
                 let open: Vec<String> = arg(args, "open")?;
-                let scope: Scope = arg(args, "scope")?;
+                let selection: String = arg(args, "selection")?;
                 value(host.tree(
                     maybe_id()?.as_deref(),
                     root.as_deref(),
                     &all,
                     &here,
-                    scope,
+                    &selection,
                     &open,
                     arg(args, "fresh")?,
                 )?)
