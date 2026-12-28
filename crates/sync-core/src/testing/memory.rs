@@ -13,6 +13,7 @@ use pinohub_sync_protocol::api::{
     PendingRequest, ResolveRequest, RestoreRequest, RevertMode, RevertRequest, RevertResponse,
     UpdateFolder, VersionList,
 };
+use pinohub_sync_protocol::app_settings::APPS;
 use pinohub_sync_protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
 use pinohub_sync_protocol::history::{self, Item, Step};
 use pinohub_sync_protocol::path as names;
@@ -176,6 +177,8 @@ struct Folder {
     waiting: Option<(MassCounts, String)>,
     /// The new files which were unread when it began to wait, and their hashes.
     raised: Option<BTreeSet<(String, String)>>,
+    /// As a server of before it said the apps whose files it takes.
+    apps_unsaid: bool,
 }
 
 impl Folder {
@@ -456,6 +459,11 @@ impl Folder {
             conflicts: self.conflicts.len() as u64,
             devices: self.devices(),
             conditions: true,
+            apps: if self.apps_unsaid {
+                Vec::new()
+            } else {
+                APPS.map(str::to_owned).to_vec()
+            },
         }
     }
 
@@ -1006,6 +1014,13 @@ impl MemoryServer {
     pub fn set_storage(&self, available: bool) {
         lock(&self.state).away = !available;
     }
+
+    /// Whether the server is one of before it said the apps of 「アプリの設定」 whose files it takes.
+    pub fn set_apps_unsaid(&self, folder: &str, unsaid: bool) {
+        if let Some(folder) = lock(&self.state).folders.get_mut(folder) {
+            folder.apps_unsaid = unsaid;
+        }
+    }
 }
 
 pub struct MemoryRemote {
@@ -1052,6 +1067,7 @@ impl Remote for MemoryRemote {
             gone: BTreeSet::new(),
             waiting: None,
             raised: None,
+            apps_unsaid: false,
         };
         let info = folder.info(&id);
         state.folders.insert(id, folder);

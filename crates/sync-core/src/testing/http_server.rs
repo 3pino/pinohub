@@ -284,6 +284,11 @@ impl HttpMemoryServer {
     pub fn set_outdated(&self, folder: &str, device: &str, outdated: bool) {
         self.memory.set_outdated(folder, device, outdated);
     }
+
+    /// Whether it is a server of before it said the apps of 「アプリの設定」 whose files it takes.
+    pub fn set_apps_unsaid(&self, folder: &str, unsaid: bool) {
+        self.memory.set_apps_unsaid(folder, unsaid);
+    }
 }
 
 impl Default for HttpMemoryServer {

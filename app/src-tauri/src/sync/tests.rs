@@ -18,7 +18,9 @@ use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{Gate, Hold, HttpRemote, JoinChoice, Remote, Triggers};
 use reqwest::blocking::Client;
 
-use super::host::{mistakes, turn, Chosen, Compare, Mounted, Options, SideRef, SyncHost};
+use super::host::{
+    mistakes, turn, AskApps, Chosen, Compare, Mounted, Options, PhoneApps, SideRef, SyncHost,
+};
 use super::pc::private_dirs;
 use super::remote::{lock, Server};
 use super::view::{FolderView, State};
@@ -56,8 +58,12 @@ struct Pc {
     card: Option<Arc<AtomicBool>>,
     /// Pinohub's own files are in the apps' common folder, as on an installed one.
     in_works: bool,
+    /// It is a phone: the apps its Android says are ready, and those it says are old.
+    phone: Option<PhoneSays>,
     host: Option<SyncHost>,
 }
+
+type PhoneSays = Arc<Mutex<(Vec<&'static str>, Vec<&'static str>)>>;
 
 impl Pc {
     fn new(name: &'static str, server: &str) -> Self {
@@ -77,6 +83,7 @@ impl Pc {
             )),
             held: Arc::default(),
             card: None,
+            phone: None,
             host: None,
         };
         pc.start();
@@ -97,6 +104,16 @@ impl Pc {
         } else {
             self.dir.path().join("data").join("sync")
         };
+        let phone_apps = self.phone.clone().map(|says| {
+            Arc::new(move || {
+                let (ready, outdated) = says.lock().unwrap().clone();
+                let owned = |apps: Vec<&str>| apps.into_iter().map(str::to_owned).collect();
+                PhoneApps {
+                    ready: owned(ready),
+                    outdated: owned(outdated),
+                }
+            }) as AskApps
+        });
         self.host = Some(SyncHost::start(Options {
             dir,
             server: self.address.clone(),
@@ -113,7 +130,17 @@ impl Pc {
             after_sleep: false,
             system,
             works: Some(self.works()),
+            phone_apps,
         }));
+    }
+
+    /// It is a phone from now on. Returns what changes what its Android says of the apps.
+    fn as_phone(&mut self, ready: &[&'static str], outdated: &[&'static str]) -> PhoneSays {
+        let says = Arc::new(Mutex::new((ready.to_vec(), outdated.to_vec())));
+        self.end();
+        self.phone = Some(says.clone());
+        self.start();
+        says
     }
 
     /// The apps' common folder of this PC.
@@ -1189,6 +1216,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
         after_sleep: false,
         system: None,
         works: None,
+        phone_apps: None,
     });
     // The unified folder, the old ones (the tailnet's keys were there) and a folder which holds them
     for refused in [
@@ -1420,6 +1448,43 @@ fn an_app_of_an_older_version_is_named_and_left_alone() {
     pc.host().sync_now(None);
     eventually("sent", || !app_settings_on(&server).is_empty());
     assert!(pc.folder().outdated.is_empty());
+}
+
+#[test]
+fn a_phone_takes_the_settings_of_its_apps_and_names_one_to_be_updated() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::made("NucBox", &server.url(), true);
+    apps_of(&pc, HERE);
+    let disnans = "disnans/settings.jsonc";
+    fs::write(pc.works().join(disnans), THERE).unwrap();
+    assert!(pc.host().start_app_settings(None).unwrap());
+    pc.until("started", |f| f.state == State::UpToDate);
+
+    let mut phone = Pc::made("Pixel", &server.url(), true);
+    let says = phone.as_phone(&["fixplor"], &["widfull"]);
+    let widfull = "widfull/settings.jsonc";
+    let layout = "{\"version\":1,\"backgroundDim\":10}";
+    fs::create_dir_all(phone.works().join("widfull")).unwrap();
+    fs::write(phone.works().join(widfull), layout).unwrap();
+    let check = phone.host().check_app_settings().unwrap();
+    assert_eq!(check.outdated, ["widfull"]);
+    assert_eq!((check.download, check.upload), (1, 0));
+
+    let download = Some(JoinChoice::Download);
+    assert!(phone.host().start_app_settings(download).unwrap());
+    let folder = phone.until("started", |f| f.state == State::UpToDate);
+    assert_eq!(folder.outdated, ["widfull"]);
+    eventually("taken", || holds(&phone.works().join(SETTINGS), HERE));
+    assert!(!phone.works().join(disnans).exists());
+    let both = [(disnans, THERE), (SETTINGS, HERE)].map(|(p, c)| (p.to_owned(), c.to_owned()));
+    assert_eq!(app_settings_on(&server), both);
+
+    // Widfull is updated: its settings go, and the PC's apps are not touched
+    *says.lock().unwrap() = (vec!["fixplor", "widfull"], Vec::new());
+    phone.host().sync_now(None);
+    eventually("sent", || app_settings_on(&server).len() == 3);
+    assert!(phone.folder().outdated.is_empty());
+    assert!(holds(&pc.works().join(disnans), THERE));
 }
 
 #[test]

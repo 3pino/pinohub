@@ -541,7 +541,7 @@ export const native = {
     here: string[],
   ) => syncCall<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
-  /** What 「開始」 of 「アプリの設定」 would do. A PC only, as 「開始」 below. */
+  /** What 「開始」 of 「アプリの設定」 would do. */
   syncAppSettingsCheck: () => syncCall<AppSettingsCheck>('sync_app_settings_check'),
   /** `choice`: null where the server has no settings; false: it has some by now, and nothing was started. */
   syncAppSettingsStart: (choice: JoinChoice | null) => syncCall<boolean>('sync_app_settings_start', { choice }),
