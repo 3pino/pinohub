@@ -1,6 +1,6 @@
 # アプリのインストールと更新（installer）
 
-最終更新: v0.3.17
+最終更新: v0.3.21
 
 Android の「Apps」では [Shizuku](https://github.com/RikkaApps/Shizuku) を使い、shell 権限で `pm install` する。Pinohub の初回導入は [README](../README.md#インストールと初期設定) を参照。
 
@@ -125,7 +125,7 @@ Play ストアの AdGuard VPN は、署名が違うことがある（Play の署
 - Linux で画面が再起動を頼まない場合（更新の途中でウィンドウを閉じた、パッケージを手で入れた）は、プラグインが Pinohub を再起動する。この再起動も、他のアプリの通話・送信・転送と、アプリのインストールの間は止めておく（`watch_own_restart`）
 - 設定の画面からの Pinohub の更新は、アプリのインストールが終わるまで待つ。その `dpkg` とインストーラーの間は、「アプリ」のインストールと更新を押せない
 - Pinohub が終了の前にすること: 保存中のクリップのファイルを消し、拡張画面を終わらせ、tailnet のコアを止める。再起動の後は、表示していた画面を戻す
-- 画面に返せなかった結果（Pinohub の再起動、ウィンドウを閉じた場合）は、状態ファイル（`local/state.json` の `installResults`）に残し、次の画面が 1 回だけ行とトーストに表示する（`take_install_results`）
+- 画面に返せなかった結果（Pinohub の再起動、ウィンドウを閉じた場合）は、状態ファイル（`app/local/state.json` の `installResults`）に残し、次の画面が 1 回だけ行とトーストに表示する（`take_install_results`）
 
 ## 並行更新と一括更新
 

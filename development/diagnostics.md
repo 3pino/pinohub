@@ -1,6 +1,6 @@
 # 診断ログ
 
-最終更新: v0.3.21-beta.2
+最終更新: v0.3.21
 
 不具合を調べるためのログと、そのレポート。画面は「設定」→「アプリについて」→「診断ログ」（PC・Android）。全アプリ共通の部品（tauri-kit の `tauri-plugin-diag`、app-kit-web の `diag`）を使い、Pinohub の分のみを足す。
 
@@ -44,13 +44,13 @@
 
 | 場所 | 中身 |
 | --- | --- |
-| PC `~/.3pino-works/pinohub/logs/` | `app.log`（Pinohub と画面）、`crash.log`（Rust の panic）。コアと拡張画面のログも同じ所（[data.md](data.md)） |
+| PC `~/.3pino-works/pinohub/app/logs/` | `app.log`（Pinohub と画面）、`crash.log`（Rust の panic）。コアと拡張画面のログも同じ所（[data.md](data.md)） |
 | Android `files/3pino-works/pinohub/logs/` | `app.log`（画面のプロセスの Rust と WebView）、`native.log`（Kotlin。各プロセス。行に `[core]`・`[ui]`・`[sync]`）、`crash.log`（捕まえなかった例外）、`core.log`・`core.prev.log`・`core.lost.1〜3.log` |
 | Android `files/3pino-works/pinohub/secrets/libbox/` | `crash_reports/`（[tunnel.md](tunnel.md#常駐が落ちるとき)） |
 | Windows `%ProgramData%\Pinohub\core\` | 管理者権限のコアのログ（読むのみ） |
 | Windows `C:\VirtualDisplayDriver\Logs\` | 仮想ドライバーのログ（読むのみ） |
 
-PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。Android では、コアのログとクラッシュの記録が `files/tunnel/` になる。移行直後は、旧 `core.log` を前回のコアのログとしてレポートに入れる。移行前の他のログとクラッシュの記録は入らない。
+PC で以前のフォルダのまま動いているとき（移行の失敗）は、`app.log` は `~/.3pino-works/pinohub/app/logs/`（作れなければ `<設定のフォルダ>/pinohub/logs/`）に書き、コアと拡張画面のログは今ある場所から読む。Android では、コアのログとクラッシュの記録が `files/tunnel/` になる。移行直後は、旧 `core.log` を前回のコアのログとしてレポートに入れる。移行前の他のログとクラッシュの記録は入らない。
 
 ## レポートの中身と大きさ
 

@@ -1,6 +1,6 @@
 # 開発者 CLI（`3pino-works dev`）
 
-最終更新: v0.3.16-beta.3
+最終更新: v0.3.21
 
 起動中の Windows・Linux のデスクトップ版 3pino Works アプリを、ターミナルから操作します。
 
@@ -80,7 +80,7 @@ echo 'document.title' | 3pino-works dev pinohub eval -
 3pino-works dev pinohub sync --json
 ```
 
-Pinohub Sync の同期フォルダごとに、状態、競合と確認待ちの件数、最後の同期、フォルダを表示します。ウィンドウを閉じていても使えます。アプリが書く `local/sync/status.json` を読みます。
+Pinohub Sync の同期フォルダごとに、状態、競合と確認待ちの件数、最後の同期、フォルダを表示します。ウィンドウを閉じていても使えます。アプリが書く `app/local/sync/status.json` を読みます。
 
 ## 終了コード
 

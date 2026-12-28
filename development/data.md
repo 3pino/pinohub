@@ -1,6 +1,6 @@
 # 保存するファイル
 
-最終更新: v0.3.20-beta.3
+最終更新: v0.3.21
 
 Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri/src/data/`、Android は `app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/data/`（`DataFolder`）。
 
@@ -13,11 +13,13 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | 場所 | 中身 |
 | --- | --- |
 | `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（`hostname`・`controlUrl`）・`display` |
-| `secrets/` | `tunnel-auth.json`（認証キー）、`core.json`（コアの設定。認証キーを含む）、`tailscale-state/`（ノードの状態） |
-| `local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、「アプリの設定」の `app-settings.json`、フォルダごとの状態の DB `state/`、CLI が読む `status.json`） |
-| `cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
-| `tools/display/` | adb・ffmpeg |
-| `logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-measure.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |
+| `app/secrets/` | `tunnel-auth.json`（認証キー）、`core.json`（コアの設定。認証キーを含む）、`tailscale-state/`（ノードの状態） |
+| `app/local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、「アプリの設定」の `app-settings.json`、フォルダごとの状態の DB `state/`、CLI が読む `status.json`） |
+| `app/cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
+| `app/tools/display/` | adb・ffmpeg |
+| `app/logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-measure.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |
+
+起動のときに、一番上にある `secrets/`・`local/`・`cache/`・`tools/`・`logs/` を `app/` に移す（`data::move_into_app`）。他のプロセスが使っている間は移さない。移せないものは今の場所で使い、次の起動で移す。
 
 `%ProgramData%\Pinohub\`、`C:\VirtualDisplayDriver\`、ソケットとパイプは、このフォルダの外のまま。
 
@@ -35,7 +37,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 起動して、二重起動でないと分かったあとに、1 回だけ行う。
 
 1. 前の版が残したコアを止める。
-2. `<設定のフォルダ>/pinohub/config.json` を分け、`tunnel/tailscale/`（ログを除く）とともに写す。すべて置けたときのみ、`local/migration-state.json` に記録する。
+2. `<設定のフォルダ>/pinohub/config.json` を分け、`tunnel/tailscale/`（ログを除く）とともに写す。すべて置けたときのみ、`app/local/migration-state.json` に記録する。
 3. 失敗したら、その回は今までの場所で動く。次の起動でもう一度行う。
 
 旧 `config.json` と `tunnel/` は消さない。壊れた `config.json` は移行せず、上書きもしない。ダウンロード、ツール、ログは写さず、新しい場所に作り直す。
@@ -44,7 +46,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 
 - `server_url` を変えると、旧 `config.json` にも書く（更新していないアプリが読む）。
 - 旧版は、旧 `config.json` と `tunnel/` のみを読み書きする。旧版に戻して使ったあと、新版を起動すると、旧版で変わった項目とノードの状態を取り込む。変わっていない項目は、新しい側の値を使う。`tunnel` の `hostname`・認証キー・`controlUrl` は、1 つずつ比べる。
-- コアの PID は `local/core.pid` に書く。旧 `tunnel/` があるときはそこにも書き、残ったコアを旧版も止められるようにする。
+- コアの PID は `app/local/core.pid` に書く。旧 `tunnel/` があるときはそこにも書き、残ったコアを旧版も止められるようにする。
 
 ## Android
 
