@@ -55,6 +55,8 @@ mod windows;
 
 #[cfg(target_os = "linux")]
 use linux as host;
+#[cfg(target_os = "linux")]
+pub(crate) use linux::monitor_process;
 #[cfg(windows)]
 use windows as host;
 

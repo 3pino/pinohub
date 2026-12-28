@@ -1,0 +1,35 @@
+#!/usr/bin/python3
+"""A stand-in for adb with one device. It writes the ports the PC gives to $PINOHUB_FAKE/control.port and
+$PINOHUB_FAKE/screen.port, for the fake device to connect to."""
+import os
+import sys
+
+FAKE = os.environ["PINOHUB_FAKE"]
+args = sys.argv[1:]
+if args[:1] == ["-s"]:
+    args = args[2:]
+
+
+def port_after(name):
+    return args[args.index(name) + 1]
+
+
+def write(name, value):
+    with open(f"{FAKE}/{name}.tmp", "w") as out:
+        out.write(value)
+    os.replace(f"{FAKE}/{name}.tmp", f"{FAKE}/{name}")
+
+
+if args == ["devices", "-l"]:
+    print("List of devices attached")
+    print("FAKE1234      device usb:1-9 product:fake model:Fake_Tab device:fake transport_id:1")
+elif args[:3] == ["shell", "wm", "size"]:
+    print("Physical size: 1904x3040")
+elif args[:2] == ["shell", "am"] and args[2] == "broadcast":
+    write("control.port", port_after("control"))
+    print("Broadcast completed: result=0")
+elif args[:2] == ["shell", "am"] and args[2] == "start":
+    write("screen.port", port_after("port"))
+    print("Starting: Intent { }")
+elif args[:1] == ["reverse"] and args[1] != "--remove":
+    print(args[1].split(":")[1])

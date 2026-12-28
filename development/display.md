@@ -40,12 +40,13 @@ Android のダイアログから始めるときは、PC の待ち受けへ `star
 | --- | --- |
 | 使えるか | `XDG_CURRENT_DESKTOP` が KDE、Wayland、Plasma 6、KWin が `zkde_screencast_unstable_v1`（版 2 以上）と `org_kde_kwin_fake_input` を与える（`kwin.rs`） |
 | 尋ね方 | 通知（`notify.rs`。答えるまで残る）。USB は `/sys/bus/usb/devices` の ADB のインターフェースを 1.5 秒おきに調べる |
-| 仮想モニター | KWin の画面共有の仕組みで作る（画面の選択は出ない）。名前はデバイスごとに `Pinohub-<製造番号>` で、KDE の設定で変えた位置と拡大率は次も残る。60 Hz。デバイスが回ったら作り直す。プロセスが終わると、どう終わっても消える |
+| 仮想モニター | KWin の画面共有の仕組みで作る（画面の選択は出ない）。名前はデバイスごとに `Pinohub-<製造番号>` で、KDE の設定で変えた位置と拡大率は次も残る。60 Hz。デバイスが回ったら作り直す。アプリが終わると、どう終わっても消える |
 | 取り込みと圧縮 | GStreamer を pinohub-app の中で（`video.rs`）。`pipewiresrc` → 変換 → H.264。エンコーダは `vah264enc`・`vah264lpenc`・`nvh264enc`・`openh264enc`・`x264enc` の順に、短い試験で動いたもの |
 | 指 | `org_kde_kwin_fake_input` のタッチ（画面全体の座標） |
 | ペン | uinput の仮想ペンタブレット（`tablet.rs`）。筆圧、傾き、ホバー、消しゴム、側面の 2 つのボタン。KWin の D-Bus（`outputName`）で仮想モニターに割り当てる |
 
 - **許可**: 仮想モニターと指は、`/usr/share/applications/pinohub-app.desktop` の `X-KDE-Wayland-Interfaces` で KWin が与える（画面は出ない。`Exec` は絶対パス）。
+- **仮想モニターは別のプロセスが頼む**（`monitor.rs`。`pinohub-app --virtual-monitor`）。KWin（6.5 以降）は、画面共有を頼んだプロセスのウィンドウを、その映像から除く。アプリが自分で頼むと、Pinohub のウィンドウを仮想モニターへ移しても、デバイスには背景しか映らない。別のプロセスは、ウィンドウを持たず、標準出力で映像の番号（PipeWire のノード）を伝え、標準入力が閉じる（アプリが閉じるか、終わる）と終わる。実行ファイルが同じなので、許可も同じ。
 - **パイプラインの時計は外す**（`use_clock(None)`）。時計があると、`pipewiresrc` は最初の 1 枚の時刻を基準に各フレームを待たせ、画面が止まった後に始めたパイプラインは約 0.5 秒遅れて毎秒 5〜6 枚になる。外すと 2560×1600 で毎秒 57 枚（Radeon 780M）。
 - **枚数の上限**は、caps の `max-framerate` で KWin に伝える。変わらない画面の間は、何も来ない。
 - **止まった画面**: 最後の 1 枚をエンコーダへ入れ直す（`appsrc`）。Windows のように画面を塗り直さない。回数と間隔は同じ（`settle.rs`）。
@@ -262,7 +263,7 @@ QSV の経路で、2560x1602 の仮想モニターを取り込んだときの ff
 ## 試験
 
 - PC: `protocol.rs`（フレーム・ピクチャーの切り出し）、`settle.rs`（止まった画面を作り直す時期）、`touch.rs`（指の動き）、`pen.rs`（ペンの状態）、`encoder.rs`・`adb.rs`・`tools.rs`・`vdd.rs`・`inject.rs` の純粋な部分は、`cargo test` で試験する。
-- Linux: `linux/` の純粋な部分（ペンのイベント、指の座標、モニターの名前）と USB の調べ方（`usb.rs`）は `cargo test`。仮想モニター・取り込み・指は画面に出ない KWin で、ペンと `.deb` は仮想マシンで確かめる。
+- Linux: `linux/` の純粋な部分（ペンのイベント、指の座標、モニターの名前）と USB の調べ方（`usb.rs`）は `cargo test`。仮想モニターの映像は、CI が `scripts/kde-display/run.sh` で確かめる。画面に出ない KWin で、ビルドした `pinohub-app` に偽の adb とデバイスをつなぎ、仮想モニターへ移したウィンドウ（別のアプリと Pinohub）、内容の変化、移動、最大化、全画面の動画が、デバイスに届くフレームに映ることを見る。手元でも同じスクリプトで動く。指は画面に出ない KWin で、ペンと `.deb` は仮想マシンで確かめる。
 - デバイス: `DisplayProtocolTest.kt`（測定の記録と通信を含む）、`PenAndFingersTest.kt`、`DisplayOrientationTest.kt`、`DisplayControlTest.kt`。
 - 診断の集計と時計合わせ（`measure.rs`）も、`cargo test` で試験する。試験用の画面（`canvas.rs`）、注入した押下が 80 ms 以内にウィンドウへ届くこと、注入したペンが筆圧と傾きを持ったペンとして届き、無言の間も接触が続くことは、Windows の `cargo test`（CI）で試験する。診断の流れ（`measure_run.rs`）は、Windows の実機でのみ動く。画面のボタンは `Diagnostics.test.ts`。
 - PC の、デバイスからの開始・状態の行（`control.rs`）、インターフェースの増減（`usb.rs`）、進み具合（`mod.rs`）、`PING`（`protocol.rs`）、デバイスの OS（`tunnel/mod.rs`）も、`cargo test` で試験する。

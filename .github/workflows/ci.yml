@@ -220,6 +220,37 @@ jobs:
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: app/src-tauri
         if: runner.os == 'Linux'
+      # The extra screen on KDE, with the app just built: windows on the virtual monitor, checked by the frames of the
+      # video (scripts/kde-display). vgem gives KWin a GPU to draw with, and Mesa draws on the CPU.
+      - name: Extra screen in a KWin without a screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y kwin-wayland libkscreen-bin pipewire pipewire-bin wireplumber bubblewrap dbus \
+            gstreamer1.0-pipewire gstreamer1.0-plugins-base gstreamer1.0-plugins-bad gstreamer1.0-plugins-ugly \
+            ffmpeg python3-gi gir1.2-gtk-3.0 python3-numpy python3-pil libglib2.0-bin \
+            "linux-modules-extra-$(uname -r)"
+          sudo modprobe vgem
+          sudo chmod a+rw /dev/dri/*
+          sudo sysctl -w kernel.apparmor_restrict_unprivileged_userns=0
+          sudo test -e /dev/uinput || sudo modprobe uinput
+          scripts/kde-display/run.sh app/src-tauri/target/release/pinohub-app "$RUNNER_TEMP/kde-display"
+        timeout-minutes: 15
+      - name: Frames and logs of the extra screen (Linux)
+        if: failure() && runner.os == 'Linux'
+        uses: actions/upload-artifact@v7
+        with:
+          name: kde-display
+          path: |
+            ${{ runner.temp }}/kde-display/*.png
+            ${{ runner.temp }}/kde-display/*.log
+      # TEMPORARY: the binary, for a check on a real GPU
+      - uses: actions/upload-artifact@v7
+        if: runner.os == 'Linux'
+        with:
+          name: pinohub-app-check
+          path: app/src-tauri/target/release/pinohub-app
+          retention-days: 1
       # The privileged part, with the real core. The runner is an administrator without the UAC question.
       - name: tun with and without the privilege (Linux)
         if: runner.os == 'Linux'
