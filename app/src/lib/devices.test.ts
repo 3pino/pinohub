@@ -28,11 +28,11 @@ describe('devices', () => {
   it('pairs a PC with an Android device on the cable and an Android device with the PC on it, never with itself', () => {
     const list = devices('main', '100.1.1.1', 'main.t.ts.net', [
       { ...peers[0], os: 'android' },
-      { ...peers[0], name: 'tab', ip: '100.90.0.5', os: 'android' },
-      { ...peers[0], name: 'desk', ip: '100.90.0.6', os: 'windows' },
-      { ...peers[0], name: 'mac', ip: '100.90.0.7', os: 'macos' },
-      { ...peers[0], name: 'new', ip: '100.90.0.8' },
-      { ...peers[0], name: 'kde', ip: '100.90.0.9', os: 'linux' },
+      { ...peers[0], name: 'tab', dns: '', ip: '100.90.0.5', os: 'android' },
+      { ...peers[0], name: 'desk', dns: '', ip: '100.90.0.6', os: 'windows' },
+      { ...peers[0], name: 'mac', dns: '', ip: '100.90.0.7', os: 'macos' },
+      { ...peers[0], name: 'new', dns: '', ip: '100.90.0.8' },
+      { ...peers[0], name: 'kde', dns: '', ip: '100.90.0.9', os: 'linux' },
     ]);
     const all = ['100.90.0.173', '100.90.0.5', '100.90.0.6', '100.90.0.7', '100.90.0.8', '100.90.0.9', '100.1.1.1'];
     // Only the devices of the kind that can be the other end, and that are on the cable
