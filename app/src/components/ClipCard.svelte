@@ -4,21 +4,21 @@
   import Eye from '@lucide/svelte/icons/eye';
   import FileIcon from '@lucide/svelte/icons/file';
   import Film from '@lucide/svelte/icons/film';
-  import TextIcon from '@lucide/svelte/icons/text';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import PdfThumb from '@3pino/viewer-kit-web/viewers/PdfThumb.svelte';
   import VideoThumb from '@3pino/viewer-kit-web/viewers/VideoThumb.svelte';
-  import { when, type Clip } from '../lib/clips';
+  import type { Clip } from '../lib/clips';
 
-  // One clip of the history: what is in it, and one line with when (and who, for another user's) and the buttons.
+  // One clip of the history: what is in it, with the buttons beside it, and another user's name under it.
   // A text shows its first lines; an image, a video and a PDF are drawn small with their name on them, and open
   // large; anything else is its name.
   let {
     clip,
     who = '',
+    text,
     preview,
     pending,
     media,
@@ -34,6 +34,8 @@
     clip: Clip;
     /** The other user this went to or came from; empty between my own devices. */
     who?: string;
+    /** A text clip's text: undefined while it is read, null when it cannot be. */
+    text?: string | null;
     /** An image's picture (a `data:` address), once read. */
     preview?: string;
     /** An image without its picture: being read, or too large to read by itself (its 「表示」 button does). */
@@ -59,7 +61,7 @@
   /** The closed text does not show all of it. */
   let more = $state(false);
 
-  const text = $derived(clip.kind === 'text' ? (clip.text ?? '').replace(/^(\s*\n)+/, '').trimEnd() : '');
+  const shown = $derived((text ?? '').replace(/^(\s*\n)+/, '').trimEnd());
 
   /** Follows whether the closed text is cut off (it changes with the window's width). */
   function watchCut(node: HTMLElement) {
@@ -75,51 +77,57 @@
 </script>
 
 <article class="card clip">
-  {#if text}
-    <p class="text" class:closed={!open} use:watchCut>{text}</p>
-    {#if open || more}
-      <button type="button" class="more" aria-expanded={open} onclick={() => (open = !open)}>{open ? '閉じる' : '続きを読む'}</button>
-    {/if}
-  {:else if preview}
-    <button type="button" class="picture" onclick={onopen}>
-      <img src={preview} alt={clip.name || '画像'} onerror={onbroken} />
-      {#if clip.name}<span class="name" title={clip.name} aria-hidden="true">{clip.name}</span>{/if}
-    </button>
-  {:else if pending}
-    <div class="picture box">
-      {#if pending === 'large'}
-        <Button icon={Eye} busy={showing} onclick={onshow}>表示</Button>
-      {:else}
+  <div class="content">
+    {#if clip.kind === 'text'}
+      {#if shown}
+        <p class="text" class:closed={!open} use:watchCut>{shown}</p>
+        {#if open || more}
+          <button type="button" class="more" aria-expanded={open} onclick={() => (open = !open)}>{open ? '閉じる' : '続きを読む'}</button>
+        {/if}
+      {:else if text === undefined}
         <Loader />
-      {/if}
-      {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
-    </div>
-  {:else if media}
-    <button type="button" class="picture box" aria-label={clip.name || (media.kind === 'pdf' ? 'PDF' : '動画')} onclick={onopen}>
-      {#if media.kind === 'pdf'}
-        <PdfThumb url={media.url} key={clip.id} />
       {:else}
-        <!-- remote: only the start of the video is read -->
-        <VideoThumb url={media.url} key={clip.id} size={clip.size} remote fallback={videoIcon} />
+        <span class="missing">{text === null ? '取得できません' : '空白のみ'}</span>
       {/if}
-      {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
-    </button>
-  {:else}
-    <div class="file">
-      <Icon icon={clip.kind === 'text' ? TextIcon : FileIcon} size={18} />
-      <span>{clip.kind === 'text' ? 'テキスト' : clip.name || 'ファイル'}</span>
-    </div>
-  {/if}
-  <div class="foot">
-    <span class="line">{[who, when(clip.at)].filter(Boolean).join('・')}</span>
-    <div class="actions">
-      {#if busy}
-        <Loader label="処理中" />
-      {:else}
-        {#if canCopy}<IconButton label="コピー" icon={Copy} onclick={oncopy} />{/if}
-        <IconButton label="保存" icon={Download} onclick={onsave} />
-      {/if}
-    </div>
+    {:else if preview}
+      <button type="button" class="picture" onclick={onopen}>
+        <img src={preview} alt={clip.name || '画像'} onerror={onbroken} />
+        {#if clip.name}<span class="name" title={clip.name} aria-hidden="true">{clip.name}</span>{/if}
+      </button>
+    {:else if pending}
+      <div class="picture box">
+        {#if pending === 'large'}
+          <Button icon={Eye} busy={showing} onclick={onshow}>表示</Button>
+        {:else}
+          <Loader />
+        {/if}
+        {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
+      </div>
+    {:else if media}
+      <button type="button" class="picture box" aria-label={clip.name || (media.kind === 'pdf' ? 'PDF' : '動画')} onclick={onopen}>
+        {#if media.kind === 'pdf'}
+          <PdfThumb url={media.url} key={clip.id} />
+        {:else}
+          <!-- remote: only the start of the video is read -->
+          <VideoThumb url={media.url} key={clip.id} size={clip.size} remote fallback={videoIcon} />
+        {/if}
+        {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
+      </button>
+    {:else}
+      <div class="file">
+        <Icon icon={FileIcon} size={18} />
+        <span>{clip.name || 'ファイル'}</span>
+      </div>
+    {/if}
+    {#if who}<span class="who">{who}</span>{/if}
+  </div>
+  <div class="actions">
+    {#if busy}
+      <Loader label="処理中" />
+    {:else}
+      {#if canCopy}<IconButton label="コピー" icon={Copy} onclick={oncopy} />{/if}
+      <IconButton label="保存" icon={Download} onclick={onsave} />
+    {/if}
   </div>
 </article>
 
@@ -127,8 +135,20 @@
 
 <style>
   .clip {
+    flex-direction: row;
+    align-items: flex-start;
+    gap: var(--space-4);
+    padding: var(--space-4) var(--space-3) var(--space-4) var(--space-6);
+  }
+  .content {
+    flex: 1;
+    display: flex;
+    flex-direction: column;
+    justify-content: center;
     gap: var(--space-2);
-    padding-bottom: var(--space-2);
+    min-width: 0;
+    /* One line stands in the middle of the buttons' height */
+    min-height: 34px;
   }
   .text {
     margin: 0;
@@ -152,25 +172,34 @@
     font-size: var(--fs-sm);
     font-weight: var(--fw-semibold);
   }
+  .content > :global(.loader) {
+    align-self: flex-start;
+  }
+  .missing,
+  .who {
+    color: var(--text-muted);
+    font-size: var(--fs-sm);
+  }
+  .who {
+    overflow-wrap: anywhere;
+  }
   /* As large as the picture, up to 200 × 140; wide enough for its name */
   .picture {
     position: relative;
     display: flex;
     align-items: center;
     justify-content: center;
+    align-self: flex-start;
     width: fit-content;
     min-width: 120px;
     min-height: 64px;
-    max-width: 100%;
-    overflow: hidden;
+    max-width: min(200px, 100%);
     padding: 0;
+    overflow: hidden;
     border: none;
     border-radius: var(--radius-sm);
     background: var(--surface-2);
     color: var(--text-muted);
-  }
-  button.picture {
-    align-self: flex-start;
   }
   .picture.box {
     width: 200px;
@@ -178,7 +207,7 @@
   }
   img {
     display: block;
-    max-width: 200px;
+    max-width: 100%;
     max-height: 140px;
     /* A transparent image (an SVG) on a checkerboard, as in Fixplor's preview */
     background-color: #fff;
@@ -216,25 +245,13 @@
     min-width: 0;
     overflow-wrap: anywhere;
   }
-  .foot {
-    display: flex;
-    align-items: center;
-    gap: var(--space-4);
-    min-height: 34px;
-    margin-right: calc(var(--space-4) * -1);
-  }
-  .line {
-    flex: 1;
-    min-width: 0;
-    overflow: hidden;
-    color: var(--text-muted);
-    font-size: var(--fs-sm);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-  }
+  /* As wide as two buttons on every card, so the contents line up */
   .actions {
     display: flex;
     align-items: center;
+    justify-content: flex-end;
+    min-width: 68px;
+    height: 34px;
   }
   .actions > :global(.loader) {
     margin: 0 9px;

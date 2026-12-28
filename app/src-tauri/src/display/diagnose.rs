@@ -101,7 +101,10 @@ pub fn report(display: &super::Display, out: &mut String) {
         }
     );
     let options = super::options::Options::read();
-    let _ = writeln!(out, "options: {}% at {} fps", options.scale, options.fps);
+    let chosen = options
+        .hz
+        .map_or_else(|| "none chosen".to_string(), |hz| format!("{hz} Hz"));
+    let _ = writeln!(out, "options: {}%, {chosen}", options.scale);
     platform(out);
 }
 

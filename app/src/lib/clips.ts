@@ -69,16 +69,6 @@ export function previewKind(clip: Clip): 'video' | 'pdf' | undefined {
   return undefined;
 }
 
-/** 「今」「5 分前」「3 時間前」, then the date. */
-export function when(at: number, now = Date.now()): string {
-  const s = Math.max(0, Math.round((now - at) / 1000));
-  if (s < 60) return '今';
-  if (s < 3600) return `${Math.floor(s / 60)} 分前`;
-  if (s < 86400) return `${Math.floor(s / 3600)} 時間前`;
-  const d = new Date(at);
-  return `${d.getMonth() + 1}/${d.getDate()}`;
-}
-
 /** Adds older clips (a "more" page) or a refreshed first page, without duplicates, newest first. */
 export function merge(current: Clip[], incoming: Clip[]): Clip[] {
   const byId = new Map(current.map((c) => [c.id, c]));

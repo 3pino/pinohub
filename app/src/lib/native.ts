@@ -276,8 +276,15 @@ export interface DisplayStatus {
 export interface DisplayOptions {
   /** The size of the picture: the percent of the device's screen (100, 75, 50). */
   scale: number;
-  /** Pictures per second, at most (60, 30). */
-  fps: number;
+  /** The Hz of the extra screen (120, 60): of the PC's monitor, the pictures a second at most, and the device's
+   * screen. None until the user chooses. */
+  hz?: number;
+}
+
+/** What the dialog shows (`display_options`). */
+export interface DisplayChoices extends DisplayOptions {
+  /** The device's screen shows 120 Hz, or it is not known. */
+  fast: boolean;
 }
 
 export type InstallPhase = 'downloading' | 'waiting' | 'installing';
@@ -447,6 +454,8 @@ export const native = {
   /** An address on this device which reads a clip's content a part at a time (a video's and a PDF's preview); null
       when the server cannot give a part of it. The app's Rust on every OS. */
   clipMedia: (id: string) => invoke<string | null>('clip_media', { id }),
+  /** The text of a text clip the history came without (a large one). The app's Rust on every OS. */
+  clipText: (id: string) => invoke<string>('clip_text', { id }),
   /** Saves to Download/pinohub-clip; resolves where. */
   clipSave: async (id: string) => (await call<{ path: string }>('clip_save', { id })).path,
   clipDelete: (id: string) => call<void>('clip_delete', { id }),
@@ -479,7 +488,7 @@ export const native = {
   /** A PC: diagnoses the extra screen's delay, connecting first when it is not in use. */
   displayDiagnose: () => call<void>('display_diagnose'),
   displayDiagnoseStop: () => call<void>('display_diagnose_stop'),
-  displayOptions: () => call<DisplayOptions>('display_options'),
+  displayOptions: () => call<DisplayChoices>('display_options'),
   /** Whether the question "extra screen?" was answered with a tap since the last time (once). */
   displayDialogRequested: async () => (await call<{ requested: boolean }>('display_dialog_requested')).requested,
   /** Whether the first-run setup is over (finished, or the server was set before it existed). */

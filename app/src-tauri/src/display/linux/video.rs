@@ -301,7 +301,7 @@ impl Capture {
     ) -> Result<Self, String> {
         let failed = |e: &dyn std::fmt::Display| format!("画面を取り込めません（{e}）");
         let description = format!(
-            "pipewiresrc path={node} do-timestamp=true ! video/x-raw(ANY),max-framerate={fps}/1 ! {} \
+            "pipewiresrc path={node} do-timestamp=true ! video/x-raw(ANY),max-framerate=[0/1,{fps}/1] ! {} \
              ! appsink name=taken sync=false async=false max-buffers=1 \
              appsrc name=feed is-live=true format=time max-buffers=1 max-bytes=0 leaky-type=downstream \
              ! {} name=encoder ! video/x-h264,stream-format=byte-stream,alignment=au \

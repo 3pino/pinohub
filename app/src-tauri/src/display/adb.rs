@@ -32,6 +32,15 @@ pub const ACTIVITY: &str = "dev.pinohub.app/dev.pinohub.hub.display.DisplayActiv
 /// What takes the PC's word that the device may be the extra screen (it posts the notification).
 pub const OFFER_RECEIVER: &str = "dev.pinohub.app/dev.pinohub.hub.display.OfferReceiver";
 
+/// The screen of a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Screen {
+    /// Its pixels, as it is held now: width and height are turned with the device.
+    pub size: (u32, u32),
+    /// The fastest rate it shows; none when it does not say.
+    pub hz: Option<u32>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Device {
     pub serial: String,
@@ -128,16 +137,28 @@ impl Adb {
             .map(|said| parse_devices(&said))
     }
 
-    /// The pixels of the device's screen, as it is held now: width and height are turned with the device.
-    /// What `dumpsys display` does not say, `wm size` does (the device's own way up).
-    pub fn screen_size(&self, serial: &str) -> Result<(u32, u32), String> {
-        if let Ok(said) = self.run(&["-s", serial, "shell", "dumpsys", "display"]) {
-            if let Some(size) = parse_held_size(&said) {
-                return Ok(size);
-            }
+    /// The device's screen. What `dumpsys display` does not say of its size, `wm size` does (the device's own way
+    /// up).
+    pub fn screen(&self, serial: &str) -> Result<Screen, String> {
+        let said = self
+            .run(&["-s", serial, "shell", "dumpsys", "display"])
+            .unwrap_or_default();
+        let hz = parse_fastest_hz(&said);
+        if let Some(size) = parse_held_size(&said) {
+            return Ok(Screen { size, hz });
         }
         let said = self.run(&["-s", serial, "shell", "wm", "size"])?;
-        parse_size(&said).ok_or_else(|| "デバイスの画面の大きさを取得できません".to_string())
+        parse_size(&said)
+            .map(|size| Screen { size, hz })
+            .ok_or_else(|| "デバイスの画面の大きさを取得できません".to_string())
+    }
+
+    /// The fastest rate of the screen of the device that is ready; none when there is none or it does not say.
+    pub fn fastest_hz(&self) -> Option<u32> {
+        let devices = self.devices().ok()?;
+        let device = devices.into_iter().find(|d| d.state == "device")?;
+        let said = self.run(&["-s", &device.serial, "shell", "dumpsys", "display"]);
+        parse_fastest_hz(&said.ok()?)
     }
 
     /// Turns the device's screen on. It must be on to have the way up it is held in.
@@ -355,6 +376,30 @@ pub fn parse_held_size(said: &str) -> Option<(u32, u32)> {
     find("mOverrideDisplayInfo=").or_else(|| find("mBaseDisplayInfo="))
 }
 
+/// The fastest rate (Hz) of the modes that `dumpsys display` lists for the built-in screen (the first
+/// `mBaseDisplayInfo` line: `supportedModes [{id=1, width=…, height=…, fps=120.00001, …}, …]`).
+pub fn parse_fastest_hz(said: &str) -> Option<u32> {
+    let line = said
+        .lines()
+        .find(|l| l.trim_start().starts_with("mBaseDisplayInfo="))?;
+    let (_, modes) = line.split_once("supportedModes [")?;
+    // What comes after the modes is not of them
+    let modes = modes
+        .split_once("hdrCapabilities")
+        .map_or(modes, |(modes, _)| modes);
+    modes
+        .split("fps=")
+        .skip(1)
+        .filter_map(|rest| {
+            let end = rest
+                .find(|c: char| !c.is_ascii_digit() && c != '.')
+                .unwrap_or(rest.len());
+            rest[..end].parse::<f32>().ok()
+        })
+        .map(|hz| hz.round() as u32)
+        .max()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -400,6 +445,16 @@ mod tests {
         let base_only = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", real 1080 x 2424, rotation 0}\n  mOverrideDisplayInfo=null\n";
         assert_eq!(parse_held_size(base_only), Some((1080, 2424)));
         assert_eq!(parse_held_size("error: closed"), None);
+    }
+
+    #[test]
+    fn reads_the_fastest_rate_of_the_screen() {
+        let said = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", real 1904 x 3040, renderFrameRate 60.0, defaultMode 1, supportedModes [{id=1, width=1904, height=3040, fps=60.000004, vsync=60.000004, alternativeRefreshRates=[120.00001]}, {id=2, width=1904, height=3040, fps=120.00001, vsync=120.00001}, {id=3, width=1904, height=3040, fps=165.0}], hdrCapabilities null, rotation 0}\n";
+        assert_eq!(parse_fastest_hz(said), Some(165));
+        let slow = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", real 1200 x 2000, supportedModes [{id=1, width=1200, height=2000, fps=59.95}], rotation 0}\n";
+        assert_eq!(parse_fastest_hz(slow), Some(60));
+        assert_eq!(parse_fastest_hz("  mBaseDisplayInfo=null\n"), None);
+        assert_eq!(parse_fastest_hz("error: closed"), None);
     }
 
     #[test]

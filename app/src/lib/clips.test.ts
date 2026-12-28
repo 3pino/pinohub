@@ -1,5 +1,5 @@
 import { describe as group, expect, it } from 'vitest';
-import { formatSize, merge, partner, sharedFiles, toggle, when, type Clip, type ClipUser } from './clips';
+import { formatSize, merge, partner, sharedFiles, toggle, type Clip, type ClipUser } from './clips';
 
 const NOW = Date.UTC(2026, 11, 14, 12, 0, 0);
 const users: ClipUser[] = [
@@ -41,14 +41,6 @@ group('partner', () => {
     expect(partner(clip({}), 'alice@github', users)).toBe('');
     // A user the list does not know (left the server): the login name
     expect(partner(clip({ to: ['alice@github', 'dave@github'] }), 'alice@github', users)).toBe('dave@github');
-  });
-});
-
-group('when', () => {
-  it('minutes and hours, then the date', () => {
-    expect(when(NOW - 5 * 60_000, NOW)).toBe('5 分前');
-    expect(when(NOW - 3 * 3600_000, NOW)).toBe('3 時間前');
-    expect(when(NOW - 3 * 86400_000, NOW)).toMatch(/^12\/1[01]$/);
   });
 });
 

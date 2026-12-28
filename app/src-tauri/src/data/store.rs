@@ -227,7 +227,7 @@ fn valid(key: &str, value: &Value) -> bool {
                 })
         }),
         "display" => value.as_object().is_some_and(|display| {
-            ["scale", "fps"]
+            ["scale", "hz", "fps"]
                 .iter()
                 .all(|k| display.get(*k).is_none_or(Value::is_u64))
         }),
@@ -305,13 +305,13 @@ fn template(values: &Map<String, Value>) -> String {
          {onboarded}\
          \x20 // tailnet での名前と、コントロールサーバー。空は既定\n\
          \x20 \"tunnel\": {tunnel},\n\
-         \x20 // 拡張画面の画質。scale は 100・75・50、fps は 60・30\n\
+         \x20 // 拡張画面の画質。scale は 100・75・50、hz は 120・60\n\
          \x20 \"display\": {display}\n\
          }}\n",
         server = get(SERVER, json!("")),
         beta = get("beta", json!(false)),
         tunnel = get(TUNNEL, json!({ "hostname": "", "controlUrl": "" })),
-        display = get("display", json!({ "scale": 100, "fps": 60 })),
+        display = get("display", json!({ "scale": 100 })),
     )
 }
 
@@ -662,10 +662,13 @@ pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
         let value = old.get("display").and_then(|d| d.get(key));
         value.and_then(Value::as_u64).unwrap_or(default)
     };
-    values.insert(
-        "display".into(),
-        json!({ "scale": number("scale", 100), "fps": number("fps", 60) }),
-    );
+    let mut display = json!({ "scale": number("scale", 100) });
+    // A rate that was set: `display::Options` reads what it says
+    let fps = old.get("display").and_then(|d| d.get("fps"));
+    if let Some(fps) = fps.and_then(Value::as_u64) {
+        display["fps"] = json!(fps);
+    }
+    values.insert("display".into(), display);
     template(&values).into_bytes()
 }
 

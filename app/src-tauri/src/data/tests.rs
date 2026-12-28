@@ -137,7 +137,7 @@ fn a_new_install_starts_in_the_unified_folder_and_makes_no_old_one() {
         settings["tunnel"],
         json!({ "hostname": "", "controlUrl": "" })
     );
-    assert_eq!(settings["display"], json!({ "scale": 100, "fps": 60 }));
+    assert_eq!(settings["display"], json!({ "scale": 100 }));
     assert!(!store::onboarded_in(&layout));
     assert_eq!(
         store::device_id_in(&layout, || "made".into()).unwrap(),

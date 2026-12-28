@@ -188,6 +188,7 @@ pub fn run() {
             server::clip_save,
             server::clip_delete,
             clip_media::clip_media,
+            clip_media::clip_text,
             sync::pc::sync_status,
             sync::pc::sync_server,
             sync::pc::sync_share_entries,
@@ -226,7 +227,8 @@ pub fn run() {
     #[cfg(target_os = "android")]
     let builder = builder.invoke_handler(tauri::generate_handler![
         tauri_kit::commands::open_devtools,
-        clip_media::clip_media
+        clip_media::clip_media,
+        clip_media::clip_text
     ]);
 
     #[cfg(target_os = "android")]
