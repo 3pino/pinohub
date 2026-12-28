@@ -1,11 +1,11 @@
-//! A clip's content for the screen (development/push.md): the text of a clip the history came without, and for the
-//! previews of a video or a PDF an address which reads a part at a time.
-//! The viewers read with `fetch` and `<video>`, and must be able to stop a download: Tauri's own protocols answer
+//! A clip's content for the screen (development/push.md): the text of a clip the history came without, and an
+//! address which reads an image (all of it, by its `<img>`) or a video and a PDF (a part at a time).
+//! The viewers read with `<img>`, `fetch` and `<video>`, and must be able to stop a download: Tauri's own protocols answer
 //! with the whole body, and WebKitGTK plays no video from them. So it is HTTP on 127.0.0.1, as Fixplor's relay of
 //! videos, on a PC and on Android alike.
 //!
 //! Against other programs and pages:
-//! - On 127.0.0.1 only, and not before the first preview.
+//! - On 127.0.0.1 only, and not before the first address.
 //! - Each clip has an address which cannot be guessed, and it reads that clip's content and nothing else.
 //! - GET (and the OPTIONS before it) only. `Host` must be this relay's own (DNS rebinding), and `Origin`, when there
 //!   is one, the app's own screen.
@@ -48,6 +48,13 @@ pub async fn clip_media<R: Runtime>(
     id: String,
 ) -> Result<Option<String>, String> {
     media(&app).open(&id).await
+}
+
+/// An address on this device which reads the content of the image clip `id`. An `<img>` reads all of it, so every
+/// server will do, and nothing is asked of it here.
+#[tauri::command]
+pub async fn clip_image<R: Runtime>(app: AppHandle<R>, id: String) -> Result<String, String> {
+    media(&app).address(&id).await
 }
 
 /// The content of a text clip (the history comes without the text of a large one).
@@ -135,10 +142,7 @@ impl Media {
 
     /// The request to the server for the content of the clip `id`.
     async fn data(&self, id: &str) -> Result<reqwest::RequestBuilder, String> {
-        // Nothing but an ID: it goes into the path of the request
-        if !(1..=64).contains(&id.len()) || !id.bytes().all(|b| b.is_ascii_alphanumeric()) {
-            return Err("クリップの ID が不正です".into());
-        }
+        check(id)?;
         let (server, client) = (self.0.upstream)().await?;
         Ok(client.get(format!("{server}/pinohub/api/clips/{id}/data")))
     }
@@ -165,15 +169,18 @@ impl Media {
             .await
             .map_err(|e| format!("プレビューを取得できません（{}）", e.without_url()))?;
         match res.status() {
-            StatusCode::PARTIAL_CONTENT => {}
-            StatusCode::OK => return Ok(None),
-            code => {
-                return Err(format!(
-                    "プレビューを取得できません（HTTP {}）",
-                    code.as_u16()
-                ))
-            }
+            StatusCode::PARTIAL_CONTENT => self.address(id).await.map(Some),
+            StatusCode::OK => Ok(None),
+            code => Err(format!(
+                "プレビューを取得できません（HTTP {}）",
+                code.as_u16()
+            )),
         }
+    }
+
+    /// The address of the clip `id`: the same one each time.
+    async fn address(&self, id: &str) -> Result<String, String> {
+        check(id)?;
         let port = *self
             .0
             .port
@@ -192,7 +199,16 @@ impl Media {
                 token
             }
         };
-        Ok(Some(format!("http://127.0.0.1:{port}/{token}")))
+        Ok(format!("http://127.0.0.1:{port}/{token}"))
+    }
+}
+
+/// Nothing but an ID: it goes into the path of the request to the server.
+fn check(id: &str) -> Result<(), String> {
+    if (1..=64).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric()) {
+        Ok(())
+    } else {
+        Err("クリップの ID が不正です".into())
     }
 }
 
@@ -463,6 +479,21 @@ mod tests {
             assert!(media.open(id).await.is_err(), "{id}");
             assert!(media.text(id).await.is_err(), "{id}");
         }
+        for id in ["", "../me", "a/b", "a?b"] {
+            assert!(media.address(id).await.is_err(), "{id}");
+        }
+    }
+
+    #[tokio::test]
+    async fn reads_an_image_from_any_server() {
+        // One which does not read parts
+        let media = relay(Arc::new(AtomicBool::new(false))).await;
+        let url = media.address("01ABC").await.unwrap();
+        assert_eq!(media.address("01ABC").await.unwrap(), url);
+        // As an `<img>` asks: without Range and without Origin
+        let res = reqwest::get(&url).await.unwrap();
+        assert_eq!(res.status(), 200);
+        assert_eq!(res.bytes().await.unwrap().as_ref(), CONTENT);
     }
 
     #[tokio::test]

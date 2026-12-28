@@ -350,10 +350,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun clipCopy(invoke: Invoke) = core(invoke, "clip_copy", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
-    /** An image clip as a `data:` address for the list. Resolves `{ url }` (null: not a small ordinary image). */
-    @Command
-    fun clipPreview(invoke: Invoke) = core(invoke, "clip_preview", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
-
     /** Saves a clip to Download/pinohub-clip. Resolves `{ path }`. */
     @Command
     fun clipSave(invoke: Invoke) = core(invoke, "clip_save", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))

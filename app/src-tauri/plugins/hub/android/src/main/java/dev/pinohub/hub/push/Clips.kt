@@ -97,7 +97,7 @@ object Clips {
         val manager = ctx.getSystemService(ClipboardManager::class.java)
         // Not a copy of the user's: auto-send skips it and never echoes it back
         if (clip.kind == "text") {
-            val text = clip.text ?: String(data(ctx, clip.id), Charsets.UTF_8)
+            val text = clip.text ?: text(ctx, clip.id)
             dev.pinohub.hub.copy.CopyWatch.ownText(text)
             manager.setPrimaryClip(ClipData.newPlainText("pinohub", text))
             return
@@ -119,16 +119,8 @@ object Clips {
         manager.setPrimaryClip(ClipData.newUri(ctx.contentResolver, clip.name.ifEmpty { "pinohub" }, uri))
     }
 
-    /**
-     * An image clip as a `data:` address for the list; null when it is not an image. No size limit (the
-     * screen decides which ones to load by itself). An SVG is an image, as in Fixplor: an `<img>` draws
-     * it, and no script runs.
-     */
-    fun preview(ctx: Context, clip: Clip): String? {
-        if (!ClipRequests.isImageClip(clip.kind, clip.mime)) return null
-        val bytes = data(ctx, clip.id)
-        return "data:${clip.mime};base64," + android.util.Base64.encodeToString(bytes, android.util.Base64.NO_WRAP)
-    }
+    /** The content of a text clip which came without it (a large one). */
+    fun text(ctx: Context, id: String): String = String(data(ctx, id), Charsets.UTF_8)
 
     private const val CACHE_DIR = "clip-copy"
 
