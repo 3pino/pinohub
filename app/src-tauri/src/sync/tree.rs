@@ -295,9 +295,11 @@ impl Listing {
             Selection::All => None,
             Selection::Of(condition) => Some(key_of(condition)),
         };
+        // names are compared without case, as the conditions themselves
+        let is_chosen = |key: &str| chosen.as_ref().is_some_and(|c| c.eq_ignore_ascii_case(key));
         let own_lines = groups
             .iter()
-            .find(|(key, _)| Some(key) == chosen.as_ref())
+            .find(|(key, _)| is_chosen(key))
             .map(|(_, matcher)| matcher);
         let prefix = if dir.is_empty() {
             String::new()
@@ -330,7 +332,7 @@ impl Listing {
             let tags = groups
                 .iter()
                 .filter(|(key, matcher)| {
-                    !by_all && Some(key) != chosen.as_ref() && matcher.is_excluded(path, is_dir)
+                    !by_all && !is_chosen(key) && matcher.is_excluded(path, is_dir)
                 })
                 .map(|(key, _)| key.clone())
                 .collect();
