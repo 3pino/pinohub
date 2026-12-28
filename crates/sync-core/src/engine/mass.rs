@@ -4,7 +4,7 @@
 
 use std::collections::BTreeSet;
 
-use pinohub_sync_protocol::{hash, rules, MassCounts};
+use pinohub_sync_protocol::{app_settings, hash, rules, MassCounts};
 use serde::{Deserialize, Serialize};
 
 use super::{Direction, Engine, Look, MassChange, Pending, ServerSide, Status, Stop};
@@ -119,11 +119,17 @@ pub(super) fn destructive(
             _ => {}
         }
     }
-    // What only this device leaves out stays in the sync folder.
+    // What only this device leaves out stays in the sync folder, and so do the apps' settings which are put back.
+    let put_back = look.scan.app_settings
+        && look.plan.actions.iter().any(|a| {
+            matches!(a, Action::Download { path, expected: None, .. } if app_settings::stays(path))
+        });
     let empties = !deleted.is_empty()
         && server.left_out.files == 0
         && match direction {
-            Direction::Outgoing => look.scan.file_count() == 0 && look.scan.pending == 0,
+            Direction::Outgoing => {
+                look.scan.file_count() == 0 && look.scan.pending == 0 && !put_back
+            }
             _ => look.scan.file_count() + new_files <= deleted.len() as u64,
         };
     let key = |deleted: bool, path: &str, hash: &str, version: Option<&str>| Key {
