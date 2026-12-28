@@ -15,8 +15,13 @@ export interface Device {
 }
 
 export function devices(selfName: string, selfIp: string, selfDns: string, peers: Peer[]): Device[] {
-  const self: Device[] = selfName || selfIp ? [{ name: selfName, ip: selfIp, dns: selfDns, online: true, path: '', self: true, os: '' }] : [];
-  return [...self, ...peers.map((p) => ({ name: p.name, ip: p.ip, dns: p.dns ?? '', online: p.online, path: p.path, self: false, os: p.os ?? '' }))];
+  const self: Device[] = selfName || selfIp ? [{ name: shortName(selfDns, selfName), ip: selfIp, dns: selfDns, online: true, path: '', self: true, os: '' }] : [];
+  return [...self, ...peers.map((p) => ({ name: shortName(p.dns ?? '', p.name), ip: p.ip, dns: p.dns ?? '', online: p.online, path: p.path, self: false, os: p.os ?? '' }))];
+}
+
+/** The name a device is shown by: its name on the tailnet (the MagicDNS short name); the host's while it has none. */
+export function shortName(dns: string, host: string): string {
+  return dns.split('.')[0] || host;
 }
 
 /** What can be the other end of an extra screen: a PC has Android devices, an Android device has PCs. */

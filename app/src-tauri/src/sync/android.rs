@@ -164,6 +164,7 @@ struct Config {
     /// `<files>/3pino-works/pinohub/local/sync`
     dir: PathBuf,
     device: String,
+    tailnet_name: Option<String>,
     device_id: String,
     /// The shared storage, from which folders are named.
     home: PathBuf,
@@ -205,6 +206,7 @@ fn start(config: Config, bridge: Arc<Bridge>) {
             clients: Clients::default(),
         }),
         device: config.device,
+        tailnet_name: config.tailnet_name,
         home: Some(config.home.clone()),
         private: config.private,
         triggers: TRIGGERS,
@@ -283,6 +285,11 @@ impl App {
         let id = || arg::<String>(args, "id");
         let maybe_id = || arg::<Option<String>>(args, "id");
         match method {
+            // what the core knows of the device's name, on each wake (SyncEngine.kt)
+            "sync_names" => {
+                host.set_device_names(arg(args, "device")?, arg(args, "tailnetName")?);
+                Ok(Value::Null)
+            }
             "sync_status" => value(host.view()),
             "sync_server" => value(host.server()),
             "sync_share_entries" => value(host.share_entries(&arg::<String>(args, "path")?)?),

@@ -19,7 +19,6 @@ mod protocol;
 mod reach;
 
 pub use clips::*;
-pub(crate) use link::device_name;
 pub use link::ServerLink;
 pub(crate) use protocol::normalize_server;
 

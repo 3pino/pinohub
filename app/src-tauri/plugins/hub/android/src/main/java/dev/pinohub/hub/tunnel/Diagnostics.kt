@@ -1,5 +1,6 @@
 package dev.pinohub.hub.tunnel
 
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.Hub
 import io.nekohasekai.libbox.CommandClient
 import io.nekohasekai.libbox.CommandClientHandler
@@ -110,6 +111,8 @@ object Diagnostics {
                     )
                 }
             val state = st.backendState.orEmpty()
+            // Whoever reads the state tells what this device is called (and a rename is seen)
+            if (state == "Running") runCatching { DeviceName.seen(Hub.context, self?.dnsName.orEmpty()) }
             return Tailscale(
                 state = state,
                 stateText = st.stateText.orEmpty().ifEmpty { state },

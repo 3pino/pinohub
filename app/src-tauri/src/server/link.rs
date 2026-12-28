@@ -7,6 +7,7 @@ use super::protocol::{self, Incoming};
 use super::reach::Reach;
 use super::ServerStatus;
 use crate::data::store;
+use crate::device_name;
 use crate::tunnel::{proxy_url, Route, Tunnel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
@@ -260,20 +261,6 @@ fn new_device_id() -> String {
     protocol::device_id_from(bytes)
 }
 
-/// The name the server shows for this PC (its host name).
-pub(crate) fn device_name() -> String {
-    #[cfg(target_os = "linux")]
-    let name = std::fs::read_to_string("/proc/sys/kernel/hostname").unwrap_or_default();
-    #[cfg(windows)]
-    let name = std::env::var("COMPUTERNAME").unwrap_or_default();
-    let name = name.trim();
-    if name.is_empty() {
-        "PC".into()
-    } else {
-        name.chars().take(100).collect()
-    }
-}
-
 /// The running apps also hear when the tailnet changes (and only then: the core's state is read every few seconds).
 async fn follow_tailnet(link: ServerLink, mut changes: watch::Receiver<()>) {
     while changes.changed().await.is_ok() {
@@ -333,10 +320,13 @@ async fn run(
             backoff = MIN_BACKOFF;
             continue;
         }
+        let name = device_name::shown();
         let why = tokio::select! {
-            why = session(&app, &link, &server, &via) => Some(why),
+            why = session(&app, &link, &server, &via, &name) => Some(why),
             _ = url.changed() => None,
             _ = route.changed() => None,
+            // The server learns the name with the hello: a new connection for a new name
+            _ = renamed(&name) => None,
         };
         if let Ok(mut o) = link.inner.outbox.lock() {
             *o = None;
@@ -398,15 +388,31 @@ async fn run(
     }
 }
 
+/// Returns once this PC's name is not [sent] any more.
+async fn renamed(sent: &str) {
+    let mut changes = device_name::changes();
+    while device_name::shown() == sent {
+        if changes.changed().await.is_err() {
+            std::future::pending::<()>().await;
+        }
+    }
+}
+
 /// One connection, until it is lost; returns why.
-async fn session(app: &AppHandle, link: &ServerLink, server: &str, via: &Route) -> String {
+async fn session(
+    app: &AppHandle,
+    link: &ServerLink,
+    server: &str,
+    via: &Route,
+    name: &str,
+) -> String {
     let ws = match tokio::time::timeout(CONNECT_TIMEOUT, open(server, via)).await {
         Err(_) => return "サーバーに接続できません（時間切れ）".into(),
         Ok(Err(why)) => return why,
         Ok(Ok(ws)) => ws,
     };
     let (mut sink, mut stream) = ws.split();
-    let hello = protocol::hello(link.device(), &device_name(), PLATFORM);
+    let hello = protocol::hello(link.device(), name, PLATFORM);
     if let Err(e) = sink.send(Message::text(hello)).await {
         return connect_error(&e);
     }

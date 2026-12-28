@@ -12,7 +12,7 @@
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { onMount } from 'svelte';
   import TailnetDevices from './TailnetDevices.svelte';
-  import { devices } from '../lib/devices';
+  import { devices, shortName } from '../lib/devices';
   import { pcTunnelLabel, serverLabel, tailnetLabel, tailnetStarting } from '../lib/checks';
   import { hub } from '../lib/hub.svelte';
   import { isAndroid, native, type ServerStatus } from '../lib/native';
@@ -78,7 +78,7 @@
         {:else}
           <SettingRow
             name={pcTunnelLabel(t)}
-            description={t.state === 'off' ? undefined : [t.hostname, t.selfIp, t.network].filter(Boolean).join('  ')}
+            description={t.state === 'off' ? undefined : [shortName(t.selfDns, t.hostname), t.selfIp, t.network].filter(Boolean).join('  ')}
             icon={t.state === 'running' ? CircleCheck : undefined}
             busy={t.state === 'starting'}
             class={t.state === 'running' ? 'check-ok' : ''}
@@ -115,7 +115,7 @@
         {#if list.length === 0}
           <SettingRow
             name={tailnetLabel(ts)}
-            description={ts && ts.selfIps.length ? `${ts.selfName}  ${ts.selfIps[0]}` : undefined}
+            description={ts && ts.selfIps.length ? `${shortName(ts.selfDns, ts.selfName)}  ${ts.selfIps[0]}` : undefined}
             busy={tailnetStarting(ts)}
           >
             {#snippet control()}

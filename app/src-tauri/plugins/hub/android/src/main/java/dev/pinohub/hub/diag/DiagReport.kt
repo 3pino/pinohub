@@ -4,6 +4,7 @@ import android.content.Context
 import android.net.NetworkCapabilities
 import android.os.Build
 import dev.pinohub.hub.Companions
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.ProcessMemory
 import dev.pinohub.hub.copy.CopyWatch
@@ -120,7 +121,7 @@ object DiagReport {
         } else {
             null
         }
-        return Triple(s.serverUrl, proxy, Build.MODEL ?: "Android")
+        return Triple(s.serverUrl, proxy, DeviceName.shown(context))
     }
 
     /** One section of the report by its title; null when there is nothing to say. */
