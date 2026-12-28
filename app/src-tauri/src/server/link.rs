@@ -98,6 +98,7 @@ impl ServerLink {
         };
         super::handoff::listen(link.clone());
         tauri::async_runtime::spawn(follow_tailnet(link.clone(), tunnel.changes()));
+        tauri::async_runtime::spawn(follow_name(link.clone()));
         tauri::async_runtime::spawn(run(app.clone(), link.clone(), rx, route));
         link
     }
@@ -115,8 +116,14 @@ impl ServerLink {
             if let Ok(mut told) = self.inner.told.lock() {
                 told.clone_from(&reach);
             }
-            server_line("server", &status, self.proxy_url(), &reach)
+            self.line("server", &status, &reach)
         });
+    }
+
+    /// What an app is told: the server, the tailnet and this PC.
+    pub(super) fn line(&self, kind: &str, status: &ServerStatus, reach: &Reach) -> String {
+        let name = device_name::shown();
+        server_line(kind, status, self.proxy_url(), reach, (self.device(), &name))
     }
 
     pub fn status(&self) -> ServerStatus {
@@ -268,6 +275,14 @@ async fn follow_tailnet(link: ServerLink, mut changes: watch::Receiver<()>) {
         if link.inner.told.lock().is_ok_and(|told| *told != reach) {
             link.tell();
         }
+    }
+}
+
+/// The running apps also hear when this PC is renamed (also with no server set).
+async fn follow_name(link: ServerLink) {
+    let mut changes = device_name::changes();
+    while changes.changed().await.is_ok() {
+        link.tell();
     }
 }
 

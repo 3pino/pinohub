@@ -23,7 +23,7 @@ class SetupRequestTest {
     @Test
     fun theColumnsAreTheDocumentedOnes() {
         assertEquals(
-            listOf("v", "url", "login", "state", "error", "tailnet", "server_peer", "problem"),
+            listOf("v", "url", "login", "state", "error", "tailnet", "server_peer", "problem", "device_id", "device_name"),
             Link.SERVER_COLUMNS.toList(),
         )
         val row = Link.Server("http://s:8100", "a@github", "connected", "", "running", "online").row()
