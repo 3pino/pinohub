@@ -2,10 +2,11 @@
 //! picture is a PipeWire node) and the touches (`org_kde_kwin_fake_input`). KWin gives these two to a program whose
 //! `.desktop` file asks for them (`X-KDE-Wayland-Interfaces`, `linux/pinohub-app.desktop`), without a dialog.
 //!
-//! The virtual monitor is there as long as its stream is: it goes when the stream is closed, and when this program
-//! ends however it ends. KDE remembers its place and its scale by its name, so the same name is used for the same
-//! device.
+//! The virtual monitor is asked for by a process of its own (`monitor`), for this program's windows to be in its
+//! picture. It is there as long as that stream is: it goes when the stream is closed, and when the app ends however
+//! it ends. KDE remembers its place and its scale by its name, so the same name is used for the same device.
 
+use super::monitor::{Holder, Said};
 use std::collections::HashMap;
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
@@ -18,18 +19,12 @@ use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, Proxy, Que
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_manager_v1::ZxdgOutputManagerV1;
 use wayland_protocols::xdg::xdg_output::zv1::client::zxdg_output_v1::{self, ZxdgOutputV1};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
-use wayland_protocols_plasma::screencast::v1::client::zkde_screencast_stream_unstable_v1::{
-    self, ZkdeScreencastStreamUnstableV1,
-};
-use wayland_protocols_plasma::screencast::v1::client::zkde_screencast_unstable_v1::ZkdeScreencastUnstableV1;
 
 const SCREENCAST: &str = "zkde_screencast_unstable_v1";
 const FAKE_INPUT: &str = "org_kde_kwin_fake_input";
 /// The virtual monitor (`stream_virtual_output`) and the touches of the fake input are there from these on.
-const SCREENCAST_SINCE: u32 = 2;
+pub(super) const SCREENCAST_SINCE: u32 = 2;
 const FAKE_INPUT_SINCE: u32 = 2;
-/// The pointer is in the picture.
-const POINTER_EMBEDDED: u32 = 2;
 /// How long KWin may take to make the monitor.
 const MAKE: Duration = Duration::from_secs(10);
 /// How long it is waited for a monitor that was closed to be gone.
@@ -73,7 +68,7 @@ struct Output {
 struct Seen {
     /// By the number of the global.
     outputs: HashMap<u32, Output>,
-    /// The number of the stream that is meant: events of one before are left.
+    /// The number of the stream that is meant: what is said of one before is left.
     stream: u32,
     node: Option<u32>,
     failed: Option<String>,
@@ -209,33 +204,6 @@ impl Dispatch<ZxdgOutputV1, u32> for State {
     }
 }
 
-impl Dispatch<ZkdeScreencastStreamUnstableV1, u32> for State {
-    fn event(
-        state: &mut Self,
-        _: &ZkdeScreencastStreamUnstableV1,
-        event: zkde_screencast_stream_unstable_v1::Event,
-        stream: &u32,
-        _: &Connection,
-        _: &QueueHandle<Self>,
-    ) {
-        state.shared.change(|seen| {
-            if seen.stream != *stream {
-                return;
-            }
-            match event {
-                zkde_screencast_stream_unstable_v1::Event::Created { node } => {
-                    seen.node = Some(node);
-                }
-                zkde_screencast_stream_unstable_v1::Event::Failed { error } => {
-                    seen.failed = Some(error);
-                }
-                zkde_screencast_stream_unstable_v1::Event::Closed => seen.closed = true,
-                _ => {}
-            }
-        });
-    }
-}
-
 impl Dispatch<WlCallback, ()> for State {
     fn event(
         _: &mut Self,
@@ -249,20 +217,18 @@ impl Dispatch<WlCallback, ()> for State {
 }
 
 delegate_noop!(State: ignore ZxdgOutputManagerV1);
-delegate_noop!(State: ignore ZkdeScreencastUnstableV1);
 delegate_noop!(State: ignore OrgKdeKwinFakeInput);
 
-/// A monitor that was made: its name on the desktop, and the stream that keeps it there.
+/// A monitor that was made: its name on the desktop, and the process that keeps it there.
 struct Monitor {
     output: String,
-    stream: ZkdeScreencastStreamUnstableV1,
+    holder: Holder,
 }
 
 /// The connection. Dropping it takes the monitor away.
 pub struct Kwin {
     connection: Connection,
     qh: QueueHandle<State>,
-    screencast: ZkdeScreencastUnstableV1,
     input: OrgKdeKwinFakeInput,
     shared: Arc<Shared>,
     monitor: Mutex<Option<Monitor>>,
@@ -283,9 +249,6 @@ impl Kwin {
             positions: None,
         };
         state.positions = globals.bind(&qh, 1..=3, ()).ok();
-        let screencast: ZkdeScreencastUnstableV1 = globals
-            .bind(&qh, SCREENCAST_SINCE..=4, ())
-            .map_err(|e| failed(&e))?;
         let input: OrgKdeKwinFakeInput = globals
             .bind(&qh, FAKE_INPUT_SINCE..=4, ())
             .map_err(|e| failed(&e))?;
@@ -314,7 +277,6 @@ impl Kwin {
         Ok(Arc::new(Self {
             connection,
             qh,
-            screencast,
             input,
             shared,
             monitor: Mutex::new(None),
@@ -346,34 +308,25 @@ impl Kwin {
             seen.failed = None;
             seen.closed = false;
         });
-        let (name_owned, width, height) = (name.to_string(), width as i32, height as i32);
-        let stream = if self.screencast.version() >= 4 {
-            self.screencast.stream_virtual_output_with_description(
-                name_owned,
-                description.to_string(),
-                width,
-                height,
-                1.0,
-                POINTER_EMBEDDED,
-                &self.qh,
-                id,
-            )
-        } else {
-            self.screencast.stream_virtual_output(
-                name_owned,
-                width,
-                height,
-                1.0,
-                POINTER_EMBEDDED,
-                &self.qh,
-                id,
-            )
-        };
-        self.flush();
+        let shared = self.shared.clone();
+        let holder = Holder::start(name, description, width, height, move |said| {
+            shared.change(|seen| {
+                if seen.stream != id {
+                    return;
+                }
+                match &said {
+                    Some(Said::Node(node)) => seen.node = Some(*node),
+                    Some(Said::Failed(why)) => seen.failed = Some(why.clone()),
+                    // Its process ending takes the monitor too
+                    Some(Said::Closed) | None => seen.closed = true,
+                }
+            });
+        })
+        .map_err(|e| format!("仮想モニターを作成できません（{e}）"))?;
         let output = format!("{OUTPUT_PREFIX}{name}");
         *self.monitor() = Some(Monitor {
             output: output.clone(),
-            stream,
+            holder,
         });
         let made = self.shared.wait(MAKE, |seen| {
             if let Some(why) = &seen.failed {
@@ -406,8 +359,7 @@ impl Kwin {
         let Some(monitor) = self.monitor().take() else {
             return;
         };
-        monitor.stream.close();
-        self.flush();
+        drop(monitor.holder);
         self.shared.wait(GONE, |seen| {
             (seen.lost || !seen.outputs.values().any(|o| o.name == monitor.output)).then_some(())
         });

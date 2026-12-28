@@ -27,13 +27,9 @@ export interface Shared {
   files: { name: string; mime: string; size: number }[];
 }
 
-/** One line for what was shared: 「テキスト」「写真.jpg（1.2 MB）」「ファイル 3 個（8.0 MB）」. */
-export function sharedSummary(s: Shared): string {
-  const parts: string[] = [];
-  if (s.text) parts.push('テキスト');
-  if (s.files.length === 1) parts.push(`${s.files[0].name}（${formatSize(s.files[0].size)}）`);
-  else if (s.files.length > 1) parts.push(`ファイル ${s.files.length} 個（${formatSize(s.files.reduce((n, f) => n + f.size, 0))}）`);
-  return parts.join('と');
+/** The shared files, in a line: the one file's name, or 「ファイル 3 個」. */
+export function sharedFiles(s: Shared): string {
+  return s.files.length === 1 ? s.files[0].name : `ファイル ${s.files.length} 個`;
 }
 
 /** Another user of the server (a clip can go to them). */
@@ -41,8 +37,6 @@ export interface ClipUser {
   login: string;
   name: string;
 }
-
-const KIND_LABEL: Record<Clip['kind'], string> = { text: 'テキスト', image: '画像', file: 'ファイル' };
 
 /** `1.2 MB` */
 export function formatSize(bytes: number): string {
@@ -58,31 +52,13 @@ export function formatSize(bytes: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
-/** Who sent it, or who it went to: 「alice から」「bob・carol へ」「自分のデバイスへ」. */
-export function direction(clip: Clip, me: string, users: ClipUser[]): string {
-  const nameOf = (login: string) => users.find((u) => u.login === login)?.name || login;
-  if (clip.from !== me) return `${clip.fromName || clip.from} から`;
-  const others = clip.to.filter((l) => l !== me);
-  if (others.length === 0) return '自分のデバイスへ';
-  return `${others.map(nameOf).join('・')} へ`;
-}
-
-/** The line under the title: direction, kind and size, time. */
-export function describe(clip: Clip, me: string, users: ClipUser[], now = Date.now()): string {
-  const size = clip.kind === 'text' ? '' : formatSize(clip.size);
-  return [direction(clip, me, users), size ? `${KIND_LABEL[clip.kind]} ${size}` : KIND_LABEL[clip.kind], when(clip.at, now)]
-    .filter(Boolean)
+/** The other user a clip came from or went to (「Bob」「Bob・Carol」); empty between my own devices. */
+export function partner(clip: Clip, me: string, users: ClipUser[]): string {
+  if (clip.from !== me) return clip.fromName || clip.from;
+  return clip.to
+    .filter((l) => l !== me)
+    .map((login) => users.find((u) => u.login === login)?.name || login)
     .join('・');
-}
-
-/** The title: the start of a text, or the file's name. */
-export function title(clip: Clip): string {
-  if (clip.kind === 'text') {
-    const t = (clip.text ?? '').replace(/\s+/g, ' ').trim();
-    if (!t) return clip.size > 0 ? `テキスト（${formatSize(clip.size)}）` : 'テキスト';
-    return t.length > 80 ? `${t.slice(0, 80)}…` : t;
-  }
-  return clip.name || KIND_LABEL[clip.kind];
 }
 
 /** 「今」「5 分前」「3 時間前」, then the date. */
@@ -102,9 +78,6 @@ export function merge(current: Clip[], incoming: Clip[]): Clip[] {
   // IDs are ULIDs: their order is the order they were made in
   return [...byId.values()].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
-
-/** Only the sender may delete a clip (from everyone's history). */
-export const canDelete = (clip: Clip, me: string) => clip.from === me;
 
 /** Turns one recipient on or off. */
 export function toggle(selected: string[], login: string): string[] {

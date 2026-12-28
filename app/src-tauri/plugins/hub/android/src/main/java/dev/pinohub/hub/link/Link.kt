@@ -5,6 +5,7 @@ import android.content.Context
 import android.content.Intent
 import android.os.Build
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.installer.ApkCheck
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.push.PushClient
@@ -27,7 +28,9 @@ object Link {
     const val OWN_PACKAGE = "dev.pinohub.app"
 
     /** The columns of `content://dev.pinohub.app.link/server` (one row). */
-    val SERVER_COLUMNS = arrayOf("v", "url", "login", "state", "error", "tailnet", "server_peer", "problem")
+    val SERVER_COLUMNS = arrayOf(
+        "v", "url", "login", "state", "error", "tailnet", "server_peer", "problem", "device_id", "device_name",
+    )
 
     data class Server(
         val url: String,
@@ -40,14 +43,23 @@ object Link {
         val serverPeer: String = "unknown",
         /** What is wrong with the route from this device (a PC's administrator rights): nothing on Android. */
         val problem: String = "",
+        /** This device's Pinohub id, and the name it is shown by (DeviceName.kt). */
+        val deviceId: String = "",
+        val deviceName: String = "",
     ) {
-        fun row(): Array<Any> = arrayOf(VERSION, url, login, state, error, tailnet, serverPeer, problem)
+        fun row(): Array<Any> =
+            arrayOf(VERSION, url, login, state, error, tailnet, serverPeer, problem, deviceId, deviceName)
     }
 
     fun server(ctx: Context): Server {
-        val url = TunnelSettings(ctx).serverUrl
-        if (url.isEmpty()) return Server("", "", "off", "")
-        return Server(url, PushClient.login, PushClient.state.name.lowercase(), PushClient.error)
+        val settings = TunnelSettings(ctx)
+        val url = settings.serverUrl
+        val s = if (url.isEmpty()) {
+            Server("", "", "off", "")
+        } else {
+            Server(url, PushClient.login, PushClient.state.name.lowercase(), PushClient.error)
+        }
+        return s.copy(deviceId = settings.deviceId, deviceName = DeviceName.shown(ctx))
     }
 
     /** [server] with the tailnet, for an app's question (it asks the running core). */
@@ -86,12 +98,15 @@ object Link {
     }
 
     @Volatile
-    private var announced: Pair<String, String>? = null
+    private var announced: Triple<String, String, String>? = null
 
-    /** Tells the installed apps the server (and who we are on it) when it differs from the last time told. */
+    /**
+     * Tells the installed apps the server (and who we are on it) when it, or this device's name, differs from the
+     * last time told. The apps ask for the rest.
+     */
     fun announce(ctx: Context) {
         val s = server(ctx)
-        val now = s.url to s.login
+        val now = Triple(s.url, s.login, s.deviceName)
         if (announced == now) return
         announced = now
         for (entry in Catalog.ENTRIES) {

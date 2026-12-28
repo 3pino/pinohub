@@ -30,12 +30,14 @@ Pinohub が答える相手と、渡す相手は、インストール済みで、
 | `tailnet` | [tailnet の状態](#tailnet-の状態) |
 | `server_peer` | サーバーのデバイス |
 | `problem` | 経路の問題（Android は常に空） |
+| `device_id` | このデバイスの Pinohub の ID（サーバーのデバイスの一覧と同じもの） |
+| `device_name` | このデバイスの名前（[デバイスの名前](tunnel.md#デバイスの名前)） |
 
 アプリは、`url` に自分のパス（`/disnans`・`/offsave`）を足して使う。カタログのアプリでなければ、`SecurityException`。
 
 ### tailnet の状態
 
-Android の列と PC の受け渡しで同じ項目。他のデバイスの名前とアドレスは渡さない。v0.3.17 以前の Pinohub にはこの 3 項目が無く、読み手は空・`unknown`・空とする（版 `v` は 1 のまま）。
+Android の列と PC の受け渡しで同じ項目（`device_id`・`device_name` も同じ）。他のデバイスの名前とアドレスは渡さない。アプリは、デバイスの名前を自分で決めず、tailnet にも聞かずに、この 2 項目を使う。v0.3.17 以前の Pinohub にはこの 3 項目が無く、読み手は空・`unknown`・空とする（版 `v` は 1 のまま）。
 
 | 項目 | 値 |
 | --- | --- |
@@ -49,7 +51,7 @@ Android は、アプリがメインスレッドから尋ねることがあるの
 
 ## 変更の知らせ（Android）
 
-サーバーのアドレスか、サーバーでのログイン名が変わったとき、Pinohub がカタログのアプリへ、明示的なブロードキャスト `dev.pinohub.action.SERVER_CHANGED` を出す。
+サーバーのアドレスか、サーバーでのログイン名か、このデバイスの名前が変わったとき、Pinohub がカタログのアプリへ、明示的なブロードキャスト `dev.pinohub.action.SERVER_CHANGED` を出す。
 
 | extra | 中身 |
 | --- | --- |
@@ -150,9 +152,9 @@ Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` �
 ```text
 アプリ  -> {"type":"hello","app":"offsave"}
 pinohub -> {"type":"ready","v":1,"url":"http://…","state":"connected","login":"alice@github","proxy":"socks5h://127.0.0.1:41234",
-            "tailnet":"running","server_peer":"online","problem":""}
+            "tailnet":"running","server_peer":"online","problem":"","device_id":"pc-…","device_name":"main-ubu24"}
 pinohub -> {"type":"push","v":1,"app":"offsave","seq":12,"at":1765400000000,"data":{…}}
-pinohub -> {"type":"server",…ready と同じ項目}   （サーバー・接続の状態・tailnet の状態が変わったとき）
+pinohub -> {"type":"server",…ready と同じ項目}   （サーバー・接続の状態・tailnet の状態・このデバイスの名前が変わったとき）
 アプリ  -> {"type":"up","id":1,"data":{…}}
 pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 ```

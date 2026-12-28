@@ -38,6 +38,13 @@ use tauri_kit::{
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    // The extra screen's virtual monitor on KDE is held by this program again, as a process of its own, and nothing
+    // else of the app is started in it (display/linux/monitor.rs)
+    #[cfg(target_os = "linux")]
+    if let Some(code) = display::monitor_process() {
+        std::process::exit(code);
+    }
+
     // Single instance first (desktop only; the shared part is in tauri-kit).
     let builder = tauri::Builder::default();
     // A second launch opens the window (a PC: it is made again when it was closed)

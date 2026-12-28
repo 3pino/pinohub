@@ -1,15 +1,9 @@
 <script lang="ts">
   import { onMount, untrack } from 'svelte';
-  import Copy from '@lucide/svelte/icons/copy';
-  import Download from '@lucide/svelte/icons/download';
-  import Eye from '@lucide/svelte/icons/eye';
   import FileIcon from '@lucide/svelte/icons/file';
-  import ImageIcon from '@lucide/svelte/icons/image';
   import Paperclip from '@lucide/svelte/icons/paperclip';
   import RefreshCw from '@lucide/svelte/icons/refresh-cw';
   import Send from '@lucide/svelte/icons/send';
-  import TextIcon from '@lucide/svelte/icons/text';
-  import Trash2 from '@lucide/svelte/icons/trash-2';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
@@ -18,7 +12,8 @@
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import Toggle from '@3pino/ui-kit-web/Toggle.svelte';
-  import { canDelete, describe, merge, sharedSummary, title, toggle, type Clip, type ClipUser } from '../lib/clips';
+  import ClipCard from './ClipCard.svelte';
+  import { merge, partner, sharedFiles, toggle, type Clip, type ClipUser } from '../lib/clips';
   import { copyImage } from '../lib/clipImage';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
@@ -26,12 +21,12 @@
   import { ui } from '../lib/ui.svelte';
 
   const PAGE = 50;
-  const KIND_ICON = { text: TextIcon, image: ImageIcon, file: FileIcon } as const;
 
   let clips = $state<Clip[]>([]);
   let users = $state<ClipUser[]>([]);
   let me = $state('');
-  /** What is being read: the list again (更新), or the older clips (もっと見る). Its button has the loader. */
+  /** What is being read: the list again (更新), or the older clips (もっと見る). Its button has the loader (the
+      middle of an empty history, for the list). */
   let loading = $state<'list' | 'older' | null>(null);
   /** More older clips may be on the server. */
   let more = $state(false);
@@ -42,8 +37,12 @@
   /** The clip a button is working on. */
   let busy = $state<string | null>(null);
 
-  /** Image clips' previews (`data:` addresses), by clip ID. A clip with none is too big or not an ordinary image. */
+  /** Image clips' previews (`data:` addresses), by clip ID. A clip with none is being read, is too big, or cannot
+      be drawn (`noPreview`). */
   let previews = $state<Record<string, string>>({});
+  let noPreview = $state<Record<string, boolean>>({});
+  /** The large image being read on its 「表示」 button. */
+  let showing = $state<string | null>(null);
   const previewTried = new Set<string>();
   /** Larger images are not read by themselves (each is a download): their 「表示」 button reads one. */
   const AUTO_PREVIEW_MAX = 4 * 1024 * 1024;
@@ -61,8 +60,10 @@
         try {
           const url = await native.clipPreview(next.id);
           if (url) previews[next.id] = url;
+          else noPreview[next.id] = true;
         } catch {
-          // No preview for this one; its buttons still work
+          // No preview for this one (its name is shown); its buttons still work
+          noPreview[next.id] = true;
         }
       }
     } finally {
@@ -225,13 +226,34 @@
   /** A PC copies a text and an image (as an image); Android copies any clip (an image and a file as a file). */
   const canCopy = (clip: Clip) => clip.kind === 'text' || clip.kind === 'image' || isAndroid;
 
+  /** How an image without its preview stands: being read, or waiting for 「表示」. */
+  function pending(clip: Clip): 'loading' | 'large' | undefined {
+    if (clip.kind !== 'image' || previews[clip.id] || noPreview[clip.id]) return undefined;
+    return clip.size > AUTO_PREVIEW_MAX ? 'large' : 'loading';
+  }
+
+  /** A picture the webview cannot draw: the name instead. */
+  function broken(clip: Clip) {
+    delete previews[clip.id];
+    noPreview[clip.id] = true;
+  }
+
   /** Reads one image for the list (a large one, on the user's word). */
-  const show = (clip: Clip) =>
-    run(clip, async () => {
+  async function show(clip: Clip) {
+    showing = clip.id;
+    try {
       const url = await native.clipPreview(clip.id);
       if (url) previews[clip.id] = url;
-      else throw new Error('画像として表示できません');
-    });
+      else {
+        noPreview[clip.id] = true;
+        throw new Error('画像として表示できません');
+      }
+    } catch (e) {
+      ui.toast(errorText(e), 'error');
+    } finally {
+      showing = null;
+    }
+  }
 
   const copy = (clip: Clip) =>
     run(clip, async () => {
@@ -261,20 +283,6 @@
       ui.toast(`開けませんでした（${errorText(e)}）`, 'error');
     }
   }
-
-  async function remove(clip: Clip) {
-    const ok = await ui.confirm({
-      title: 'このクリップを削除しますか？',
-      body: '送った相手の履歴からも消えます。',
-      okLabel: '削除',
-      danger: true,
-    });
-    if (!ok) return;
-    await run(clip, async () => {
-      await native.clipDelete(clip.id);
-      clips = clips.filter((c) => c.id !== clip.id);
-    });
-  }
 </script>
 
 <Page title="Pinohub Clip" header={false}>
@@ -289,7 +297,7 @@
       </div>
     </Section>
   {:else}
-    <Section title="送る" class={dragging ? 'drop-target' : ''}>
+    <div class="send" class:drop-target={dragging}>
       {#each users as u (u.login)}
         <SettingRow name="{u.name || u.login} にも送信">
           {#snippet control()}
@@ -298,10 +306,11 @@
         </SettingRow>
       {/each}
       {#if ui.shared}
-        <div class="shared">
-          <div class="setting-row-name">共有されたもの</div>
-          <div class="setting-row-description">{sharedSummary(ui.shared)}</div>
+        <div class="card">
           {#if ui.shared.text}<p class="shared-text">{ui.shared.text}</p>{/if}
+          {#if ui.shared.files.length > 0}
+            <div class="shared-files"><Icon icon={FileIcon} size={18} /><span>{sharedFiles(ui.shared)}</span></div>
+          {/if}
           <div class="row">
             <Button disabled={sending !== null} onclick={discardShared}>やめる</Button>
             <span class="grow"></span>
@@ -311,43 +320,33 @@
       {/if}
       <div class="row">
         <Button icon={Paperclip} busy={sending === 'files'} disabled={sending !== null} onclick={sendFile}>ファイル</Button>
-      </div>
-    </Section>
-
-    <Section title="履歴">
-      <div class="row">
-        <span class="note">30 日で消えます</span>
         <span class="grow"></span>
-        <Button icon={RefreshCw} busy={loading === 'list'} disabled={loading !== null} onclick={load}>更新</Button>
+        <IconButton label="更新" icon={RefreshCw} busy={loading === 'list' && clips.length > 0} disabled={loading !== null} onclick={load} />
       </div>
-      {#if clips.length === 0 && !loading}
-        <p class="note">まだありません。</p>
+    </div>
+
+    <div class="history">
+      {#if clips.length === 0}
+        {#if loading === 'list'}
+          <Loader center />
+        {:else}
+          <p class="note">まだありません。</p>
+        {/if}
       {/if}
       {#each clips as clip (clip.id)}
-        <div class="setting-row">
-          <Icon icon={KIND_ICON[clip.kind]} />
-          <div class="setting-row-info">
-            <div class="setting-row-name clip-title">{title(clip)}</div>
-            <div class="setting-row-description">{describe(clip, me, users)}</div>
-            {#if previews[clip.id]}<img class="preview" src={previews[clip.id]} alt={title(clip)} />{/if}
-          </div>
-          <div class="setting-row-control row">
-            {#if busy === clip.id}
-              <Loader label="処理中" />
-            {:else}
-              {#if clip.kind === 'image' && !previews[clip.id] && clip.size > AUTO_PREVIEW_MAX}
-                <IconButton label="表示" icon={Eye} onclick={() => show(clip)} />
-              {/if}
-              {#if canCopy(clip)}
-                <IconButton label="コピー" icon={Copy} onclick={() => copy(clip)} />
-              {/if}
-              <IconButton label="保存" icon={Download} onclick={() => save(clip)} />
-              {#if canDelete(clip, me)}
-                <IconButton label="削除" icon={Trash2} onclick={() => remove(clip)} />
-              {/if}
-            {/if}
-          </div>
-        </div>
+        <ClipCard
+          {clip}
+          who={partner(clip, me, users)}
+          preview={previews[clip.id]}
+          pending={pending(clip)}
+          busy={busy === clip.id}
+          showing={showing === clip.id}
+          canCopy={canCopy(clip)}
+          onshow={() => show(clip)}
+          onbroken={() => broken(clip)}
+          oncopy={() => copy(clip)}
+          onsave={() => save(clip)}
+        />
       {/each}
       {#if more}
         <div class="row">
@@ -355,7 +354,7 @@
           <Button busy={loading === 'older'} disabled={loading !== null} onclick={loadMore}>もっと見る</Button>
         </div>
       {/if}
-    </Section>
+    </div>
   {/if}
 </Page>
 
@@ -364,42 +363,33 @@
     color: var(--text-muted);
     font-size: var(--fs-sm);
   }
-  .shared {
-    margin-bottom: var(--space-4);
-    padding: var(--space-3);
-    border: 1px solid var(--border);
-    border-radius: var(--radius-sm);
+  .send,
+  .history {
+    display: flex;
+    flex-direction: column;
+    gap: var(--space-5);
   }
   .shared-text {
-    margin: var(--space-2) 0;
+    margin: 0;
+    font-size: var(--fs-base);
     overflow-wrap: anywhere;
     white-space: pre-wrap;
-    max-height: 8lh;
+    max-height: 5lh;
     overflow: hidden;
   }
-  :global(.drop-target) {
+  .shared-files {
+    display: flex;
+    align-items: center;
+    gap: var(--space-4);
+    font-size: var(--fs-base);
+    overflow-wrap: anywhere;
+  }
+  .shared-files span {
+    min-width: 0;
+  }
+  .drop-target {
     outline: 2px dashed var(--accent);
     outline-offset: var(--space-1);
     border-radius: var(--radius-sm);
-  }
-  .clip-title {
-    overflow-wrap: anywhere;
-  }
-  .preview {
-    display: block;
-    max-width: 100%;
-    max-height: 12rem;
-    margin-top: var(--space-2);
-    border-radius: var(--radius-sm);
-    object-fit: contain;
-    /* A transparent image (an SVG) on a checkerboard, as in Fixplor's preview */
-    background-color: #fff;
-    background-image:
-      linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),
-      linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%);
-    background-size: 16px 16px;
-    background-position:
-      0 0,
-      8px 8px;
   }
 </style>
