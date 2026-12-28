@@ -23,7 +23,9 @@ else
 fi
 umask 077
 mkdir -p "$state/run" "$state/config" "$state/data/applications" "$state/cache" "$state/home" "$state/usb"
+mkdir -p "$state/xdg/menus"
 chmod 700 "$state/run"
+cp "$base/applications.menu" "$state/xdg/menus/"
 tools="$state/home/.3pino-works/pinohub/tools/display/adb"
 mkdir -p "$tools"
 cp "$base/fake-adb" "$tools/adb"
@@ -46,7 +48,7 @@ bwrap --dev-bind / / --unshare-pid --proc /proc --unshare-net --die-with-parent 
   --bind "$state/usb" /sys/bus/usb/devices \
   env -i PATH=/usr/bin:/bin HOME="$state/home" LANG=C.UTF-8 ${CI:+CI="$CI"} \
   XDG_RUNTIME_DIR="$state/run" XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" \
-  XDG_CACHE_HOME="$state/cache" XDG_MENU_PREFIX=plasma- XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 \
+  XDG_CACHE_HOME="$state/cache" XDG_CONFIG_DIRS="$state/xdg" XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 \
   XDG_SESSION_TYPE=wayland NO_AT_BRIDGE=1 GTK_USE_PORTAL=0 PINOHUB_FAKE="$state" PINOHUB_USB="$state/usb" \
   dbus-run-session --config-file="$base/dbus.conf" -- sh "$base/inner.sh" "$base" "$state" "$app" || status=$?
 echo "logs: $state"
