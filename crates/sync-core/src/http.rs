@@ -264,6 +264,10 @@ impl Remote for HttpRemote {
         send(self.folder(Method::DELETE, folder, "/devices/me")).map(drop)
     }
 
+    fn device_id(&self) -> String {
+        self.device.clone()
+    }
+
     fn restore(&self, folder: &str, request: &RestoreRequest) -> RemoteResult<Entry> {
         json(self.folder(Method::POST, folder, "/restore").json(request))
     }

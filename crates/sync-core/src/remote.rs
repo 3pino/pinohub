@@ -129,4 +129,6 @@ pub trait Remote: Send + Sync {
     fn report_device(&self, folder: &str, report: &DeviceReport) -> RemoteResult<()>;
     /// This device does not have the folder any more.
     fn leave_folder(&self, folder: &str) -> RemoteResult<()>;
+    /// This device's id, as the server records it ([`Author::device_id`](crate::protocol::Author::device_id)).
+    fn device_id(&self) -> String;
 }

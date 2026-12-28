@@ -1022,10 +1022,11 @@ impl Engine {
                 continue;
             };
             let known = base.get(&path);
-            // Another device may have made the same content: only what this one wrote counts.
+            // Another device may have made the same content: only what this one wrote counts (by its id: two
+            // devices may go by the same name, and one may be renamed).
             let ours = |author: &Author, content: &Option<Content>| {
                 author.via == Via::Device
-                    && author.device == self.config.device
+                    && author.device_id == self.remote.device_id()
                     && content.as_ref().is_some_and(|c| c.hash == hash)
             };
             if ours(&entry.author, &entry.content) {

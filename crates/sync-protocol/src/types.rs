@@ -52,7 +52,8 @@ impl From<String> for Via {
 pub struct Author {
     /// The device's name ("kaz-win10"), empty for the share. Only shown.
     pub device: String,
-    /// The device's Pinohub id. Empty for the share, for what was recorded without it, and from an older server.
+    /// The device's Pinohub id, which tells it from the others. Empty for the share, for what was recorded
+    /// without it, and from an older server.
     #[serde(default)]
     pub device_id: String,
     /// The Tailscale login, empty for the share.
