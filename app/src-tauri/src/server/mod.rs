@@ -10,6 +10,7 @@
 //! to them when they run, through a local socket or pipe (`handoff.rs`); they send theirs (`up`) back
 //! the same way. They are also told there how the server and the tailnet are (`reach.rs`).
 
+mod clipboard;
 mod clips;
 pub(crate) mod clipsync;
 mod handoff;

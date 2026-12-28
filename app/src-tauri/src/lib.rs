@@ -116,8 +116,8 @@ pub fn run() {
             });
             let link = server::ServerLink::start(app.handle(), &tunnel);
             app.manage(tunnel);
-            // A text copied on this PC goes to the user's other devices (Pinohub Clip)
-            server::clipsync::start(app.handle(), link.clone());
+            // What is copied on this PC goes to the user's other devices (Pinohub Clip)
+            server::clipsync::start(link.clone());
             // The folders which are synchronised (nothing runs while there is none)
             sync::start(app.handle(), &link);
             app.manage(link);
@@ -194,6 +194,7 @@ pub fn run() {
             server::clip_send_file,
             server::clip_send_paths,
             server::clip_copy,
+            server::clip_write_image,
             server::clip_preview,
             server::clip_save,
             server::clip_delete,
