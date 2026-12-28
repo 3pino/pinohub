@@ -16,6 +16,9 @@ image="system-images;android-36;google_apis;x86_64"
 tools="$ANDROID_HOME/cmdline-tools/latest/bin"
 adb="$ANDROID_HOME/platform-tools/adb"
 yes | "$tools/sdkmanager" --install "$image" emulator platform-tools >/dev/null
+# A place of its own for the emulator: where avdmanager and the emulator look on their own differs
+ANDROID_AVD_HOME="$(mktemp -d /tmp/pinohub-avd.XXXXXX)"
+export ANDROID_AVD_HOME
 # A tablet's screen: the extra screen's device
 echo no | "$tools/avdmanager" create avd --force -n pinohub-screen -k "$image" -d pixel_tablet
 "$ANDROID_HOME/emulator/emulator" -avd pinohub-screen -port 5580 -no-window -no-audio -no-snapshot -no-boot-anim \
