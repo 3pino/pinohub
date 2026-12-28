@@ -175,6 +175,9 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
         mounted: None,
         after_sleep: true,
         system: None,
+        works: app_paths::WorksHome::resolve()
+            .ok()
+            .map(|works| works.root().to_path_buf()),
     });
     app.manage(SyncApp {
         app: app.clone(),
@@ -407,6 +410,20 @@ pub async fn sync_cancel_add(sync: State<'_, SyncApp>) -> Result<(), String> {
         Ok(())
     })
     .await
+}
+
+/// The other synchronisation tools which keep the apps' common folder.
+#[tauri::command]
+pub async fn sync_app_settings_tools(
+    sync: State<'_, SyncApp>,
+) -> Result<Vec<&'static str>, String> {
+    blocking(sync, |host| Ok(host.app_settings_tools())).await
+}
+
+/// 「開始」 of 「アプリの設定」.
+#[tauri::command]
+pub async fn sync_app_settings_start(sync: State<'_, SyncApp>) -> Result<(), String> {
+    blocking(sync, |host| host.start_app_settings()).await
 }
 
 #[tauri::command]

@@ -48,6 +48,8 @@ vi.mock('../../lib/native', () => ({
     syncSetPaused: vi.fn(async () => {}),
     syncRemove: vi.fn(async () => {}),
     syncRemoveAll: vi.fn(async () => {}),
+    syncAppSettingsTools: vi.fn(),
+    syncAppSettingsStart: vi.fn(),
   },
 }));
 vi.mock('../../lib/hub.svelte', () => ({ hub: { server: { url: 'http://s', state: 'connected' } } }));
@@ -135,6 +137,8 @@ beforeEach(() => {
   vi.mocked(native.syncCancelAdd).mockResolvedValue(undefined);
   vi.mocked(native.syncExcluded).mockResolvedValue(0);
   vi.mocked(native.syncSetExcludes).mockResolvedValue(undefined);
+  vi.mocked(native.syncAppSettingsTools).mockResolvedValue([]);
+  vi.mocked(native.syncAppSettingsStart).mockResolvedValue(undefined);
 });
 
 afterEach(async () => {
@@ -599,6 +603,67 @@ describe('the sync screen', () => {
     card('notes');
     expect(text()).toContain('サーバーが変更されました');
     expect(text()).toContain('このデバイスで解除');
+  });
+});
+
+describe('the apps’ settings', () => {
+  const settings = (over: Partial<SyncFolder> = {}) =>
+    folder({
+      id: 's',
+      name: 'アプリの設定',
+      path: 'apps',
+      root: '~/.3pino-works',
+      policy: 'latest',
+      appSettings: true,
+      outdated: [],
+      ...over,
+    });
+  const start = () => button('開始', '.app-settings');
+
+  it('is always in the list, and is started with one press', async () => {
+    server.appSettings = { state: 'ok', folder: null };
+    await open();
+    await vi.waitFor(() => expect(start().disabled).toBe(false));
+    expect(text()).not.toContain('サーバーの設定にそろえます');
+    start().click();
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledTimes(1));
+  });
+
+  it('says that the server’s are taken, and asks where another tool keeps the folder', async () => {
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    vi.mocked(native.syncAppSettingsTools).mockResolvedValue(['Syncthing']);
+    const asked = vi.spyOn(ui, 'confirm').mockResolvedValue(false);
+    await open();
+    await vi.waitFor(() => expect(text()).toContain('サーバーの設定にそろえます'));
+    flushSync();
+    start().click();
+    await vi.waitFor(() =>
+      expect(asked).toHaveBeenCalledWith(expect.objectContaining({ body: 'Syncthing が同期しているフォルダです' })),
+    );
+    expect(native.syncAppSettingsStart).not.toHaveBeenCalled();
+  });
+
+  it('has no way to leave it, to open it or to choose what it holds', async () => {
+    view = { attention: 0, unreadable: false, folders: [settings({ outdated: ['fixplor'] })] };
+    server.appSettings = { state: 'ok', folder: serverFolder({ id: 's', path: 'apps' }) };
+    await open();
+    expect(document.querySelector('.app-settings')).toBeNull();
+    expect(text()).toContain('Fixplor の更新が必要');
+    card('アプリの設定');
+    expect(text()).toContain('履歴');
+    expect(text()).toContain('Fixplor の更新が必要');
+    for (const gone of ['対象外', '共有', '解除', '開く']) expect(text()).not.toContain(gone);
+    expect(native.syncExcluded).not.toHaveBeenCalled();
+  });
+
+  it('is started again once what it synchronised with is gone', async () => {
+    view = { attention: 1, unreadable: false, folders: [settings({ state: 'remote_missing' })] };
+    await open();
+    card('アプリの設定');
+    expect(text()).toContain('サーバーのフォルダが見つかりません');
+    press('開始');
+    await vi.waitFor(() => expect(native.syncAppSettingsStart).toHaveBeenCalledTimes(1));
+    await vi.waitFor(() => expect(ui.syncPages).toEqual([]));
   });
 });
 

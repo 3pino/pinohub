@@ -258,6 +258,13 @@ impl<'a> Sides<'a> {
             }
             return;
         }
+        // A settings file without a setting is never sent: the server's takes its place.
+        if let (true, Here::File { hash, .. }) = (self.scan.blank.contains(path), &here) {
+            if let Some(e) = live.filter(|e| e.kind == EntryKind::File) {
+                out.push(create(e, Some((*hash).to_owned())));
+            }
+            return;
+        }
         // The server lists neither the path nor its deletion: never a reason to delete.
         if base.is_some() && entry.is_none() {
             out.push(match here {

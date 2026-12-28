@@ -15,7 +15,7 @@ use pinohub_sync_core::protocol::{
     ChangeKind, ChangedFile, ConflictPolicy, Content, EntryKind, FileAction,
 };
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
-use pinohub_sync_core::{Gate, Hold, JoinChoice, Triggers};
+use pinohub_sync_core::{Gate, Hold, HttpRemote, JoinChoice, Remote, Triggers};
 use reqwest::blocking::Client;
 
 use super::host::{Chosen, Compare, Mounted, Options, SideRef, SyncHost};
@@ -55,13 +55,20 @@ struct Pc {
     held: Arc<Mutex<Option<Hold>>>,
     /// Its folders are on a card (a phone's); true: the card is taken out.
     card: Option<Arc<AtomicBool>>,
+    /// Pinohub's own files are in the apps' common folder, as on an installed one.
+    in_works: bool,
     host: Option<SyncHost>,
 }
 
 impl Pc {
     fn new(name: &'static str, server: &str) -> Self {
+        Self::made(name, server, false)
+    }
+
+    fn made(name: &'static str, server: &str, in_works: bool) -> Self {
         let mut pc = Self {
             name,
+            in_works,
             dir: tempfile::tempdir().unwrap(),
             address: Arc::new(Address(
                 Mutex::new(server.to_owned()),
@@ -85,8 +92,13 @@ impl Pc {
         let mounted = card.map(|out| {
             Arc::new(move |_: &Path| !out.load(Ordering::SeqCst)) as Mounted
         });
+        let dir = if self.in_works {
+            self.works().join("pinohub").join("local").join("sync")
+        } else {
+            self.dir.path().join("data").join("sync")
+        };
         self.host = Some(SyncHost::start(Options {
-            dir: self.dir.path().join("data").join("sync"),
+            dir,
             server: self.address.clone(),
             device: self.name.into(),
             home: Some(self.dir.path().join("home")),
@@ -99,7 +111,13 @@ impl Pc {
             mounted,
             after_sleep: false,
             system,
+            works: Some(self.works()),
         }));
+    }
+
+    /// The apps' common folder of this PC.
+    fn works(&self) -> PathBuf {
+        self.dir.path().join("home").join(".3pino-works")
     }
 
     /// Before a folder is added: its folders are on a card. Returns what takes the card out.
@@ -199,7 +217,10 @@ fn compared(pc: &Pc, id: &str, file: &ChangedFile) -> Compare {
 }
 
 fn on_server(server: &Arc<dyn TestServer>, id: &str) -> Vec<(String, String)> {
-    let remote = server.remote("observer");
+    files_of(server.remote("observer").as_ref(), id)
+}
+
+fn files_of(remote: &dyn Remote, id: &str) -> Vec<(String, String)> {
     // The test server answers in small pages
     let mut changes = Vec::new();
     let mut query = ChangesQuery::default();
@@ -1055,6 +1076,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
         mounted: None,
         after_sleep: false,
         system: None,
+        works: None,
     });
     // The unified folder, the old ones (the tailnet's keys were there) and a folder which holds them
     for refused in [
@@ -1164,4 +1186,153 @@ fn only_a_folder_from_the_picker_is_taken() {
     picked.keep("/home/u/notes");
     picked.check("/home/u/notes").unwrap();
     assert!(picked.check("/home/u").is_err());
+}
+
+const SETTINGS: &str = "fixplor/settings.jsonc";
+const HERE: &str = "{\"version\":1,\"places\":[{\"id\":\"a\"}]}";
+const THERE: &str = "{\"version\":1,\"places\":[{\"id\":\"b\"},{\"id\":\"c\"}]}";
+
+/// Each app has run in the version which 「アプリの設定」 needs, and Fixplor has settings and a password.
+fn apps_of(pc: &Pc, settings: &str) -> PathBuf {
+    let works = pc.works();
+    for (app, ids) in [
+        ("fixplor", "\"index-ignore\",\"settings\""),
+        ("disnans", "\"settings\""),
+    ] {
+        let local = works.join(app).join("local");
+        fs::create_dir_all(&local).unwrap();
+        let state = format!("{{\"schemaVersion\":1,\"migratedIds\":[{ids}]}}");
+        fs::write(local.join("migration-state.json"), state).unwrap();
+    }
+    fs::create_dir_all(works.join("fixplor/secrets")).unwrap();
+    fs::write(works.join("fixplor/secrets/dav-creds.json"), "a password").unwrap();
+    let file = works.join(SETTINGS);
+    fs::write(&file, settings).unwrap();
+    file
+}
+
+/// The files 「アプリの設定」 has on the server.
+fn app_settings_on(server: &Arc<dyn TestServer>) -> Vec<(String, String)> {
+    let client = Client::builder().no_proxy().build().unwrap();
+    let remote = HttpRemote::app_settings(&server.url(), "observer", client);
+    match remote.folders().unwrap().as_slice() {
+        [] => Vec::new(),
+        [folder] => files_of(&remote, &folder.id),
+        more => panic!("one folder: {more:?}"),
+    }
+}
+
+#[test]
+fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
+    let server = HttpMemoryServer::start();
+    let first = Pc::made("NucBox", &server.url(), true);
+    let theirs = apps_of(&first, HERE);
+    first.host().start_app_settings().unwrap();
+    let folder = first.until("started", |f| f.state == State::UpToDate);
+    assert!(folder.app_settings && folder.name == "アプリの設定");
+    // only the settings, and in no folder of the share
+    assert!(server.remote("observer").folders().unwrap().is_empty());
+    assert_eq!(
+        app_settings_on(&server),
+        [(SETTINGS.to_owned(), HERE.to_owned())]
+    );
+    assert_eq!(
+        first.host().start_app_settings().unwrap_err(),
+        "追加済みです"
+    );
+
+    let second = Pc::made("MINI-S", &server.url(), true);
+    let own = apps_of(&second, THERE);
+    second.host().start_app_settings().unwrap();
+    let id = second.until("taken", |f| f.state == State::UpToDate).id;
+    eventually("the server's", || holds(&own, HERE));
+    assert!(holds(&theirs, HERE));
+
+    // it has no way out, and its lists are fixed
+    assert!(second.host().remove(&id).is_err());
+    assert!(second.host().remove_all(&id).is_err());
+    assert!(second
+        .host()
+        .set_excludes(&id, Some(Vec::new()), None)
+        .is_err());
+
+    // what was replaced is a version of the file, and can be put back
+    let versions = second.host().versions(&id, SETTINGS, None).unwrap().versions;
+    let replaced = versions
+        .iter()
+        .find(|v| v.size == Some(THERE.len() as u64))
+        .unwrap_or_else(|| panic!("{versions:?}"));
+    let current = versions.iter().find(|v| v.current).map(|v| v.version.clone());
+    second
+        .host()
+        .restore(&id, SETTINGS, &replaced.version, current)
+        .unwrap();
+    second.host().sync_now(None);
+    eventually("put back", || holds(&own, THERE));
+}
+
+#[test]
+fn an_app_of_an_older_version_is_named_and_left_alone() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::made("NucBox", &server.url(), true);
+    let file = pc.works().join(SETTINGS);
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(&file, HERE).unwrap();
+    pc.host().start_app_settings().unwrap();
+    let folder = pc.until("started", |f| f.state == State::UpToDate);
+    assert_eq!(folder.outdated, ["fixplor"]);
+    assert!(app_settings_on(&server).is_empty());
+
+    apps_of(&pc, HERE);
+    pc.host().sync_now(None);
+    eventually("sent", || !app_settings_on(&server).is_empty());
+    assert!(pc.folder().outdated.is_empty());
+}
+
+#[test]
+fn app_settings_are_kept_apart_and_can_be_started_anew() {
+    let server = HttpMemoryServer::start();
+    let mut pc = Pc::made("NucBox", &server.url(), true);
+    let file = apps_of(&pc, HERE);
+    pc.host().start_app_settings().unwrap();
+    pc.until("started", |f| f.state == State::UpToDate);
+
+    // a version before this one reads the list of folders, which does not have it
+    let data = pc.works().join("pinohub/local/sync");
+    let folders = fs::read_to_string(data.join("folders.json")).unwrap();
+    assert!(!folders.contains("apps"), "{folders}");
+    assert!(data.join("app-settings.json").is_file());
+    pc.end();
+    pc.start();
+    pc.until("back", |f| f.state == State::UpToDate && f.app_settings);
+    assert_eq!(pc.host().view().folders.len(), 1);
+
+    // a folder of the share may have the same name
+    let notes = pc.root("apps");
+    assert!(!pc.host().check(text(&notes), "apps").unwrap().exists);
+
+    // another server: what was synchronised is not there, and 「開始」 is taken again
+    let other = HttpMemoryServer::start();
+    *lock(&pc.address.0) = other.url();
+    pc.host().sync_now(None);
+    pc.until("gone", |f| f.state == State::ServerChanged);
+    pc.host().start_app_settings().unwrap();
+    pc.until("again", |f| f.state == State::UpToDate);
+    assert_eq!(pc.host().view().folders.len(), 1);
+    eventually("sent", || !app_settings_on(&other).is_empty());
+    assert!(holds(&file, HERE));
+}
+
+#[test]
+fn a_server_without_app_settings_is_said() {
+    let pc = Pc::made("NucBox", &old_server(), true);
+    apps_of(&pc, HERE);
+    let view = pc.host().server();
+    assert_eq!(view.app_settings.map(|a| a.state), Some("unsupported"));
+    assert_eq!(
+        pc.host().start_app_settings().unwrap_err(),
+        "サーバーが未対応です"
+    );
+    assert!(pc.host().view().folders.is_empty());
+    assert!(!pc.works().join(".pino-sync").exists());
 }

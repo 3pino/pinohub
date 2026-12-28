@@ -3520,6 +3520,7 @@ dependencies = [
 name = "pinohub-sync-core"
 version = "0.3.20-beta.2"
 dependencies = [
+ "app-paths",
  "jiff 0.2.46",
  "libc",
  "notify",

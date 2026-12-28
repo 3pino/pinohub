@@ -1,5 +1,6 @@
 //! This device's sync folders (`<data>/local/sync/folders.json`) and each one's state database
-//! (`state/<id>.db`), which is the engine's.
+//! (`state/<id>.db`), which is the engine's. 「アプリの設定」 is in its own file (`app-settings.json`): a version of
+//! before it neither reads it nor writes it away.
 
 use std::fs;
 use std::io;
@@ -57,6 +58,51 @@ pub(crate) struct Store {
 impl Store {
     fn file(&self) -> PathBuf {
         self.dir.join("folders.json")
+    }
+
+    fn app_settings_file(&self) -> PathBuf {
+        self.dir.join("app-settings.json")
+    }
+
+    /// The record of 「アプリの設定」; None: it is not started. As [`Self::load`] for a file which cannot be read; a
+    /// broken one is kept aside, and 「開始」 makes it again.
+    pub fn load_app_settings(&self) -> Result<Option<Record>, io::ErrorKind> {
+        let bytes = match fs::read(self.app_settings_file()) {
+            Ok(bytes) => bytes,
+            Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(e) => return Err(e.kind()),
+        };
+        match serde_json::from_slice::<Record>(&bytes) {
+            Ok(record) => Ok(Some(record).filter(|r| usable_id(&r.id))),
+            Err(_) => {
+                crate::diag::warn(
+                    "sync",
+                    "the record of the apps' settings is broken; it is kept aside",
+                );
+                fs::rename(
+                    self.app_settings_file(),
+                    self.dir.join("app-settings.broken.json"),
+                )
+                .map_err(|e| e.kind())?;
+                Ok(None)
+            }
+        }
+    }
+
+    pub fn save_app_settings(&self, record: Option<&Record>) -> Result<(), String> {
+        let written = match record {
+            Some(record) => serde_json::to_vec_pretty(record)
+                .map_err(io::Error::from)
+                .and_then(|bytes| app_paths::fs::atomic_write(&self.app_settings_file(), &bytes)),
+            None => match fs::remove_file(self.app_settings_file()) {
+                Err(e) if e.kind() != io::ErrorKind::NotFound => Err(e),
+                _ => Ok(()),
+            },
+        };
+        written.map_err(|e| {
+            crate::diag::warn("sync", &format!("cannot save the folders: {}", e.kind()));
+            "設定を保存できません".to_owned()
+        })
     }
 
     /// `Err`: the file is there and cannot be read (not permitted, locked by another program); it must not be written

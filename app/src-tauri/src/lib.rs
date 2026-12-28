@@ -187,6 +187,8 @@ pub fn run() {
             sync::pc::sync_tree,
             sync::pc::sync_cancel_add,
             sync::pc::sync_open,
+            sync::pc::sync_app_settings_tools,
+            sync::pc::sync_app_settings_start,
             sync::pc::sync_now,
             sync::pc::sync_set_paused,
             sync::pc::sync_set_policy,

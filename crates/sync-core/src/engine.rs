@@ -27,11 +27,12 @@ use pinohub_sync_protocol::exclude::{ExcludeError, Excludes};
 use pinohub_sync_protocol::path as names;
 use pinohub_sync_protocol::{
     hash, rules, Author, Conflict, ConflictPolicy, Content, Entry, EntryKind, FolderInfo,
-    FolderState, MassCounts, Version, Via,
+    FolderSettings, FolderState, MassCounts, Version, Via,
 };
 use serde::{Deserialize, Serialize};
 
 use self::mass::{destructive, Key};
+use crate::app_settings;
 use crate::apply::{DirRemoval, Local, Refused};
 use crate::db::{BaseEntry, Db, DbError, Intent};
 use crate::fsutil::{self, join_rel};
@@ -73,6 +74,9 @@ pub struct EngineConfig {
     /// Android's media store names the files here. It renames a file which is being written to
     /// `.pending-<digits>-NAME`: while that is there, NAME is not taken as deleted.
     pub media_store: bool,
+    /// The folder is the apps' common folder, synchronised as 「アプリの設定」: only what
+    /// [`pinohub_sync_protocol::app_settings`] lists, of the apps which are ready for it here.
+    pub app_settings: bool,
 }
 
 /// Why the host holds a folder's cycles back.
@@ -125,6 +129,25 @@ fn left_out_here(config: &EngineConfig) -> Vec<&str> {
         .collect()
 }
 
+/// The folder's list for all devices, and that list with what this device leaves out. `list`: the one which is
+/// about to take the place of the folder's.
+fn excludes_of(
+    config: &EngineConfig,
+    settings: &FolderSettings,
+    list: Option<&[String]>,
+) -> Result<(Excludes, Excludes), ExcludeError> {
+    if config.app_settings {
+        let fixed = Excludes::app_settings(&app_settings::not_ready(&config.root));
+        return Ok((fixed.clone(), fixed));
+    }
+    let all = match list {
+        Some(list) => Excludes::new(list),
+        None => Excludes::of(settings),
+    }?;
+    let excludes = all.clone().and_here(&left_out_here(config))?;
+    Ok((all, excludes))
+}
+
 impl EngineConfig {
     pub fn new(
         folder_id: impl Into<String>,
@@ -145,6 +168,7 @@ impl EngineConfig {
             gate: Gate::default(),
             removable: false,
             media_store: cfg!(target_os = "android"),
+            app_settings: false,
         }
     }
 }
@@ -446,7 +470,16 @@ pub struct Engine {
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
     config.root = std::path::absolute(&config.root)?;
     config.state_db = std::path::absolute(&config.state_db)?;
-    if config.state_db.starts_with(&config.root)
+    // The apps' common folder holds this device's state too, in a part which is not synchronised
+    let never_sent = |inside: &Path| {
+        let parts: Vec<_> = inside.iter().map(|part| part.to_string_lossy()).collect();
+        config.app_settings
+            && Excludes::app_settings::<&str>(&[]).is_excluded(&parts.join("/"), false)
+    };
+    if config
+        .state_db
+        .strip_prefix(&config.root)
+        .is_ok_and(|inside| !never_sent(inside))
         && !config.state_db.starts_with(marker::dir(&config.root))
     {
         return Err(EngineError::Config(
@@ -820,12 +853,8 @@ impl Engine {
                 return Err(Stop::Status(Status::NeedsConfirm(change)));
             }
         }
-        let failed = |e: ExcludeError| Stop::Status(Status::Failed(e.to_string()));
-        let all = Excludes::of(&folder.settings).map_err(failed)?;
-        let excludes = all
-            .clone()
-            .and_here(&left_out_here(&self.config))
-            .map_err(failed)?;
+        let (all, excludes) = excludes_of(&self.config, &folder.settings, None)
+            .map_err(|e| Stop::Status(Status::Failed(e.to_string())))?;
         let (entries, unusable, left_out) = self.server_view(&all, &excludes, problems)?;
         Ok(ServerSide {
             folder,
@@ -1003,7 +1032,10 @@ impl Engine {
         });
         // a reading which was cut short says nothing about what is not there
         self.check_interrupt()?;
-        let scan = scan.map_err(|_| Stop::Status(Status::FolderMissing))?;
+        let mut scan = scan.map_err(|_| Stop::Status(Status::FolderMissing))?;
+        if self.config.app_settings {
+            app_settings::check_files(&self.config.root, &mut scan);
+        }
         self.db.save_cache(&cache, &scan.cache)?;
         // A folder which was kept and is gone since is not kept any more.
         let mut kept = self.db.kept()?;
@@ -1144,12 +1176,17 @@ impl Engine {
                 .entries
                 .get(&path)
                 .filter(|e| e.content.as_ref().is_some_and(|c| c.hash != content.hash));
-            let unbased = joining && base.is_none() && other.is_some();
+            // An app's settings file which is based on nothing is often the one it has just made: the server's
+            // stays also after joining.
+            let settings =
+                self.config.app_settings && pinohub_sync_protocol::app_settings::is_settings(&path);
+            let unbased = (joining || settings) && base.is_none() && other.is_some();
             // A joining device does not know what its content is based on, and an old copy may
             // have a new time: the current content stays and this one goes into the history,
             // when a person chose so, or under "latest" without a choice. Chosen the other way,
             // this one takes the place of the current one, which the history keeps.
-            let keep_theirs = choice == Some(JoinChoice::Download) || (choice.is_none() && latest);
+            let keep_theirs =
+                choice == Some(JoinChoice::Download) || (choice.is_none() && (latest || settings));
             ops.push(if unbased && keep_theirs {
                 Op::Archive { path, content }
             } else {
@@ -1659,19 +1696,15 @@ pub fn preview_listed(
         }
         since = response.next;
     };
-    let excludes = match list {
-        Some(list) => Excludes::new(list),
-        None => Excludes::of(&folder.settings),
-    }
-    .and_then(|list| list.and_here(&left_out_here(config)))
-    .map_err(|e| EngineError::Config(e.to_string()))?;
+    let (_, excludes) = excludes_of(config, &folder.settings, list)
+        .map_err(|e| EngineError::Config(e.to_string()))?;
     server.retain(|path, e| {
         e.is_live()
             && e.kind != EntryKind::Unknown
             && !excludes.is_excluded(path, e.kind == EntryKind::Dir)
     });
     let preferred: BTreeSet<String> = server.keys().cloned().collect();
-    let scan = scan::scan(&scan::Options {
+    let mut scan = scan::scan(&scan::Options {
         root: &config.root,
         excludes: &excludes,
         quiet: Duration::ZERO,
@@ -1682,11 +1715,17 @@ pub fn preview_listed(
         present: &|| true,
         media_store: config.media_store,
     })?;
+    if config.app_settings {
+        app_settings::check_files(&config.root, &mut scan);
+    }
     let mut preview = Preview {
         unsyncable: scan.problems.clone(),
         ..Preview::default()
     };
     for (path, found) in &scan.files {
+        if scan.blank.contains(path) {
+            continue;
+        }
         if let Found::File { hash, size, .. } = found {
             preview.local_files += 1;
             preview.local_bytes += size;
@@ -1709,7 +1748,7 @@ pub fn preview_listed(
         };
         preview.remote_files += 1;
         preview.remote_bytes += content.size;
-        if !matches!(scan.files.get(path), Some(Found::File { .. })) {
+        if !matches!(scan.files.get(path), Some(Found::File { .. })) || scan.blank.contains(path) {
             preview.remote_only += 1;
             preview.remote_only_bytes += content.size;
         }

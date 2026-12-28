@@ -9,6 +9,9 @@ use crate::{
 };
 
 pub const BASE: &str = "/pinohub/api/sync";
+/// The same API for 「アプリの設定」 ([`crate::app_settings`]), which is each user's own: its files are not
+/// on the share.
+pub const APP_SETTINGS_BASE: &str = "/pinohub/api/sync/private";
 /// The sending device's pinohub id.
 pub const DEVICE_HEADER: &str = "x-pino-device";
 /// The version of this protocol which the sender speaks: [`PROTOCOL_VERSION`].

@@ -18,13 +18,13 @@ use pinohub_sync_core::protocol::api::{
 };
 use pinohub_sync_core::protocol::exclude::{patterns, Excludes, DEFAULT_EXCLUDES};
 use pinohub_sync_core::protocol::{
-    path as names, Author, Change, ChangeCounts, ChangeKind, ChangedFile, ConflictPolicy,
-    Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
+    app_settings, path as names, Author, Change, ChangeCounts, ChangeKind, ChangedFile,
+    ConflictPolicy, Content, Device, EntryKind, FolderInfo, FolderSettings, ShareEntry,
 };
 use pinohub_sync_core::{
-    check_new_root, preview_listed, AddError, Engine, EngineConfig, EngineError, Gate, Hold,
-    Interrupt, JoinChoice, Observer, Preview, Remote, RemoteError, Runner, Status, Step,
-    SyncReport, Triggers,
+    check_new_root, outdated_apps, preview_listed, AddError, Engine, EngineConfig, EngineError,
+    Gate, Hold, Interrupt, JoinChoice, Observer, Preview, Remote, RemoteError, Runner, Status,
+    Step, SyncReport, Triggers,
 };
 use serde::{Deserialize, Serialize};
 
@@ -32,7 +32,7 @@ use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
 use super::store::{usable_id, Record, Store};
 use super::tree::{Level, Listing, Lists, Scope};
-use super::view::{folder_view, who, Live, Parts, ProblemView, SyncView, Who};
+use super::view::{folder_view, state_of, who, Live, Parts, ProblemView, State, SyncView, Who};
 
 /// When a PC synchronises by itself: at an interval, and once local files have been still for a moment. A push and a
 /// new connection ask for a cycle besides these.
@@ -53,6 +53,8 @@ const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
 const NO_ACCESS: &str = "権限が必要";
 const UNREADABLE: &str = "同期の設定を読み込めません";
+/// What is asked of 「アプリの設定」 which it does not have.
+const FIXED: &str = "アプリの設定は変更できません";
 
 /// Told after anything the view shows may have changed. Called from the engines' threads.
 pub(crate) type Changed = Arc<dyn Fn() + Send + Sync>;
@@ -80,12 +82,16 @@ pub(crate) struct Options {
     /// Android: the storage the system runs from. A folder which is not on it is on a card: a sync may fill the
     /// card, and it can be taken out. None (a PC): room is left free wherever a folder is.
     pub system: Option<PathBuf>,
+    /// The apps' common folder, which 「アプリの設定」 synchronises. None: it is not offered.
+    pub works: Option<PathBuf>,
 }
 
 pub(crate) type Mounted = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 struct Folder {
     id: String,
+    /// It is 「アプリの設定」.
+    app_settings: bool,
     record: Mutex<Record>,
     remote: Arc<LinkRemote>,
     live: Arc<Mutex<Live>>,
@@ -193,6 +199,31 @@ pub(crate) struct ServerView {
     /// This device's id, to tell it in the lists of devices.
     pub me: String,
     pub folders: Vec<ServerFolder>,
+    /// None: 「アプリの設定」 is not offered here.
+    pub app_settings: Option<AppSettingsServer>,
+}
+
+/// 「アプリの設定」 of this user on the server.
+#[derive(Debug, Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub(crate) struct AppSettingsServer {
+    /// As [`ServerView::state`].
+    pub state: &'static str,
+    /// None: no device has started it.
+    pub folder: Option<ServerFolder>,
+}
+
+impl From<FolderInfo> for ServerFolder {
+    fn from(f: FolderInfo) -> Self {
+        Self {
+            name: folder_name(&f.path).to_owned(),
+            id: f.id,
+            path: f.path,
+            files: f.files,
+            bytes: f.bytes,
+            devices: f.devices,
+        }
+    }
 }
 
 /// An entry of a folder's history.
@@ -577,14 +608,31 @@ impl Inner {
             return Err(UNREADABLE.into());
         }
         let _saving = lock(&self.saving);
-        let records: Vec<Record> = self.all().iter().map(|f| lock(&f.record).clone()).collect();
-        self.store.save(&records)
+        let (mut settings, mut records) = (None, Vec::new());
+        for folder in self.all() {
+            let record = lock(&folder.record).clone();
+            if folder.app_settings {
+                settings = Some(record);
+            } else {
+                records.push(record);
+            }
+        }
+        self.store.save(&records)?;
+        // Nothing is written for a PC which does not synchronise them
+        self.store.save_app_settings(settings.as_ref())
     }
 
     /// Reads the list of folders and starts them. Also again, while it could not be read.
     fn load(self: &Arc<Self>) {
-        let records = match self.store.load() {
-            Ok(records) => records,
+        let loaded = self.store.load().and_then(|records| {
+            let settings = match &self.options.works {
+                Some(_) => self.store.load_app_settings()?,
+                None => None,
+            };
+            Ok((records, settings))
+        });
+        let (records, settings) = match loaded {
+            Ok(loaded) => loaded,
             Err(kind) => {
                 if !self.unreadable.swap(true, Ordering::SeqCst) {
                     crate::diag::warn("sync", &format!("cannot read the folders: {kind}"));
@@ -592,7 +640,18 @@ impl Inner {
                 return;
             }
         };
-        let folders: Vec<_> = records.into_iter().map(|r| self.new_folder(r)).collect();
+        let settings = settings
+            .zip(self.options.works.clone())
+            .map(|(mut record, works)| {
+                // where the apps keep their settings now
+                record.root = works;
+                self.new_folder(record, true)
+            });
+        let folders: Vec<_> = records
+            .into_iter()
+            .map(|r| self.new_folder(r, false))
+            .chain(settings)
+            .collect();
         lock(&self.folders).clone_from(&folders);
         // Before the folders start: what they tell reads the list again while this is set
         self.unreadable.store(false, Ordering::SeqCst);
@@ -638,11 +697,17 @@ impl Inner {
         }
     }
 
-    fn new_folder(&self, record: Record) -> Arc<Folder> {
+    fn new_folder(&self, record: Record, app_settings: bool) -> Arc<Folder> {
+        let remote = if app_settings {
+            LinkRemote::app_settings
+        } else {
+            LinkRemote::new
+        };
         Arc::new(Folder {
             id: record.id.clone(),
+            app_settings,
             record: Mutex::new(record),
-            remote: Arc::new(LinkRemote::new(self.options.server.clone())),
+            remote: Arc::new(remote(self.options.server.clone())),
             live: Arc::default(),
             runner: Mutex::new(None),
             interrupt: Mutex::default(),
@@ -650,8 +715,9 @@ impl Inner {
         })
     }
 
-    fn config(&self, id: &str, root: &Path) -> EngineConfig {
+    fn config(&self, id: &str, root: &Path, app_settings: bool) -> EngineConfig {
         let mut config = EngineConfig::new(id, root, self.store.state_db(id), &self.options.device);
+        config.app_settings = app_settings;
         config.quiet = self.options.quiet;
         config.gate = self.options.gate.clone();
         if self.options.system.as_ref().is_some_and(|system| !root.starts_with(system)) {
@@ -681,7 +747,7 @@ impl Inner {
             let record = lock(&folder.record);
             (record.root.clone(), record.ignore.clone())
         };
-        let mut config = self.config(&folder.id, &root);
+        let mut config = self.config(&folder.id, &root, folder.app_settings);
         config.ignore_here = ignore;
         match Engine::open(config, folder.remote.clone()) {
             Ok(engine) => *slot = Some(self.run(folder, engine)),
@@ -796,6 +862,10 @@ impl Inner {
     /// Stops a folder which was removed for all devices; its files stay. A folder which the server
     /// only does not know (another server, or one set back) is kept.
     fn check_removed(self: &Arc<Self>, folder: &Arc<Folder>) {
+        // 「アプリの設定」 stays; 「開始」 is offered again
+        if folder.app_settings {
+            return;
+        }
         let server = self.options.server.url();
         let (same, name) = {
             let record = lock(&folder.record);
@@ -870,7 +940,8 @@ impl Inner {
         });
         let record = lock(&folder.record).clone();
         let engine = engine.or_else(|| {
-            Engine::open(self.config(&record.id, &record.root), folder.remote.clone()).ok()
+            let config = self.config(&record.id, &record.root, folder.app_settings);
+            Engine::open(config, folder.remote.clone()).ok()
         });
         if let Some(Err(e)) = engine.map(Engine::remove) {
             crate::diag::warn(
@@ -952,6 +1023,11 @@ impl SyncHost {
                 let record = lock(&folder.record);
                 let live = lock(&folder.live);
                 let heard = lock(&folder.remote.heard);
+                let outdated = if folder.app_settings {
+                    outdated_apps(&record.root)
+                } else {
+                    Vec::new()
+                };
                 folder_view(
                     Parts {
                         record: &record,
@@ -959,6 +1035,8 @@ impl SyncHost {
                         heard: heard.folder.as_ref(),
                         unsupported: heard.unsupported,
                         watch_failed,
+                        app_settings: folder.app_settings,
+                        outdated,
                     },
                     &url,
                     self.inner.options.home.as_deref(),
@@ -1170,6 +1248,9 @@ impl SyncHost {
     /// 「同期を解除」: this device stops; the files stay here and on the server. A running cycle is waited for.
     pub fn remove(&self, id: &str) -> Result<JoinHandle<()>, String> {
         let folder = self.folder(id)?;
+        if folder.app_settings {
+            return Err(FIXED.into());
+        }
         {
             let mut record = lock(&folder.record);
             if record.removing {
@@ -1188,39 +1269,144 @@ impl SyncHost {
         Ok(thread::spawn(move || inner.finish_removal(&folder)))
     }
 
+    /// The other synchronisation tools which keep the apps' common folder, to be told before 「開始」.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn app_settings_tools(&self) -> Vec<&'static str> {
+        let works = self.inner.options.works.as_deref();
+        works.map_or_else(Vec::new, |works| {
+            detect::other_tools(works, &detect::onedrive_folders())
+        })
+    }
+
+    /// 「開始」 of 「アプリの設定」. Where another device has started it, this one takes the server's settings, and
+    /// its own which differ stay in the history. Also again, once what it synchronised with is gone.
+    #[cfg_attr(target_os = "android", allow(dead_code))]
+    pub fn start_app_settings(&self) -> Result<(), String> {
+        let _editing = lock(&self.inner.editing);
+        if self.inner.unreadable.load(Ordering::SeqCst) {
+            return Err(UNREADABLE.into());
+        }
+        self.check_access()?;
+        let root = self.inner.options.works.clone().ok_or(REFUSED_FOLDER)?;
+        let current = self.inner.all().into_iter().find(|f| f.app_settings);
+        if current.as_ref().is_some_and(|folder| !self.lost(folder)) {
+            return Err("追加済みです".into());
+        }
+        let remote = LinkRemote::app_settings(self.inner.options.server.clone());
+        let folders = remote.folders().map_err(|e| error_text(&e))?;
+        let info = match folders.into_iter().find(|f| f.path == app_settings::PATH) {
+            Some(info) => info,
+            None => {
+                let request = CreateFolder {
+                    path: app_settings::PATH.to_owned(),
+                    settings: FolderSettings {
+                        conflict: ConflictPolicy::Latest,
+                        ..FolderSettings::default()
+                    },
+                };
+                remote.create_folder(&request).map_err(|e| error_text(&e))?
+            }
+        };
+        if !usable_id(&info.id) {
+            return Err("サーバーのフォルダを使えません".into());
+        }
+        // What stopped is left only once the server answered
+        if let Some(folder) = current {
+            lock(&folder.record).removing = true;
+            self.inner.finish_removal(&folder);
+        }
+        fs::create_dir_all(&root).map_err(|_| "フォルダを作成できません")?;
+        // A marker of a record which was lost: nothing else synchronises this folder
+        if !Store::marker_is(&root, &info.id) {
+            let _ = fs::remove_file(root.join(names::MARKER_DIR).join("folder.json"));
+        }
+        self.inner.store.remove_state(&info.id)?;
+        let record = Record {
+            id: info.id.clone(),
+            path: app_settings::PATH.to_owned(),
+            root: root.clone(),
+            server: self.inner.options.server.url(),
+            paused: false,
+            removing: false,
+            reverting: false,
+            added_ms: now_ms(),
+            last_synced_ms: None,
+            ignore: Vec::new(),
+        };
+        let folder = self.inner.new_folder(record, true);
+        let config = self.inner.config(&info.id, &root, true);
+        let engine = Engine::add(config, folder.remote.clone())
+            .and_then(|mut engine| {
+                engine.set_join_choice(JoinChoice::Download)?;
+                Ok(engine)
+            })
+            .map_err(|e| {
+                if Store::marker_is(&root, &info.id) {
+                    let _ = fs::remove_file(root.join(names::MARKER_DIR).join("folder.json"));
+                }
+                engine_text(&e)
+            })?;
+        lock(&self.inner.folders).push(folder.clone());
+        if let Err(e) = self.inner.save() {
+            lock(&self.inner.folders).retain(|f| !Arc::ptr_eq(f, &folder));
+            let _ = engine.remove();
+            return Err(e);
+        }
+        lock(&folder.remote.heard).folder = Some(info);
+        let runner = self.inner.run(&folder, engine);
+        *lock(&folder.runner) = Some(runner);
+        self.inner.tick();
+        self.inner.changed();
+        Ok(())
+    }
+
+    /// Whether what a folder synchronised with is gone (the server's folder, or the marker here): it stays
+    /// stopped until it is started anew.
+    fn lost(&self, folder: &Folder) -> bool {
+        let url = self.inner.options.server.url();
+        let record = lock(&folder.record);
+        let live = lock(&folder.live);
+        let unsupported = lock(&folder.remote.heard).unsupported;
+        matches!(
+            state_of(&record, &live, unsupported, &url),
+            State::LocalMissing | State::RemoteMissing | State::ServerChanged
+        )
+    }
+
     /// Whether the server can synchronise, and every sync folder it has.
     pub fn server(&self) -> ServerView {
         let me = self.inner.options.server.device_id();
-        let mut view = ServerView {
-            state: "unset",
+        let (state, folders) = self.asked(LinkRemote::new(self.inner.options.server.clone()));
+        let app_settings = self.inner.options.works.as_ref().map(|_| {
+            let remote = LinkRemote::app_settings(self.inner.options.server.clone());
+            let (state, folders) = self.asked(remote);
+            AppSettingsServer {
+                state,
+                folder: folders.into_iter().find(|f| f.path == app_settings::PATH),
+            }
+        });
+        ServerView {
+            state,
             me,
-            folders: Vec::new(),
-        };
-        if self.inner.options.server.url().is_empty() {
-            return view;
+            folders,
+            app_settings,
         }
-        let remote = LinkRemote::new(self.inner.options.server.clone());
+    }
+
+    /// The folders one API of the server has, or why it did not say.
+    fn asked(&self, remote: LinkRemote) -> (&'static str, Vec<ServerFolder>) {
+        if self.inner.options.server.url().is_empty() {
+            return ("unset", Vec::new());
+        }
         match remote.folders() {
             Ok(folders) => {
                 self.hear(&folders);
-                view.state = "ok";
-                view.folders = folders
-                    .into_iter()
-                    .map(|f| ServerFolder {
-                        name: folder_name(&f.path).to_owned(),
-                        id: f.id,
-                        path: f.path,
-                        files: f.files,
-                        bytes: f.bytes,
-                        devices: f.devices,
-                    })
-                    .collect();
+                ("ok", folders.into_iter().map(ServerFolder::from).collect())
             }
-            Err(_) if lock(&remote.heard).unsupported => view.state = "unsupported",
-            Err(RemoteError::UpgradeRequired) => view.state = "update_required",
-            Err(_) => view.state = "offline",
+            Err(_) if lock(&remote.heard).unsupported => ("unsupported", Vec::new()),
+            Err(RemoteError::UpgradeRequired) => ("update_required", Vec::new()),
+            Err(_) => ("offline", Vec::new()),
         }
-        view
     }
 
     /// Keeps what was heard of this device's folders for [`SyncHost::view`].
@@ -1247,10 +1433,12 @@ impl SyncHost {
             .map_err(|e| error_text(&e))
     }
 
+    /// The paths of the share which are synchronised here.
     fn paths(&self) -> Vec<String> {
         self.inner
             .all()
             .iter()
+            .filter(|f| !f.app_settings)
             .map(|f| lock(&f.record).path.clone())
             .collect()
     }
@@ -1388,7 +1576,7 @@ impl SyncHost {
             }
         } else {
             let id = existing.as_ref().map_or("new", |f| f.id.as_str());
-            let mut config = self.inner.config(id, &root);
+            let mut config = self.inner.config(id, &root, false);
             config.ignore_here = chosen.here.clone();
             // With the list for all devices as it is going to be
             match &existing {
@@ -1525,7 +1713,7 @@ impl SyncHost {
             _ => info,
         };
         self.inner.store.remove_state(&info.id)?;
-        let folder = self.inner.new_folder(Record {
+        let record = Record {
             id: info.id.clone(),
             path: path.to_owned(),
             root: root.clone(),
@@ -1536,8 +1724,9 @@ impl SyncHost {
             added_ms: now_ms(),
             last_synced_ms: None,
             ignore: chosen.here.clone(),
-        });
-        let mut config = self.inner.config(&info.id, &root);
+        };
+        let folder = self.inner.new_folder(record, false);
+        let mut config = self.inner.config(&info.id, &root, false);
         config.ignore_here = chosen.here;
         let engine = Engine::add(config, folder.remote.clone())
             .and_then(|mut engine| {
@@ -1572,6 +1761,9 @@ impl SyncHost {
     /// The other devices stop when they hear of it.
     pub fn remove_all(&self, id: &str) -> Result<(), String> {
         let folder = self.folder(id)?;
+        if folder.app_settings {
+            return Err(FIXED.into());
+        }
         match folder.remote.delete_folder(id) {
             Ok(()) | Err(RemoteError::FolderNotFound) => {}
             Err(e) => return Err(error_text(&e)),
@@ -1706,6 +1898,9 @@ impl SyncHost {
         here: Option<Vec<String>>,
     ) -> Result<(), String> {
         let folder = self.folder(id)?;
+        if folder.app_settings {
+            return Err(FIXED.into());
+        }
         excludes_of(
             all.as_deref().unwrap_or_default(),
             here.as_deref().unwrap_or_default(),

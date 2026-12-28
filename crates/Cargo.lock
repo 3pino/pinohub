@@ -25,6 +25,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-paths"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.18.0#09e13e9ebef3d11160df9ba0f587b2fc7c157272"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "atomic-waker"
 version = "1.1.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -747,6 +757,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 name = "pinohub-sync-core"
 version = "0.3.20-beta.2"
 dependencies = [
+ "app-paths",
  "jiff",
  "libc",
  "notify",

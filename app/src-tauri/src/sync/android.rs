@@ -218,6 +218,7 @@ fn start(config: Config, bridge: Arc<Bridge>) {
         mounted: Some(Arc::new(move |path: &Path| storages.mounted(path))),
         after_sleep: false,
         system: Some(config.home.clone()),
+        works: None,
     });
     let told_file = config.dir.join(TOLD_FILE);
     let told = fs::read(&told_file)

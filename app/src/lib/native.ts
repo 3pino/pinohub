@@ -525,6 +525,10 @@ export const native = {
     here: string[],
   ) => syncCall<boolean>('sync_add', { root, path, ifEmpty, choice, all, here }),
   syncCancelAdd: () => syncCall<void>('sync_cancel_add'),
+  /** The other synchronisation tools which keep the apps' common folder. A PC only, as 「開始」 below. */
+  syncAppSettingsTools: () => syncCall<string[]>('sync_app_settings_tools'),
+  /** 「開始」 of 「アプリの設定」. */
+  syncAppSettingsStart: () => syncCall<void>('sync_app_settings_start'),
   /** The lists of what is not synchronised; `id` null: of a folder which is new. */
   syncExcludes: (id: string | null) => syncCall<ExcludeLists>('sync_excludes', { id }),
   /** How many files a folder of this device does not synchronise. */

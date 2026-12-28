@@ -58,6 +58,10 @@ export interface SyncFolder {
   lastSyncedMs: number | null;
   /** Local changes are not watched (they are synchronised at the interval). */
   watchFailed: boolean;
+  /** It is 「アプリの設定」, which has no folder of the share and stays. */
+  appSettings?: boolean;
+  /** Of it: the apps whose settings are not synchronised here as their version is an older one. */
+  outdated?: string[];
 }
 
 export interface SyncView {
@@ -182,6 +186,8 @@ export interface ServerView {
   /** This device's id. */
   me: string;
   folders: ServerFolder[];
+  /** 「アプリの設定」 of this user; `folder` null: no device has started it. Not there on Android. */
+  appSettings?: { state: ServerSyncState; folder: ServerFolder | null } | null;
 }
 
 /** A folder of this device: as the commands take it, and as it is shown. */
@@ -376,7 +382,18 @@ export const stopped = (state: SyncState) => STOPPED.includes(state);
 /** What runs now and is to be waited for. */
 export const working = (state: SyncState) => WORKING.includes(state);
 
-export const stateText = (state: SyncState) => STATE_TEXT[state] ?? state;
+export const stateText = (state: SyncState, appSettings = false) =>
+  appSettings && state === 'remote_missing' ? 'サーバーのフォルダが見つかりません' : (STATE_TEXT[state] ?? state);
+
+/** 「アプリの設定」 whose other side is gone, so that 「開始」 is taken again. */
+export const startsAgain = (folder: SyncFolder) =>
+  !!folder.appSettings && ['local_missing', 'remote_missing', 'server_changed'].includes(folder.state);
+
+const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnans' };
+
+/** 「Fixplor の更新が必要」; null: every app is synchronised. */
+export const outdatedText = (apps: string[] | undefined) =>
+  apps?.length ? `${apps.map((app) => APP_NAMES[app] ?? app).join('・')} の更新が必要` : null;
 
 export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
 
@@ -385,8 +402,10 @@ export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.state === 'removing') return { text: stateText('removing'), tone: 'muted' };
   if (WORKING.includes(folder.state)) return { text: stateText(folder.state), tone: 'busy' };
   if (folder.confirm) return { text: stateText('confirm'), tone: 'warn' };
-  if (stopped(folder.state)) return { text: stateText(folder.state), tone: 'warn' };
+  if (stopped(folder.state)) return { text: stateText(folder.state, folder.appSettings), tone: 'warn' };
   if (folder.conflicts > 0) return { text: `競合 ${folder.conflicts} 件`, tone: 'warn' };
+  const outdated = outdatedText(folder.outdated);
+  if (outdated && folder.state === 'up_to_date') return { text: outdated, tone: 'warn' };
   if (folder.state === 'syncing') {
     return { text: folder.transferred > 0 ? `同期中 ${folder.transferred} 件` : '同期中', tone: 'busy' };
   }
@@ -410,8 +429,8 @@ const SOURCE_TEXT: Record<Confirm['source'], string> = {
   share: '共有',
 };
 
-/** 「このデバイス → 共有　削除 240 件」 */
-export function confirmText(confirm: Confirm): string {
+/** 「このデバイス → 共有　削除 240 件」. 「アプリの設定」 goes to the server instead. */
+export function confirmText(confirm: Confirm, appSettings = false): string {
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
     confirm.changed > 0 ? `変更 ${confirm.changed} 件` : '',
@@ -419,7 +438,8 @@ export function confirmText(confirm: Confirm): string {
   ]
     .filter(Boolean)
     .join('・');
-  return [SOURCE_TEXT[confirm.source], counts].filter(Boolean).join('　');
+  const source = SOURCE_TEXT[confirm.source];
+  return [appSettings ? source.replace('共有', 'サーバー') : source, counts].filter(Boolean).join('　');
 }
 
 export const whoText = (who: Who) => who.device || '共有から';

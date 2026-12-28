@@ -8,6 +8,7 @@
 //! The engine has no notion of time: the host decides when to synchronise, with [`Runner`] or by
 //! itself. It does not depend on Tauri.
 
+mod app_settings;
 mod apply;
 mod db;
 mod engine;
@@ -23,6 +24,7 @@ mod scan;
 pub mod testing;
 mod transfer;
 
+pub use app_settings::outdated_apps;
 pub use engine::{
     check_new_root, preview, preview_listed, AddError, AffectedPath, Direction, Engine,
     EngineConfig, EngineError, Gate, Hold, Interrupt, JoinChoice, MassChange, Preview, Status,

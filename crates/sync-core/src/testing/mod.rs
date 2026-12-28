@@ -102,6 +102,15 @@ impl Rig {
 
     /// A device with an empty folder, added to the sync folder.
     pub fn device(&self, name: &str) -> Device {
+        self.add_device(name, false)
+    }
+
+    /// A device whose folder is the apps' common folder, synchronised as 「アプリの設定」.
+    pub fn app_settings_device(&self, name: &str) -> Device {
+        self.add_device(name, true)
+    }
+
+    fn add_device(&self, name: &str, app_settings: bool) -> Device {
         let root = self.scratch(name);
         let mut device = Device {
             name: name.to_owned(),
@@ -116,6 +125,7 @@ impl Rig {
             gate: Gate::default(),
             removable: false,
             media_store: false,
+            app_settings,
             engine: None,
         };
         let engine = Engine::add(device.config(), device.remote.clone()).expect("add the folder");
@@ -209,6 +219,7 @@ pub struct Device {
     pub gate: Gate,
     pub removable: bool,
     pub media_store: bool,
+    pub app_settings: bool,
     engine: Option<Engine>,
 }
 
@@ -256,6 +267,7 @@ impl Device {
         config.gate = self.gate.clone();
         config.removable = self.removable;
         config.media_store = self.media_store;
+        config.app_settings = self.app_settings;
         config
     }
 

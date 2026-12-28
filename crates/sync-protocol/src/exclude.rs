@@ -8,7 +8,7 @@ use std::fmt;
 
 use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
-use crate::{path, FolderSettings};
+use crate::{app_settings, path, FolderSettings};
 
 /// Never synchronised, and not part of any list.
 const FIXED: &[&str] = &[path::MARKER_DIR];
@@ -64,6 +64,8 @@ pub struct Excludes {
     fixed: Gitignore,
     list: Gitignore,
     here: Option<Gitignore>,
+    /// 「アプリの設定」 ([`app_settings`]): the apps which are left out of it.
+    app_settings: Option<Vec<String>>,
 }
 
 /// `plain`: whether a line is matched without case.
@@ -88,7 +90,19 @@ impl Excludes {
             fixed: build(FIXED, |_| true)?,
             list: build(list, |line| DEFAULT_EXCLUDES.contains(&line))?,
             here: None,
+            app_settings: None,
         })
+    }
+
+    /// 「アプリの設定」: only what [`app_settings`] lists, without the apps of `skip`. No list of the
+    /// folder or of a device changes it.
+    pub fn app_settings<S: AsRef<str>>(skip: &[S]) -> Self {
+        Self {
+            fixed: Gitignore::empty(),
+            list: Gitignore::empty(),
+            here: None,
+            app_settings: Some(skip.iter().map(|s| s.as_ref().to_owned()).collect()),
+        }
     }
 
     /// With what one device leaves out too.
@@ -109,6 +123,10 @@ impl Excludes {
     }
 
     fn matches(&self, path: &str, is_dir: bool) -> bool {
+        if let Some(skip) = &self.app_settings {
+            let app = path.split('/').next().unwrap_or_default();
+            return !app_settings::allowed(path, is_dir) || skip.iter().any(|s| s == app);
+        }
         [Some(&self.fixed), Some(&self.list), self.here.as_ref()]
             .into_iter()
             .flatten()

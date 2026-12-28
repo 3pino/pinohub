@@ -126,7 +126,8 @@
         </article>
       {/each}
     </div>
-    {#if detail.current}
+    <!-- A copy of an app's settings would be read by nothing -->
+    {#if detail.current && !folder.appSettings}
       <div class="both">
         <Button busy={busy === 'both'} disabled={busy !== null} onclick={() => choose('both', '両方を残しました')}>両方を残す</Button>
       </div>

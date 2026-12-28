@@ -18,12 +18,16 @@
   /** The button which was pressed and works. */
   let busy = $state<'apply' | 'revert' | null>(null);
 
+  /** Where the other side is: 「アプリの設定」 is in no folder of the share. */
+  const side = $derived(folder.appSettings ? 'サーバー' : '共有');
+
   /** What 「元に戻す」 replaces, said before it does. */
-  const REPLACED: Record<Confirm['source'], string> = {
-    this: 'このデバイスのファイルは前の内容になります。',
-    server: 'このデバイスの内容が、他のデバイスにも反映されます。',
-    share: '共有のファイルは前の内容になります。',
-  };
+  const replaced = (source: Confirm['source']) =>
+    ({
+      this: 'このデバイスのファイルは前の内容になります。',
+      server: 'このデバイスの内容が、他のデバイスにも反映されます。',
+      share: `${side}のファイルは前の内容になります。`,
+    })[source];
 
   async function run(button: 'apply' | 'revert', task: () => Promise<unknown>) {
     busy = button;
@@ -51,8 +55,8 @@
     return {
       title: changed > 0 ? `変更 ${changed} 件を元に戻しますか？` : '元に戻しますか？',
       body: [
-        changed > 0 ? REPLACED[confirm.source] : '',
-        added > 0 ? `追加の ${added} 件は、共有から削除します。履歴から戻せます。` : '',
+        changed > 0 ? replaced(confirm.source) : '',
+        added > 0 ? `追加の ${added} 件は、${side}から削除します。履歴から戻せます。` : '',
       ].join(''),
       okLabel: '元に戻す',
     };
@@ -76,7 +80,7 @@
       <span class="warn-icon"><CircleAlert size={20} /></span>
       <div class="info">
         <div class="selectable">{folder.name}</div>
-        <div class="detail">{confirmText(folder.confirm)}</div>
+        <div class="detail">{confirmText(folder.confirm, folder.appSettings)}</div>
         {#if folder.confirm.rolledBack}<div class="detail">サーバーが以前の状態に戻っています</div>{/if}
       </div>
       <!-- The one on the right loses nothing on other devices -->

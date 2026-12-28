@@ -9,10 +9,11 @@
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import { errorText } from '../../lib/errors';
   import { hub } from '../../lib/hub.svelte';
-  import { native } from '../../lib/native';
+  import { isAndroid, native } from '../../lib/native';
   import type { ServerSyncState } from '../../lib/sync';
   import { sync } from '../../lib/syncState.svelte';
   import { ui } from '../../lib/ui.svelte';
+  import SyncAppSettings from './SyncAppSettings.svelte';
   import SyncCard from './SyncCard.svelte';
   import SyncConfirm from './SyncConfirm.svelte';
   import SyncConflict from './SyncConflict.svelte';
@@ -32,6 +33,9 @@
   const ASK_EVERY = 30_000;
 
   const folders = $derived(sync.view?.folders ?? []);
+  /** 「アプリの設定」 of this device, first in the list; the others are folders of the share. */
+  const appSettings = $derived(folders.find((f) => f.appSettings) ?? null);
+  const shared = $derived(folders.filter((f) => !f.appSettings));
   const waiting = $derived(folders.filter((f) => f.confirm));
   const server = $derived(sync.server?.state ?? null);
   /** The folders of other devices which this one does not have. */
@@ -185,7 +189,13 @@
 
       <Section title="フォルダ">
         <div class="cards">
-          {#each folders as f (f.id)}
+          <!-- A PC only: Android has no common folder of the apps to synchronise yet -->
+          {#if appSettings}
+            <SyncCard folder={appSettings} remote={sync.server?.appSettings?.folder ?? null} />
+          {:else if !isAndroid}
+            <SyncAppSettings />
+          {/if}
+          {#each shared as f (f.id)}
             <SyncCard folder={f} remote={sync.server?.folders.find((s) => s.id === f.id) ?? null} />
           {/each}
           {#each others as remote (remote.id)}
@@ -194,7 +204,7 @@
         </div>
         {#if sync.view.unreadable}
           <p class="error-text">同期の設定を読み込めません</p>
-        {:else if folders.length === 0 && others.length === 0 && server !== null}
+        {:else if shared.length === 0 && others.length === 0 && server !== null}
           <p class="empty">同期フォルダはありません</p>
         {/if}
         <div>
