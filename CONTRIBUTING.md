@@ -1,17 +1,17 @@
 # 開発の手引き
 
-最終更新: v0.3.20-beta.7
+最終更新: v0.3.21
 
 Pinohub の開発・リリースの手順です。利用の説明は [README.md](README.md)、tailnet とプロキシの仕組みは [development/tunnel.md](development/tunnel.md) にあります。
 
 ## 構成
 
 - `app`: Tauri + Svelte の画面。見た目は [@3pino/design-system](https://github.com/3pino/design-system)・[ui-kit-web](https://github.com/3pino/ui-kit-web)・[app-kit-web](https://github.com/3pino/app-kit-web)（Disnans・Offsave と同じ）。色相は 170（`app/src/app.css`）。アイコンはリポジトリ直下の `icon.svg`（ui-kit-web の `pinohub-logo` と同じ線画）から `npm run icons`。
-- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`copy`（コピーの自動送信。[development/push.md](development/push.md#android-でコピーしたものcopy)）、`link`（アプリがサーバーを尋ねるインターフェース。[development/link.md](development/link.md)）、`permissions`（権限の不足の通知。[development/permissions.md](development/permissions.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
+- `app/src-tauri/plugins/hub`: Android の常駐サービス（Kotlin）。`tunnel`（tailnet とプロキシ。neptuel から）、`installer`（Shizuku でのインストール。[development/installer.md](development/installer.md)）、`push`（3pino Works Server からの配達とクリップ。[development/push.md](development/push.md)）、`copy`（コピーの自動送信。[development/push.md](development/push.md#android-でコピーしたものcopy)）、`link`（アプリがサーバーを尋ねるインターフェース。[development/link.md](development/link.md)）、`permissions`（権限の不足の通知。[development/permissions.md](development/permissions.md)）。どれも同じサービスの中（フォアグラウンドサービスを 1 つにするため）。`sync`（フォルダの同期。[development/sync.md](development/sync.md#android-の-pinohub)）は別のプロセス（`:sync`）。画面は別のプロセス（`:ui`）で、`core`（`CoreProvider`）を通してこれらに頼む（[development/tunnel.md](development/tunnel.md#プロセス)）。
 - `crates/cli`: PC の `3pino-works` コマンド（[docs/dev-cli.md](docs/dev-cli.md)）。`scripts/prepare-cli.mjs` がビルドして、deb・NSIS に同梱する（Tauri の `externalBin`）。
-- `crates/sync-protocol`・`crates/sync-core`: Pinohub Sync（フォルダの同期）のサーバーと共通の型と、デバイスのエンジン。アプリからはまだ使わない。[development/sync.md](development/sync.md)。
+- `crates/sync-protocol`・`crates/sync-core`: Pinohub Sync（フォルダの同期）のサーバーと共通の型と、デバイスのエンジン。アプリの側は `app/src-tauri/src/sync` と `app/src/components/sync`。[development/sync.md](development/sync.md)。
 - `development`: 開発者向けの設計の文書。[サーバー連携の分担と決めたこと](development/server-link.md)、[保存するファイルの置き場所と移行](development/data.md)、[診断ログ](development/diagnostics.md)（ログの書き方と秘密の扱い）。
-- `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
+- `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows と Linux の KDE Plasma。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
 - `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[development/tunnel.md](development/tunnel.md#pc)。
 - `core`: コア（Android の `libbox.aar`・PC の `pinohub-core-*`）のビルド。[development/tunnel.md](development/tunnel.md#コアlibboxaar)。
 - 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（Offsave と同じ）。

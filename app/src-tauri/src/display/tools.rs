@@ -1,6 +1,6 @@
 //! The programs the display uses, taken at the first use: adb (Google's platform-tools) and, on Windows, ffmpeg
 //! (BtbN's builds). They are not in the installer: ffmpeg alone is about 90 MB. Each is checked and put in
-//! `~/.3pino-works/pinohub/tools/display/` (development/data.md).
+//! `~/.3pino-works/pinohub/app/tools/display/` (development/data.md).
 //!
 //! - adb: Google's download has no checksum to check against, so it is taken over HTTPS from Google as it is.
 //! - ffmpeg: the release's `checksums.sha256` names the archive's SHA-256, which is checked.

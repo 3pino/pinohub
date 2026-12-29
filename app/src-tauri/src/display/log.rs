@@ -1,5 +1,5 @@
 //! A short record of what the display does, for when it does not do what it should:
-//! `~/.3pino-works/pinohub/logs/display.log` (development/data.md). When the file passes 200 KB it becomes
+//! `~/.3pino-works/pinohub/app/logs/display.log` (development/data.md). When the file passes 200 KB it becomes
 //! `display.prev.log` (the one before is dropped).
 
 use std::io::Write;
