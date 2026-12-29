@@ -10,9 +10,7 @@ Windows では、インストーラーが PATH に追加する `3pino-works.exe`
 
 ## 対象アプリ
 
-`pinohub`・`disnans`
-
-`fixplor`・`offsave`・`kakiume` は、対応する版が未公開のため「起動していないか、対応していない版です」を返します。
+`pinohub`・`disnans`・`fixplor`・`offsave`・`kakiume`（Kakiume ツール）
 
 ## コマンド
 
