@@ -99,7 +99,7 @@
     description={diagnosisText}
     icon={Monitor}
     busy={diagnosing}
-    class={diagnosis === 'error' ? 'connection-failed check-bad' : ''}
+    class="screen-diagnosis {diagnosis === 'error' ? 'connection-failed check-bad' : ''}"
   >
     {#snippet control()}
       <Button onclick={diagnose}>{diagnosing ? '中止' : '開始'}</Button>
@@ -143,6 +143,10 @@
 />
 
 <style>
+  /* 診断中の loader は、アイコンと入れ替わるので、直後から出す（200ms の遅れの間、アイコンの場所を空けない） */
+  :global(.screen-diagnosis) {
+    --loader-delay: 0ms;
+  }
   :global(.connection-failed .setting-row-description) {
     color: var(--danger);
   }

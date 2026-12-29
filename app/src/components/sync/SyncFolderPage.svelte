@@ -248,11 +248,12 @@
 </Page>
 
 <style>
-  /* 選ぶまでの間も、切り替えのボタンと同じ高さ */
+  /* 選ぶまでの間も、切り替えのボタンと同じ高さ。loader は開いた直後から出す（200ms の遅れは使わない） */
   .policy-loading {
     display: flex;
     align-items: center;
     min-height: calc(32px + 2 * var(--space-2));
+    --loader-delay: 0ms;
   }
   .muted {
     color: var(--text-muted);
