@@ -98,6 +98,7 @@
     name="拡張画面の診断"
     description={diagnosisText}
     icon={Monitor}
+    busy={diagnosing}
     class={diagnosis === 'error' ? 'connection-failed check-bad' : ''}
   >
     {#snippet control()}
