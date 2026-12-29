@@ -26,6 +26,6 @@ internal val CATALOG_ENTRIES = listOf(
     Catalog.Entry(
         "widfull", "Widfull", "dev.widfull.app", "3pino/widfull",
         "702ec5db7b391964865458e3456b9b87348e3c33a499aafd2ac21a1680085d37",
-        "ロック画面・通知・ランチャーのカスタム (Android)",
+        "ロック画面のカスタム (Android)",
     ),
 )
