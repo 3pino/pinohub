@@ -7,7 +7,6 @@
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
-  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import StatusLine from '@3pino/ui-kit-web/StatusLine.svelte';
   import { errorText } from '../../lib/errors';
   import { native } from '../../lib/native';
@@ -109,7 +108,7 @@
       <StatusLine kind="warn" icon={TriangleAlert}>{check.tools.join('、')} が同期しているフォルダです</StatusLine>
     {/if}
   {:else if !error}
-    <Loader center label="確認中" />
+    <StatusLine busy>確認中</StatusLine>
   {/if}
 </Page>
 
