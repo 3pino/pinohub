@@ -9,6 +9,7 @@
   import Smartphone from '@lucide/svelte/icons/smartphone';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Divider from '@3pino/ui-kit-web/Divider.svelte';
+  import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import SegmentedButton from '@3pino/ui-kit-web/SegmentedButton.svelte';
@@ -201,7 +202,7 @@
     <SettingRow name="競合したとき" description="全デバイス共通">
       {#snippet control()}
         {#if folder.policy === null}
-          <span class="muted">確認中</span>
+          <span class="policy-loading"><Loader label="確認中" /></span>
         {:else}
           <SegmentedButton
             label="競合したとき"
@@ -247,6 +248,12 @@
 </Page>
 
 <style>
+  /* 選ぶまでの間も、切り替えのボタンと同じ高さ */
+  .policy-loading {
+    display: flex;
+    align-items: center;
+    min-height: calc(32px + 2 * var(--space-2));
+  }
   .muted {
     color: var(--text-muted);
     font-size: var(--fs-sm);
