@@ -64,8 +64,15 @@ fn answer(request: &Request) -> Response {
             json!({ "view": view(), "server": with.then(server) })
         }
         Request::Check { path, .. } => check(u64::from(path == "differs")),
-        Request::Add { .. } => json!(true),
+        Request::Add { .. } | Request::Revert { .. } => json!(true),
         Request::Remove { .. } | Request::SetPaused { .. } => Value::Null,
+        // One cycle which left a file over: the next listing says it is done
+        Request::Now { .. } => {
+            let mut view = view();
+            view["folders"][1]["state"] = json!("syncing");
+            view
+        }
+        Request::Affected { .. } => json!([{ "path": "a.md", "deleted": true }]),
         Request::Change { .. } => json!({
             "change": {
                 "id": "c1", "kind": "sync", "device": "cucum", "thisDevice": true, "atMs": 0,
@@ -299,6 +306,39 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
     let (code, _, err) = test.run(&["add", "/no/such/folder"], None).await;
     assert_eq!(code, 1, "{err}");
     assert!(test.taken().is_empty());
+}
+
+#[tokio::test]
+async fn now_answers_when_nothing_is_left_over() {
+    let test = setup();
+    let _server = test.serve();
+
+    let (code, out, err) = test.run(&["now", "docs"], None).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.starts_with("docs: 最新"), "{out}");
+    assert!(matches!(test.taken().as_slice(), [Request::Now { .. }]));
+
+    // A change which waits for a person is not synchronised
+    let (code, out, _) = test.run(&["now"], None).await;
+    assert_eq!(code, 1, "{out}");
+}
+
+#[tokio::test]
+async fn bringing_back_deleted_files_only_is_not_asked() {
+    let test = setup();
+    let _server = test.serve();
+
+    let (code, out, err) = test.run(&["confirm", "notes", "undo"], None).await;
+    assert_eq!(code, 0, "{err}");
+    assert!(out.ends_with("元に戻しました\n"), "{out}");
+    assert!(matches!(
+        test.taken().as_slice(),
+        [Request::Affected { .. }, Request::Revert { id, token }] if id == "f1" && token == "t1"
+    ));
+
+    let (code, _, err) = test.run(&["confirm", "notes", "apply"], None).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(err.contains("--yes"), "{err}");
 }
 
 #[tokio::test]

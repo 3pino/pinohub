@@ -12,6 +12,7 @@ mod tests;
 use std::fs;
 use std::io::{self, BufRead, Write};
 use std::path::{Component, Path, PathBuf};
+use std::time::Duration;
 
 use pinohub_sync_ipc::protocol::api::{Choice, RevertMode, RevertResponse};
 use pinohub_sync_ipc::protocol::exclude::conditions::{self, Condition};
@@ -49,6 +50,10 @@ const NOT_SYNCED: [&str; 10] = [
 ];
 /// The states of 「アプリの設定」 from which it is started again.
 const LOST: [&str; 3] = ["local_missing", "remote_missing", "server_changed"];
+/// The states of a folder of which something is still to be done.
+const WORKING: [&str; 2] = ["syncing", "reverting"];
+/// How often `now` looks whether that is done.
+const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 enum Error {
@@ -442,23 +447,21 @@ impl Session<'_> {
             }
         };
         let Some(folder) = local(&listed.view, name)? else {
-            let remote = match of_server(None).filter(|_| app_settings) {
-                Some(remote) => Some(remote),
-                None => pick(others(&listed), name, |f| (&f.name, &f.path))?,
-            };
-            let Some(remote) = remote else {
+            if app_settings {
+                // It is always in the list: also before any device has started it
+                let raw = &value["server"]["appSettings"]["folder"];
+                self.print(&json!({ "folder": null, "server": raw }))?;
+                self.say("アプリの設定: このデバイスに未追加")?;
+                return match of_server(None) {
+                    Some(remote) => self.say_devices(&remote.devices, me),
+                    None => Ok(()),
+                };
+            }
+            let Some(remote) = pick(others(&listed), name, |f| (&f.name, &f.path))? else {
                 return failed(format!("フォルダがありません: {}", shown(name)));
             };
-            let raw = &value["server"];
-            let raw = if app_settings {
-                raw["appSettings"]["folder"].clone()
-            } else {
-                let mut folders = raw["folders"].as_array().into_iter().flatten();
-                folders
-                    .find(|f| f["id"] == remote.id.as_str())
-                    .cloned()
-                    .unwrap_or_default()
-            };
+            let mut folders = value["server"]["folders"].as_array().into_iter().flatten();
+            let raw = folders.find(|f| f["id"] == remote.id.as_str());
             self.print(&json!({ "folder": null, "server": raw }))?;
             self.say_all(text::remote_folder(remote))?;
             self.say(format!(
@@ -737,16 +740,27 @@ impl Session<'_> {
             Some(name) => Some(self.folder(name).await?.id),
             None => None,
         };
-        let value = self.call(Request::Now { id: id.clone() }).await?;
-        let view: View = parsed(&value)?;
+        let asked = |folder: &&Folder| id.as_ref().is_none_or(|id| *id == folder.id);
+        let mut value = self.call(Request::Now { id: id.clone() }).await?;
+        // The app answers after one cycle. A file which was just written waits for the next: looked at until
+        // nothing is left over.
+        let view = loop {
+            let view: View = parsed(&value)?;
+            let working = view
+                .folders
+                .iter()
+                .filter(asked)
+                .any(|f| !f.paused && WORKING.contains(&f.state.as_str()));
+            if !working {
+                break view;
+            }
+            tokio::time::sleep(LOOK_AGAIN).await;
+            value = self.call(Request::List { server: false }).await?["view"].take();
+        };
         self.print(&value)?;
-        let asked = view
-            .folders
-            .iter()
-            .filter(|f| id.as_ref().is_none_or(|id| *id == f.id));
         let mut synced = true;
         let mut any = false;
-        for folder in asked {
+        for folder in view.folders.iter().filter(asked) {
             self.say_all(text::folder(folder))?;
             synced &= folder.paused || !NOT_SYNCED.contains(&folder.state.as_str());
             any = true;
@@ -875,32 +889,35 @@ impl Session<'_> {
                 self.done("反映を開始しました")
             }
             Some(ConfirmAction::Undo) => {
-                let side = if folder.app_settings {
-                    "サーバー"
-                } else {
-                    "共有"
-                };
-                if waiting.changed > 0 {
-                    self.say(match waiting.source.as_str() {
-                        "this" => "このデバイスのファイルは前の内容になります。".to_owned(),
-                        "server" => {
-                            "このデバイスの内容が、他のデバイスにも反映されます。".to_owned()
-                        }
-                        _ => format!("{side}のファイルは前の内容になります。"),
-                    })?;
+                // As on the screen: bringing back deleted files only takes nothing away, and is not asked
+                if waiting.changed > 0 || waiting.added > 0 {
+                    let side = if folder.app_settings {
+                        "サーバー"
+                    } else {
+                        "共有"
+                    };
+                    if waiting.changed > 0 {
+                        self.say(match waiting.source.as_str() {
+                            "this" => "このデバイスのファイルは前の内容になります。".into(),
+                            "server" => {
+                                "このデバイスの内容が、他のデバイスにも反映されます。".into()
+                            }
+                            _ => format!("{side}のファイルは前の内容になります。"),
+                        })?;
+                    }
+                    if waiting.added > 0 {
+                        self.say(format!(
+                            "追加の {} 件は、{side}から削除します。履歴から戻せます。",
+                            waiting.added
+                        ))?;
+                    }
+                    let question = if waiting.changed > 0 {
+                        format!("変更 {} 件を元に戻しますか？", waiting.changed)
+                    } else {
+                        "元に戻しますか？".into()
+                    };
+                    self.ask(&question, yes, preview)?;
                 }
-                if waiting.added > 0 {
-                    self.say(format!(
-                        "追加の {} 件は、{side}から削除します。履歴から戻せます。",
-                        waiting.added
-                    ))?;
-                }
-                let question = if waiting.changed > 0 {
-                    format!("変更 {} 件を元に戻しますか？", waiting.changed)
-                } else {
-                    "元に戻しますか？".to_owned()
-                };
-                self.ask(&question, yes, preview)?;
                 let complete: bool = self.get(Request::Revert { id, token }).await?;
                 self.done(if complete {
                     "元に戻しました"

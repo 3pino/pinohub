@@ -47,7 +47,7 @@ Pinohub Sync の画面の操作を、ターミナルから行います。起動�
 
 ## 確認
 
-`add`・`download`・`app-settings`・`remove`・`confirm` の `apply` と `undo`・`undo`・`rollback` は、内容を表示して `[y/N]` で確認します。`--yes` を付けると、確認せずに実行します。
+`add`・`download`・`app-settings`・`remove`・`confirm` の `apply` と `undo`・`undo`・`rollback` は、内容を表示して `[y/N]` で確認します。`--yes` を付けると、確認せずに実行します。削除したファイルを戻すのみの `confirm` の `undo` は、確認しません。
 
 入力できない場合（スクリプト、AI、`--json`）は、内容を表示して、何もせずに終了します。実行するには `--yes` を付けます。
 
