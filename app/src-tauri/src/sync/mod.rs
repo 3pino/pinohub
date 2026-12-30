@@ -1,8 +1,10 @@
 //! Pinohub Sync (development/sync.md): folders of this device kept the same as folders of the server's share. The
 //! engine is `pinohub-sync-core`; `host` runs one for each folder. `pc` joins it to the app of a PC (the screen's
-//! commands and event, the tray, notifications, the connection to the server and its pushes), `android` to the core's
-//! process of an Android device.
+//! commands and event, the tray, notifications, the connection to the server and its pushes) and `cli` to
+//! `3pino-works sync`, `android` to the core's process of an Android device.
 
+#[cfg(any(windows, target_os = "linux"))]
+mod cli;
 mod detect;
 mod host;
 mod news;

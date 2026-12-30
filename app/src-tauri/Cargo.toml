@@ -42,6 +42,8 @@ tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0"
 tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
 # Pinohub Sync のデバイスのエンジン（src/sync、development/sync.md）
 pinohub-sync-core = { path = "../../crates/sync-core" }
+# What `3pino-works sync` asks (src/sync/cli.rs)
+pinohub-sync-ipc = { path = "../../crates/sync-ipc" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls。socks: コアのプロキシ（tailnet）経由でサーバーにつなぐ。blocking: 同期のエンジン（別スレッド）

@@ -5,6 +5,10 @@ use dev_ipc::{
     MIN_EVAL_TIMEOUT_MS,
 };
 
+use std::path::PathBuf;
+
+use crate::sync::args::SyncArgs;
+
 /// Pinohub のコマンドラインクライアント。
 #[derive(Debug, Parser)]
 #[command(name = "3pino-works", version, about, arg_required_else_help = true)]
@@ -17,6 +21,8 @@ pub struct Cli {
 pub enum Command {
     /// 起動中のデスクトップ版アプリを操作する（開発者向け）。
     Dev(DevArgs),
+    /// Pinohub Sync の同期フォルダを操作する。
+    Sync(SyncArgs),
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -70,22 +76,13 @@ pub enum DevAction {
     Dom(DomArgs),
     /// JavaScript を実行する。
     Eval(EvalArgs),
-    /// Pinohub Sync の同期の状態を表示する（Pinohub のみ）。
-    Sync(SyncArgs),
-}
-
-#[derive(Debug, Args)]
-pub struct SyncArgs {
-    /// JSON で出力する。
-    #[arg(long)]
-    pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct ScreenshotArgs {
     /// 保存先。省略時は <アプリ>-日時.png。
     #[arg(value_name = "PATH", value_parser = non_empty_path)]
-    pub path: Option<std::path::PathBuf>,
+    pub path: Option<PathBuf>,
 
     /// JSON で出力する。
     #[arg(long)]
@@ -172,7 +169,7 @@ pub struct EvalArgs {
     pub json: bool,
 }
 
-fn non_empty(value: &str) -> Result<String, String> {
+pub(crate) fn non_empty(value: &str) -> Result<String, String> {
     if value.trim().is_empty() {
         Err("空です".to_owned())
     } else {
@@ -180,8 +177,8 @@ fn non_empty(value: &str) -> Result<String, String> {
     }
 }
 
-fn non_empty_path(value: &str) -> Result<std::path::PathBuf, String> {
-    non_empty(value).map(std::path::PathBuf::from)
+pub(crate) fn non_empty_path(value: &str) -> Result<PathBuf, String> {
+    non_empty(value).map(PathBuf::from)
 }
 
 impl DomArgs {
@@ -239,6 +236,7 @@ mod tests {
         let args = ["3pino-works", "dev"].iter().chain(args);
         Cli::try_parse_from(args).map(|cli| match cli.command {
             Command::Dev(dev) => dev,
+            Command::Sync(sync) => panic!("not dev: {sync:?}"),
         })
     }
 
@@ -355,13 +353,6 @@ mod tests {
                 }) if e.code == "1 === 1" && e.json && e.timeout_ms == 5000
             ));
         }
-        assert!(matches!(
-            dev(&["pinohub", "sync", "--json"]),
-            Ok(DevArgs {
-                action: DevAction::Sync(SyncArgs { json: true }),
-                ..
-            })
-        ));
         for code in ["-1", "-", "code=1"] {
             assert!(matches!(
                 dev(&["pinohub", "eval", code]),

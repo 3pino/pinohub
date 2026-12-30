@@ -1,5 +1,5 @@
 //! Pinohub Sync on a PC (development/sync.md, 「PC の Pinohub」): joins `host` to the app: the screen's commands and
-//! event, the tray, notifications, the connection to the server and its pushes.
+//! event, the tray, notifications, the connection to the server and its pushes, and `3pino-works sync` (`cli`).
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -9,7 +9,6 @@ use pinohub_sync_core::protocol::api::{Choice, RevertMode, RevertResponse};
 use pinohub_sync_core::protocol::{path as names, ConflictPolicy, ShareEntry};
 use pinohub_sync_core::{Gate, JoinChoice};
 use reqwest::blocking::Client;
-use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager, State};
 use tauri_kit::app_paths;
 
@@ -21,15 +20,13 @@ use super::host::{
 use super::news::Told;
 use super::remote::{lock, Clients, Server};
 use super::view::{ProblemView, SyncView};
-use super::{Picked, Place};
+use super::{cli, Picked, Place};
 use crate::device_name;
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
 
 /// The event the screen hears when something of the sync changed: it reads `sync_status` again.
 pub(crate) const EVENT: &str = "pinohub://sync";
-/// What the developer CLI reads (`3pino-works dev pinohub sync`): the view, as the screen has it.
-const STATUS_FILE: &str = "status.json";
 /// How long after the screen was told that an update is about to replace Pinohub the sync goes on again, when
 /// Pinohub did not end.
 const UPDATE_GRACE: Duration = Duration::from_secs(90);
@@ -60,21 +57,11 @@ impl Server for LinkServer {
     }
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-struct StatusFile<'a> {
-    version: &'static str,
-    updated_ms: u128,
-    #[serde(flatten)]
-    view: &'a SyncView,
-}
-
 pub(crate) struct SyncApp {
     app: AppHandle,
     host: SyncHost,
-    dir: PathBuf,
-    /// What the user was told, and the view last written for the CLI.
-    told: Mutex<(Told, Option<SyncView>)>,
+    /// What the user was told.
+    told: Mutex<Told>,
     picked: Picked,
 }
 
@@ -98,17 +85,11 @@ impl SyncApp {
         let view = self.host.view();
         let _ = self.app.emit(EVENT, ());
         crate::tray::set_sync_attention(&self.app, view.attention);
-        for body in told.0.news(&view) {
+        for body in told.news(&view) {
             self.notify(body);
         }
         for folder in self.host.take_removed() {
             self.notify(format!("{folder}: 全デバイスで解除されました"));
-        }
-        // Nothing is written for a PC which has never had a sync folder
-        let nothing_yet = view.folders.is_empty() && told.1.is_none();
-        if !nothing_yet && told.1.as_ref() != Some(&view) {
-            self.write_status(&view);
-            told.1 = Some(view);
         }
     }
 
@@ -128,22 +109,6 @@ impl SyncApp {
             }
         });
     }
-
-    fn write_status(&self, view: &SyncView) {
-        let file = StatusFile {
-            version: env!("CARGO_PKG_VERSION"),
-            updated_ms: std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .map_or(0, |d| d.as_millis()),
-            view,
-        };
-        let written = serde_json::to_vec_pretty(&file)
-            .map_err(std::io::Error::from)
-            .and_then(|bytes| app_paths::fs::atomic_write(&self.dir.join(STATUS_FILE), &bytes));
-        if let Err(e) = written {
-            crate::diag::warn_change("sync", &format!("cannot write the status: {}", e.kind()));
-        }
-    }
 }
 
 /// Starts the folders (a sync at start). Nothing runs while there is none.
@@ -157,7 +122,7 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
     let private = private_dirs(&layout, home.as_deref());
     let handle = app.clone();
     let host = SyncHost::start(Options {
-        dir: dir.clone(),
+        dir,
         server: Arc::new(LinkServer {
             link: link.clone(),
             clients: Clients::default(),
@@ -185,10 +150,10 @@ pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
     app.manage(SyncApp {
         app: app.clone(),
         host: host.clone(),
-        dir,
         told: Mutex::default(),
         picked: Picked::default(),
     });
+    cli::listen(host.clone());
     follow_name(host.clone());
     follow(app.clone(), link.clone(), host);
 }
