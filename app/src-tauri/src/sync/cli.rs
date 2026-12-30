@@ -333,8 +333,8 @@ mod tests {
                 "android: videos/",
                 "this:",
                 "  big/",
-                "  more/",
                 "android: photos/",
+                "this: more/",
                 "*.log",
             ])
         );
