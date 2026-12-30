@@ -10,7 +10,7 @@ mod text;
 mod tests;
 
 use std::fs;
-use std::io::{self, BufRead, Read, Write};
+use std::io::{self, BufRead, Write};
 use std::path::{Component, Path, PathBuf};
 
 use pinohub_sync_ipc::protocol::api::{Choice, RevertMode, RevertResponse};

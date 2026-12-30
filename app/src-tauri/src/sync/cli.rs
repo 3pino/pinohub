@@ -165,7 +165,7 @@ struct Checked {
     here: Vec<String>,
 }
 
-fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
+pub(super) fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
     match request {
         Request::List { server } => {
             // Asked first: the view then has what the server says of the folders

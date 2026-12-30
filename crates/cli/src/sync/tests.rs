@@ -73,7 +73,7 @@ fn answer(request: &Request) -> Response {
                 "path": "memo.md", "files": 3, "targetMs": null, "gapAfter": false,
             },
             "files": [{ "path": "sub/new.md", "action": "added",
-                "after": { "hash": "h", "size": 3, "modifiedMs": 0 } }],
+                "after": { "hash": "h", "size": 3, "executable": false, "modifiedMs": 0 } }],
             "next": null,
         }),
         Request::TakeBack { .. } => json!({
