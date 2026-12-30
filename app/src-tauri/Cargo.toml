@@ -32,6 +32,9 @@ serde_json = "1"
 # The diagnostic log (development/diagnostics.md): records, redacts, builds the report, saves, shares and sends it
 tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 
+# The theme shared by the apps (works' docs/themes.md)
+tauri-plugin-theme = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
+
 # 共通の定型（単一インスタンス・更新の登録・デバイスの事実・開発者ツール・サインアウト中にプロセスを起動しない仕組み）。https://github.com/3pino/tauri-kit
 tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 
