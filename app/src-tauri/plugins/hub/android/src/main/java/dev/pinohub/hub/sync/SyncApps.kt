@@ -23,7 +23,8 @@ internal object SyncApps {
             version(app.pkg)?.let { Catalog.compareVersions(it, app.since) < 0 } == true
         }
         return JSONObject()
-            .put("ready", JSONArray(ready.map { it.id }))
+            // The themes (`shared`) are pinohub's own to give: always ready
+            .put("ready", JSONArray(ready.map { it.id } + "shared"))
             .put("outdated", JSONArray(outdated.map { it.id }))
     }
 }

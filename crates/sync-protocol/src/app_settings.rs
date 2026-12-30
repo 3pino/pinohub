@@ -16,9 +16,9 @@ pub const APPS: [&str; 6] = [
 ];
 /// Those a server takes which does not say which ([`crate::FolderInfo::apps`]).
 pub const FIRST_APPS: [&str; 3] = ["fixplor", "offsave", "disnans"];
-/// Those whose settings are in a phone's shared storage. Nothing else of the list is synchronised on a phone, and
-/// Kakiume's is not to be.
-pub const PHONE_APPS: [&str; 2] = ["fixplor", "widfull"];
+/// Those whose settings are in a phone's shared storage, and `shared` (the themes, which pinohub gives the apps).
+/// Nothing else of the list is synchronised on a phone, and Kakiume's is not to be.
+pub const PHONE_APPS: [&str; 3] = ["fixplor", "widfull", "shared"];
 
 /// The settings files, each of one app, and the choice of themes.
 const SETTINGS: [&str; 6] = [
