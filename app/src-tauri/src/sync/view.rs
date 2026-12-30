@@ -1,4 +1,4 @@
-//! What the screen, the tray, the developer CLI and the diagnostic log are told of the sync folders.
+//! What the screen, the tray, `3pino-works sync` and the diagnostic log are told of the sync folders.
 
 use std::path::Path;
 
