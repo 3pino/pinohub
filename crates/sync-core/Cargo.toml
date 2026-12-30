@@ -16,7 +16,7 @@ test-support = ["http", "dep:tempfile"]
 
 [dependencies]
 # The apps' own reading of their settings (JSONC) and of their migrations, for 「アプリの設定」
-app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 jiff = "0.2"
 notify = "8.2"
 pinohub-sync-protocol = { path = "../sync-protocol" }
