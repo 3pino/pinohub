@@ -81,7 +81,7 @@ pub fn is_word_list(bytes: &[u8]) -> bool {
 /// Whether a file of which a device has no record, and which the server has otherwise, takes the server's: what is
 /// here is often what the app has just made, or a copy of an older one.
 pub fn keeps_theirs(path: &str) -> bool {
-    is_settings(path) || path.starts_with("kakiume/")
+    is_settings(path) || is_theme(path) || path.starts_with("kakiume/")
 }
 
 /// Whether it is large and of its own, so that one is transferred at a time and the other files go on meanwhile.
@@ -280,6 +280,7 @@ mod tests {
             "shared/themes/新しいテーマ 2.css",
         ] {
             assert!(!excludes.is_excluded(path, false), "{path}");
+            assert!(keeps_theirs(path), "{path}");
         }
         for path in [
             "shared/settings.lock",
