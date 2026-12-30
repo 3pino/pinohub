@@ -63,7 +63,7 @@ checksum = "2cb931c189b85683d69a5cfad41d4d418671e1ac413dd209f3f2fc31e3cfd902"
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "serde",
  "serde_json",
@@ -920,7 +920,7 @@ dependencies = [
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "libc",
  "serde",
@@ -932,7 +932,7 @@ dependencies = [
 [[package]]
 name = "diag-log"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "app-paths",
  "libc",
@@ -3717,6 +3717,7 @@ dependencies = [
  "tauri-plugin-process",
  "tauri-plugin-shared-settings",
  "tauri-plugin-shizuku",
+ "tauri-plugin-theme",
  "tauri-plugin-update-restart",
  "tauri-plugin-updater",
  "tauri-plugin-window-state",
@@ -5217,7 +5218,7 @@ dependencies = [
 [[package]]
 name = "tauri-kit"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "app-paths",
  "notify",
@@ -5265,7 +5266,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-apk-updater"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "serde",
  "tauri",
@@ -5304,7 +5305,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-dev"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "base64 0.22.1",
  "dev-ipc",
@@ -5323,7 +5324,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-diag"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "diag-log",
  "reqwest 0.12.28",
@@ -5439,7 +5440,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-shared-settings"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5448,7 +5449,7 @@ dependencies = [
 [[package]]
 name = "tauri-plugin-shizuku"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "tauri",
  "tauri-plugin",
@@ -5471,9 +5472,23 @@ dependencies = [
 ]
 
 [[package]]
+name = "tauri-plugin-theme"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
+dependencies = [
+ "app-paths",
+ "notify",
+ "open",
+ "serde",
+ "serde_json",
+ "tauri",
+ "tauri-plugin",
+]
+
+[[package]]
 name = "tauri-plugin-update-restart"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.23.0#3db9f5742c6a9cc0e33229959d22cdf28e42eb26"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.1#39aabd3153b45bfb800d997769bebf2b2eb409aa"
 dependencies = [
  "app-paths",
  "dev-ipc",

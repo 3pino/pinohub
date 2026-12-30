@@ -15,6 +15,8 @@
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
+  import ThemeSettings from '@3pino/app-kit-web/theme/ThemeSettings.svelte';
+  import { theme } from '../lib/theme';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { pcTunProblem } from '../lib/checks';
   import { copyButtonDescription } from '../lib/copyStatus';
@@ -271,6 +273,12 @@
             {/if}
           {/snippet}
         </SettingRow>
+      </Section>
+    {/if}
+
+    {#if theme.state?.available}
+      <Section title="外観">
+        <ThemeSettings {theme} />
       </Section>
     {/if}
 

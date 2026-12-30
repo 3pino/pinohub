@@ -81,7 +81,9 @@ pub fn run() {
         // Desktop self-update (updater and process). No-op on Android.
         .with_updater()
         // The diagnostic log: `app.log`, the report, saving, sharing and sending it
-        .plugin(tauri_plugin_diag::init(diag::config()));
+        .plugin(tauri_plugin_diag::init(diag::config()))
+        // The theme shared by the apps (a phone has none yet)
+        .plugin(tauri_plugin_theme::init("pinohub"));
 
     // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
     #[cfg(any(windows, target_os = "linux"))]
