@@ -6,6 +6,8 @@
 #[cfg(any(windows, target_os = "linux"))]
 mod cli;
 mod detect;
+#[cfg(any(windows, target_os = "linux"))]
+mod english;
 mod host;
 mod news;
 mod remote;

@@ -1,18 +1,19 @@
 //! What `3pino-works sync` asks (crates/sync-ipc), answered with the same calls as the screen's (`pc`). The screen's
 //! rule that only a picked folder is taken does not apply: the user names the folder, and the host refuses the places
-//! it refuses for the screen too.
+//! it refuses for the screen too. The command speaks English: what is refused is said so (`english`).
 
 use std::collections::BTreeSet;
 use std::path::Path;
 
-use pinohub_sync_core::protocol::exclude::conditions::{self, Rule};
+use pinohub_sync_core::protocol::exclude::conditions::{self, Problem, Rule};
 use pinohub_sync_core::protocol::path as names;
 use pinohub_sync_core::JoinChoice;
 use pinohub_sync_ipc::{Content, Differ, Endpoint, ExcludeEdit, Request, Response, Server};
 use serde::Serialize;
 use serde_json::Value;
 
-use super::host::{self, Chosen, ExcludeLists, SideRef, SyncHost};
+use super::english::english;
+use super::host::{self, Chosen, ExcludeLists, Mistake, SideRef, SyncHost};
 
 /// Listens at `endpoint` (inside a tokio runtime) until what is returned is dropped.
 pub(super) fn serve(
@@ -69,18 +70,38 @@ fn absolute(root: &str) -> Result<(), String> {
     if Path::new(root).is_absolute() {
         Ok(())
     } else {
-        Err("フォルダがありません".into())
+        Err("no such folder".into())
+    }
+}
+
+fn said(mistake: &Mistake) -> String {
+    let Mistake::Condition(problem) = mistake else {
+        return "invalid pattern".into();
+    };
+    match problem {
+        Problem::UnknownCondition(word) => format!("unknown condition \"{word}\""),
+        Problem::DeviceName(name) => format!("invalid device name \"@{name}\""),
+        Problem::EmptyBlock => "a condition without indented lines".into(),
+        Problem::Indented => "an indented line outside a condition".into(),
+        Problem::Nested => "a condition inside an indented block".into(),
+        Problem::Colon => "\":\" cannot be used in a name".into(),
+        Problem::NoSpace => "a space is needed after \":\"".into(),
+        Problem::FullWidthColon => "full-width colon; use \":\"".into(),
+        Problem::NothingToBringBack => "\"!\" has nothing to bring back".into(),
     }
 }
 
 /// Refuses lines the screen would not save.
 fn check_lines(list: &[String]) -> Result<(), String> {
-    let mistakes = host::mistakes(list);
+    let mistakes = host::mistaken(list);
     if mistakes.is_empty() {
-        Ok(())
-    } else {
-        Err(mistakes.join("\n"))
+        return Ok(());
     }
+    let lines: Vec<String> = mistakes
+        .iter()
+        .map(|(line, mistake)| format!("line {line}: {}", said(mistake)))
+        .collect();
+    Err(lines.join("\n"))
 }
 
 /// The one pattern of a line, with its condition; None: a comment, a blank line or a condition alone.
@@ -125,7 +146,7 @@ fn removed(list: &[String], lines: &[String]) -> Result<Vec<String>, String> {
     for line in lines {
         let found = rule(line).map(|rule| same_as(&list, &rule));
         let Some(found) = found.filter(|found| !found.is_empty()) else {
-            return Err(format!("指定がありません: {line}"));
+            return Err(format!("no such line: {line}"));
         };
         conditions::remove(&mut list, &found);
     }
@@ -166,6 +187,10 @@ struct Checked {
 }
 
 pub(super) fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
+    answer(host, request).map_err(|e| english(&e))
+}
+
+fn answer(host: &SyncHost, request: Request) -> Result<Value, String> {
     match request {
         Request::List { server } => {
             // Asked first: the view then has what the server says of the folders
@@ -173,8 +198,8 @@ pub(super) fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
             value(serde_json::json!({ "view": host.view(), "server": server }))
         }
         Request::DefaultFolder { name } => {
-            names::check_name(&name).map_err(|_| "保存先を指定してください")?;
-            let dir = dirs::document_dir().ok_or("保存先を指定してください")?;
+            names::check_name(&name).map_err(|_| "give the path to download to")?;
+            let dir = dirs::document_dir().ok_or("give the path to download to")?;
             value(dir.join(name).display().to_string())
         }
         Request::Check {
@@ -219,8 +244,10 @@ pub(super) fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
                 let view = host.view();
                 let folder = view.folders.iter().find(|folder| &folder.id == id);
                 match folder {
-                    Some(folder) if folder.removing => return Err("解除中です".into()),
-                    Some(folder) if folder.paused => return Err("一時停止中です".into()),
+                    Some(folder) if folder.removing => {
+                        return Err("the folder is being removed".into())
+                    }
+                    Some(folder) if folder.paused => return Err("the folder is paused".into()),
                     _ => {}
                 }
                 host.root_of(id)?;
@@ -247,7 +274,7 @@ pub(super) fn run(host: &SyncHost, request: Request) -> Result<Value, String> {
                 host.remove_all(&id)?;
             } else {
                 // Answered once the running cycle has ended and the folder is off the list
-                host.remove(&id)?.join().map_err(|_| "解除できません")?;
+                host.remove(&id)?.join().map_err(|_| "cannot remove")?;
             }
             Ok(Value::Null)
         }
@@ -345,7 +372,11 @@ mod tests {
         );
         assert_eq!(
             removed(&next, &owned(&["videos/"])).unwrap_err(),
-            "指定がありません: videos/"
+            "no such line: videos/"
+        );
+        assert_eq!(
+            check_lines(&owned(&["ok/", "nothing: a"])).unwrap_err(),
+            "line 2: unknown condition \"nothing\""
         );
     }
 }
