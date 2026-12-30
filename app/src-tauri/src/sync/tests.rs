@@ -352,12 +352,15 @@ fn the_commands_are_answered_like_the_screen() {
     let check = ask(Request::Check {
         root: text(&root).into(),
         path: "notes".into(),
-        exclude: lines(&["*.tmp", "this: big/"]),
+        exclude: lines(&["*.bak", "this: big/"]),
     });
-    assert_eq!((&check["exists"], &check["localFiles"]), (&json!(false), &json!(1)));
+    assert_eq!(
+        (&check["exists"], &check["localFiles"]),
+        (&json!(false), &json!(1))
+    );
     // The lines go to the list of all devices and to this device's own
     assert_eq!(check["here"], json!(["big/"]));
-    assert!(strings(&check["all"]).contains(&"*.tmp".into()));
+    assert!(strings(&check["all"]).contains(&"*.bak".into()));
     let added = ask(Request::Add {
         root: text(&root).into(),
         path: "notes".into(),
@@ -375,7 +378,10 @@ fn the_commands_are_answered_like_the_screen() {
         (&folder["name"], &folder["state"], &folder["policy"]),
         (&json!("notes"), &json!("up_to_date"), &json!("manual"))
     );
-    assert_eq!(listed["server"]["folders"][0]["devices"][0]["name"], "NucBox");
+    assert_eq!(
+        listed["server"]["folders"][0]["devices"][0]["name"],
+        "NucBox"
+    );
     assert_eq!(ask(Request::List { server: false })["server"], Value::Null);
 
     let edit = |edit| Request::EditExcludes {
@@ -391,16 +397,19 @@ fn the_commands_are_answered_like_the_screen() {
         lines: gone.clone(),
     }));
     let list = strings(&saved["list"]);
-    assert!(!list.iter().any(|l| l.contains("photos/") || l.contains("big/")));
+    assert!(!list
+        .iter()
+        .any(|l| l.contains("photos/") || l.contains("big/")));
     assert_eq!(
         refused(edit(ExcludeEdit::Remove { lines: gone })),
         "指定がありません: photos/"
     );
     let reset = ask(edit(ExcludeEdit::Reset));
-    assert!(!strings(&reset["list"]).contains(&"*.tmp".into()));
+    assert!(!strings(&reset["list"]).contains(&"*.bak".into()));
     assert_eq!(ask(Request::Excluded { id: id.clone() })["files"], 0);
 
-    // Answered when the cycle has ended
+    // Answered when the cycle has ended. Aged: what follows is an entry of the history of its own
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
     fs::write(root.join("b.md"), "two").unwrap();
     let view = ask(Request::Now {
         id: Some(id.clone()),
@@ -448,10 +457,7 @@ fn the_commands_are_answered_like_the_screen() {
         (&counted["reverted"], &counted["removed"]),
         (&json!(1), &json!(1))
     );
-    assert_eq!(
-        ask(Request::Files { id: id.clone() })[0]["deleted"],
-        false
-    );
+    assert_eq!(ask(Request::Files { id: id.clone() })[0]["deleted"], false);
     let versions = ask(Request::Versions {
         id: id.clone(),
         path: "b.md".into(),
