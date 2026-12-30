@@ -55,7 +55,7 @@ impl Error {
         let name = app.display_name();
         let error = match self {
             Self::Usage(message) => return message.clone(),
-            Self::Io(e) => return format!("読み書きできません: {e}"),
+            Self::Io(e) => return format!("cannot read or write: {e}"),
             Self::Dev(e) => e,
         };
         let detail = match error {
@@ -63,27 +63,25 @@ impl Error {
             other => other.to_string(),
         };
         match error.code() {
-            "app_not_running" if app == DevApp::Pinohub => "Pinohub が起動していません".to_owned(),
-            "app_not_running" => format!("{name} が起動していないか、対応していない版です"),
-            "unsupported" => format!("{name} はモバイル表示に対応していません"),
-            "internal_error" if detail == "no main window" => {
-                "ウィンドウが開いていません".to_owned()
+            "app_not_running" if app == DevApp::Pinohub => "Pinohub is not running".to_owned(),
+            "app_not_running" => {
+                format!("{name} is not running, or its version does not support this")
             }
-            "invalid_selector" => "CSS セレクターが不正です".to_owned(),
-            "no_match" => "一致する要素がありません".to_owned(),
-            "wrong_origin" => "アプリの画面が表示されていません".to_owned(),
-            "window_hidden" => "ウィンドウが表示されていません".to_owned(),
-            "window_minimized" => "ウィンドウが最小化されています".to_owned(),
-            "capture_failed" => format!("スクリーンショットを撮れません: {detail}"),
-            "eval_error" if detail.is_empty() => "JavaScript のエラー".to_owned(),
-            "eval_error" => format!("JavaScript のエラー: {detail}"),
-            "timeout" => "応答がありません".to_owned(),
-            "busy" => "処理中です".to_owned(),
-            "invalid_request" => format!("指定が不正です: {detail}"),
-            _ if matches!(error, DevError::Remote { .. }) => {
-                format!("{name} でエラーが発生しました")
-            }
-            _ => format!("失敗しました: {detail}"),
+            "unsupported" => format!("{name} has no mobile layout"),
+            "internal_error" if detail == "no main window" => "no window is open".to_owned(),
+            "invalid_selector" => "invalid CSS selector".to_owned(),
+            "no_match" => "no element matches".to_owned(),
+            "wrong_origin" => "the app's screen is not shown".to_owned(),
+            "window_hidden" => "the window is hidden".to_owned(),
+            "window_minimized" => "the window is minimized".to_owned(),
+            "capture_failed" => format!("cannot take a screenshot: {detail}"),
+            "eval_error" if detail.is_empty() => "JavaScript error".to_owned(),
+            "eval_error" => format!("JavaScript error: {detail}"),
+            "timeout" => "no answer".to_owned(),
+            "busy" => "busy".to_owned(),
+            "invalid_request" => format!("invalid request: {detail}"),
+            _ if matches!(error, DevError::Remote { .. }) => format!("{name} reported an error"),
+            _ => format!("failed: {detail}"),
         }
     }
 }
@@ -112,7 +110,7 @@ fn report_error(app: DevApp, error: &Error, json: bool, stderr: &mut impl Write)
     }
     let _ = writeln!(
         stderr,
-        "エラー: {}",
+        "error: {}",
         output::escape_human_multiline(&error.message(app))
     );
     if let Some((_, _, stack, truncated)) = thrown {
@@ -120,7 +118,7 @@ fn report_error(app: DevApp, error: &Error, json: bool, stderr: &mut impl Write)
             let _ = writeln!(stderr, "{}", output::escape_human_multiline(stack));
         }
         if truncated {
-            let _ = writeln!(stderr, "注: 例外を一部省略しました");
+            let _ = writeln!(stderr, "note: the exception was truncated");
         }
     }
     error.exit_code()
@@ -142,12 +140,12 @@ fn eval_code(args: &EvalArgs, stdin: &mut impl Read) -> Result<String, Error> {
         .take(MAX_EVAL_CODE_BYTES as u64 + 1)
         .read_to_end(&mut bytes)?;
     if bytes.len() > MAX_EVAL_CODE_BYTES {
-        return Err(Error::Usage("コードは 1 MiB までです".to_owned()));
+        return Err(Error::Usage("the code is limited to 1 MiB".to_owned()));
     }
-    let code = String::from_utf8(bytes)
-        .map_err(|_| Error::Usage("コードが UTF-8 ではありません".to_owned()))?;
+    let code =
+        String::from_utf8(bytes).map_err(|_| Error::Usage("the code is not UTF-8".to_owned()))?;
     if code.trim().is_empty() {
-        return Err(Error::Usage("コードが空です".to_owned()));
+        return Err(Error::Usage("the code is empty".to_owned()));
     }
     Ok(code)
 }
@@ -200,9 +198,9 @@ fn write_dom(
                 if all {
                     // An empty line keeps one line per match.
                     writeln!(stdout)?;
-                    writeln!(stderr, "{} 件目に属性 \"{name}\" がありません", index + 1)?;
+                    writeln!(stderr, "match {} has no attribute \"{name}\"", index + 1)?;
                 } else {
-                    writeln!(stderr, "属性 \"{name}\" がありません")?;
+                    writeln!(stderr, "no attribute \"{name}\"")?;
                 }
             }
         }
@@ -220,10 +218,10 @@ fn write_dom(
         }
         writeln!(
             stderr,
-            "注: {} で一部省略しました。{} 件中 {} 件",
-            flags.join("、"),
-            result.total,
-            result.returned
+            "note: truncated by {}; {} of {} shown",
+            flags.join(", "),
+            result.returned,
+            result.total
         )?;
     }
     Ok(())
@@ -285,7 +283,7 @@ fn write_screenshot(
         .ok_or_else(|| {
             Error::Dev(DevError::Remote {
                 code: "capture_failed".to_owned(),
-                message: "画像が壊れています".to_owned(),
+                message: "the image is broken".to_owned(),
                 stack: None,
                 truncated: false,
             })
@@ -334,7 +332,7 @@ fn write_eval(
     };
     writeln!(stdout, "{}", output::escape_human_multiline(&text))?;
     if result.truncated {
-        writeln!(stderr, "注: 結果を一部省略しました")?;
+        writeln!(stderr, "note: the result was truncated")?;
     }
     Ok(())
 }
@@ -644,13 +642,13 @@ mod tests {
             .run(&["pinohub", "dom", ".bare", "--attr", "title"], "")
             .await;
         assert_eq!((code, out.as_str()), (0, ""));
-        assert!(err.contains("属性 \"title\" がありません"), "{err}");
+        assert!(err.contains("no attribute \"title\""), "{err}");
 
         let (code, out, err) = test
             .run(&["pinohub", "dom", ".bare", "--attr", "a\nb"], "")
             .await;
         assert_eq!((code, out.as_str()), (0, ""));
-        assert!(err.contains(r#"属性 "a\nb" がありません"#), "{err}");
+        assert!(err.contains(r#"no attribute "a\nb""#), "{err}");
 
         let (code, out, err) = test
             .run(&["pinohub", "dom", ".cut", "--all", "--limit", "1"], "")
@@ -662,8 +660,8 @@ mod tests {
         }
 
         for (selector, exit, text) in [
-            (".none[data-secret=dummy-secret]", 1, "一致する要素"),
-            ("[dummy-secret", 2, "不正"),
+            (".none[data-secret=dummy-secret]", 1, "no element matches"),
+            ("[dummy-secret", 2, "invalid CSS selector"),
         ] {
             let (code, out, err) = test.run(&["pinohub", "dom", selector], "").await;
             assert_eq!(code, exit, "{err}");
@@ -764,7 +762,7 @@ mod tests {
 
         let (code, out, err) = test.run(&["pinohub", "eval", "undefined"], "").await;
         assert_eq!((code, out.as_str()), (0, "undefined\n"));
-        assert!(err.contains("省略"), "{err}");
+        assert!(err.contains("truncated"), "{err}");
 
         let (code, out, err) = test.run(&["pinohub", "eval", "boom"], "").await;
         assert_eq!((code, out.as_str()), (1, ""));
@@ -772,7 +770,7 @@ mod tests {
             err.contains("Error: boom") && err.contains("at boom:1"),
             "{err}"
         );
-        assert!(!err.contains("省略"), "{err}");
+        assert!(!err.contains("truncated"), "{err}");
         let (code, out, err) = test.run(&["pinohub", "eval", "boom", "--json"], "").await;
         assert_eq!((code, out.as_str()), (1, ""));
         assert_eq!(
@@ -783,24 +781,24 @@ mod tests {
             })
         );
         let (_, _, err) = test.run(&["pinohub", "eval", "long"], "").await;
-        assert!(err.contains("Error: cut") && err.contains("省略"), "{err}");
+        assert!(
+            err.contains("Error: cut") && err.contains("truncated"),
+            "{err}"
+        );
         let (_, _, err) = test.run(&["pinohub", "eval", "long", "--json"], "").await;
         assert_eq!(json(&err)["truncated"], true);
 
         let (code, _, err) = test.run(&["pinohub", "eval", "hidden"], "").await;
         assert_eq!(code, 1);
-        assert!(err.contains("表示されていません"), "{err}");
+        assert!(err.contains("the window is hidden"), "{err}");
 
         let (code, _, err) = test.run(&["pinohub", "eval", "no-window"], "").await;
         assert_eq!(code, 1);
-        assert!(err.contains("ウィンドウが開いていません"), "{err}");
+        assert!(err.contains("no window is open"), "{err}");
 
         let (code, _, err) = test.run(&["fixplor", "eval", "unsupported"], "").await;
         assert_eq!(code, 1);
-        assert!(
-            err.contains("Fixplor はモバイル表示に対応していません"),
-            "{err}"
-        );
+        assert!(err.contains("Fixplor has no mobile layout"), "{err}");
     }
 
     #[tokio::test]
@@ -808,12 +806,12 @@ mod tests {
         let test = setup();
         let (code, out, err) = test.run(&["pinohub", "mobile"], "").await;
         assert_eq!((code, out.as_str()), (3, ""));
-        assert!(err.contains("Pinohub が起動していません"), "{err}");
+        assert!(err.contains("Pinohub is not running"), "{err}");
 
         let (code, out, err) = test.run(&["fixplor", "mobile"], "").await;
         assert_eq!((code, out.as_str()), (3, ""));
         assert!(
-            err.contains("Fixplor が起動していないか、対応していない版です"),
+            err.contains("Fixplor is not running, or its version does not support this"),
             "{err}"
         );
     }

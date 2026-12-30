@@ -9,7 +9,7 @@ use std::path::PathBuf;
 
 use crate::sync::args::SyncArgs;
 
-/// Pinohub のコマンドラインクライアント。
+/// Command line client of Pinohub.
 #[derive(Debug, Parser)]
 #[command(name = "3pino-works", version, about, arg_required_else_help = true)]
 pub struct Cli {
@@ -19,9 +19,9 @@ pub struct Cli {
 
 #[derive(Debug, Subcommand)]
 pub enum Command {
-    /// 起動中のデスクトップ版アプリを操作する（開発者向け）。
+    /// Control a running desktop app (for developers).
     Dev(DevArgs),
-    /// Pinohub Sync の同期フォルダを操作する。
+    /// Work with the folders of Pinohub Sync.
     Sync(SyncArgs),
 }
 
@@ -58,7 +58,7 @@ impl DevApp {
 
 #[derive(Debug, Args)]
 pub struct DevArgs {
-    /// 対象のアプリ。
+    /// The app.
     #[arg(value_enum)]
     pub app: DevApp,
 
@@ -68,23 +68,23 @@ pub struct DevArgs {
 
 #[derive(Debug, Subcommand)]
 pub enum DevAction {
-    /// アプリの画面を PNG で保存する。
+    /// Save the app's screen as a PNG.
     Screenshot(ScreenshotArgs),
-    /// モバイルの表示を切り替える。
+    /// Switch the mobile layout.
     Mobile(MobileArgs),
-    /// CSS セレクターに一致する要素を取得する。
+    /// Get the elements which match a CSS selector.
     Dom(DomArgs),
-    /// JavaScript を実行する。
+    /// Run JavaScript.
     Eval(EvalArgs),
 }
 
 #[derive(Debug, Args)]
 pub struct ScreenshotArgs {
-    /// 保存先。省略時は <アプリ>-日時.png。
+    /// Where to save. <app>-<date and time>.png when omitted.
     #[arg(value_name = "PATH", value_parser = non_empty_path)]
     pub path: Option<PathBuf>,
 
-    /// JSON で出力する。
+    /// Print JSON.
     #[arg(long)]
     pub json: bool,
 }
@@ -97,10 +97,10 @@ pub enum Switch {
 
 #[derive(Debug, Args)]
 pub struct MobileArgs {
-    /// 省略時は今の状態を表示。
+    /// Shown when omitted.
     pub action: Option<Switch>,
 
-    /// JSON で出力する。
+    /// Print JSON.
     #[arg(long)]
     pub json: bool,
 }
@@ -108,70 +108,70 @@ pub struct MobileArgs {
 #[derive(Debug, Args)]
 #[command(group = clap::ArgGroup::new("mode"))]
 pub struct DomArgs {
-    /// CSS セレクター。
+    /// CSS selector.
     #[arg(value_name = "SELECTOR", value_parser = non_empty)]
     pub selector: String,
 
-    /// 一致するすべての要素を取得する。
+    /// Get every element which matches.
     #[arg(long)]
     pub all: bool,
 
-    /// テキスト。
+    /// The text.
     #[arg(long, group = "mode")]
     pub text: bool,
 
-    /// innerHTML。
+    /// The innerHTML.
     #[arg(long, group = "mode")]
     pub inner: bool,
 
-    /// 属性の値。
+    /// The value of an attribute.
     #[arg(long, group = "mode", value_name = "NAME", value_parser = non_empty, allow_hyphen_values = true)]
     pub attr: Option<String>,
 
-    /// 計算後の CSS の値。
+    /// The computed value of a CSS property.
     #[arg(long, group = "mode", value_name = "PROP", value_parser = non_empty, allow_hyphen_values = true)]
     pub css: Option<String>,
 
-    /// 一致する数。
+    /// How many elements match.
     #[arg(long, group = "mode", conflicts_with_all = ["all", "max_depth", "max_bytes", "limit"])]
     pub count: bool,
 
-    /// 子孫をたどる深さの上限（0〜128）。
+    /// How deep to go into descendants (0 to 128).
     #[arg(long, value_name = "N", value_parser = depth_arg, conflicts_with_all = ["text", "attr", "css"])]
     pub max_depth: Option<usize>,
 
-    /// 出力の上限バイト（1〜2097152、既定 131072）。
+    /// The most bytes to print (1 to 2097152, default 131072).
     #[arg(long, value_name = "N", value_parser = max_bytes_arg)]
     pub max_bytes: Option<usize>,
 
-    /// 要素数の上限（1〜200、既定 20）。
+    /// The most elements to get (1 to 200, default 20).
     #[arg(long, value_name = "N", value_parser = limit_arg)]
     pub limit: Option<usize>,
 
-    /// JSON で出力する。
+    /// Print JSON.
     #[arg(long)]
     pub json: bool,
 }
 
 #[derive(Debug, Args)]
 pub struct EvalArgs {
-    /// JavaScript。- は標準入力。
+    /// JavaScript. - reads the input.
     #[arg(value_name = "CODE", value_parser = non_empty, allow_hyphen_values = true)]
     pub code: String,
 
-    /// 待つ時間ミリ秒（100〜30000）。
+    /// How long to wait in milliseconds (100 to 30000).
     #[arg(long, value_name = "N", default_value_t = DEFAULT_EVAL_TIMEOUT_MS,
           value_parser = clap::value_parser!(u64).range(MIN_EVAL_TIMEOUT_MS..=MAX_EVAL_TIMEOUT_MS))]
     pub timeout_ms: u64,
 
-    /// JSON で出力する。
+    /// Print JSON.
     #[arg(long)]
     pub json: bool,
 }
 
 pub(crate) fn non_empty(value: &str) -> Result<String, String> {
     if value.trim().is_empty() {
-        Err("空です".to_owned())
+        Err("empty".to_owned())
     } else {
         Ok(value.to_owned())
     }
@@ -212,7 +212,7 @@ fn bounded(value: &str, min: usize, max: usize) -> Result<usize, String> {
         .parse()
         .ok()
         .filter(|n| (min..=max).contains(n))
-        .ok_or_else(|| format!("{min}〜{max} の整数ではありません"))
+        .ok_or_else(|| format!("not an integer from {min} to {max}"))
 }
 
 fn depth_arg(value: &str) -> Result<usize, String> {
@@ -397,6 +397,27 @@ mod tests {
         }
         let missing_app = Cli::try_parse_from(["3pino-works", "dev", "dom", "p"]).unwrap_err();
         assert_eq!(missing_app.kind(), ErrorKind::MissingRequiredArgument);
+    }
+
+    /// The long help of a command and of all below it.
+    fn helps(command: &mut clap::Command, into: &mut Vec<String>) {
+        into.push(command.render_long_help().to_string());
+        for sub in command.get_subcommands_mut() {
+            helps(sub, into);
+        }
+    }
+
+    #[test]
+    fn every_help_is_english_and_sync_names_list_first() {
+        let mut command = <Cli as clap::CommandFactory>::command();
+        command.build();
+        let mut all = Vec::new();
+        helps(&mut command, &mut all);
+        for help in all {
+            assert!(help.is_ascii(), "{help}");
+        }
+        let sync = command.find_subcommand("sync").unwrap();
+        assert_eq!(sync.get_subcommands().next().unwrap().get_name(), "list");
     }
 
     #[test]

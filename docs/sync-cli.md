@@ -1,8 +1,22 @@
 # Pinohub Sync の CLI（`3pino-works sync`）
 
-最終更新: v0.3.22
+最終更新: v0.3.23-beta.2
 
-Pinohub Sync の画面の操作を、ターミナルから行います。起動中の Windows・Linux の Pinohub が必要です。ウィンドウを閉じていても使えます。
+Pinohub Sync の画面の操作を、ターミナルから行います。起動中の Windows・Linux の Pinohub が必要です。ウィンドウを閉じていても使えます。CLI の表示は英語です。
+
+## 一覧
+
+```console
+$ 3pino-works sync list
+app-settings: up to date, last sync 2026-12-30 14:00
+  ~/.3pino-works
+notes: up to date, last sync 2026-12-30 14:00
+  ~/notes → public/notes
+photos: not on this device
+  public/photos
+```
+
+`3pino-works sync` も同じ一覧を表示します。
 
 ## コマンド
 
@@ -10,8 +24,8 @@ Pinohub Sync の画面の操作を、ターミナルから行います。起動�
 
 | `3pino-works sync` に続けて指定 | 内容 |
 | --- | --- |
-| （なし） | 一覧 |
-| `show <フォルダ>` | 状態、設定、デバイス |
+| `list` または（なし） | 一覧 |
+| `show [<フォルダ>]` | 状態、設定、デバイス（省略時はすべてのフォルダ） |
 | `add <パス> [--share <場所>]` | 追加 |
 | `download <フォルダ> [<パス>]` | ダウンロード |
 | `app-settings` | アプリの設定の開始 |
@@ -35,6 +49,26 @@ Pinohub Sync の画面の操作を、ターミナルから行います。起動�
 
 指定の書き方は画面と同じです（例: `photos/`、`android: videos/`、`this: cache/`）。
 
+## 値を省略した場合
+
+値を省略すると、指定できる値と、次に実行するコマンドの例を表示します。名前が違う場合も同じです。
+
+```console
+$ 3pino-works sync pause
+error: give a folder
+Folders on this device:
+  app-settings  up to date
+  notes  up to date
+Example: 3pino-works sync pause app-settings
+```
+
+| 値 | 表示するコマンド |
+| --- | --- |
+| `<フォルダ>` | `list`（`download` は、このデバイスに未追加のフォルダ） |
+| `<履歴ID>` | `history <フォルダ>` の 1 列目 |
+| `<版ID>` | `versions <フォルダ> <ファイル>` の 1 列目 |
+| `<ファイル>` | `versions <フォルダ>`、`conflicts <フォルダ>`、`history <フォルダ> <履歴ID>` |
+
 ## 追加とダウンロード
 
 `add`・`download` は `--exclude <指定>` で対象外を足せます。内容が違うファイルがある場合は、`--differ download`（共有の内容）か `--differ upload`（このデバイスの内容）を指定します。`app-settings` の `--differ` も同じです。
@@ -57,7 +91,7 @@ Pinohub Sync の画面の操作を、ターミナルから行います。起動�
 | --- | --- |
 | `0` | 成功 |
 | `1` | 失敗（確認が無く実行しなかった場合を含む） |
-| `2` | 引数の誤り |
+| `2` | 引数の誤り（値の省略を含む） |
 | `3` | Pinohub が起動していない |
 
 Linux では、Pinohub と CLI の `XDG_RUNTIME_DIR` が同じである必要があります。

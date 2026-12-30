@@ -222,7 +222,7 @@ pub struct ListedFile {
     pub who: Who,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Version {
     pub version: String,
