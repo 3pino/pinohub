@@ -83,6 +83,30 @@ fn only_the_settings_and_the_drafts_leave_or_arrive() {
 }
 
 #[test]
+fn the_themes_and_their_choice_go_to_the_other_devices() {
+    const CHOICE: &str = "shared/settings.jsonc";
+    const THEME: &str = "shared/themes/さくら.css";
+    let rig = rig();
+    let mut a = device(&rig, "a");
+    let mut b = device(&rig, "b");
+    a.write(CHOICE, "{\"theme\":\"さくら\"}\n");
+    a.write(THEME, ":root[data-app]{}");
+    a.write("shared/settings.lock", "");
+    a.sync_ok();
+    b.sync_ok();
+    assert_eq!(b.read(CHOICE), a.read(CHOICE));
+    assert_eq!(b.read(THEME).as_deref(), Some(":root[data-app]{}"));
+    assert!(!b.exists("shared/settings.lock"));
+
+    // a deleted theme is deleted on the other devices too
+    a.remove(THEME);
+    a.sync_ok();
+    b.sync_ok();
+    assert!(!b.exists(THEME));
+    assert!(b.exists(CHOICE));
+}
+
+#[test]
 fn a_second_device_takes_the_servers_and_its_own_stays_a_version() {
     let rig = rig();
     let mut a = device(&rig, "a");

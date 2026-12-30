@@ -30,16 +30,19 @@ serde_json = "1"
 
 # 診断ログ（記録・秘密の除去・レポート・保存と共有と送信）
 # The diagnostic log (development/diagnostics.md): records, redacts, builds the report, saves, shares and sends it
-tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
+
+# The theme shared by the apps (works' docs/themes.md)
+tauri-plugin-theme = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 
 # 共通の定型（単一インスタンス・更新の登録・デバイスの事実・開発者ツール・サインアウト中にプロセスを起動しない仕組み）。https://github.com/3pino/tauri-kit
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 
 # アプリ自身の更新（デスクトップ）。登録は tauri-kit の with_updater だが、権限を見つけるために直接の依存にも置く
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 # 更新のときに保存して終了し、元の状態に戻る（Pinohub 自身）。他のアプリには client で依頼する（src/apps/running.rs）
-tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 # Pinohub Sync のデバイスのエンジン（src/sync、development/sync.md）
 pinohub-sync-core = { path = "../../crates/sync-core" }
 tauri-plugin-updater = "2"
@@ -79,7 +82,7 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 
 # Windows: サインアウトの通知を送って、プロセスが始まらないことを確認する試験（src/session_end_test.rs）
 [target.'cfg(windows)'.dev-dependencies]
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0", features = ["session-end-test"] }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0", features = ["session-end-test"] }
 
 # Linux: 仕組みの無い版のアプリを SIGTERM で終了し、自分のプロセスを見分ける（src/apps/linux.rs）
 [target.'cfg(target_os = "linux")'.dependencies]
@@ -129,11 +132,11 @@ pinohub-sync-core = { path = "../../crates/sync-core" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "stream", "socks"] }
 base64 = "0.22"
 jni = "0.21"
-tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 # 更新のときに画面を保存して元に戻る（Pinohub 自身）。Kotlin の部品は、他のアプリの作業を尋ねる側にも使う（plugins/hub）
-tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 # 設定ファイルのコピーを共有ストレージに置く Kotlin の部品。hub の core のプロセスが直接呼ぶので、プラグインとしては登録しない
-tauri-plugin-shared-settings = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-shared-settings = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }
 # Shizuku の Kotlin の部品（ShizukuShell・SettingChecks）。hub の core のプロセスから使う（Shizuku の binder はそこに来る）。
 # 画面（:ui のプロセス）からは hub の命令を通すので、プラグインとしては登録しない。Android のライブラリを入れるために、直接の依存に置く
-tauri-plugin-shizuku = { git = "https://github.com/3pino/tauri-kit", tag = "v0.23.0" }
+tauri-plugin-shizuku = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.0" }

@@ -4,33 +4,40 @@
 //!
 //! Of Kakiume, besides its settings, it takes the user's tables and words, its dictionaries, and its learning, which
 //! is not synchronised as files are but joined line by line ([`JOURNALS`]).
+//!
+//! What the apps share is in `shared/`, listed as an app of its own: the themes and which theme each app uses.
 
 /// The folder of `public/` it is, in the user's own storage on the server.
 pub const PATH: &str = "apps";
 
-/// The apps of the list.
-pub const APPS: [&str; 5] = ["fixplor", "offsave", "disnans", "widfull", "kakiume"];
+/// The apps of the list, and `shared`.
+pub const APPS: [&str; 6] = [
+    "fixplor", "offsave", "disnans", "widfull", "kakiume", "shared",
+];
 /// Those a server takes which does not say which ([`crate::FolderInfo::apps`]).
 pub const FIRST_APPS: [&str; 3] = ["fixplor", "offsave", "disnans"];
 /// Those whose settings are in a phone's shared storage. Nothing else of the list is synchronised on a phone, and
 /// Kakiume's is not to be.
 pub const PHONE_APPS: [&str; 2] = ["fixplor", "widfull"];
 
-/// The settings files, each of one app.
-const SETTINGS: [&str; 5] = [
+/// The settings files, each of one app, and the choice of themes.
+const SETTINGS: [&str; 6] = [
     "fixplor/settings.jsonc",
     "offsave/settings.jsonc",
     "disnans/settings.jsonc",
     "widfull/settings.jsonc",
     "kakiume/settings.jsonc",
+    "shared/settings.jsonc",
 ];
+/// The themes: each is one CSS file here.
+const THEMES: &str = "shared/themes";
 /// The texts which are written and not sent, one file each.
 const DRAFTS: &str = "disnans/drafts";
 /// Kakiume's tables and words which are the user's, and its dictionaries: whole folders.
 const KAKIUME_TREES: [&str; 2] = ["kakiume/user", KAKIUME_DICTIONARIES];
 const KAKIUME_DICTIONARIES: &str = "kakiume/app/dictionaries";
 /// The folders which hold the above.
-const FOLDERS: [&str; 9] = [
+const FOLDERS: [&str; 11] = [
     "fixplor",
     "offsave",
     "disnans",
@@ -40,6 +47,8 @@ const FOLDERS: [&str; 9] = [
     "kakiume/app",
     "kakiume/user",
     KAKIUME_DICTIONARIES,
+    "shared",
+    THEMES,
 ];
 
 /// Kakiume's learning: lines which are only appended, each with an id of its own. They are not files of the sync, with
@@ -95,7 +104,7 @@ pub fn stays(path: &str) -> bool {
 pub fn allowed(path: &str, dir: bool) -> bool {
     // the deletion of a folder does not say that it was one, so these are allowed either way
     FOLDERS.contains(&path)
-        || (!dir && (is_settings(path) || is_draft(path)))
+        || (!dir && (is_settings(path) || is_draft(path) || is_theme(path)))
         || KAKIUME_TREES
             .iter()
             .any(|tree| under(path, tree).is_some_and(|rest| !rest.split('/').any(is_on_the_way)))
@@ -117,6 +126,12 @@ fn is_on_the_way(name: &str) -> bool {
         || lower == "desktop.ini"
         // also with the process's number behind: `words.tsv.123.tmp`, `words.tmp123`
         || lower.split('.').skip(1).any(temporary)
+}
+
+fn is_theme(path: &str) -> bool {
+    under(path, THEMES).is_some_and(|name| {
+        !name.contains('/') && name.ends_with(".css") && !is_on_the_way(name)
+    })
 }
 
 /// A draft of Disnans is named by a SHA-256.
@@ -254,6 +269,33 @@ mod tests {
         assert!(!is_bulk("kakiume/user/custom-dictionaries/own.kdict"));
         assert!(stays("kakiume/user"));
         assert!(!stays("kakiume/user/romaji.tsv"));
+    }
+
+    #[test]
+    fn of_the_themes_the_css_files_and_the_choice_are_taken() {
+        let excludes = Excludes::app_settings::<&str>(&[]);
+        for path in [
+            "shared/settings.jsonc",
+            "shared/themes/さくら.css",
+            "shared/themes/新しいテーマ 2.css",
+        ] {
+            assert!(!excludes.is_excluded(path, false), "{path}");
+        }
+        for path in [
+            "shared/settings.lock",
+            "shared/other.jsonc",
+            "shared/themes/a.txt",
+            "shared/themes/.a.css",
+            "shared/themes/.tmp-3pino-x.tmp",
+            "shared/themes/a.css~",
+            "shared/themes/old/a.css",
+        ] {
+            assert!(excludes.is_excluded(path, false), "{path}");
+        }
+        // deleting a theme reaches the other devices, deleting the choice does not
+        assert!(!stays("shared/themes/さくら.css"));
+        assert!(stays("shared/settings.jsonc"));
+        assert!(Excludes::app_settings(&["shared"]).is_excluded("shared/settings.jsonc", false));
     }
 
     #[test]
