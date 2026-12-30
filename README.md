@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.21
+最終更新: v0.3.22
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -63,7 +63,7 @@ Tailscale アプリとは同時に使えません。Tailscale アプリが動作
 
 ### Pinohub Sync（ベータ）
 
-Windows・Linux・Android 11 以降の「Sync」から使います。**無くなると困るデータには、まだ使わないでください。**サーバーで [Pinohub Sync を有効](https://github.com/3pino/pino-works-server#pinohub-sync)にします。Android では、すべてのファイルへのアクセスの許可が必要です。
+Windows・Linux・Android 11 以降の「Sync」から使います。Windows・Linux では、[ターミナルからも操作できます](docs/sync-cli.md)。**無くなると困るデータには、まだ使わないでください。**サーバーで [Pinohub Sync を有効](https://github.com/3pino/pino-works-server#pinohub-sync)にします。Android では、すべてのファイルへのアクセスの許可が必要です。
 
 - **フォルダ**: デバイスのフォルダを、サーバーの共有フォルダと同じ内容に保ちます。変化は履歴から戻せます
 - **対象外**: 同期しないファイルを指定します。OS やデバイスの条件も付けられます（例: `android: videos/`）

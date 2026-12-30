@@ -7,3 +7,4 @@ app/src-tauri/Cargo.toml
 crates/cli/Cargo.toml
 crates/sync-protocol/Cargo.toml
 crates/sync-core/Cargo.toml
+crates/sync-ipc/Cargo.toml

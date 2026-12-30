@@ -1261,10 +1261,8 @@ impl SyncHost {
             .collect()
     }
 
-    /// Asks for a cycle of one folder, or of all. An engine which could not be opened is tried again.
     /// [`Self::sync_now`], and waits until the cycles which it asked for have ended (Android: the system keeps the
-    /// device awake for that long).
-    #[cfg(any(target_os = "android", test))]
+    /// device awake for that long; `3pino-works sync now` answers then).
     pub fn sync_and_wait(&self, id: Option<&str>) {
         self.sync_now(id);
         for folder in self.inner.all() {
@@ -1305,6 +1303,7 @@ impl SyncHost {
         self.sync_now(None);
     }
 
+    /// Asks for a cycle of one folder, or of all. An engine which could not be opened is tried again.
     pub fn sync_now(&self, id: Option<&str>) {
         for folder in self.inner.all() {
             if id.is_some_and(|id| id != folder.id) {

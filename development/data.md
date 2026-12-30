@@ -1,6 +1,6 @@
 # 保存するファイル
 
-最終更新: v0.3.21
+最終更新: v0.3.22
 
 Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri/src/data/`、Android は `app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/data/`（`DataFolder`）。
 
@@ -14,7 +14,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 | --- | --- |
 | `settings.jsonc` | `server_url`・`beta`・`onboarded`・`tunnel`（`hostname`・`controlUrl`）・`display` |
 | `app/secrets/` | `tunnel-auth.json`（認証キー）、`core.json`（コアの設定。認証キーを含む）、`tailscale-state/`（ノードの状態） |
-| `app/local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、「アプリの設定」の `app-settings.json`、フォルダごとの状態の DB `state/`、CLI が読む `status.json`） |
+| `app/local/` | `device.json`（`device_id`・`autostart`・`started_version`）、`state.json`、`window-state.json`、`core.pid`、`migration-state.json`、`sync/`（Pinohub Sync の `folders.json`、「アプリの設定」の `app-settings.json`、フォルダごとの状態の DB `state/`） |
 | `app/cache/` | `downloads/`、`core/`（コアの作業フォルダ） |
 | `app/tools/display/` | adb・ffmpeg |
 | `app/logs/` | `app.log`・`crash.log`・`core.log`・`core.prev.log`・`core.stderr.log`・`display.log`・`display-measure.log`・`display-last-error.txt`（[diagnostics.md](diagnostics.md)） |

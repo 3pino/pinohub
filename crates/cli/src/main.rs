@@ -6,7 +6,7 @@ mod sync;
 mod user_path;
 
 use std::ffi::OsString;
-use std::io;
+use std::io::{self, IsTerminal};
 use std::process::ExitCode;
 
 use args::{Cli, Command};
@@ -51,6 +51,20 @@ async fn main() -> ExitCode {
             )
             .await,
         ),
+        Command::Sync(args) => {
+            // A question is asked only where it can be read and answered
+            let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();
+            ExitCode::from(
+                sync::run(
+                    args,
+                    &mut io::stdin().lock(),
+                    interactive,
+                    &mut io::stdout().lock(),
+                    &mut io::stderr().lock(),
+                )
+                .await,
+            )
+        }
     }
 }
 

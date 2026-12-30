@@ -3678,7 +3678,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-app"
-version = "0.3.22"
+version = "0.3.23-beta.1"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -3697,6 +3697,7 @@ dependencies = [
  "libc",
  "minisign-verify 0.2.5",
  "pinohub-sync-core",
+ "pinohub-sync-ipc",
  "reqwest 0.12.28",
  "resvg",
  "serde",
@@ -3738,7 +3739,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.22"
+version = "0.3.23-beta.1"
 dependencies = [
  "app-paths",
  "jiff 0.2.46",
@@ -3754,8 +3755,19 @@ dependencies = [
 ]
 
 [[package]]
+name = "pinohub-sync-ipc"
+version = "0.3.23-beta.1"
+dependencies = [
+ "dev-ipc",
+ "pinohub-sync-protocol",
+ "serde",
+ "serde_json",
+ "tokio",
+]
+
+[[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.22"
+version = "0.3.23-beta.1"
 dependencies = [
  "conditions",
  "ignore",

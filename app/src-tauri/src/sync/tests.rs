@@ -16,7 +16,9 @@ use pinohub_sync_core::protocol::{
 };
 use pinohub_sync_core::testing::{HttpMemoryServer, TestServer};
 use pinohub_sync_core::{Gate, Hold, HttpRemote, JoinChoice, Remote, Triggers};
+use pinohub_sync_ipc::{Content as Side, Endpoint, ExcludeEdit, Request, Response};
 use reqwest::blocking::Client;
+use serde_json::{json, Value};
 
 use super::host::{
     mistakes, turn, AskApps, Chosen, Compare, Mounted, Options, PhoneApps, SideRef, SyncHost,
@@ -334,6 +336,181 @@ fn a_folder_is_added_synchronised_and_left() {
     assert!(!root.join(".pino-sync").join("folder.json").exists());
     assert_eq!(fs::read_to_string(root.join("a.md")).unwrap(), "one");
     assert_eq!(on_server(&server, &id), [("a.md".into(), "one".into())]);
+}
+
+/// What `3pino-works sync` asks is answered by the same host as the screen's calls, in the shapes the CLI reads.
+#[test]
+fn the_commands_are_answered_like_the_screen() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let ask = |request| super::cli::run(pc.host(), request).unwrap();
+    let refused = |request| super::cli::run(pc.host(), request).unwrap_err();
+    let strings = |value: &Value| -> Vec<String> { serde_json::from_value(value.clone()).unwrap() };
+
+    let root = pc.root("notes");
+    fs::write(root.join("a.md"), "one").unwrap();
+    let check = ask(Request::Check {
+        root: text(&root).into(),
+        path: "notes".into(),
+        exclude: lines(&["*.bak", "this: big/"]),
+    });
+    assert_eq!(
+        (&check["exists"], &check["localFiles"]),
+        (&json!(false), &json!(1))
+    );
+    // The lines go to the list of all devices and to this device's own
+    assert_eq!(check["here"], json!(["big/"]));
+    assert!(strings(&check["all"]).contains(&"*.bak".into()));
+    let added = ask(Request::Add {
+        root: text(&root).into(),
+        path: "notes".into(),
+        all: Some(strings(&check["all"])),
+        here: strings(&check["here"]),
+        if_empty: true,
+        choice: None,
+    });
+    assert_eq!(added, json!(true));
+    let id = pc.until("added", |f| f.state == State::UpToDate).id;
+
+    let listed = ask(Request::List { server: true });
+    let folder = &listed["view"]["folders"][0];
+    assert_eq!(
+        (&folder["name"], &folder["state"], &folder["policy"]),
+        (&json!("notes"), &json!("up_to_date"), &json!("manual"))
+    );
+    assert_eq!(
+        listed["server"]["folders"][0]["devices"][0]["name"],
+        "NucBox"
+    );
+    assert_eq!(ask(Request::List { server: false })["server"], Value::Null);
+
+    let edit = |edit| Request::EditExcludes {
+        id: id.clone(),
+        edit,
+    };
+    let saved = ask(edit(ExcludeEdit::Add {
+        lines: lines(&["photos/"]),
+    }));
+    assert!(strings(&saved["list"]).contains(&"photos/".into()));
+    let gone = lines(&["photos/", "this: big/"]);
+    let saved = ask(edit(ExcludeEdit::Remove {
+        lines: gone.clone(),
+    }));
+    let list = strings(&saved["list"]);
+    assert!(!list
+        .iter()
+        .any(|l| l.contains("photos/") || l.contains("big/")));
+    assert_eq!(
+        refused(edit(ExcludeEdit::Remove { lines: gone })),
+        "指定がありません: photos/"
+    );
+    let reset = ask(edit(ExcludeEdit::Reset));
+    assert!(!strings(&reset["list"]).contains(&"*.bak".into()));
+    assert_eq!(ask(Request::Excluded { id: id.clone() })["files"], 0);
+
+    // Answered when the cycle has ended. Aged: what follows is an entry of the history of its own
+    server.age_history(&id, APPEND_SYNC_MS + 60_000);
+    fs::write(root.join("b.md"), "two").unwrap();
+    let view = ask(Request::Now {
+        id: Some(id.clone()),
+    });
+    assert_eq!(view["folders"][0]["state"], "up_to_date");
+    assert!(on_server(&server, &id).contains(&("b.md".into(), "two".into())));
+
+    let history = ask(Request::History {
+        id: id.clone(),
+        before: None,
+    });
+    let change = history["changes"][0]["id"].as_str().unwrap().to_owned();
+    let entry = ask(Request::Change {
+        id: id.clone(),
+        change: change.clone(),
+        after: None,
+    });
+    let file = &entry["files"][0];
+    assert_eq!(
+        (&file["path"], &file["action"]),
+        (&json!("b.md"), &json!("added"))
+    );
+    let after = Side {
+        hash: file["after"]["hash"].as_str().unwrap().into(),
+        size: file["after"]["size"].as_u64().unwrap(),
+    };
+    let compared = ask(Request::Compare {
+        id: id.clone(),
+        path: "b.md".into(),
+        before: None,
+        after: Some(after),
+    });
+    assert_eq!(
+        compared,
+        json!({ "kind": "text", "before": null, "after": "two" })
+    );
+    let counted = ask(Request::TakeBack {
+        id: id.clone(),
+        change,
+        mode: RevertMode::Undo,
+        path: None,
+        preview: true,
+    });
+    assert_eq!(
+        (&counted["reverted"], &counted["removed"]),
+        (&json!(1), &json!(1))
+    );
+    assert_eq!(ask(Request::Files { id: id.clone() })[0]["deleted"], false);
+    let versions = ask(Request::Versions {
+        id: id.clone(),
+        path: "b.md".into(),
+        before: None,
+    });
+    assert_eq!(versions["versions"][0]["current"], true);
+    assert_eq!(ask(Request::Problems { id: id.clone() }), json!([]));
+    assert_eq!(ask(Request::Conflicts { id: id.clone() }), json!([]));
+
+    ask(Request::SetPolicy {
+        id: id.clone(),
+        policy: ConflictPolicy::Latest,
+    });
+    let paused = ask(Request::SetPaused {
+        id: id.clone(),
+        paused: true,
+    });
+    assert_eq!(paused["folders"][0]["paused"], true);
+    assert_eq!(
+        refused(Request::Now {
+            id: Some(id.clone())
+        }),
+        "一時停止中です"
+    );
+    assert_eq!(
+        refused(Request::Add {
+            root: "notes".into(),
+            path: "x".into(),
+            all: None,
+            here: vec![],
+            if_empty: false,
+            choice: None,
+        }),
+        "フォルダがありません"
+    );
+
+    // Over the endpoint, as the CLI asks
+    #[cfg(unix)]
+    let endpoint = Endpoint::from_path(pc.dir.path().join("ipc").join("sync.sock"));
+    #[cfg(windows)]
+    let endpoint = Endpoint::from_pipe_name(format!(
+        r"\\.\pipe\3pino-works-pinohub-sync-host-test-{}",
+        std::process::id()
+    ));
+    let answered = tauri::async_runtime::block_on(async {
+        let _listening = super::cli::serve(pc.host().clone(), endpoint.clone()).unwrap();
+        pinohub_sync_ipc::call(&endpoint, &Request::Remove { id, all: false })
+            .await
+            .unwrap()
+    });
+    assert_eq!(answered, Response::Ok(Value::Null));
+    // Gone once it is answered
+    assert!(pc.host().view().folders.is_empty());
 }
 
 #[test]

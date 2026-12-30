@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-app"
-version = "0.3.22"
+version = "0.3.23-beta.1"
 description = "pinohub"
 edition = "2021"
 license = "GPL-3.0-only"
@@ -45,6 +45,8 @@ tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1"
 tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.24.1" }
 # Pinohub Sync のデバイスのエンジン（src/sync、development/sync.md）
 pinohub-sync-core = { path = "../../crates/sync-core" }
+# What `3pino-works sync` asks (src/sync/cli.rs)
+pinohub-sync-ipc = { path = "../../crates/sync-ipc" }
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
 # 他のアプリのインストール・更新（GitHub から取り、署名を確かめる）。TLS は rustls。socks: コアのプロキシ（tailnet）経由でサーバーにつなぐ。blocking: 同期のエンジン（別スレッド）
