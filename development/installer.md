@@ -1,6 +1,6 @@
 # アプリのインストールと更新（installer）
 
-最終更新: 未リリース
+最終更新: v0.3.24-beta.1
 
 Android の「Apps」では [Shizuku](https://github.com/RikkaApps/Shizuku) を使い、shell 権限で `pm install` する。Pinohub の初回導入は [README](../README.md#インストールと初期設定) を参照。
 
