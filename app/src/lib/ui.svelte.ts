@@ -23,7 +23,7 @@ export type SyncPage =
   | { name: 'versions'; id: string; path: string };
 /** Sub-pages inside the settings tab. */
 /** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */
-export type SettingsSub = 'tunnel' | 'adguard' | 'server' | 'diag';
+export type SettingsSub = 'tunnel' | 'adguard' | 'server' | 'diag' | 'theme';
 /** The steps of the first-run setup (Onboarding.svelte). */
 export type OnboardingStep = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 'adguard' | 'login' | 'server' | 'start';
 

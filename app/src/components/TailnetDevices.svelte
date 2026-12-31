@@ -132,7 +132,7 @@
     font-weight: var(--fw-bold, 700);
   }
   .mono {
-    font-family: var(--font-mono, monospace);
+    font-family: var(--mono);
   }
   .address span {
     /* Leave room for the name and controls. The copy menu always shows the full address. */
