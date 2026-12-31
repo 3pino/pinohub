@@ -57,7 +57,7 @@ class LinkProvider : ContentProvider() {
         // The themes are also for pinohub's own screen, which asks like the other apps
         val themed = entry?.id ?: "pinohub".takeIf { caller == Link.OWN_PACKAGE }
         if (themed != null && method == "theme") return ThemeCalls.state(themed)
-        if (themed != null && method == "theme_select") return ThemeCalls.select(ctx, themed, arg)
+        if (themed != null && method == "theme_change") return ThemeCalls.change(ctx, themed, arg)
         if (entry == null) {
             AppLog.w("LinkProvider", "refused $method: $caller")
             throw SecurityException("not a 3pino Works app")

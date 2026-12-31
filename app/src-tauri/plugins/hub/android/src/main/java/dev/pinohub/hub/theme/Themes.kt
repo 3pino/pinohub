@@ -10,9 +10,16 @@ import java.nio.file.StandardCopyOption
 
 /**
  * The themes of the 3pino Works apps in the shared storage, which pinohub reads and writes for them on a phone
- * (development/link.md). The files are as tauri-kit's `tauri-plugin-theme` keeps them on a PC, in `shared/`:
- * `themes/<name>.css`, and `settings.jsonc` with `theme` (all apps) and `apps.<id>` (one app; absent: the same as
- * all apps). "" is the standard look. Pinohub Sync keeps these files the same on the user's devices.
+ * (development/link.md). The files and their meaning are as tauri-kit's `tauri-plugin-theme` keeps them on a PC
+ * (`store.rs`), in `shared/`: `themes/<name>.css`, and `settings.jsonc` with
+ * - `themes`: the themes of all apps, applied in this order (a later one wins)
+ * - `appThemes.<id>`: the themes of one app which does not follow all apps
+ * - `order`: the order of the list; a theme not in it comes after, by name
+ * - `theme` and `apps.<id>`: the last of `themes` / `appThemes.<id>` ("" when there is none). A version which chooses
+ *   one theme reads and writes only these: when one no longer matches its list, such a version chose since, and that
+ *   choice counts. `apps.<id>` absent: the app follows all apps.
+ *
+ * Pinohub Sync keeps these files the same on the user's devices.
  */
 class Themes(private val shared: File) {
     /** A failure with a message for the screen. */
@@ -21,7 +28,7 @@ class Themes(private val shared: File) {
     private val settings = File(shared, "settings.jsonc")
     private val themes = File(shared, "themes")
 
-    /** What the app [app] shows, without the CSS ([file] gives it). */
+    /** What the screen of the app [app] shows, without the CSS ([file] gives it). */
     fun state(app: String): JSONObject {
         var error: String? = null
         val map = try {
@@ -30,35 +37,44 @@ class Themes(private val shared: File) {
             error = e.message
             JSONObject()
         }
-        val names = names()
-        val all = map.opt(THEME) as? String ?: ""
-        val own = map.optJSONObject(APPS)?.opt(app) as? String
-        val chosen = own ?: all
+        val files = names()
+        val all = allOf(map)
+        val own = ownOf(map, app)
+        val list = inOrder(files + all + own.orEmpty(), strings(map.opt(ORDER)))
+        fun listed(on: List<String>) = list.filter { it in on }
+        val applied = listed(own ?: all).filter { it in files }
         return JSONObject()
             .put("available", true)
-            .put("all", all)
-            .put("own", own ?: JSONObject.NULL)
-            .put("themes", JSONArray(names))
-            .put("applied", if (chosen in names) chosen else "")
+            .put("themes", JSONArray(list))
+            .put("missing", JSONArray(list.filter { it !in files }))
+            .put("all", JSONArray(listed(all)))
+            // null: the same as all apps
+            .put("own", own?.let { JSONArray(listed(it)) } ?: JSONObject.NULL)
+            .put("applied", JSONArray(applied))
             .put("error", error ?: JSONObject.NULL)
     }
 
     /**
-     * Chooses [theme] for all apps (`scope` "all") or for [app] alone ("own"; null: the same as all apps). The other
-     * entries of the file stay.
+     * Makes a change of [app]'s screen (`store::Change` of the crate): `{kind: "set", scope, theme, on}`,
+     * `{kind: "same", same}` or `{kind: "order", order}`. The other entries of the file stay.
      */
     @Synchronized
-    fun select(app: String, scope: String, theme: String?) {
-        if (theme != null && theme.isNotEmpty() && !valid(theme)) throw Refused(UNSAVED)
+    fun change(app: String, change: JSONObject) {
         val map = read()
-        when (scope) {
-            "all" -> map.put(THEME, theme ?: "")
-            "own" -> {
-                val apps = map.optJSONObject(APPS) ?: JSONObject()
-                if (theme == null) apps.remove(app) else apps.put(app, theme)
-                map.put(APPS, apps)
+        val order = strings(map.opt(ORDER))
+        try {
+            when (change.getString("kind")) {
+                "set" -> set(map, app, change.getString("scope"), change.getString("theme"), change.getBoolean("on"), order)
+                "same" -> if (change.getBoolean("same")) {
+                    putOwn(map, app, null)
+                } else if (ownOf(map, app) == null) {
+                    putOwn(map, app, inOrder(allOf(map), order))
+                }
+                "order" -> reorder(map, order, strings(change.getJSONArray("order")))
+                else -> throw Refused(UNSAVED)
             }
-            else -> throw Refused(UNSAVED)
+        } catch (e: JSONException) {
+            throw Refused(UNSAVED)
         }
         write(map.toString(2) + "\n")
     }
@@ -66,11 +82,28 @@ class Themes(private val shared: File) {
     /** The file of a theme; null when there is none of that name. */
     fun file(name: String): File? = File(themes, "$name.css").takeIf { valid(name) && it.isFile }
 
+    private fun set(map: JSONObject, app: String, scope: String, theme: String, on: Boolean, order: List<String>) {
+        if (!valid(theme) || (scope != "all" && scope != "own")) throw Refused(UNSAVED)
+        // This app's own, while it follows all apps, starts from theirs
+        val before = if (scope == "all") allOf(map) else ownOf(map, app) ?: allOf(map)
+        val next = inOrder(if (on) before + theme else before - theme, order)
+        if (scope == "all") putAll(map, next) else putOwn(map, app, next)
+    }
+
+    private fun reorder(map: JSONObject, order: List<String>, shown: List<String>) {
+        if (!shown.all(::valid)) throw Refused(UNSAVED)
+        val next = merged(order, shown)
+        // Every list goes into the new order, so that its last one stays the one which wins
+        if (map.has(THEMES) || map.has(THEME)) putAll(map, inOrder(allOf(map), next))
+        val apps = map.optJSONObject(APPS)?.keys()?.asSequence()?.toList().orEmpty()
+        for (app in apps) ownOf(map, app)?.let { putOwn(map, app, inOrder(it, next)) }
+        map.put(ORDER, JSONArray(next))
+    }
+
     private fun names(): List<String> = themes.listFiles().orEmpty()
         .filter { it.isFile && it.name.endsWith(".css") }
         .map { it.name.removeSuffix(".css") }
         .filter(::valid)
-        .sorted()
 
     private fun read(): JSONObject {
         if (!settings.exists()) return JSONObject()
@@ -97,12 +130,67 @@ class Themes(private val shared: File) {
     }
 
     companion object {
+        private const val THEMES = "themes"
         private const val THEME = "theme"
+        private const val APP_THEMES = "appThemes"
         private const val APPS = "apps"
+        private const val ORDER = "order"
         private const val UNREADABLE = "テーマの設定ファイルを読み込めません"
         private const val UNSAVED = "テーマを保存できません"
 
         private fun valid(name: String) = name.isNotEmpty() && !name.startsWith(".") && name.none { it == '/' || it == '\\' }
+
+        /** The theme names of an entry, each once. */
+        private fun strings(value: Any?): List<String> {
+            val array = value as? JSONArray ?: return emptyList()
+            return (0 until array.length()).mapNotNull { array.opt(it) as? String }.distinct()
+        }
+
+        /** The themes of [list], unless [last] (what a version with one theme reads and writes) no longer matches it. */
+        private fun chosen(list: Any?, last: String?): List<String> {
+            val names = list?.let { strings(it) }
+            val picked = if (names != null && (last == null || (names.lastOrNull() ?: "") == last)) names else listOfNotNull(last)
+            return picked.filter(::valid)
+        }
+
+        private fun allOf(map: JSONObject) = chosen(map.opt(THEMES), map.opt(THEME) as? String)
+
+        /** The app's own themes; null when it follows all apps. */
+        private fun ownOf(map: JSONObject, app: String): List<String>? {
+            val last = map.optJSONObject(APPS)?.opt(app) as? String ?: return null
+            return chosen(map.optJSONObject(APP_THEMES)?.opt(app), last)
+        }
+
+        private fun putAll(map: JSONObject, names: List<String>) {
+            map.put(THEMES, JSONArray(names))
+            map.put(THEME, names.lastOrNull() ?: "")
+        }
+
+        /** This app's own themes, or (null) that it follows all apps. */
+        private fun putOwn(map: JSONObject, app: String, names: List<String>?) {
+            if (names == null) {
+                map.optJSONObject(APPS)?.remove(app)
+                map.optJSONObject(APP_THEMES)?.remove(app)
+                return
+            }
+            val apps = map.optJSONObject(APPS) ?: JSONObject()
+            map.put(APPS, apps.put(app, names.lastOrNull() ?: ""))
+            val lists = map.optJSONObject(APP_THEMES) ?: JSONObject()
+            map.put(APP_THEMES, lists.put(app, JSONArray(names)))
+        }
+
+        /** Those of [order] first, then the others by name. */
+        private fun inOrder(names: List<String>, order: List<String>): List<String> {
+            val set = names.toSet()
+            return order.filter { it in set } + (set - order.toSet()).sorted()
+        }
+
+        /** [order] with the [shown] names put where those names were; its others (files not here) keep their places. */
+        private fun merged(order: List<String>, shown: List<String>): List<String> {
+            val next = ArrayDeque(shown)
+            val out = order.mapNotNull { if (it in shown) next.removeFirstOrNull() else it }
+            return out + next
+        }
 
         /** JSON with comments and trailing commas (JSONC) as plain JSON. */
         fun plain(text: String): String {
