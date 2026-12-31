@@ -30,10 +30,6 @@ class PushProtocolTest {
     fun readsTheServersMessages() {
         assertEquals(
             PushProtocol.Incoming.Ready("alice@github", "alice"),
-            PushProtocol.parse("""{"type":"ready","login":"alice@github","name":"alice"}"""),
-        )
-        assertEquals(
-            PushProtocol.Incoming.Ready("alice@github", "alice", up = true),
             PushProtocol.parse("""{"type":"ready","login":"alice@github","name":"alice","up":true}"""),
         )
         val m = PushProtocol.parse("""{"type":"msg","seq":12,"app":"disnans","data":{"n":1},"at":5}""")

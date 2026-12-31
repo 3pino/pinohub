@@ -80,12 +80,9 @@ class DisplayControlTest {
 
     @Test
     fun theHzIsOnlyWhatWasChosen() {
-        assertEquals(0, DisplayChoices.hz(0, 0))
-        assertEquals(120, DisplayChoices.hz(120, 0))
-        assertEquals(60, DisplayChoices.hz(60, 30))
-        assertEquals(0, DisplayChoices.hz(144, 0))
-        // The key of before: 60 was written without being chosen, 30 was chosen
-        assertEquals(0, DisplayChoices.hz(0, 60))
-        assertEquals(60, DisplayChoices.hz(0, 30))
+        assertEquals(0, DisplayChoices.hz(0))
+        assertEquals(120, DisplayChoices.hz(120))
+        assertEquals(60, DisplayChoices.hz(60))
+        assertEquals(0, DisplayChoices.hz(144))
     }
 }

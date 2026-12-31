@@ -13,7 +13,6 @@ use crate::device_name;
 use crate::tunnel::{proxy_url, Route, Tunnel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
@@ -58,8 +57,6 @@ struct Inner {
     told: Mutex<Reach>,
     /// What to send on the connection, while there is one (the apps' `up`).
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
-    /// The connected server takes `up`.
-    takes_up: AtomicBool,
     /// Told when the address, the state or the login changes (the sync).
     changes: watch::Sender<()>,
 }
@@ -94,7 +91,6 @@ impl ServerLink {
                 handoff: Handoff::default(),
                 told: Mutex::default(),
                 outbox: Mutex::new(None),
-                takes_up: AtomicBool::new(false),
                 changes: watch::channel(()).0,
             }),
         };
@@ -216,13 +212,10 @@ impl ServerLink {
         &self.inner.handoff
     }
 
-    /// Sends an app's message to the server. Err: `not_connected` or `server_old`.
+    /// Sends an app's message to the server. Err: `not_connected`.
     pub fn send_up(&self, app: &str, data: &Value) -> Result<(), &'static str> {
         if self.status().state != "connected" {
             return Err("not_connected");
-        }
-        if !self.inner.takes_up.load(Ordering::Relaxed) {
-            return Err("server_old");
         }
         let outbox = self.inner.outbox.lock().map_err(|_| "not_connected")?;
         let tx = outbox.as_ref().ok_or("not_connected")?;
@@ -353,7 +346,6 @@ async fn run(
         if let Ok(mut o) = link.inner.outbox.lock() {
             *o = None;
         }
-        link.inner.takes_up.store(false, Ordering::Relaxed);
         let Some(why) = why else {
             // The next loop uses the latest address and route, with no state from the old connection.
             link.update(|s| {
@@ -443,7 +435,6 @@ async fn session(
     ping.tick().await;
     let (out_tx, mut out_rx) = mpsc::unbounded_channel::<String>();
     // The apps' messages go out on this connection only: a new one starts with an empty outbox
-    link.inner.takes_up.store(false, Ordering::Relaxed);
     if let Ok(mut o) = link.inner.outbox.lock() {
         *o = Some(out_tx);
     }
@@ -458,9 +449,8 @@ async fn session(
                     Ok(Some(Ok(_))) => continue,
                 };
                 match protocol::parse(&text) {
-                    Incoming::Ready { login, up } => {
+                    Incoming::Ready { login } => {
                         crate::diag::info_change("server", &format!("connected as {login}"));
-                        link.inner.takes_up.store(up, Ordering::Relaxed);
                         link.update(|s| {
                             s.state = "connected";
                             s.login = login;

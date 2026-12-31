@@ -14,13 +14,6 @@ object DisplayChoices {
 
     fun scale(value: Int): Int = if (value in SCALES) value else SCALES.first()
 
-    /**
-     * The Hz the user chose, 0 for none: [hz], or what the key of before says ([fps], the pictures a second: 60 was
-     * written whether or not it was chosen, so only 30 says what was wanted, the lighter choice).
-     */
-    fun hz(hz: Int, fps: Int): Int = when {
-        hz in RATES -> hz
-        fps == 30 -> 60
-        else -> 0
-    }
+    /** The Hz the user chose, 0 for none. */
+    fun hz(value: Int): Int = if (value in RATES) value else 0
 }

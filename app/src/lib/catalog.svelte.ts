@@ -455,8 +455,8 @@ class CatalogState {
 export const catalog = new CatalogState();
 
 /**
- * Reads the latest versions in the background as often as Pinohub's own update check (app-kit-web's
- * startUpdateWatch): at the start, every 6 hours, and when the window comes back after an hour. Returns the stop.
+ * Reads the latest versions in the background: at the start, every 6 hours, and when the window comes back after an
+ * hour. Returns the stop.
  */
 export function startCatalogWatch(now: () => number = Date.now): () => void {
   const run = (gapMs: number) => {

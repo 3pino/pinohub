@@ -8,17 +8,16 @@ import java.security.SecureRandom
  * The messages between pinohub and 3pino Works Server (pino-works-server, crates/pinohub):
  *
  *   pinohub -> {"type":"hello","device":"<id>","name":"Pixel 9a","platform":"android"}
- *   server  -> {"type":"ready","login":"alice@github","name":"alice","up":true}
+ *   server  -> {"type":"ready","login":"alice@github","name":"alice"}
  *   server  -> {"type":"msg","seq":12,"app":"disnans","data":{...},"at":1765400000000}
  *   pinohub -> {"type":"ack","seq":12}
- *   pinohub -> {"type":"up","app":"offsave","data":{...}}   (only when ready said "up":true)
+ *   pinohub -> {"type":"up","app":"offsave","data":{...}}
  */
 object PushProtocol {
     const val WS_PATH = "/pinohub/api/ws"
 
     sealed class Incoming {
-        /** [up]: the server takes `up` messages (servers before v0.3.3 do not). */
-        data class Ready(val login: String, val name: String, val up: Boolean = false) : Incoming()
+        data class Ready(val login: String, val name: String) : Incoming()
         data class Msg(val seq: Long, val app: String, val data: JSONObject, val at: Long) : Incoming()
         data class Error(val message: String) : Incoming()
         object Unknown : Incoming()
@@ -63,7 +62,7 @@ object PushProtocol {
     fun parse(text: String): Incoming {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return Incoming.Unknown
         return when (o.optString("type")) {
-            "ready" -> Incoming.Ready(o.optString("login"), o.optString("name"), o.optBoolean("up"))
+            "ready" -> Incoming.Ready(o.optString("login"), o.optString("name"))
             "msg" -> {
                 val seq = o.optLong("seq", -1)
                 val app = o.optString("app")

@@ -15,32 +15,13 @@ pub const FAST: u32 = 120;
 pub const PLAIN: u32 = 60;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase", from = "Stored")]
+#[serde(rename_all = "camelCase", default)]
 pub struct Options {
     /// The size of the picture: the percent of the device's screen.
     pub scale: u32,
     /// The Hz the user chose; none until the user does.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hz: Option<u32>,
-}
-
-/// The section as a file or a dialog has it.
-#[derive(Deserialize)]
-struct Stored {
-    scale: Option<u32>,
-    hz: Option<u32>,
-    /// The key before `hz`, of the pictures a second only (60, 30). 60 was written whether or not it was chosen, so
-    /// only 30 says what the user wants: the lighter choice.
-    fps: Option<u32>,
-}
-
-impl From<Stored> for Options {
-    fn from(stored: Stored) -> Self {
-        Self {
-            scale: stored.scale.unwrap_or(SCALES[0]),
-            hz: stored.hz.or((stored.fps == Some(30)).then_some(PLAIN)),
-        }
-    }
 }
 
 /// What a dialog shows.
@@ -138,19 +119,6 @@ mod tests {
             serde_json::to_string(&options(100, None)).unwrap(),
             r#"{"scale":100}"#
         );
-    }
-
-    #[test]
-    fn the_key_of_before_says_only_that_the_lighter_one_was_wanted() {
-        // 60 was in every file
-        assert_eq!(read(r#"{"scale": 50, "fps": 60}"#), options(50, None));
-        assert_eq!(read(r#"{"scale": 50, "fps": 30}"#), options(50, Some(60)));
-        // What was chosen since wins
-        assert_eq!(
-            read(r#"{"scale": 50, "fps": 30, "hz": 120}"#),
-            options(50, Some(120))
-        );
-        assert_eq!(read(r#"{"scale": 50, "hz": 60}"#), options(50, Some(60)));
     }
 
     #[test]
