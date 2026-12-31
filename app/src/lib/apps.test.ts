@@ -70,7 +70,7 @@ describe('installErrorText', () => {
 
 describe('WORKS_LOGOS', () => {
   it('has the hue and line art of every app of 3pino/works apps.json', () => {
-    expect(Object.keys(WORKS_LOGOS)).toEqual(['pinohub', 'disnans', 'fixplor', 'kakiume', 'offsave', 'widfull']);
+    expect(Object.keys(WORKS_LOGOS)).toEqual(['pinohub', 'disnans', 'fixplor', 'hastrok', 'kakiume', 'offsave', 'widfull']);
     expect(WORKS_LOGOS.pinohub.hue).toBe(170);
     expect(WORKS_LOGOS.disnans.art).toMatch(/^<path d="/);
   });
