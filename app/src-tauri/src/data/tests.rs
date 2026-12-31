@@ -248,7 +248,7 @@ fn the_old_data_is_split_into_the_unified_folder() {
         settings["tunnel"],
         json!({ "hostname": "my-pc", "controlUrl": "https://hs.example" })
     );
-    assert_eq!(settings["display"], json!({ "scale": 75, "fps": 30 }));
+    assert_eq!(settings["display"], json!({ "scale": 75 }));
     assert!(settings.get("unknown").is_none());
 
     assert_eq!(store::server_url_in(&layout), "http://s:8100");
@@ -531,10 +531,7 @@ fn the_data_of_v0_3_15_moves() {
         settings_of(&pc)["tunnel"],
         json!({ "hostname": "", "controlUrl": "" })
     );
-    assert_eq!(
-        settings_of(&pc)["display"],
-        json!({ "scale": 75, "fps": 30 })
-    );
+    assert_eq!(settings_of(&pc)["display"], json!({ "scale": 75 }));
     assert!(!app.secrets_dir().join("tunnel-auth.json").exists());
     let state = app.secrets_dir().join("tailscale-state");
     assert_eq!(text(&state.join("tailscaled.state")), "node-1");

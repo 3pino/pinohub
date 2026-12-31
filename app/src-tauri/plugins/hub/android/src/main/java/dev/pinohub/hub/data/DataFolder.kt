@@ -464,8 +464,6 @@ class DataFolder(
                 (it as Int) in DisplayChoices.SCALES
             },
             Item(Place.SETTINGS, "display.hz", "display_hz", Kind.NUMBER, null) { (it as Int) in DisplayChoices.RATES },
-            // The key before `display.hz` ([DisplayChoices.hz] reads it)
-            Item(Place.SETTINGS, "display.fps", "display_fps", Kind.NUMBER, null),
             Item(Place.SETTINGS, "display.orientation", "display_orientation", Kind.TEXT, DisplayOrientation.DEVICE) {
                 (it as String) in DisplayOrientation.ALL
             },

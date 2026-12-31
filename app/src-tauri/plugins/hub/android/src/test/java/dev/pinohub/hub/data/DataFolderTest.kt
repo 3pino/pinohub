@@ -93,7 +93,6 @@ class DataFolderTest {
                 "server_url" to "http://100.1.2.3:8100",
                 "beta" to true,
                 "display_scale" to 50,
-                "display_fps" to 30,
                 "display_orientation" to "portrait",
                 "start_on_boot" to true,
                 "want_running" to true,
@@ -170,7 +169,6 @@ class DataFolderTest {
         assertEquals("example.com\nexample.org", t.getString("excludedDomains"))
         val d = s.getJSONObject("display")
         assertEquals(50, d.getInt("scale"))
-        assertEquals(30, d.getInt("fps"))
         assertEquals("portrait", d.getString("orientation"))
         val a = json(secrets)
         assertEquals(secretValues.take(5), secretNames.map { a.getString(it) })

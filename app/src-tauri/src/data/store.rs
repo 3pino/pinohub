@@ -211,7 +211,7 @@ fn valid(key: &str, value: &Value) -> bool {
                 })
         }),
         "display" => value.as_object().is_some_and(|display| {
-            ["scale", "hz", "fps"]
+            ["scale", "hz"]
                 .iter()
                 .all(|k| display.get(*k).is_none_or(Value::is_u64))
         }),
@@ -488,17 +488,9 @@ pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
         TUNNEL.into(),
         json!({ "hostname": text("hostname"), "controlUrl": text("controlUrl") }),
     );
-    let number = |key: &str, default: u64| {
-        let value = old.get("display").and_then(|d| d.get(key));
-        value.and_then(Value::as_u64).unwrap_or(default)
-    };
-    let mut display = json!({ "scale": number("scale", 100) });
-    // A rate that was set: `display::Options` reads what it says
-    let fps = old.get("display").and_then(|d| d.get("fps"));
-    if let Some(fps) = fps.and_then(Value::as_u64) {
-        display["fps"] = json!(fps);
-    }
-    values.insert("display".into(), display);
+    let scale = old.get("display").and_then(|d| d.get("scale"));
+    let scale = scale.and_then(Value::as_u64).unwrap_or(100);
+    values.insert("display".into(), json!({ "scale": scale }));
     template(&values).into_bytes()
 }
 
