@@ -89,6 +89,8 @@ tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.0", featu
 # Linux: 仕組みの無い版のアプリを SIGTERM で終了し、自分のプロセスを見分ける（src/apps/linux.rs）
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
+# インストールされているアプリの変化（dpkg の記録の監視。src/apps/linux.rs）
+notify = "8.2"
 # 拡張画面（KDE の Wayland、src/display/linux）。ビルドには libgstreamer1.0-dev と libgstreamer-plugins-base1.0-dev が要る
 # KWin の仮想モニターとタッチ
 wayland-client = "0.31"
@@ -109,10 +111,11 @@ x11rb = { version = "0.13", features = ["xfixes"] }
 
 # 起動しているアプリとの受け渡し（名前付きパイプを、この利用者だけに開く）
 # Win32_System_RemoteDesktop: 起動中のアプリが、この利用者のセッションのものかの確認（src/apps/windows.rs）
+# Win32_System_Registry: インストールされているアプリの変化の通知（src/apps/windows.rs）
 # Win32_Graphics_Gdi・Win32_Devices_Display・Win32_UI_*: デバイスを拡張画面にする（仮想モニターの探索と解像度とデスクトップから外すこと、タッチのマウス操作。src/display）
 # Win32_System_Diagnostics_ToolHelp: adb のサーバーが応答しないときに終わらせる。Win32_Devices_DeviceAndDriverInstallation: USB デバッグのデバイスがつながっているか。Win32_System_SystemInformation: 記録の時刻
 [target.'cfg(windows)'.dependencies]
-windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
+windows-sys = { version = "0.61", features = ["Win32_Devices_DeviceAndDriverInstallation", "Win32_Devices_Display", "Win32_Foundation", "Win32_Graphics_Gdi", "Win32_Security", "Win32_Security_Authorization", "Win32_System_Diagnostics_ToolHelp", "Win32_System_LibraryLoader", "Win32_System_Registry", "Win32_System_RemoteDesktop", "Win32_System_SystemInformation", "Win32_System_Threading", "Win32_UI_Controls", "Win32_UI_HiDpi", "Win32_UI_Input_KeyboardAndMouse", "Win32_UI_Input_Pointer", "Win32_UI_WindowsAndMessaging"] }
 # デバイスをつないだときのトースト（拡張画面をするかの問い。トーストを引っ込められるように、通知プラグインではなく Windows の API を直接使う。通知プラグインと同じ版）
 windows = { version = "0.62", features = ["Data_Xml_Dom", "Foundation", "UI_Notifications", "Win32_System_WinRT"] }
 # Pinohub Clip: クリップボードの変化の番号と、各形式の読み取り（src/server/clipboard/windows.rs）

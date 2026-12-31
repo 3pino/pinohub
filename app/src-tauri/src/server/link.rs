@@ -7,6 +7,7 @@ use super::messages::{is_synced, notice, of_clip, textless, with_text, Notice};
 use super::protocol::{self, Incoming};
 use super::reach::Reach;
 use super::ServerStatus;
+use crate::apps::versions::{self, Versions};
 use crate::data::store;
 use crate::device_name;
 use crate::tunnel::{proxy_url, Route, Tunnel};
@@ -298,6 +299,7 @@ async fn run(
     let mut backoff = MIN_BACKOFF;
     // The reason last written to the log: the same failure on every retry is written once
     let mut logged: Option<String> = None;
+    let mut installed = versions::watch();
     loop {
         let server = url.borrow_and_update().clone();
         if server.is_empty() {
@@ -336,13 +338,17 @@ async fn run(
             backoff = MIN_BACKOFF;
             continue;
         }
+        // The hello says them: read before the first connection
+        let _ = installed.wait_for(Option::is_some).await;
+        let reported = installed.borrow_and_update().clone().unwrap_or_default();
         let name = device_name::shown();
         let why = tokio::select! {
-            why = session(&app, &link, &server, &via, &name) => Some(why),
+            why = session(&app, &link, &server, &via, &name, &reported) => Some(why),
             _ = url.changed() => None,
             _ = route.changed() => None,
-            // The server learns the name with the hello: a new connection for a new name
+            // The server learns the name and the versions with the hello: a new connection for new ones
             _ = renamed(&name) => None,
+            Ok(()) = installed.changed() => None,
         };
         if let Ok(mut o) = link.inner.outbox.lock() {
             *o = None;
@@ -421,6 +427,7 @@ async fn session(
     server: &str,
     via: &Route,
     name: &str,
+    versions: &Versions,
 ) -> String {
     let ws = match tokio::time::timeout(CONNECT_TIMEOUT, open(server, via)).await {
         Err(_) => return "サーバーに接続できません（時間切れ）".into(),
@@ -428,7 +435,7 @@ async fn session(
         Ok(Ok(ws)) => ws,
     };
     let (mut sink, mut stream) = ws.split();
-    let hello = protocol::hello(link.device(), name, PLATFORM);
+    let hello = protocol::hello(link.device(), name, PLATFORM, versions);
     if let Err(e) = sink.send(Message::text(hello)).await {
         return connect_error(&e);
     }

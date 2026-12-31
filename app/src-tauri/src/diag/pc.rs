@@ -43,6 +43,21 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
         .clear_extra(|_| clear(&sources()))
 }
 
+/// The OS's name and version, short: what the server is told (apps/versions.rs).
+pub fn os_version() -> String {
+    #[cfg(windows)]
+    {
+        // `ver` says "Microsoft Windows [Version 10.0.26100.4652]"
+        let ver = os();
+        match ver.trim_end_matches(']').rsplit_once(' ') {
+            Some((_, n)) if n.starts_with(|c: char| c.is_ascii_digit()) => format!("Windows {n}"),
+            _ => ver,
+        }
+    }
+    #[cfg(not(windows))]
+    os()
+}
+
 /// The OS's name and version, in one line.
 fn os() -> String {
     #[cfg(windows)]

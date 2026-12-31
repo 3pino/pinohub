@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.23-beta.4
+最終更新: v0.3.24-beta.2
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -19,6 +19,7 @@
 - **テーマ**: 「設定」の「テーマ」で、全アプリ共通の見た目を CSS ファイルで変えます。複数を重ねられます。ファイルの作成と編集は Windows・Linux です（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）
 - PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
 - **サーバー連携**: 対応アプリにサーバーのアドレスとメッセージを渡します。PC では起動中のアプリにのみメッセージを渡します。Disnans と Offsave を使うには、Pinohub が必要です
+- **版の送信**: デバイスの OS と 3pino Works の各アプリの版をサーバーに送り、サーバーの管理者が確認できます
 
 ## インストールと初期設定
 

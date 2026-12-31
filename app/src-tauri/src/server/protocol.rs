@@ -8,6 +8,7 @@
 //! pinohub -> {"type":"ack","seq":12}
 //! ```
 
+use crate::apps::versions::Versions;
 use serde_json::{json, Value};
 
 pub const WS_PATH: &str = "/pinohub/api/ws";
@@ -103,8 +104,16 @@ pub fn api_url(server: &str, path: &str) -> String {
     format!("{server}/pinohub/api/{path}")
 }
 
-pub fn hello(device: &str, name: &str, platform: &str) -> String {
-    json!({"type": "hello", "device": device, "name": name, "platform": platform}).to_string()
+pub fn hello(device: &str, name: &str, platform: &str, installed: &Versions) -> String {
+    json!({
+        "type": "hello",
+        "device": device,
+        "name": name,
+        "platform": platform,
+        "os": installed.os,
+        "apps": installed.apps,
+    })
+    .to_string()
 }
 
 pub fn ack(seq: i64) -> String {
@@ -324,10 +333,15 @@ mod tests {
             }
         );
         assert_eq!(parse("not json"), Incoming::Unknown);
-        let hello: Value = serde_json::from_str(&hello("id", "pc", "linux")).unwrap();
+        let installed = Versions {
+            os: "Ubuntu 26.04 LTS".into(),
+            apps: [("disnans".to_owned(), "0.2.107".to_owned())].into(),
+        };
+        let hello: Value = serde_json::from_str(&hello("id", "pc", "linux", &installed)).unwrap();
         assert_eq!(
             hello,
-            json!({"type": "hello", "device": "id", "name": "pc", "platform": "linux"})
+            json!({"type": "hello", "device": "id", "name": "pc", "platform": "linux",
+                "os": "Ubuntu 26.04 LTS", "apps": {"disnans": "0.2.107"}})
         );
         assert_eq!(
             serde_json::from_str::<Value>(&ack(3)).unwrap(),

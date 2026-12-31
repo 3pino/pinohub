@@ -17,17 +17,24 @@ use std::{
 };
 use tauri::AppHandle;
 use tauri_kit::session_end::{self, CREATE_DEFAULT_ERROR_MODE};
+use tokio::sync::watch;
 use windows_sys::Win32::{
-    Foundation::{CloseHandle, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT},
+    Foundation::{
+        CloseHandle, ERROR_SUCCESS, HANDLE, HWND, INVALID_HANDLE_VALUE, LPARAM, RECT, WAIT_OBJECT_0,
+    },
     System::{
         Diagnostics::ToolHelp::{
             CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
             TH32CS_SNAPPROCESS,
         },
+        Registry::{
+            RegNotifyChangeKeyValue, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE,
+            KEY_NOTIFY, REG_NOTIFY_CHANGE_LAST_SET, REG_NOTIFY_CHANGE_NAME,
+        },
         RemoteDesktop::ProcessIdToSessionId,
         Threading::{
-            GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
-            PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
+            CreateEventW, GetCurrentProcessId, OpenProcess, QueryFullProcessImageNameW,
+            WaitForMultipleObjects, INFINITE, PROCESS_QUERY_LIMITED_INFORMATION, PROCESS_TERMINATE,
         },
     },
     UI::WindowsAndMessaging::{
@@ -66,6 +73,55 @@ fn registry(entry: &Entry) -> Option<String> {
 pub fn installed(entry: &Entry) -> Option<Installed> {
     let version = parse::reg_value(&registry(entry)?, "DisplayVersion")?;
     Some(Installed { version })
+}
+
+/// Signals `changes` whenever a program is installed, updated or removed (the registry's uninstall keys, this user's
+/// and the PC's), from a thread that waits for as long as pinohub runs.
+pub fn watch_installs(changes: watch::Sender<()>) -> Option<std::thread::JoinHandle<()>> {
+    let wait = move || {
+        let path: Vec<u16> = r"Software\Microsoft\Windows\CurrentVersion\Uninstall"
+            .encode_utf16()
+            .chain([0])
+            .collect();
+        let arm = |(key, event): (HKEY, HANDLE)| {
+            let filter = REG_NOTIFY_CHANGE_NAME | REG_NOTIFY_CHANGE_LAST_SET;
+            // SAFETY: an open key and an event, neither of which is closed. The watch belongs to this thread, which
+            // does not end while it waits
+            unsafe { RegNotifyChangeKeyValue(key, 1, filter, event, 1) == ERROR_SUCCESS }
+        };
+        let watched: Vec<(HKEY, HANDLE)> = [HKEY_CURRENT_USER, HKEY_LOCAL_MACHINE]
+            .into_iter()
+            .filter_map(|root| {
+                let mut key: HKEY = std::ptr::null_mut();
+                // SAFETY: `path` ends with 0, and `key` is written on success
+                let opened = unsafe { RegOpenKeyExW(root, path.as_ptr(), 0, KEY_NOTIFY, &mut key) };
+                // SAFETY: an unnamed event which resets itself, not signalled
+                let event = unsafe { CreateEventW(std::ptr::null(), 0, 0, std::ptr::null()) };
+                (opened == ERROR_SUCCESS && !event.is_null() && arm((key, event)))
+                    .then_some((key, event))
+            })
+            .collect();
+        let events: Vec<HANDLE> = watched.iter().map(|(_, event)| *event).collect();
+        loop {
+            // SAFETY: `events` holds as many open handles as it is said to
+            let woken = unsafe {
+                WaitForMultipleObjects(events.len() as u32, events.as_ptr(), 0, INFINITE)
+            };
+            // None: the wait failed. Armed again before the reading which the signal asks for, so that a change during
+            // it wakes this again
+            let Some(&one) = watched.get(woken.wrapping_sub(WAIT_OBJECT_0) as usize) else {
+                return;
+            };
+            if !arm(one) {
+                return;
+            }
+            changes.send_replace(());
+        }
+    };
+    std::thread::Builder::new()
+        .name("pinohub-installs".into())
+        .spawn(wait)
+        .ok()
 }
 
 /// The installer's arguments. `/P`: passive. `/UPDATE`: the app is already installed, so the installer does not

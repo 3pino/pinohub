@@ -49,10 +49,12 @@ class PushProtocolTest {
 
     @Test
     fun writesHelloAndAck() {
-        val hello = JSONObject(PushProtocol.hello("abc", "Pixel"))
+        val hello = JSONObject(PushProtocol.hello("abc", "Pixel", "Android 16", mapOf("disnans" to "0.2.107")))
         assertEquals("hello", hello.getString("type"))
         assertEquals("abc", hello.getString("device"))
         assertEquals("android", hello.getString("platform"))
+        assertEquals("Android 16", hello.getString("os"))
+        assertEquals("0.2.107", hello.getJSONObject("apps").getString("disnans"))
         assertEquals(7L, JSONObject(PushProtocol.ack(7)).getLong("seq"))
     }
 
