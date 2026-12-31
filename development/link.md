@@ -149,7 +149,7 @@ Android のアプリは共有ストレージを読まず、全アプリ共通の
 
 ## PC
 
-Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` の `server_url` にサーバーのアドレスを置き（[data.md](data.md)）、旧版の `<設定のフォルダ>/pinohub/config.json` の `server_url` にも書く。アプリは `settings.jsonc`、無ければ `config.json` を読む（Pinohub が動いていなくてもよい）。書くときは、知らないキーを残す。
+Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` の `server_url` にサーバーのアドレスを置く（[data.md](data.md)）。アプリは `settings.jsonc`、無ければ `<設定のフォルダ>/pinohub/config.json` を読む（Pinohub が動いていなくてもよい）。書くときは、知らないキーを残す。
 
 ### 起動しているアプリとの受け渡し（PC）
 

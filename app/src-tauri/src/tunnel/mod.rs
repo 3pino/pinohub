@@ -626,9 +626,9 @@ struct Paths {
     prev_log: PathBuf,
     stderr: PathBuf,
     pid: PathBuf,
-    /// The old folder's PID file, with the unified folder: an older version run since may have left its core.
-    old_pid: Option<PathBuf>,
     state: PathBuf,
+    /// The config and the state are among the unified folder's secrets.
+    secret: bool,
 }
 
 impl Paths {
@@ -646,8 +646,8 @@ impl Paths {
                 prev_log: old.join("core.prev.log"),
                 stderr: old.join("core.stderr.log"),
                 pid: old.join("core.pid"),
-                old_pid: None,
                 state: old.join("tailscale"),
+                secret: false,
                 dir: old,
             };
         };
@@ -659,33 +659,25 @@ impl Paths {
             prev_log: logs.join("core.prev.log"),
             stderr: logs.join("core.stderr.log"),
             pid: app.local_dir().join("core.pid"),
-            old_pid: Some(old.join("core.pid")),
             state: app.secrets_dir().join(store::TAILSCALE_STATE),
+            secret: true,
         }
     }
 
-    /// Records the running core's process: where this version looks and, when their folder is there, where the older
-    /// versions do (one run after this pinohub was killed ends that core).
+    /// Records the running core's process.
     fn keep_pid(&self, pid: u32) {
-        let older = self.old_pid.as_deref();
-        let older = older.filter(|file| file.parent().is_some_and(Path::is_dir));
-        for file in [Some(self.pid.as_path()), older].into_iter().flatten() {
-            let _ = std::fs::write(file, pid.to_string());
-        }
+        let _ = std::fs::write(&self.pid, pid.to_string());
     }
 
     /// The core ended: nothing is left to look for.
     fn forget_pid(&self) {
-        let older = self.old_pid.as_deref();
-        for file in [Some(self.pid.as_path()), older].into_iter().flatten() {
-            let _ = std::fs::remove_file(file);
-        }
+        let _ = std::fs::remove_file(&self.pid);
     }
 
     /// Makes the folders; the ones with secrets are the user's only.
     fn make_folders(&self) -> std::io::Result<()> {
         use tauri_kit::app_paths::fs::{ensure_dir, ensure_secret_dir};
-        if self.old_pid.is_some() {
+        if self.secret {
             // The config's folder is `secrets/`
             if let Some(secrets) = self.config.parent() {
                 ensure_secret_dir(secrets)?;
@@ -1414,9 +1406,6 @@ fn prepare(
 ) -> Result<(), String> {
     paths.make_folders().map_err(|e| e.to_string())?;
     kill_stale(&paths.pid);
-    if let Some(old) = &paths.old_pid {
-        kill_stale(old);
-    }
     let _ = std::fs::rename(&paths.log, &paths.prev_log);
     let node = o.node_name();
     let config = config::build(&config::Input {
@@ -1898,26 +1887,6 @@ mod tests {
             state.to_string_lossy().replace('\'', "''")
         );
         assert!(script.contains(&line), "{script}");
-        let _ = std::fs::remove_dir_all(&dir);
-    }
-
-    /// An older version ends a core left behind by the PID in its own folder.
-    #[test]
-    fn the_cores_process_is_recorded_where_the_older_versions_look_too() {
-        let dir = temp("pid-test");
-        let paths = Paths::of(&data::layout_under(&dir));
-        paths.make_folders().unwrap();
-        let old = dir.join("config").join("tunnel").join("core.pid");
-        let read = |file: &Path| std::fs::read_to_string(file).unwrap();
-        // Without the old folder, none is made
-        paths.keep_pid(41);
-        assert_eq!(read(&paths.pid), "41");
-        assert!(!old.parent().unwrap().exists());
-        std::fs::create_dir_all(old.parent().unwrap()).unwrap();
-        paths.keep_pid(42);
-        assert_eq!((read(&paths.pid), read(&old)), ("42".into(), "42".into()));
-        paths.forget_pid();
-        assert!(!paths.pid.exists() && !old.exists());
         let _ = std::fs::remove_dir_all(&dir);
     }
 

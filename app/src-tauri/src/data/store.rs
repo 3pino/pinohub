@@ -5,12 +5,11 @@
 //!   and `display`. Comments stay. A file that cannot be read is not written over, and the values last read stay in use.
 //! - `secrets/tunnel-auth.json`: the tailnet auth key
 //! - `local/device.json`: `device_id`, `started_version`, `autostart`, `tailnet_name` (`device_name.rs`)
-//! - `local/state.json`: the approval notice, the settings as last read, and a digest of each of the old file's
-//!   values as last seen or written
+//! - `local/state.json`: the approval notice, the settings as last read, and a digest of the old node's state
+//!   (`migrate.rs`)
 //!
-//! Old folder: `config.json` holds all of it (the versions before, and a run whose move did not work). The older apps
-//! read `server_url` there, so a change of it is written there too (`tauri-plugin-pinohub` reads both). An older
-//! version run after the move writes that file only: what it changed is taken over at the next start.
+//! Old folder: `config.json` holds all of it. The versions before used it, and so does a run whose move did not work
+//! (`tauri-plugin-pinohub` reads both folders).
 
 use super::{Layout, Roots};
 use crate::server::normalize_server;
@@ -36,25 +35,14 @@ const TUNNEL: &str = "tunnel";
 const AUTH_KEY: &str = "authKey";
 /// The keys of settings.jsonc.
 const SETTING_KEYS: [&str; 5] = [SERVER, "beta", "onboarded", TUNNEL, "display"];
-/// Keys of `local/state.json`: what the last notification about the administrator rights was for, the digests of
-/// the old folder's values, the settings as last read, and how installs ended that the screen has not shown yet
+/// Keys of `local/state.json`: what the last notification about the administrator rights was for, the digest of
+/// the old node's state, the settings as last read, and how installs ended that the screen has not shown yet
 /// (`installNotices`: as the versions before kept it).
 const NOTICE: &str = "tunnelNotice";
 const INSTALL_NOTICES: &str = "installNotices";
 const INSTALL_RESULTS: &str = "installResults";
 const LEGACY: &str = "legacy";
 const LAST: &str = "settings";
-/// The old config.json's values that an older version can change, besides the tunnel's choices.
-const TAKEN_OVER: [&str; 6] = [
-    SERVER,
-    "beta",
-    "onboarded",
-    "display",
-    "autostart",
-    "started_version",
-];
-/// The tunnel's choices, each compared by itself: a change of one does not bring back old values of the others.
-const TUNNEL_CHOICES: [&str; 3] = ["hostname", AUTH_KEY, "controlUrl"];
 
 /// What the screen is told when settings.jsonc cannot be read.
 const UNREADABLE: &str = "設定ファイルを読み込めません";
@@ -143,10 +131,6 @@ pub(super) fn digest(bytes: &[u8]) -> String {
         .iter()
         .map(|b| format!("{b:02x}"))
         .collect()
-}
-
-fn value_digest(value: Option<&Value>) -> String {
-    digest(&serde_json::to_vec(&value).unwrap_or_default())
 }
 
 /// The digest of the old folder's `key` as last seen or written; `None` when that is not known.
@@ -370,148 +354,7 @@ fn address(values: &Map<String, Value>) -> String {
     tidy(values.get(SERVER).and_then(Value::as_str).unwrap_or(""))
 }
 
-/// Writes a changed server address into the old config.json too: the older apps read it there. A failure is tried
-/// again at the next start (what was last written is kept). The caller holds the lock.
-fn mirror_server(roots: &Roots, app: &AppPaths) {
-    // Only what the file says now: settings that cannot be read do not take the old address away
-    let File::Values(values) = read_file(&app.settings_jsonc()) else {
-        return;
-    };
-    if values.get(SERVER).is_some_and(|v| !valid(SERVER, v)) {
-        return;
-    }
-    let current = address(&values);
-    let written = value_digest(Some(&json!(current)));
-    if seen(app, SERVER).as_deref() == Some(written.as_str()) {
-        return;
-    }
-    let done = read_object(&old_config(roots)).and_then(|old| {
-        let there = old.as_ref().and_then(|m| m.get(SERVER)?.as_str());
-        // (No file, and no address: none is made)
-        if there.unwrap_or("") == current {
-            Ok(())
-        } else {
-            write_old(roots, |map| {
-                map.insert(SERVER.into(), json!(current));
-            })
-        }
-    });
-    match done {
-        Ok(()) => set_seen(app, SERVER, written),
-        Err(e) => crate::diag::warn(
-            "data",
-            &format!("the server's address is not in the old config.json ({e})"),
-        ),
-    }
-}
-
-/// What an older version changed in its config.json since the last start is taken over. The caller holds the lock.
-fn take_over(roots: &Roots, app: &AppPaths) {
-    // An old file that is not there, or cannot be read, says nothing
-    let Ok(Some(old)) = read_object(&old_config(roots)) else {
-        return;
-    };
-    for key in TAKEN_OVER {
-        let theirs = old.get(key);
-        let now = value_digest(theirs);
-        match seen(app, key) {
-            Some(before) if before == now => continue,
-            // What was there before is not known: nothing is taken for changed
-            None => {}
-            Some(_) => {
-                if let Some(theirs) = theirs {
-                    let theirs = match theirs.as_str() {
-                        Some(url) if key == SERVER => json!(tidy(url)),
-                        _ => theirs.clone(),
-                    };
-                    if let Err(e) = take(app, key, theirs) {
-                        crate::diag::warn(
-                            "data",
-                            &format!("{key} of the old config.json is not taken over ({e})"),
-                        );
-                        continue;
-                    }
-                }
-            }
-        }
-        set_seen(app, key, now);
-    }
-    take_over_tunnel(app, &old);
-}
-
-/// One of the tunnel's choices in the old config.json; empty when it is not set, `None` when it is not a text.
-fn choice<'a>(old: Option<&'a Map<String, Value>>, name: &str) -> Option<&'a str> {
-    match old.and_then(|m| m.get(TUNNEL)?.get(name)) {
-        None => Some(""),
-        Some(value) => value.as_str(),
-    }
-}
-
-/// The key of a tunnel's choice among the digests.
-fn choice_key(name: &str) -> String {
-    format!("{TUNNEL}.{name}")
-}
-
-/// The tunnel's choices that an older version changed. The others, the auth key among them, stay as they are now.
-fn take_over_tunnel(app: &AppPaths, old: &Map<String, Value>) {
-    let mut changed = Map::new();
-    let mut compared = Vec::new();
-    for name in TUNNEL_CHOICES {
-        let Some(theirs) = choice(Some(old), name) else {
-            continue;
-        };
-        let key = choice_key(name);
-        let now = value_digest(Some(&json!(theirs)));
-        match seen(app, &key) {
-            Some(before) if before == now => continue,
-            // (A file without the section was not written by a save of it: nothing is taken)
-            Some(_) if old.contains_key(TUNNEL) => {
-                changed.insert(name.into(), json!(theirs));
-            }
-            _ => {}
-        }
-        compared.push((key, now));
-    }
-    if !changed.is_empty() {
-        // A save of the section without the auth key removes it
-        changed
-            .entry(AUTH_KEY)
-            .or_insert_with(|| json!(auth_key(app)));
-        if let Err(e) = take(app, TUNNEL, Value::Object(changed)) {
-            crate::diag::warn(
-                "data",
-                &format!("the tunnel's choices of the old config.json are not taken over ({e})"),
-            );
-            return;
-        }
-    }
-    for (key, now) in compared {
-        set_seen(app, &key, now);
-    }
-}
-
-/// Saves a value of the old config.json in its new place. One of another shape is left out.
-fn take(app: &AppPaths, key: &str, value: Value) -> Result<(), String> {
-    let fits = match key {
-        "autostart" => value.is_boolean(),
-        "started_version" => value.is_string(),
-        _ => valid(key, &value),
-    };
-    if !fits {
-        return Ok(());
-    }
-    match key {
-        "autostart" | "started_version" => {
-            let mut map = device(app)?;
-            map.insert(key.into(), value);
-            write_object(&app.device_json(), &map)
-        }
-        _ => save_section(app, key, value),
-    }
-}
-
-/// At the start, with the unified folder: makes the settings when there are none, takes over what an older version
-/// changed meanwhile, and keeps the values as read.
+/// At the start, with the unified folder: makes the settings when there are none, and keeps the values as read.
 pub(super) fn at_start(layout: &Layout) {
     let Some(app) = layout.unified() else {
         return;
@@ -522,19 +365,15 @@ pub(super) fn at_start(layout: &Layout) {
             crate::diag::warn("data", &format!("cannot make settings.jsonc ({e})"));
         }
     }
-    take_over(&layout.roots, app);
     remember(app);
-    mirror_server(&layout.roots, app);
 }
 
-/// After a change of settings.jsonc: keeps the values and writes the server's address into the old file.
-/// Returns what is wrong with the file.
+/// After a change of settings.jsonc: keeps the values. Returns what is wrong with the file.
 pub(super) fn settings_changed_in(layout: &Layout) -> Option<String> {
     let app = layout.unified()?;
     {
         let _guard = lock();
         remember(app);
-        mirror_server(&layout.roots, app);
     }
     settings_problem_in(layout)
 }
@@ -617,21 +456,12 @@ pub(super) fn device_from_old(old: &Map<String, Value>) -> Option<Vec<u8>> {
     (!kept.is_empty()).then(|| json_bytes(&kept))
 }
 
-/// `local/state.json` as it starts: what the old folder holds now, so that a later change is one of an older version.
-/// `tailnet`: the digest of the old node's state file.
+/// `local/state.json` as it starts. `tailnet`: the digest of the old node's state file, so that a later change is one
+/// of an older version.
 pub(super) fn state_from_old(old: Option<&Map<String, Value>>, tailnet: String) -> Vec<u8> {
-    let of = |key: &str| old.and_then(|m| m.get(key));
-    let mut legacy: Map<String, Value> = TAKEN_OVER
-        .iter()
-        .map(|key| ((*key).to_owned(), json!(value_digest(of(key)))))
-        .collect();
-    for name in TUNNEL_CHOICES {
-        let value = choice(old, name).unwrap_or("");
-        legacy.insert(choice_key(name), json!(value_digest(Some(&json!(value)))));
-    }
-    legacy.insert(TAILNET.into(), json!(tailnet));
+    let legacy = Map::from_iter([(TAILNET.to_owned(), json!(tailnet))]);
     let mut state = Map::from_iter([(LEGACY.to_owned(), Value::Object(legacy))]);
-    if let Some(notice) = of(NOTICE).filter(|v| v.is_string()) {
+    if let Some(notice) = old.and_then(|m| m.get(NOTICE)).filter(|v| v.is_string()) {
         state.insert(NOTICE.into(), notice.clone());
     }
     json_bytes(&state)
@@ -729,7 +559,6 @@ pub(crate) fn set_server_url_in(layout: &Layout, url: &str) -> Result<(), String
     };
     update_setting(app, SERVER, json!(url))?;
     remember(app);
-    mirror_server(&layout.roots, app);
     Ok(())
 }
 
