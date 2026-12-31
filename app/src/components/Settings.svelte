@@ -15,7 +15,8 @@
   import SettingChecks from '@3pino/app-kit-web/android/SettingChecks.svelte';
   import DiagnosticsRow from '@3pino/app-kit-web/diag/DiagnosticsRow.svelte';
   import UpdateSettings from '@3pino/app-kit-web/updater/UpdateSettings.svelte';
-  import ThemeSettings from '@3pino/app-kit-web/theme/ThemeSettings.svelte';
+  import ThemePage from '@3pino/app-kit-web/theme/ThemePage.svelte';
+  import ThemeRow from '@3pino/app-kit-web/theme/ThemeRow.svelte';
   import { theme } from '../lib/theme';
   import type { Updater } from '@3pino/app-kit-web/updater';
   import { pcTunProblem } from '../lib/checks';
@@ -163,6 +164,8 @@
   <ServerSettings onback={closeSub} />
 {:else if ui.settingsSub === 'diag'}
   <Diagnostics onback={closeSub} />
+{:else if ui.settingsSub === 'theme'}
+  <ThemePage {theme} onback={closeSub} />
 {:else}
   <Page title="設定" header={false}>
     {#if isAndroid}
@@ -278,7 +281,7 @@
 
     {#if theme.state?.available}
       <Section title="外観">
-        <ThemeSettings {theme} />
+        <ThemeRow {theme} onclick={() => (ui.settingsSub = 'theme')} />
       </Section>
     {/if}
 

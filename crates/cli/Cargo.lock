@@ -202,7 +202,7 @@ dependencies = [
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.24.2#15426c4ba0efec238ddebed8b78b24bfad132062"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.0#ef9e546b6a5223695c9520b61db94d26f9442a43"
 dependencies = [
  "libc",
  "serde",
