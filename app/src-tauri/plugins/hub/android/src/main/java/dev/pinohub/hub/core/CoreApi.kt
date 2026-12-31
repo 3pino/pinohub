@@ -21,6 +21,7 @@ import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayControl
 import dev.pinohub.hub.display.DisplayRefresh
 import dev.pinohub.hub.installer.Catalog
+import dev.pinohub.hub.installer.CompanionUpdates
 import dev.pinohub.hub.installer.InstallJobs
 import dev.pinohub.hub.installer.Installer
 import dev.pinohub.hub.installer.ScreenInstall
@@ -423,7 +424,10 @@ object CoreApi {
         return JSONObject().put("ok", ok)
     }
 
-    /** The catalog and what is installed; with [checkLatest] also each latest release. Without icons (the screen draws them). */
+    /**
+     * The catalog and what is installed, and the installed companion apps; with [checkLatest] also each latest release.
+     * Without icons (the screen draws them).
+     */
     private fun catalog(ctx: Context, checkLatest: Boolean): JSONObject {
         val list = JSONArray()
         val beta = TunnelSettings(ctx).beta
@@ -447,6 +451,7 @@ object CoreApi {
             o.put("latestError", r?.exceptionOrNull()?.let { it.message ?: it.javaClass.simpleName } ?: JSONObject.NULL)
             list.put(o)
         }
+        CompanionUpdates.rows(ctx, checkLatest, lookups).forEach { list.put(it) }
         return JSONObject().put("apps", list).put("beta", beta)
     }
 

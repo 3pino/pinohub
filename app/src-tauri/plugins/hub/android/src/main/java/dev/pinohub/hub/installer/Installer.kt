@@ -29,7 +29,7 @@ object Installer {
      * pre-releases. Null: no release yet.
      */
     fun latest(entry: Catalog.Entry, beta: Boolean): Latest? {
-        val stable = stable(entry)
+        val stable = latestRelease(entry.repo)
         val pre: List<String> = if (!beta) emptyList() else runCatching { tagsInAtom(entry) }
             .onFailure { AppLog.w(TAG, "releases.atom of ${entry.repo}: ${it.message}") }
             .getOrDefault(emptyList())
@@ -78,9 +78,9 @@ object Installer {
         }
     }
 
-    /** The latest release, read from GitHub's redirect (no API, so no rate limit). Null: no release yet. */
-    private fun stable(entry: Catalog.Entry): Latest? {
-        val conn = URL("https://github.com/${entry.repo}/releases/latest").openConnection() as HttpURLConnection
+    /** The latest release of [repo], read from GitHub's redirect (no API, so no rate limit). Null: no release yet. */
+    fun latestRelease(repo: String): Latest? {
+        val conn = URL("https://github.com/$repo/releases/latest").openConnection() as HttpURLConnection
         conn.instanceFollowRedirects = false
         conn.connectTimeout = 10_000
         conn.readTimeout = 10_000
@@ -88,8 +88,8 @@ object Installer {
         try {
             val code = conn.responseCode
             if (code == 404) return null
-            if (code !in 300..399) throw IOException("HTTP $code from ${entry.repo}")
-            val tag = Catalog.tagFromLatestRedirect(entry.repo, conn.getHeaderField("Location")) ?: return null
+            if (code !in 300..399) throw IOException("HTTP $code from $repo")
+            val tag = Catalog.tagFromLatestRedirect(repo, conn.getHeaderField("Location")) ?: return null
             return Latest(tag, Catalog.versionOf(tag))
         } finally {
             conn.disconnect()
@@ -170,8 +170,8 @@ object Installer {
     }
 
     /**
-     * Installs AdGuard or AdGuard VPN from its official APK (no version to compare: whatever the
-     * link serves, if the package and the signer are right). Returns the installed version.
+     * Installs AdGuard or AdGuard VPN from its official APK: whatever the link serves, if the package and the signer
+     * are right. Returns the installed version. Their updates are [CompanionUpdates].
      */
     fun installCompanion(ctx: Context, app: Companions.App): String {
         requireShizuku(ctx)
@@ -187,7 +187,7 @@ object Installer {
                 InstallJobs.withInstallLock {
                     requireShizuku(ctx)
                     // Once more, now that it is this file's turn (it waited while another app installed)
-                    val version = verify(ctx, app.pkg, app.certSha256, apk, null)
+                    val version = verify(ctx, app.pkg, app.certSha256, apk, null).versionName
                     AppLog.i(TAG, "installing ${app.id} $version")
                     pmInstall(ctx, apk)
                     AppLog.i(TAG, "installed ${app.id} $version")
@@ -199,7 +199,7 @@ object Installer {
         }
     }
 
-    private fun download(url: String, dest: File, progress: Progress, allowedHost: (String) -> Boolean) {
+    fun download(url: String, dest: File, progress: Progress, allowedHost: (String) -> Boolean) {
         val conn = URL(url).openConnection() as HttpURLConnection
         conn.connectTimeout = 15_000
         conn.readTimeout = 60_000
@@ -241,8 +241,8 @@ object Installer {
         }
     }
 
-    /** Checks package, version (when given) and signer; returns the APK's version. */
-    private fun verify(ctx: Context, pkg: String, certSha256: String, apk: File, version: String?): String {
+    /** Checks package, version (when given) and signer; returns what Android reads in the APK. */
+    fun verify(ctx: Context, pkg: String, certSha256: String, apk: File, version: String?): ApkCheck.Info {
         val info = ApkCheck.read(ctx, apk) ?: throw Failure("bad_package", "not an APK")
         if (info.pkg != pkg) throw Failure("bad_package", "package ${info.pkg}, expected $pkg")
         if (version != null && Catalog.compareVersions(info.versionName, version) != 0) {
@@ -254,14 +254,14 @@ object Installer {
         if (Companions.installed(ctx, pkg) && pinned !in ApkCheck.installedCerts(ctx, pkg)) {
             throw Failure("installed_other_signer", "the installed $pkg has another signer")
         }
-        return info.versionName
+        return info
     }
 
     /**
      * `pm install` as the shell user. The shell cannot read pinohub's own storage, so the file is streamed on stdin:
      * all of it is in Android's session before the install commits, so pinohub replacing itself does not cut it.
      */
-    private fun pmInstall(ctx: Context, apk: File) {
+    fun pmInstall(ctx: Context, apk: File) {
         val command = listOf("pm", "install", "-r", "-i", ctx.packageName, "--user", "current", "-S", apk.length().toString())
         val r = ShizukuShell.exec(command) { out ->
             apk.inputStream().use { it.copyTo(out, 64 * 1024) }

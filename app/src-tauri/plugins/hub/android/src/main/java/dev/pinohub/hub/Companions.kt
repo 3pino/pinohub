@@ -10,7 +10,8 @@ import android.os.Build
  * The apps pinohub works with but does not replace: AdGuard (the VPN that filters and points
  * at pinohub's proxy) and AdGuard VPN (the exit). Both are optional (TunnelOptions.effective).
  * Their settings stay in their own apps, so
- * pinohub only tells whether they are there and opens them.
+ * pinohub only tells whether they are there, opens them, and installs and updates them.
+ * Shizuku, which the installs go through, is updated too ([UPDATABLE]).
  */
 object Companions {
     const val ADGUARD = "com.adguard.android"
@@ -20,9 +21,8 @@ object Companions {
     const val TAILSCALE = "com.tailscale.ipn"
 
     /**
-     * [apkUrl]: the official APK (the links on adguard.com / adguard-vpn.com), installed through
-     * Shizuku. It redirects to [apkHosts]; the APK must be signed with [certSha256]. The apps
-     * update themselves afterwards.
+     * [apkUrl]: the official APK (the links on adguard.com / adguard-vpn.com), installed and
+     * updated through Shizuku. It redirects to [apkHosts]; the APK must be signed with [certSha256].
      */
     data class App(
         val id: String,
@@ -48,6 +48,30 @@ object Companions {
     )
 
     fun byId(id: String): App? = APPS.find { it.id == id }
+
+    /** Where a newer version comes from: the vendor's own distribution. */
+    sealed class Source {
+        /** The official download link ([App.apkUrl]). It publishes no version: the APK's manifest is read. */
+        data class Link(val url: String, val hosts: Set<String>) : Source()
+
+        /** The GitHub releases of [repo]: the latest one's tag, and its `-release.apk`. */
+        data class Releases(val repo: String) : Source()
+    }
+
+    data class Updatable(val id: String, val pkg: String, val name: String, val certSha256: String, val source: Source)
+
+    /**
+     * What the apps screen updates (installer/CompanionUpdates.kt). An installed app with another signer (another
+     * store's build, or a fork such as Shizuku-Next) cannot be replaced by these, and is offered nothing.
+     */
+    val UPDATABLE: List<Updatable> = listOf(
+        Updatable(
+            "shizuku", "moe.shizuku.privileged.api", "Shizuku",
+            "268b5590e868fb08bae7e0ac413564cd1ff88f5ccff74af9dbd0dc918e30db30", Source.Releases("RikkaApps/Shizuku"),
+        ),
+    ) + APPS.map { Updatable(it.id, it.pkg, it.name, it.certSha256, Source.Link(it.apkUrl, it.apkHosts)) }
+
+    fun updatable(id: String): Updatable? = UPDATABLE.find { it.id == id }
 
     fun installed(ctx: Context, pkg: String): Boolean = versionName(ctx, pkg) != null
 

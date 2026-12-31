@@ -619,7 +619,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     /**
      * The catalog with what is installed; with `checkLatest`, also the latest release of each
-     * (`latest` is null when it could not be read, `latestError` says why).
+     * (`latest` is null when it could not be read, `latestError` says why). The installed companion apps come with it
+     * (`companion: true`; their `latest` is set only when there is a newer version).
      */
     @Command
     fun catalog(invoke: Invoke) {
@@ -641,13 +642,15 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     fun updateWork(invoke: Invoke) = core(invoke, "update_work", invoke.getArgs())
 
     /**
-     * Installs or updates a catalog app to its latest release through Shizuku (installer/ScreenInstall.kt says what
-     * it takes and resolves with). Updating pinohub itself ends this process when Android replaces it.
+     * Installs or updates a catalog app to its latest release, or updates a companion app, through Shizuku
+     * (installer/ScreenInstall.kt says what it takes and resolves with). Updating pinohub itself ends this process when
+     * Android replaces it.
      */
     @Command
     fun installApp(invoke: Invoke) {
         val args = invoke.getArgs()
-        if (Catalog.byId(args.optString("id")) == null) return invoke.reject("unknown app")
+        val id = args.optString("id")
+        if (Catalog.byId(id) == null && Companions.updatable(id) == null) return invoke.reject("unknown app")
         core(invoke, "install_app", args)
     }
 

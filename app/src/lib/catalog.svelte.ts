@@ -1,4 +1,5 @@
-// The 3pino Works apps of the アプリ screen: the list, the beta switch and the install under way.
+// The apps of the アプリ screen that are installed and updated (the 3pino Works apps and, on Android, the companion
+// apps): the list, the beta switch and the install under way.
 // Kept here, not in the screen, so that going to another tab and back shows the same list (not an
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
 import {
