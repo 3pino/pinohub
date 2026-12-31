@@ -8,14 +8,14 @@
     "build": "vite build",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "vitest run",
-    "icons": "npx --yes -p github:3pino/works#v0.29.2 make-app-icons --hue 170 --notification src-tauri/plugins/hub/android/src/main/res/drawable/pinohub_ic_stat.xml && tauri icon src-tauri/icons/icon-manifest.json",
+    "icons": "npx --yes -p github:3pino/works#v0.29.3 make-app-icons --hue 170 --notification src-tauri/plugins/hub/android/src/main/res/drawable/pinohub_ic_stat.xml && tauri icon src-tauri/icons/icon-manifest.json",
     "tauri": "tauri",
     "tauri:dev": "tauri dev"
   },
   "dependencies": {
     "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.30.0",
     "@3pino/design-system": "github:3pino/design-system#v0.12.0",
-    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.8.1",
+    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.8.2",
     "@3pino/viewer-kit-web": "github:3pino/viewer-kit-web#v0.2.13",
     "@lucide/svelte": "^1.53.0",
     "@tauri-apps/api": "^2.12.2",
