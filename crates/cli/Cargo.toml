@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-cli"
-version = "0.3.23-beta.4"
+version = "0.3.23"
 description = "Command line client of Pinohub Sync, and developer CLI for 3pino Works desktop apps"
 edition = "2021"
 license = "GPL-3.0-only"
