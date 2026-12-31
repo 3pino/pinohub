@@ -19,8 +19,25 @@ export const WORKS_LOGOS: Record<string, WorksLogo> = Object.fromEntries(
 /** A pre-release (`0.2.0-beta.1`): shown as a beta. */
 export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.replace(/^v/, '').split('+', 1)[0].includes('-');
 
+/**
+ * Number by number: the companion apps' versions have two to four numbers (`4.16`, `13.6.0`), which semver does not
+ * read.
+ */
+function isHigher(latest: string, installed: string): boolean {
+  const numbers = (v: string) => (/^v?(\d+(?:\.\d+)*)/.exec(v)?.[1] ?? '0').split('.').map(Number);
+  const a = numbers(latest);
+  const b = numbers(installed);
+  for (let i = 0; i < Math.max(a.length, b.length); i++) {
+    const d = (a[i] ?? 0) - (b[i] ?? 0);
+    if (d !== 0) return d > 0;
+  }
+  return false;
+}
+
 /** What the button of an app does: install it, update it, or nothing (up to date or unknown). */
 export function appAction(app: CatalogApp): AppAction {
+  // A companion app is only updated here; its row installs it in the setup's way
+  if (app.companion) return app.installed && app.latest && isHigher(app.latest, app.installed) ? 'update' : 'none';
   if (!app.installed) return app.latest ? 'install' : 'none';
   if (!app.latest) return 'none';
   // What is installed and not yet running is not downloaded and installed again

@@ -244,6 +244,11 @@ export interface CatalogApp {
   icon: string | null;
   /** Pinohub's own, on Linux: the version that is installed and that it has not restarted into yet. */
   pending?: string | null;
+  /**
+   * Android: an installed Shizuku, AdGuard or AdGuard VPN, updated in its row under 依存関係. Its `latest` is set only
+   * when there is a newer version.
+   */
+  companion?: boolean;
 }
 
 /**

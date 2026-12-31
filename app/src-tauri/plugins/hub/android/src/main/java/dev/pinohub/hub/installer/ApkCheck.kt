@@ -10,7 +10,7 @@ import java.security.MessageDigest
 
 /** What an APK file is, read by Android itself (package name, version, signers). */
 object ApkCheck {
-    data class Info(val pkg: String, val versionName: String, val certs: List<String>)
+    data class Info(val pkg: String, val versionName: String, val versionCode: Long, val certs: List<String>)
 
     fun read(ctx: Context, apk: File): Info? {
         val pm = ctx.packageManager
@@ -20,11 +20,18 @@ object ApkCheck {
             @Suppress("DEPRECATION")
             pm.getPackageArchiveInfo(apk.path, PackageManager.GET_SIGNING_CERTIFICATES)
         } ?: return null
-        return Info(info.packageName, info.versionName ?: "", certs(info))
+        return Info(info.packageName, info.versionName ?: "", code(info), certs(info))
     }
 
-    /** The signers of an installed package; empty when it is not installed. */
-    fun installedCerts(ctx: Context, pkg: String): List<String> = runCatching {
+    private fun code(info: PackageInfo): Long = if (Build.VERSION.SDK_INT >= 28) {
+        info.longVersionCode
+    } else {
+        @Suppress("DEPRECATION")
+        info.versionCode.toLong()
+    }
+
+    /** An installed package; null when it is not installed. */
+    fun installed(ctx: Context, pkg: String): Info? = runCatching {
         val pm = ctx.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
             pm.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
@@ -32,8 +39,11 @@ object ApkCheck {
             @Suppress("DEPRECATION")
             pm.getPackageInfo(pkg, PackageManager.GET_SIGNING_CERTIFICATES)
         }
-        certs(info)
-    }.getOrDefault(emptyList())
+        Info(info.packageName, info.versionName ?: "", code(info), certs(info))
+    }.getOrNull()
+
+    /** The signers of an installed package; empty when it is not installed. */
+    fun installedCerts(ctx: Context, pkg: String): List<String> = installed(ctx, pkg)?.certs ?: emptyList()
 
     private fun certs(info: PackageInfo): List<String> {
         val s = info.signingInfo ?: return emptyList()

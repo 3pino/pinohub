@@ -30,6 +30,9 @@
 
   const shizuku = $derived(catalog.shizuku);
   const apps = $derived(catalog.apps);
+  const works = $derived(apps.filter((a) => !a.companion));
+  // The installed companion apps' versions and updates, shown in their rows under 依存関係
+  const companionOf = (id: string) => apps.find((a) => a.companion && a.id === id);
   const checking = $derived(catalog.checking);
   const installing = $derived(catalog.installing);
   const selfUpdating = $derived(catalog.selfUpdating);
@@ -128,21 +131,49 @@
       .join('・');
 </script>
 
+{#snippet resultLine(id: string)}
+  {@const result = results[id]}
+  {#if result && !jobs[id]}
+    <div class="setting-row-description" class:ok-text={result.ok && !result.warn} class:warn-text={!result.ok || result.warn}>{result.text}</div>
+  {/if}
+{/snippet}
+
+<!-- The update of an app: its button, or how far it is -->
+{#snippet update(app: CatalogApp)}
+  {#if jobs[app.id]}
+    <StatusLine busy>{PHASE_TEXT[jobs[app.id]]}</StatusLine>
+  {:else}
+    <Button variant="primary" icon={Download} disabled={!ready || blocked} onclick={() => install(app)}>
+      {actionLabel.update}
+    </Button>
+  {/if}
+{/snippet}
+
 <Page title="アプリ" header={false}>
   {#if isAndroid}
     <Section title="依存関係">
       {#if shizuku}
+        {@const own = companionOf('shizuku')}
+        {@const action = own ? appAction(own) : 'none'}
         <div class="setting-row">
           <AppIcon icon={shizuku.icon} />
           <div class="setting-row-info">
             <div class="setting-row-name">Shizuku <span class="pill pill-accent">必須</span></div>
-            <div class="setting-row-description" class:warn-text={!ready}>{SHIZUKU_TEXT[shizuku.state]}</div>
+            {#if ready && own && (action === 'update' || own.latestError)}
+              <div class="setting-row-description">{describe(own, action)}</div>
+            {:else}
+              <div class="setting-row-description" class:warn-text={!ready}>{SHIZUKU_TEXT[shizuku.state]}</div>
+            {/if}
+            {@render resultLine('shizuku')}
           </div>
           <div class="setting-row-control row">
             {#if shizuku.state === 'no_permission'}
               <Button variant="primary" onclick={requestShizuku}>許可を求める</Button>
             {/if}
-            {#if shizuku.manager}
+            <!-- Updating it needs it: until it is ready, the button that opens it stays -->
+            {#if own && (jobs[own.id] || (ready && action === 'update'))}
+              {@render update(own)}
+            {:else if shizuku.manager}
               <OpenAppButton icon={shizuku.icon} name="Shizuku" onclick={openShizuku} />
             {/if}
           </div>
@@ -160,14 +191,21 @@
         <Loader center label="確認中" />
       {/if}
       {#each hub.apps as app (app.id)}
+        {@const own = app.installed ? companionOf(app.id) : undefined}
+        {@const action = own ? appAction(own) : 'none'}
         <div class="setting-row">
           <AppIcon icon={app.icon} />
           <div class="setting-row-info">
             <div class="setting-row-name">{app.name} <span class="pill pill-muted">任意</span></div>
-            <div class="setting-row-description">{app.installed ? `v${app.version}` : '未導入'}</div>
+            <div class="setting-row-description">
+              {own ? describe(own, action) : app.installed ? `v${app.version}` : '未導入'}
+            </div>
+            {@render resultLine(app.id)}
           </div>
           <div class="setting-row-control">
-            {#if app.installed}
+            {#if own && (jobs[own.id] || action === 'update')}
+              {@render update(own)}
+            {:else if app.installed}
               <OpenAppButton icon={app.icon} name={app.name} onclick={() => openCompanion(app)} />
             {:else}
               <Button variant="primary" icon={Download} disabled={blocked} onclick={() => setUpCompanion(app)}>
@@ -200,10 +238,9 @@
       {/if}
       <Button icon={RefreshCw} busy={checking} disabled={installing} onclick={checkAll}>確認</Button>
     </div>
-    {#each apps as app (app.id)}
+    {#each works as app (app.id)}
       {@const action = appAction(app)}
       {@const phase = jobs[app.id]}
-      {@const result = results[app.id]}
       <div class="setting-row">
         <AppIcon icon={app.icon} logo={WORKS_LOGOS[app.id]} />
         <div class="setting-row-info">
@@ -212,9 +249,7 @@
             {#if isPrerelease(app.installed)}<span class="pill pill-accent">ベータ版</span>{/if}
           </div>
           <div class="setting-row-description">{describe(app, action)}</div>
-          {#if result && !phase}
-            <div class="setting-row-description" class:ok-text={result.ok && !result.warn} class:warn-text={!result.ok || result.warn}>{result.text}</div>
-          {/if}
+          {@render resultLine(app.id)}
         </div>
         <div class="setting-row-control">
           {#if phase}

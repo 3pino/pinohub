@@ -13,6 +13,9 @@ const device = vi.hoisted(() => ({
   installed: {} as Record<string, string>,
   /** The Pinohub that is installed and not yet running (Linux). */
   pending: null as string | null,
+  /** The companion apps on the device, and the newer versions of theirs (only when there is one). */
+  companions: {} as Record<string, { installed: string; latest: string | null }>,
+  shizuku: 'ready',
   /** Reads of the list are not answered. */
   hold: false,
   states: {} as Record<string, InstallPhase>,
@@ -24,6 +27,13 @@ const device = vi.hoisted(() => ({
   confirm: vi.fn(async (_opts: { title: string; body: string; okLabel: string }) => true),
 }));
 
+/** The dependency rows' apps, as pinohub's status lists them. */
+const hubMock = vi.hoisted(() => ({
+  apps: [] as { id: string; name: string; installed: boolean; version: string | null; icon: null }[],
+  refresh: () => {},
+}));
+
+const COMPANION_NAMES: Record<string, string> = { shizuku: 'Shizuku', adguard: 'AdGuard' };
 const NAMES: Record<string, string> = { disnans: 'Disnans', fixplor: 'Fixplor', pinohub: 'Pinohub' };
 const LATEST: Record<string, string> = { disnans: '1.1.0', fixplor: '1.2.0', pinohub: '0.4.0' };
 
@@ -46,16 +56,30 @@ vi.mock('../lib/native', () => ({
         icon: null,
         pending: id === 'pinohub' ? device.pending : null,
       }));
+      for (const [id, c] of Object.entries(device.companions)) {
+        apps.push({
+          id,
+          name: COMPANION_NAMES[id],
+          pkg: `dev.${id}`,
+          description: '',
+          releasesUrl: '',
+          installed: c.installed,
+          latest: checkLatest ? c.latest : null,
+          latestError: null,
+          icon: null,
+          companion: true,
+        });
+      }
       return Promise.resolve({ apps, beta: false });
     },
-    shizukuStatus: async () => ({ state: 'ready', manager: null, icon: null }),
+    shizukuStatus: async () => ({ state: device.shizuku, manager: 'moe.shizuku.privileged.api', icon: null }),
     installApp: (id: string) => new Promise<InstallResult>((resolve) => device.installs.set(id, resolve)),
     installApps: () => new Promise<{ results: BatchInstallResult[]; restarting?: boolean }>((resolve) => (device.batch = resolve)),
     updateWork: async () => device.work,
     installStatus: async () => ({ states: { ...device.states }, done: [...device.done] }),
   },
 }));
-vi.mock('../lib/hub.svelte', () => ({ hub: { apps: [], refresh: vi.fn() } }));
+vi.mock('../lib/hub.svelte', () => ({ hub: hubMock }));
 vi.mock('../lib/ui.svelte', () => ({ ui: { toast: vi.fn(), confirm: device.confirm, openOnboarding: vi.fn() } }));
 vi.mock('../lib/open', () => ({ openExternal: vi.fn() }));
 
@@ -64,6 +88,9 @@ let page: ReturnType<typeof mount> | undefined;
 beforeEach(() => {
   Object.assign(catalog, { apps: [], jobs: {}, results: {}, beta: null, checked: false, checking: false, shizuku: null });
   device.installed = { disnans: '1.0.0', fixplor: '1.0.0', pinohub: '0.3.0' };
+  device.companions = {};
+  device.shizuku = 'ready';
+  hubMock.apps = [];
   device.pending = null;
   device.hold = false;
   device.states = {};
@@ -173,6 +200,51 @@ describe('「すべて更新」 on Android', () => {
     expect(lines('Fixplor')).toContain('インストールに失敗しました（x）');
     expect(lines('Pinohub')).toContain(SKIPPED);
     expect(device.installs.has('pinohub')).toBe(false);
+  });
+});
+
+describe('the companion apps', () => {
+  beforeEach(() => {
+    device.android = true;
+    device.companions = {
+      shizuku: { installed: '13.5.4', latest: '13.6.0' },
+      adguard: { installed: '4.16', latest: '4.16.4' },
+    };
+    hubMock.apps = [{ id: 'adguard', name: 'AdGuard', installed: true, version: '4.16', icon: null }];
+  });
+
+  const open = async () => {
+    page = mount(Apps, { target: document.body });
+    await vi.waitFor(() => expect(shows('AdGuard')).toBe('更新'));
+  };
+
+  it('update in their own rows, and with 「すべて更新」 before Pinohub', async () => {
+    await open();
+    await vi.waitFor(() => expect(shows('Shizuku')).toBe('更新'));
+    expect(lines('Shizuku')).toEqual(['v13.5.4・→ v13.6.0']);
+    expect(lines('AdGuard')).toEqual(['v4.16・→ v4.16.4']);
+    // One row each: not listed again among the 3pino Works apps
+    expect(document.querySelectorAll('.setting-row')).toHaveLength(2 + 1 + 3);
+    expect(listButton()!.textContent).toContain('すべて更新（5）');
+
+    listButton()!.click();
+    await vi.waitFor(() => expect(device.installs.size).toBe(4));
+    expect([...device.installs.keys()].sort()).toEqual(['adguard', 'disnans', 'fixplor', 'shizuku']);
+    expect(shows('Pinohub')).toBe('待機中');
+    expect(shows('AdGuard')).toBe('ダウンロード中');
+
+    device.companions.adguard = { installed: '4.16.4', latest: null };
+    end('adguard', { ok: true, version: '4.16.4' });
+    await vi.waitFor(() => expect(lines('AdGuard')).toEqual(['v4.16.4']));
+    expect(row('AdGuard').querySelector('.setting-row-control')!.textContent).not.toContain('更新');
+  });
+
+  it('keeps the button that opens Shizuku while it is stopped', async () => {
+    device.shizuku = 'not_running';
+    page = mount(Apps, { target: document.body });
+    await vi.waitFor(() => expect(shows('AdGuard')).toBe('更新（押せない）'));
+    expect(lines('Shizuku')).toEqual(['Shizuku が停止しています']);
+    expect(row('Shizuku').querySelector('.setting-row-control')!.textContent).not.toContain('更新');
   });
 });
 

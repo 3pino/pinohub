@@ -2,6 +2,7 @@ package dev.pinohub.hub.installer
 
 import android.content.Context
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.Companions
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.tunnel.CoreState
 import dev.pinohub.hub.tunnel.TunnelService
@@ -44,10 +45,13 @@ object ScreenInstall {
      * Installs or updates a catalog app. `{ ok: true, version }`, `{ ok: false, code: "confirm", apps }`,
      * `{ ok: false, code: "unsaved", name }` (it did not save: with `discard`, it is updated all the same),
      * `{ ok: false, code: "save" }` (pinohub's own: the screen saves, and calls again) or `{ ok: false, code, message }`.
-     * Updating pinohub itself ends both processes when Android replaces it.
+     * Updating pinohub itself ends both processes when Android replaces it. A companion app's update
+     * ([CompanionUpdates]) asks nothing.
      */
     fun install(ctx: Context, a: JSONObject): JSONObject {
-        val entry = Catalog.byId(a.getString("id")) ?: throw IllegalArgumentException("unknown app")
+        val id = a.getString("id")
+        Companions.updatable(id)?.let { return CompanionUpdates.install(ctx, it) }
+        val entry = Catalog.byId(id) ?: throw IllegalArgumentException("unknown app")
         if (!InstallJobs.begin(entry.id)) return failure("busy", "このアプリのインストールを実行中です")
         var ready: Held? = null
         var keep = false

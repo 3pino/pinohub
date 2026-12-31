@@ -38,6 +38,18 @@ describe('appAction', () => {
     expect(appAction(app('0.2.0-beta.1', '0.2.0'))).toBe('update');
     expect(appAction(app('0.2.0', '0.2.0-beta.1'))).toBe('none');
   });
+  it('updates a companion app by its numbers, however many, and never installs it from here', () => {
+    const companion = (installed: string | null, latest: string | null) => ({ ...app(installed, latest), companion: true });
+    // AdGuard's `4.16` and Shizuku's `13.6.0`
+    expect(appAction(companion('4.15.2', '4.16'))).toBe('update');
+    expect(appAction(companion('4.16', '4.16.4'))).toBe('update');
+    expect(appAction(companion('13.5.4', '13.6.0'))).toBe('update');
+    // What the install just put there, or a newer one the app fetched itself
+    expect(appAction(companion('4.16.4', '4.16.4'))).toBe('none');
+    expect(appAction(companion('4.17', '4.16.4'))).toBe('none');
+    expect(appAction(companion('4.16.4', null))).toBe('none');
+    expect(appAction(companion(null, '4.16.4'))).toBe('none');
+  });
 });
 
 describe('keepLatest', () => {

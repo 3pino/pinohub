@@ -65,7 +65,7 @@ apps.json で `beta` のアプリは、ベータ版がオンのときのみ一�
 
 ## AdGuard と AdGuard VPN（`Companions.kt`、`Installer.installCompanion`）
 
-公式サイトのダウンロードボタンと同じリンクから APK を取り、Shizuku で入れる（初期設定と「アプリ」の画面。未インストール時のみ）。版は比べない。リンクが返したものを、パッケージ名と署名が合えば入れる。入れたあとの更新は、それぞれのアプリが自分で行う。
+公式サイトのダウンロードボタンと同じリンクから APK を取り、Shizuku で入れる（初期設定と「アプリ」の画面）。未インストールのときは、版を比べず、リンクが返したものを、パッケージ名と署名が合えば入れる。更新は下の「依存関係の更新」。
 
 | アプリ | リンク | リダイレクト先 | 証明書の SHA-256 |
 | --- | --- | --- | --- |
@@ -73,6 +73,20 @@ apps.json で `beta` のアプリは、ベータ版がオンのときのみ一�
 | AdGuard VPN | `https://agrd.io/android_vpn_apk` | `static.adtidy.net` | `d2a1529cdff93bef67e50259326f248f82f0e0bc8443e714eedb87a05aca2415` |
 
 Play ストアの AdGuard VPN は、署名が違うことがある（Play の署名）。そのときは上書きできないので、先にアンインストールする。
+
+## 依存関係の更新（`installer/CompanionUpdates.kt`）
+
+Shizuku・AdGuard・AdGuard VPN は、新しい版があると「アプリ」の「依存関係」の行に「更新」が出て、「すべて更新」にも入る。入っているものの署名が、固定したもの（`Companions.UPDATABLE`）と違うとき（Shizuku-Next、Play ストアの AdGuard VPN など）は出さない。
+
+| アプリ | 新しい版の調べ方 | 取る APK |
+| --- | --- | --- |
+| Shizuku | `RikkaApps/Shizuku` の `releases/latest` のタグ（番号のみを比べる） | そのリリースの `-release.apk`（名前にビルド番号が入るので、GitHub の API で一覧を読む） |
+| AdGuard・AdGuard VPN | ダウンロードのリンクの APK の `versionCode`（`installer/ApkManifest.kt`） | 同じリンク |
+
+- AdGuard の 2 つのリンクは版を公開していないので、APK の `AndroidManifest.xml` だけを Range で読む（数百 KB。`ETag` が同じ間は HEAD のみ）。GitHub の `AdguardTeam` は、AdGuard VPN の APK を置いていない
+- 入れるのは、ダウンロードした APK のパッケージ名と署名が合い、`versionCode` が上がるときのみ。`pm install` はファイル全体を受け取ってから入れ替えるので、途中で切れても、入っている版が残る
+- Shizuku は、本体を入れ替えてもサービスが動き続ける（開始し直しは要らない）。順番は他のアプリと同じ
+- AdGuard と AdGuard VPN の入れ替えは VPN が切れるので、他のダウンロードが終わるのを待つ。接続していたときは、接続が戻るまでを更新とする。自分で戻らなければ、Automation（[tunnel.md](tunnel.md)）で頼む
 
 ## PC（Linux・Windows）
 
