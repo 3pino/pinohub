@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.22
+最終更新: v0.3.23-beta.4
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -16,7 +16,7 @@
 - **Pinohub Clip**: 3pino Works Server を経由して、自分のデバイスのクリップボードをそろえます。PC でコピーしたテキストと画像（スクリーンショットなど）は、自動で履歴に入ります。テキストと画像は、自分の他のデバイスのクリップボードにも入ります（PC は HEIC と AVIF の画像を除きます）。パスワード管理アプリなどが履歴に残さないように指定したものは送りません。Android でも、コピーした内容を自動で送ります（「設定」→「Android の設定」→「Pinohub Clip 送信」。Shizuku が動作し、Pinohub にその使用が許可されている間に送信します）。テキストとファイルを友達に送ることもできます（Android・PC）
 - **拡張画面**（Windows・Linux の KDE Plasma）: USB で接続した Android デバイスを、PC の拡張画面にします。タッチとペンで操作できます
 - [**Pinohub Sync**](#pinohub-syncベータ)（ベータ）: フォルダと各アプリの設定を、自分のデバイスの間でそろえます
-- **テーマ**（Windows・Linux）: 「設定」の「テーマ」で、全アプリ共通の見た目を CSS ファイルで変えます。複数を重ねられます（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）
+- **テーマ**: 「設定」の「テーマ」で、全アプリ共通の見た目を CSS ファイルで変えます。複数を重ねられます。ファイルの作成と編集は Windows・Linux です（[テーマの作り方](https://github.com/3pino/works/blob/main/docs/themes.md)）
 - PC（Linux・Windows）: トレイに常駐し、ウィンドウを閉じてもサーバーとの接続を続けて、送られたクリップを通知します
 - **サーバー連携**: 対応アプリにサーバーのアドレスとメッセージを渡します。PC では起動中のアプリにのみメッセージを渡します。Disnans と Offsave を使うには、Pinohub が必要です
 
@@ -67,7 +67,7 @@ Windows・Linux・Android 11 以降の「Sync」から使います。Windows・L
 
 - **フォルダ**: デバイスのフォルダを、サーバーの共有フォルダと同じ内容に保ちます。変化は履歴から戻せます
 - **対象外**: 同期しないファイルを指定します。OS やデバイスの条件も付けられます（例: `android: videos/`）
-- **アプリの設定**: 一覧の「アプリの設定」をデバイスごとに「開始」すると、Fixplor・Offsave・Disnans（書きかけの下書きも）・Widfull・Kakiume（表・辞書・登録語・学習も）の設定と、テーマがそろいます。Android は Fixplor と Widfull の設定のみです。パスワードと鍵は送りません。各アプリは最新版にしてください
+- **アプリの設定**: 一覧の「アプリの設定」をデバイスごとに「開始」すると、Fixplor・Offsave・Disnans（書きかけの下書きも）・Widfull・Kakiume（表・辞書・登録語・学習も）の設定と、テーマがそろいます。Android は Fixplor と Widfull の設定とテーマのみです。パスワードと鍵は送りません。各アプリは最新版にしてください
 
 ### 拡張画面（Windows・Linux の KDE Plasma）
 
