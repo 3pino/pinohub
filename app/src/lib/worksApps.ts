@@ -6,6 +6,6 @@ export const WORKS_APPS: Record<string, { name: string; hue: number; art: string
   disnans: { name: "Disnans", hue: 248, art: "<path d=\"M4 6.708V17.333a2 2 0 0 1-.4 1.2L2.2 20.4a1 1 0 0 0 1.057 1.567l3.413-.998a2 2 0 0 1 1.099.092A10 10 0 1 0 4.5 5.386A2 2 0 0 0 4 6.708z\"/>" },
   fixplor: { name: "Fixplor", hue: 104, art: "<path d=\"M14 3H4a2 2 0 0 0-2 2v16\"/><path d=\"M3 11h7\"/><path d=\"M14 7v2a2 2 0 0 0 2 2H20a2 2 0 0 1 2 2V19a2 2 0 0 1-2 2H6\"/>" },
   kakiume: { name: "Kakiume", hue: 8, art: "<path d=\"M3 5v14\"/><path d=\"M10 5L3 12l7 7\"/><path d=\"M14 5h5a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5\"/>" },
-  offsave: { name: "Offsave", hue: 144, art: "<path d=\"M12 18h.01\"/><path d=\"M18 18v2a2 2 0 01-2 2H8a2 2 0 01-2-2V6\"/><path d=\"m2 2 20 20\"/><path d=\"M7.682 2.025A2 2 0 018 2h8a2 2 0 012 2v8.343\"/>" },
-  widfull: { name: "Widfull", hue: 215, art: "<rect x=\"3\" y=\"3\" width=\"18\" height=\"18\" rx=\"4\"/><rect x=\"6.5\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"13\" y=\"6.5\" width=\"4.5\" height=\"4.5\" rx=\"1\"/><rect x=\"6.5\" y=\"13\" width=\"11\" height=\"4.5\" rx=\"1\"/>" },
+  offsave: { name: "Offsave", hue: 144, art: "<path d=\"M12 18h.01\"/><path d=\"m2 2 20 20\"/><path d=\"M8.56 2.9A7 7 0 0 1 19 9v4.34\"/><path d=\"M18.22 18.22A7 7 0 0 1 5 15V9A7 7 0 0 1 5.78 5.78\"/>" },
+  widfull: { name: "Widfull", hue: 215, art: "<rect width=\"18\" height=\"8\" x=\"3\" y=\"3\" rx=\"2\"/><path d=\"M3 15V20A1 1 0 0 0 4.617 20.787L11.383 15.484A1 1 0 0 1 12.617 15.484L19.383 20.787A1 1 0 0 0 21 20V15\"/><path d=\"M11 21h2\"/>" },
 };
