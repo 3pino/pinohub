@@ -27,7 +27,7 @@ dependencies = [
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.0#ef9e546b6a5223695c9520b61db94d26f9442a43"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.1#4713f2461b209619eea08c5f4a6ad6379a626b41"
 dependencies = [
  "serde",
  "serde_json",
@@ -157,7 +157,7 @@ dependencies = [
 [[package]]
 name = "dev-ipc"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.0#ef9e546b6a5223695c9520b61db94d26f9442a43"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.1#4713f2461b209619eea08c5f4a6ad6379a626b41"
 dependencies = [
  "libc",
  "serde",
