@@ -133,7 +133,7 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 `ContentResolver.call(content://dev.pinohub.app.link, "up", <JSON のオブジェクト>, null)`。答えは `Bundle`（`v`・`ok`・`reason`）。
 
 - `ok`: サーバーへ送った（サーバーが受け取ったかは分からない。答えを待つなら、届かなければ送り直す）
-- 断る理由（`reason`）: `not_connected`（Pinohub がサーバーにつながっていない）・`server_old`（サーバーが `up` を受けない。v0.3.3 より前）・`bad_json`（オブジェクトでない）・`too_large`（256 KiB を超える）
+- 断る理由（`reason`）: `not_connected`（Pinohub がサーバーにつながっていない）・`bad_json`（オブジェクトでない）・`too_large`（256 KiB を超える）
 - 宛先のアプリは、呼び出し元（カタログの `id`）。他のアプリの名前では送れない
 - 古い Pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおり自分でつなぐ
 
@@ -172,6 +172,6 @@ pinohub -> {"type":"up_result","id":1,"ok":true,"reason":""}
 - `tailnet`・`server_peer`・`problem`: [tailnet の状態](#tailnet-の状態)
 - `proxy`: Pinohub のコアが tailnet を引き受けているときの SOCKS5 プロキシ（[development/tunnel.md](tunnel.md#pc)）。tailnet のアドレス（`url` など）には、これを通ってつなぐ（名前もプロキシに解かせる `socks5h`）。ポートは、Pinohub が起動するたびに変わる。`null`: この PC のネットワーク（OS の Tailscale）でつなぐ。`proxy` を知らない古い読み手は、直接つなぐ（OS の Tailscale があれば通る）
 - メッセージは、そのアプリの、いま動いているすべてにわたす。動いていなければ、わたさない（サーバーには受け取ったと返す。PC で取りこぼさないのは、サーバーに残る履歴や、アプリ自身の取得の役目）
-- `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`server_old`・`bad_json`）
+- `up_result` の `reason` は Android の `up` と同じ（`not_connected`・`bad_json`）
 - Android と違い、相手の署名は確認できない。つないできたのは本人のプロセスとして、名乗った名前をそのまま使う
 - Windows で、他の利用者が先に同じ名前のパイプを作ると、Pinohub はパイプを開けない（そのときはログに出す）

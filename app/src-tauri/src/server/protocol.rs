@@ -15,8 +15,7 @@ pub const WS_PATH: &str = "/pinohub/api/ws";
 
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
-    /// `up`: the server takes `up` messages (servers before v0.3.3 do not).
-    Ready { login: String, up: bool },
+    Ready { login: String },
     Msg { seq: i64, app: String, at: i64, data: Value },
     Error { message: String },
     Unknown,
@@ -133,7 +132,6 @@ pub fn parse(text: &str) -> Incoming {
     match v.get("type").and_then(Value::as_str) {
         Some("ready") => Incoming::Ready {
             login: str_of("login"),
-            up: v.get("up").and_then(Value::as_bool).unwrap_or(false),
         },
         Some("msg") => {
             let seq = v.get("seq").and_then(Value::as_i64).unwrap_or(-1);
@@ -299,17 +297,9 @@ mod tests {
     #[test]
     fn the_server_messages_are_read() {
         assert_eq!(
-            parse(r#"{"type":"ready","login":"alice@github","name":"alice"}"#),
-            Incoming::Ready {
-                login: "alice@github".into(),
-                up: false
-            }
-        );
-        assert_eq!(
             parse(r#"{"type":"ready","login":"alice@github","name":"alice","up":true}"#),
             Incoming::Ready {
-                login: "alice@github".into(),
-                up: true
+                login: "alice@github".into()
             }
         );
         assert_eq!(

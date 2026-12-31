@@ -49,10 +49,6 @@ object PushClient {
     /** The server's name for this user, once connected. */
     @Volatile var login = ""
         private set
-    /** The connected server takes `up` messages. */
-    @Volatile var serverTakesUp = false
-        private set
-
     private val scheduler = Executors.newSingleThreadScheduledExecutor()
     private var context: Context? = null
     private var client: OkHttpClient? = null
@@ -122,7 +118,6 @@ object PushClient {
         socket?.close(1000, null)
         socket = null
         saidHello = null
-        serverTakesUp = false
         connect(generation)
     }
 
@@ -157,18 +152,16 @@ object PushClient {
         state = State.OFF
         error = ""
         login = ""
-        serverTakesUp = false
     }
 
     /**
      * Sends an app's message to the server ([PushProtocol.up]). Null when it went out; otherwise why
-     * not: `not_connected` or `server_old`. The server's answer, if any, comes back as a push for that app.
+     * not: `not_connected`. The server's answer, if any, comes back as a push for that app.
      */
     @Synchronized
     fun sendUp(app: String, data: org.json.JSONObject): String? {
         val ws = socket
         if (state != State.CONNECTED || ws == null) return "not_connected"
-        if (!serverTakesUp) return "server_old"
         return if (ws.send(PushProtocol.up(app, data))) null else "not_connected"
     }
 
@@ -203,7 +196,6 @@ object PushClient {
         socket = null
         saidHello = null
         state = State.CONNECTING
-        serverTakesUp = false
         if (shown.isNotEmpty()) error = shown
         val wait = backoffMs
         backoffMs = (backoffMs * 2).coerceAtMost(MAX_BACKOFF_MS)
@@ -229,7 +221,6 @@ object PushClient {
                         state = State.CONNECTED
                         error = ""
                         login = m.login
-                        serverTakesUp = m.up
                         backoffMs = MIN_BACKOFF_MS
                         history.connected(m.login)
                     }
