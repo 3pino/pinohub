@@ -107,12 +107,6 @@
   startAppShell({
     nav: ui,
     depthKey: 'pinohubDepth',
-    update: {
-      updater,
-      keyPrefix: 'pinohub',
-      notify: (version) =>
-        ui.toast(`新しいバージョン v${version} があります`, 'info', { label: '設定を開く', run: () => ui.selectTab('settings') }),
-    },
     openExternal,
     confirmLayer: { request: () => ui.shell.confirmReq, pushLayer: (close) => ui.pushLayer(close) },
   });
