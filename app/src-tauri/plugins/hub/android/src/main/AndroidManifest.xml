@@ -36,6 +36,7 @@
         <package android:name="dev.disnans.app" />
         <package android:name="dev.fixplor.app" />
         <package android:name="dev.offsave.app" />
+        <package android:name="dev.hastrok.app" />
         <package android:name="dev.widfull.app" />
     </queries>
 

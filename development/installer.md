@@ -1,6 +1,6 @@
 # アプリのインストールと更新（installer）
 
-最終更新: v0.3.22-beta.1
+最終更新: 未リリース
 
 Android の「Apps」では [Shizuku](https://github.com/RikkaApps/Shizuku) を使い、shell 権限で `pm install` する。Pinohub の初回導入は [README](../README.md#インストールと初期設定) を参照。
 
@@ -55,6 +55,7 @@ Pinohub 自身の更新:
 | Pinohub | `dev.pinohub.app` | 3pino/pinohub |
 | Disnans | `dev.disnans.app` | 3pino/disnans |
 | Fixplor | `dev.fixplor.app` | 3pino/fixplor |
+| Hastrok | `dev.hastrok.app` | 3pino/hastrok |
 | Offsave | `dev.offsave.app` | 3pino/offsave |
 | Widfull | `dev.widfull.app` | 3pino/widfull |
 

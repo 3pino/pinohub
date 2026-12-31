@@ -19,6 +19,12 @@ internal val CATALOG_ENTRIES = listOf(
         "ファイルエクスプローラー",
     ),
     Catalog.Entry(
+        "hastrok", "Hastrok", "dev.hastrok.app", "3pino/hastrok",
+        "71cccc564934c93ecfc00677a0284097ef15c77b30f65ec0391c069b28f74450",
+        "手書きのクイックメモ",
+        betaOnly = true,
+    ),
+    Catalog.Entry(
         "offsave", "Offsave", "dev.offsave.app", "3pino/offsave",
         "c8320a2ab0a5f898665a9ee64f3b285338293af4bc60c641b5392c31bb1ade0a",
         "相互監視型スクリーンタイム",
