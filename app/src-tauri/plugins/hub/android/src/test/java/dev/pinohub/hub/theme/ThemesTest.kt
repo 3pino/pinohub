@@ -47,18 +47,16 @@ class ThemesTest {
         var state = themes.state("fixplor")
         assertEquals(listOf("a", "b", "c"), state.names("themes"))
         assertEquals(listOf("a", "c"), state.names("applied"))
-        assertEquals("c", written.getString("theme"))
+        assertTrue(!written.has("theme"))
 
         themes.change("fixplor", order("c", "b", "a"))
         state = themes.state("fixplor")
         assertEquals(listOf("c", "a"), state.names("applied"))
-        assertEquals("a", written.getString("theme"))
         assertEquals(listOf("c", "a"), written.names("themes"))
 
         themes.change("fixplor", set("all", "c", false))
         themes.change("fixplor", set("all", "a", false))
         assertEquals(emptyList<String>(), themes.state("fixplor").names("applied"))
-        assertEquals("", written.getString("theme"))
     }
 
     @Test
@@ -94,6 +92,7 @@ class ThemesTest {
         themes.change("fixplor", set("own", "b", true))
         themes.change("fixplor", set("own", "c", true))
         assertEquals(listOf("a", "b"), themes.state("disnans").names("all"))
+        assertTrue(!written.has("theme"))
 
         // The older version writes only its own entries
         val old = written.put("theme", "c")
@@ -101,6 +100,16 @@ class ThemesTest {
         File(dir.root, "shared/settings.jsonc").writeText(old.toString())
         assertEquals(listOf("c"), themes.state("fixplor").names("all"))
         assertEquals(listOf("a"), themes.state("fixplor").names("own"))
+    }
+
+    @Test
+    fun anAppsOwnListIsEnoughAndIsReordered() {
+        val themes = themes("a", "b", settings = """{"appThemes":{"fixplor":["a","b"]}}""")
+        assertEquals(listOf("a", "b"), themes.state("fixplor").names("own"))
+
+        themes.change("fixplor", order("b", "a"))
+        assertEquals(listOf("b", "a"), written.getJSONObject("appThemes").names("fixplor"))
+        assertEquals("a", written.getJSONObject("apps").getString("fixplor"))
     }
 
     @Test
