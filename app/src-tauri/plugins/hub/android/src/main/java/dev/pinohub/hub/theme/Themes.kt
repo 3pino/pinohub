@@ -15,9 +15,10 @@ import java.nio.file.StandardCopyOption
  * - `themes`: the themes of all apps, applied in this order (a later one wins)
  * - `appThemes.<id>`: the themes of one app which does not follow all apps
  * - `order`: the order of the list; a theme not in it comes after, by name
- * - `theme` and `apps.<id>`: the last of `themes` / `appThemes.<id>` ("" when there is none). A version which chooses
- *   one theme reads and writes only these: when one no longer matches its list, such a version chose since, and that
- *   choice counts. `apps.<id>` absent: the app follows all apps.
+ * - `apps.<id>`: the last of `appThemes.<id>` ("" when there is none). Released apps tell by it that an app has its
+ *   own themes, so it is still written. An app with neither follows all apps.
+ * - `theme` (and an `apps.<id>` which does not match its list): the choice of a version with one theme. It counts over
+ *   the list. `theme` is no longer written, and is removed when the list of all apps is.
  *
  * Pinohub Sync keeps these files the same on the user's devices.
  */
@@ -95,7 +96,9 @@ class Themes(private val shared: File) {
         val next = merged(order, shown)
         // Every list goes into the new order, so that its last one stays the one which wins
         if (map.has(THEMES) || map.has(THEME)) putAll(map, inOrder(allOf(map), next))
-        val apps = map.optJSONObject(APPS)?.keys()?.asSequence()?.toList().orEmpty()
+        val apps = listOf(APPS, APP_THEMES)
+            .flatMap { map.optJSONObject(it)?.keys()?.asSequence()?.toList().orEmpty() }
+            .distinct()
         for (app in apps) ownOf(map, app)?.let { putOwn(map, app, inOrder(it, next)) }
         map.put(ORDER, JSONArray(next))
     }
@@ -146,7 +149,7 @@ class Themes(private val shared: File) {
             return (0 until array.length()).mapNotNull { array.opt(it) as? String }.distinct()
         }
 
-        /** The themes of [list], unless [last] (what a version with one theme reads and writes) no longer matches it. */
+        /** The themes of [list], unless [last] (what a version with one theme writes) no longer matches it. */
         private fun chosen(list: Any?, last: String?): List<String> {
             val names = list?.let { strings(it) }
             val picked = if (names != null && (last == null || (names.lastOrNull() ?: "") == last)) names else listOfNotNull(last)
@@ -157,13 +160,15 @@ class Themes(private val shared: File) {
 
         /** The app's own themes; null when it follows all apps. */
         private fun ownOf(map: JSONObject, app: String): List<String>? {
-            val last = map.optJSONObject(APPS)?.opt(app) as? String ?: return null
-            return chosen(map.optJSONObject(APP_THEMES)?.opt(app), last)
+            val list = map.optJSONObject(APP_THEMES)?.opt(app)
+            val last = map.optJSONObject(APPS)?.opt(app) as? String
+            return if (list == null && last == null) null else chosen(list, last)
         }
 
         private fun putAll(map: JSONObject, names: List<String>) {
             map.put(THEMES, JSONArray(names))
-            map.put(THEME, names.lastOrNull() ?: "")
+            // A `theme` left as it is would count over the new list
+            map.remove(THEME)
         }
 
         /** This app's own themes, or (null) that it follows all apps. */
