@@ -137,6 +137,16 @@ Android 14 以降は、受け取る側が「送り主のパッケージ」（`se
 - 宛先のアプリは、呼び出し元（カタログの `id`）。他のアプリの名前では送れない
 - 古い Pinohub（このメソッドが無い）は `null` を返す。アプリは、これまでどおり自分でつなぐ
 
+## テーマ（Android）
+
+Android のアプリは共有ストレージを読まず、全アプリ共通のテーマ（[works の docs/themes.md](https://github.com/3pino/works/blob/main/docs/themes.md)）を Pinohub に尋ねる。Pinohub の画面も同じ（id は `pinohub`）。ファイルは `/storage/emulated/0/.3pino-works/shared/`（Pinohub Sync の「アプリの設定」で PC とそろう）。
+
+- `call(content://dev.pinohub.app.link, "theme", null, null)`: 答えは `Bundle`（`v`・`state`）。`state` は JSON の `{available, themes, missing, all, own, applied, error}`。`themes` は一覧の順、`all`・`own`・`applied` はテーマの名前の配列。`own` の `null` は「全アプリと同じ」。「すべてのファイルへのアクセス」が無い場合（Android 11 未満を含む）は `{available: false}`
+- `call(…, "theme_change", <変更>, null)`: 変更は `{"kind":"set","scope":"all"|"own","theme":名前,"on":真偽}`・`{"kind":"same","same":真偽}`・`{"kind":"order","order":[名前]}`。`shared/settings.jsonc` に書く（形は tauri-kit の `tauri-plugin-theme` と同じ。他の項目は残す。コメントは残らない）。答えは `state`、または画面に出す `error`
+- `openInputStream(content://dev.pinohub.app.link/theme/<名前>)`: テーマの CSS
+
+古い Pinohub（このメソッドが無い）は `null` を返す。アプリは「テーマ」の行を出さない。変更は知らせない（アプリは画面が戻ったときに読み直す）。
+
 ## PC
 
 Pinohub のデスクトップ版が、`~/.3pino-works/pinohub/settings.jsonc` の `server_url` にサーバーのアドレスを置き（[data.md](data.md)）、旧版の `<設定のフォルダ>/pinohub/config.json` の `server_url` にも書く。アプリは `settings.jsonc`、無ければ `config.json` を読む（Pinohub が動いていなくてもよい）。書くときは、知らないキーを残す。

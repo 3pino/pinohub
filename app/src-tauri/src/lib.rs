@@ -82,7 +82,7 @@ pub fn run() {
         .with_updater()
         // The diagnostic log: `app.log`, the report, saving, sharing and sending it
         .plugin(tauri_plugin_diag::init(diag::config()))
-        // The theme shared by the apps (a phone has none yet)
+        // The theme shared by the apps (on a phone, its plugin asks pinohub's own link provider)
         .plugin(tauri_plugin_theme::init("pinohub"));
 
     // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)

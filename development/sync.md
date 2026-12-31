@@ -419,7 +419,7 @@ Android 11 以降（「すべてのファイルへのアクセス」が必要）
 
 - **サーバー**: 利用者ごとの API `/pinohub/api/sync/private`（内容は `/pinohub/api/sync` と同じ；`HttpRemote::app_settings`）の、同期フォルダ `apps` 1 つ。原本は共有の外にある。この同期フォルダは解除できない。
 - **そろえるファイル**: `fixplor/settings.jsonc`、`offsave/settings.jsonc`、`disnans/settings.jsonc`、`widfull/settings.jsonc`、`disnans/drafts/<SHA-256>.json`、Kakiume の `settings.jsonc`・`user/`・`app/dictionaries/`（書きかけの一時ファイルと `.` で始まる名前を除く）、テーマの `shared/settings.jsonc` と `shared/themes/*.css`。学習履歴は別の方法でそろえる（下の「Kakiume」）。他はすべて対象外で、デバイスとサーバーの両方が拒否する（パスワードと鍵の `secrets/`、デバイスごとの `local/`、`cache/`、`logs/` など）。対象外の一覧は画面に出さず、変えられない。監視も対象外の変化を無視する。
-- **Android のアプリ**: 共有ストレージにコピーを置く Fixplor と Widfull のみ（`PHONE_APPS`）。Disnans と Offsave は置かないため送受信せず、Kakiume とテーマは Android では対象外。
+- **Android でそろえるもの**: 共有ストレージにコピーを置く Fixplor と Widfull、テーマの `shared`（Pinohub がアプリに渡す。[link.md](link.md#テーマandroid)）のみ（`PHONE_APPS`）。Disnans と Offsave は置かないため送受信せず、Kakiume は Android では対象外。
 - **サーバーが受け付けるアプリ**: 同期フォルダの `apps`（テーマは `shared`）。空なら `FIRST_APPS`（Fixplor・Offsave・Disnans）だけを同期する（前の版のサーバーは他を拒否するため）。
 - **前の版のアプリ**: PC は、`<アプリ>/app/local/migration-state.json`（移っていないアプリは `<アプリ>/local/migration-state.json`）に記録が無いアプリの分をそろえない（Fixplor は `index-ignore`、Disnans は `settings`）。前の版は、更新のときの移行で、届いた設定を古い設定で置き換えるため。Kakiume は `app/local/` の `sync`（届いた設定と学習を IME の再起動なしで反映する版が、ファイルを `user/` と `app/` に移した後に書く）。以前の配置のファイルが残る Kakiume には、「サインインし直して Kakiume を開くと同期開始」を出す。Android は記録が各アプリの内部領域にあるため、入っている版で判定する（`sync/SyncApps.kt`。Fixplor 0.1.80-beta.5、Widfull 0.0.4-beta.1 以降）。前の版は、このデバイスだけの値をコピーに書くため。入っていないアプリの分はそろえる。どちらも、更新が必要な場合は「<アプリ> の更新が必要」を出す。
 - **中身の無い設定**: JSONC のオブジェクトとして読めない設定ファイルは、送らず、置き換えない（`ProblemKind::Unreadable`）。空か、`version`・`schemaVersion`・null の値のみのファイルは送らず、サーバーの内容にする。

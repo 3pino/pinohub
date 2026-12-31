@@ -402,6 +402,28 @@ fn a_phone_synchronises_only_the_settings_of_its_shared_storage() {
 }
 
 #[test]
+fn a_phone_takes_the_themes_and_sends_its_choice() {
+    const CHOICE: &str = "shared/settings.jsonc";
+    const THEME: &str = "shared/themes/さくら.css";
+    let rig = rig();
+    let mut pc = device(&rig, "pc");
+    pc.write(CHOICE, "{\"theme\":\"さくら\"}\n");
+    pc.write(THEME, ":root[data-app]{}");
+    pc.sync_ok();
+
+    let (mut b, ready) = phone(&rig, "b");
+    *ready.lock().unwrap() = vec!["shared"];
+    download(&mut b);
+    assert_eq!(b.read(THEME).as_deref(), Some(":root[data-app]{}"));
+    assert_eq!(b.read(CHOICE), pc.read(CHOICE));
+
+    b.write(CHOICE, "{\"theme\":\"\"}\n");
+    b.sync_ok();
+    pc.sync_ok();
+    assert_eq!(pc.read(CHOICE), b.read(CHOICE));
+}
+
+#[test]
 fn what_is_missing_on_a_phone_is_no_deletion() {
     let rig = rig();
     let (mut a, _) = phone(&rig, "a");

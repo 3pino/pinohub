@@ -80,12 +80,12 @@ class SyncTest {
             val names = { key: String -> said.getJSONArray(key).let { a -> List(a.length()) { a.getString(it) } } }
             names("ready") to names("outdated")
         }
-        // not installed: there is no version which would mistake them
-        assertEquals(listOf("fixplor", "widfull") to emptyList<String>(), said(emptyMap()))
+        // not installed: there is no version which would mistake them. The themes (`shared`) are always ready
+        assertEquals(listOf("fixplor", "widfull", "shared") to emptyList<String>(), said(emptyMap()))
         val old = mapOf("dev.fixplor.app" to "0.1.80-beta.4", "dev.widfull.app" to "0.0.3")
-        assertEquals(emptyList<String>() to listOf("fixplor", "widfull"), said(old))
+        assertEquals(listOf("shared") to listOf("fixplor", "widfull"), said(old))
         val new = mapOf("dev.fixplor.app" to "0.1.80", "dev.widfull.app" to "0.0.4-beta.1")
-        assertEquals(listOf("fixplor", "widfull") to emptyList<String>(), said(new))
+        assertEquals(listOf("fixplor", "widfull", "shared") to emptyList<String>(), said(new))
         // a version which cannot be read is not taken for a new one
         assertEquals(listOf("widfull"), said(mapOf("dev.widfull.app" to "?")).second)
     }
