@@ -58,6 +58,18 @@ fn check(different: u64) -> Value {
     })
 }
 
+fn entry() -> Value {
+    json!({
+        "id": "c1", "kind": "sync", "device": "cucum", "thisDevice": true, "atMs": 0,
+        "counts": { "added": 1, "changed": 2, "deleted": 0, "moved": 0 },
+        "path": "memo.md", "files": 3, "targetMs": null, "gapAfter": false,
+    })
+}
+
+fn side_of(device: &str, text: &str) -> Value {
+    json!({ "device": device, "thisDevice": false, "timeMs": 0, "size": 3, "text": text })
+}
+
 fn answer(request: &Request) -> Response {
     Response::Ok(match request {
         Request::List { server: with } => {
@@ -65,7 +77,7 @@ fn answer(request: &Request) -> Response {
         }
         Request::Check { path, .. } => check(u64::from(path == "differs")),
         Request::Add { .. } | Request::Revert { .. } => json!(true),
-        Request::Remove { .. } | Request::SetPaused { .. } => Value::Null,
+        Request::Remove { .. } | Request::SetPaused { .. } | Request::Restore { .. } => Value::Null,
         // One cycle which left a file over: the next listing says it is done
         Request::Now { .. } => {
             let mut view = view();
@@ -73,12 +85,9 @@ fn answer(request: &Request) -> Response {
             view
         }
         Request::Affected { .. } => json!([{ "path": "a.md", "deleted": true }]),
+        Request::History { .. } => json!({ "changes": [entry()], "next": "n1" }),
         Request::Change { .. } => json!({
-            "change": {
-                "id": "c1", "kind": "sync", "device": "cucum", "thisDevice": true, "atMs": 0,
-                "counts": { "added": 1, "changed": 2, "deleted": 0, "moved": 0 },
-                "path": "memo.md", "files": 3, "targetMs": null, "gapAfter": false,
-            },
+            "change": entry(),
             "files": [{ "path": "sub/new.md", "action": "added",
                 "after": { "hash": "h", "size": 3, "executable": false, "modifiedMs": 0 } }],
             "next": null,
@@ -86,7 +95,27 @@ fn answer(request: &Request) -> Response {
         Request::TakeBack { .. } => json!({
             "reverted": 3, "skipped": 1, "failed": 0, "removed": 1, "later": 0,
         }),
-        _ => return Response::Error("サーバーに接続できません".to_owned()),
+        Request::Files { .. } => json!([
+            { "path": "my memo.md", "atMs": 0, "deleted": false, "device": "kaz", "thisDevice": false },
+        ]),
+        Request::Versions { .. } => json!({
+            "versions": [
+                { "version": "v2", "atMs": 0, "device": "kaz", "thisDevice": false, "size": 3,
+                    "current": true },
+                { "version": "v1", "atMs": 0, "device": "", "thisDevice": false, "size": 2,
+                    "current": false },
+            ],
+            "next": null,
+        }),
+        Request::Conflicts { .. } => json!([
+            { "id": "k1", "path": "a.md", "atMs": 0, "device": "kaz", "thisDevice": false },
+        ]),
+        Request::Conflict { .. } => json!({
+            "id": "k1", "path": "a.md", "kept": side_of("kaz", "theirs\n"),
+            "current": side_of("cucum", "ours\n"), "currentVersion": "v2",
+        }),
+        Request::Excludes { .. } => json!({ "list": ["# kept", "photos/"], "outdated": [] }),
+        _ => return Response::Error("cannot connect to the server".to_owned()),
     })
 }
 
@@ -159,12 +188,21 @@ impl Test {
     }
 }
 
+#[track_caller]
+fn has_lines(text: &str, lines: &[&str]) {
+    for line in lines {
+        assert!(text.lines().any(|l| l == *line), "{line}: {text}");
+    }
+}
+
 #[tokio::test]
 async fn says_when_pinohub_is_not_running() {
     let test = setup();
     let (code, out, err) = test.run(&[], None).await;
     assert_eq!((code, out.as_str()), (3, ""));
-    assert!(err.contains("Pinohub が起動していません"), "{err}");
+    assert_eq!(err, "error: Pinohub is not running\n");
+    let (code, _, _) = test.run(&["pause"], None).await;
+    assert_eq!(code, 3);
 }
 
 #[tokio::test]
@@ -174,29 +212,72 @@ async fn lists_the_folders_of_this_and_other_devices() {
 
     let (code, out, err) = test.run(&[], None).await;
     assert_eq!(code, 0, "{err}");
-    for line in [
-        "アプリの設定: このデバイスに未追加",
-        "notes: 確認が必要、競合 1 件、削除 240 件、同期できないファイル 2 件、未同期",
-        "  ~/notes\\u{1B} → public/notes",
-        "photos: このデバイスに未追加",
-        "  public/b/docs",
-    ] {
-        assert!(out.lines().any(|l| l == line), "{line}: {out}");
-    }
+    has_lines(
+        &out,
+        &[
+            "app-settings: not on this device",
+            "notes: needs confirmation, 1 conflict, 240 deleted, cannot sync 2 files, not synced yet",
+            "  ~/notes\\u{1B} → public/notes",
+            "photos: not on this device",
+            "  public/b/docs",
+        ],
+    );
     assert!(!out.contains('\u{1b}'), "{out}");
+    assert_eq!(test.run(&["list"], None).await.1, out);
 
-    let (_, out, _) = test.run(&["--json"], None).await;
+    let (_, out, _) = test.run(&["list", "--json"], None).await;
     let value: Value = serde_json::from_str(&out).unwrap();
     assert_eq!(value["folders"][0]["state"], "confirm");
     assert_eq!(value["server"]["me"], "me");
 
     let (code, out, err) = test.run(&["show", "photos"], None).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.contains("ファイル: 3 件　2.0 KB"), "{out}");
+    assert!(out.contains("Files: 3 files, 2.0 KB"), "{out}");
     // this device's first
     assert!(
-        out.find("cucum（このデバイス）: 最新") < out.find("kaz: 未反映 3 件"),
+        out.find("cucum (this device): up to date") < out.find("kaz: 3 pending"),
         "{out}"
+    );
+}
+
+#[tokio::test]
+async fn showing_without_a_folder_shows_every_folder() {
+    let test = setup();
+    let _server = test.serve();
+
+    let (code, out, err) = test.run(&["show"], None).await;
+    assert_eq!(code, 0, "{err}");
+    has_lines(
+        &out,
+        &[
+            "app-settings: not on this device",
+            "  On conflict: manual (choose by hand)",
+            "photos: not on this device",
+            "  public/b/docs",
+        ],
+    );
+    assert!(out.contains("\ndocs: up to date, last sync "), "{out}");
+
+    let (_, out, _) = test.run(&["show", "--json"], None).await;
+    let value: Value = serde_json::from_str(&out).unwrap();
+    let folders = value["folders"].as_array().unwrap();
+    assert_eq!(folders.len(), 5, "{out}");
+    assert_eq!(folders[1]["folder"]["id"], "f1");
+    assert_eq!(folders[3]["server"]["id"], "r1");
+
+    let (code, _, err) = test.run(&["show", "nothing"], None).await;
+    assert_eq!(code, 1, "{err}");
+    has_lines(
+        &err,
+        &[
+            "error: no folder named nothing",
+            "  app-settings",
+            "  notes  needs confirmation",
+            "  photos  not on this device",
+            // two folders are named docs
+            "  public/b/docs  not on this device",
+            "  public/a/docs  up to date",
+        ],
     );
 }
 
@@ -215,11 +296,193 @@ async fn a_folder_is_named_by_its_name_or_its_place_of_the_share() {
     }
     let (code, _, err) = test.run(&["pause", "photos"], None).await;
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("このデバイスに未追加です"), "{err}");
+    has_lines(
+        &err,
+        &[
+            "error: photos is not on this device",
+            "Get it with: 3pino-works sync download photos",
+        ],
+    );
     let (code, _, err) = test.run(&["pause", "nothing"], None).await;
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("フォルダがありません"), "{err}");
+    has_lines(
+        &err,
+        &[
+            "error: no folder named nothing",
+            "Folders on this device:",
+            "  notes  needs confirmation",
+            "  docs  up to date",
+            "Example: 3pino-works sync pause notes",
+        ],
+    );
     assert!(test.taken().is_empty());
+}
+
+#[tokio::test]
+async fn a_command_without_a_folder_says_which_there_are() {
+    let test = setup();
+    let _server = test.serve();
+
+    for command in [
+        "pause",
+        "resume",
+        "remove",
+        "policy",
+        "confirm",
+        "conflicts",
+        "resolve",
+        "problems",
+        "history",
+        "undo",
+        "rollback",
+        "versions",
+        "restore",
+        "exclude",
+    ] {
+        let (code, out, err) = test.run(&[command], None).await;
+        assert_eq!((code, out.as_str()), (2, ""), "{command}: {err}");
+        let example = format!("Example: 3pino-works sync {command} notes");
+        has_lines(
+            &err,
+            &[
+                "error: give a folder",
+                "  notes  needs confirmation",
+                "  docs  up to date",
+                &example,
+            ],
+        );
+        assert!(test.taken().is_empty(), "{command}");
+    }
+    let (_, _, err) = test.run(&["exclude", "add", "my photos/"], None).await;
+    has_lines(
+        &err,
+        &["Example: 3pino-works sync exclude notes add \"my photos/\""],
+    );
+
+    let (code, _, err) = test.run(&["download"], None).await;
+    assert_eq!(code, 2, "{err}");
+    has_lines(
+        &err,
+        &[
+            "Folders not on this device:",
+            "  photos  3 files, 2.0 KB",
+            "  docs  3 files, 2.0 KB",
+            "Example: 3pino-works sync download photos",
+        ],
+    );
+    let (code, _, err) = test.run(&["download", "nothing"], None).await;
+    assert_eq!(code, 1, "{err}");
+    has_lines(
+        &err,
+        &[
+            "error: no folder named nothing",
+            "  photos  3 files, 2.0 KB",
+        ],
+    );
+    assert!(test.taken().is_empty());
+}
+
+#[tokio::test]
+async fn a_command_without_another_value_says_where_it_is_from() {
+    let test = setup();
+    let _server = test.serve();
+
+    let (code, _, err) = test.run(&["add"], None).await;
+    assert_eq!(code, 2);
+    has_lines(&err, &["Example: 3pino-works sync add ~/notes"]);
+
+    for command in ["undo", "rollback"] {
+        let (code, _, err) = test.run(&[command, "notes"], None).await;
+        assert_eq!(code, 2, "{err}");
+        let example = format!("Example: 3pino-works sync {command} notes c1");
+        has_lines(
+            &err,
+            &[
+                "Changes:",
+                &example,
+                "More: 3pino-works sync history notes --before n1",
+            ],
+        );
+        assert!(err.contains("\n  c1  "), "{err}");
+        assert!(matches!(test.taken().as_slice(), [Request::History { .. }]));
+    }
+    let (code, out, _) = test.run(&["history", "notes"], None).await;
+    assert_eq!(code, 0);
+    has_lines(&out, &["More: 3pino-works sync history notes --before n1"]);
+    let (code, _, err) = test.run(&["history", "notes", "c1", "x"], None).await;
+    assert_eq!(code, 1);
+    has_lines(
+        &err,
+        &[
+            "error: the change has no file x",
+            "  sub/new.md  added",
+            "Example: 3pino-works sync history notes c1 sub/new.md",
+        ],
+    );
+    test.taken();
+
+    let (code, _, err) = test.run(&["restore", "notes"], None).await;
+    assert_eq!(code, 2, "{err}");
+    has_lines(
+        &err,
+        &["Example: 3pino-works sync restore notes \"my memo.md\""],
+    );
+    let (code, _, err) = test.run(&["restore", "notes", "a.md"], None).await;
+    assert_eq!(code, 2, "{err}");
+    has_lines(&err, &["Example: 3pino-works sync restore notes a.md v1"]);
+    let (code, _, err) = test.run(&["restore", "notes", "a.md", "v9"], None).await;
+    assert_eq!(code, 1, "{err}");
+    has_lines(&err, &["error: no version v9", "Versions:"]);
+    test.taken();
+    let (code, out, err) = test.run(&["restore", "notes", "a.md", "v1"], None).await;
+    assert_eq!((code, out.as_str()), (0, "Restored\n"), "{err}");
+    assert!(matches!(
+        test.taken().as_slice(),
+        [_, Request::Restore { current_version: Some(current), .. }] if current == "v2"
+    ));
+
+    let (code, _, err) = test.run(&["resolve", "notes"], None).await;
+    assert_eq!(code, 2, "{err}");
+    has_lines(&err, &["Example: 3pino-works sync resolve notes a.md"]);
+    let (code, out, err) = test.run(&["resolve", "notes", "a.md"], None).await;
+    assert_eq!(code, 2, "{err}");
+    has_lines(&out, &["--- current", "+++ other", "-ours", "+theirs"]);
+    has_lines(
+        &err,
+        &["Example: 3pino-works sync resolve notes a.md current"],
+    );
+    let (code, _, err) = test
+        .run(&["resolve", "notes", "b.md", "current"], None)
+        .await;
+    assert_eq!(code, 1, "{err}");
+    has_lines(&err, &["error: no conflict for b.md", "Conflicts:"]);
+    assert!(!test
+        .taken()
+        .iter()
+        .any(|r| matches!(r, Request::Resolve { .. })));
+
+    for (args, example) in [
+        (
+            &["exclude", "notes", "add"][..],
+            "Example: 3pino-works sync exclude notes add photos/ \"android: videos/\"",
+        ),
+        (
+            &["exclude", "notes", "remove"],
+            "Example: 3pino-works sync exclude notes remove photos/",
+        ),
+        (
+            &["exclude", "notes", "set"],
+            "Example: 3pino-works sync exclude notes set list.txt",
+        ),
+    ] {
+        let (code, _, err) = test.run(args, None).await;
+        assert_eq!(code, 2, "{err}");
+        has_lines(&err, &[example]);
+    }
+    assert!(!test
+        .taken()
+        .iter()
+        .any(|r| matches!(r, Request::EditExcludes { .. })));
 }
 
 #[tokio::test]
@@ -233,15 +496,16 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
     // Nobody can answer: shown, and nothing is done
     let (code, out, err) = test.run(&["add", root], None).await;
     assert_eq!(code, 1, "{err}");
-    assert!(err.contains("--yes を付けると実行します"), "{err}");
-    for line in [
-        "アップロード: 120 件　3.4 MB",
-        "共有のファイル: 2 件　10 B",
-        "対象外: 4 件",
-        "Syncthing が同期しているフォルダです",
-    ] {
-        assert!(out.lines().any(|l| l == line), "{line}: {out}");
-    }
+    assert!(err.contains("Add --yes to run it"), "{err}");
+    has_lines(
+        &out,
+        &[
+            "Upload: 120 files, 3.4 MB",
+            "On the share: 2 files, 10 B",
+            "Excluded: 4 files",
+            "This folder is synced by Syncthing",
+        ],
+    );
     assert!(matches!(test.taken().as_slice(), [Request::Check { .. }]));
 
     let (code, out, _) = test.run(&["add", root, "--json"], Some("y\n")).await;
@@ -254,7 +518,7 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
     let (code, _, err) = test.run(&["add", root], Some("n\n")).await;
     assert_eq!(code, 1);
     assert!(
-        err.contains("開始しますか？ [y/N]") && err.contains("中止しました"),
+        err.contains("Start syncing? [y/N]") && err.contains("Cancelled"),
         "{err}"
     );
     assert!(matches!(test.taken().as_slice(), [Request::Check { .. }]));
@@ -265,7 +529,7 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
     ] {
         let (code, out, err) = test.run(args, typed).await;
         assert_eq!(code, 0, "{err}");
-        assert!(out.contains("同期を開始しました"), "{out}");
+        assert!(out.contains("Sync started"), "{out}");
         assert!(matches!(
             test.taken().as_slice(),
             [Request::Check { .. }, Request::Add { path, if_empty: true, choice: None, .. }]
@@ -279,7 +543,7 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
         .await;
     assert_eq!(code, 2, "{err}");
     assert!(
-        out.contains("内容が違うファイル: 1 件") && err.contains("--differ"),
+        out.contains("Different: 1 file") && err.contains("--differ"),
         "{out}{err}"
     );
     assert!(matches!(test.taken().as_slice(), [Request::Check { .. }]));
@@ -315,7 +579,7 @@ async fn now_answers_when_nothing_is_left_over() {
 
     let (code, out, err) = test.run(&["now", "docs"], None).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.starts_with("docs: 最新"), "{out}");
+    assert!(out.starts_with("docs: up to date"), "{out}");
     assert!(matches!(test.taken().as_slice(), [Request::Now { .. }]));
 
     // A change which waits for a person is not synchronised
@@ -330,7 +594,7 @@ async fn bringing_back_deleted_files_only_is_not_asked() {
 
     let (code, out, err) = test.run(&["confirm", "notes", "undo"], None).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.ends_with("元に戻しました\n"), "{out}");
+    assert!(out.ends_with("Undone\n"), "{out}");
     assert!(matches!(
         test.taken().as_slice(),
         [Request::Affected { .. }, Request::Revert { id, token }] if id == "f1" && token == "t1"
@@ -350,12 +614,12 @@ async fn what_the_screen_asks_about_is_asked() {
     assert_eq!(code, 1, "{err}");
     assert_eq!(
         out,
-        "notes: このデバイスで解除しますか？\nファイルは残ります。\n"
+        "notes: Remove from this device?\nThe files are kept.\n"
     );
     assert!(test.taken().is_empty());
     let (code, out, err) = test.run(&["remove", "notes", "--all", "--yes"], None).await;
     assert_eq!(code, 0, "{err}");
-    assert!(out.ends_with("解除しました\n"), "{out}");
+    assert!(out.ends_with("Removed\n"), "{out}");
     assert!(matches!(
         test.taken().as_slice(),
         [Request::Remove { id, all: true }] if id == "f1"
@@ -364,9 +628,9 @@ async fn what_the_screen_asks_about_is_asked() {
     let (code, out, err) = test.run(&["undo", "notes", "c1"], None).await;
     assert_eq!(code, 1, "{err}");
     for text in [
-        "の変更 3 件を取り消しますか？",
-        "1 件を削除します。",
-        "後で変更された 1 件は除きます。",
+        "Undo 3 changes of ",
+        "Files to be deleted: 1",
+        "Left out as changed later: 1",
     ] {
         assert!(out.contains(text), "{text}: {out}");
     }
@@ -388,7 +652,7 @@ async fn what_the_screen_asks_about_is_asked() {
         .await;
     assert_eq!(code, 0, "{err}");
     assert!(
-        out.contains("new.md を削除しますか？") && !out.contains("件を削除します"),
+        out.contains("Delete new.md?") && !out.contains("Files to be deleted"),
         "{out}"
     );
     assert!(matches!(
@@ -400,5 +664,5 @@ async fn what_the_screen_asks_about_is_asked() {
     // An error of the app is shown as it is
     let (code, _, err) = test.run(&["problems", "notes"], None).await;
     assert_eq!(code, 1);
-    assert_eq!(err, "エラー: サーバーに接続できません\n");
+    assert_eq!(err, "error: cannot connect to the server\n");
 }

@@ -225,7 +225,7 @@ where
             };
             let response = match serde_json::from_slice::<Request>(&line) {
                 Ok(request) => answer(request).await,
-                Err(_) => Response::Error("起動中の Pinohub が未対応の操作です".to_owned()),
+                Err(_) => Response::Error("the running Pinohub does not support this".to_owned()),
             };
             if write_line(&mut stream, &response).await.is_ok() {
                 local::drain(&mut stream).await;

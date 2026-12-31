@@ -1,4 +1,4 @@
-//! The words of the screen (app/src/lib/sync.ts), for lines of a terminal.
+//! What the screen says (app/src/lib/sync.ts), in English, for lines of a terminal.
 
 use pinohub_sync_ipc::protocol::{ChangeCounts, ChangeKind, Device, DeviceStatus, FileAction};
 use similar::{ChangeTag, TextDiff};
@@ -11,9 +11,15 @@ pub fn shown(value: &str) -> String {
     output::escape_human_multiline(value).replace('\n', "\\n")
 }
 
+/// `1 file`, `2 files`.
+pub fn plural(count: u64, one: &str) -> String {
+    let s = if count == 1 { "" } else { "s" };
+    format!("{count} {one}{s}")
+}
+
 pub fn time(ms: i64) -> String {
     jiff::Timestamp::from_millisecond(ms).map_or_else(
-        |_| "不明".to_owned(),
+        |_| "unknown".to_owned(),
         |at| {
             at.to_zoned(jiff::tz::TimeZone::system())
                 .strftime("%Y-%m-%d %H:%M")
@@ -42,29 +48,29 @@ pub fn size(bytes: u64) -> String {
 
 /// How many files and how large.
 pub fn files(count: u64, bytes: u64) -> String {
-    format!("{count} 件　{}", size(bytes))
+    format!("{}, {}", plural(count, "file"), size(bytes))
 }
 
 pub fn state(state: &str, app_settings: bool) -> &str {
     match state {
-        "up_to_date" => "最新",
-        "syncing" => "同期中",
-        "paused" => "一時停止中",
-        "pausing" => "停止処理中",
-        "reverting" => "元に戻す処理中",
-        "confirm" => "確認が必要",
-        "offline" => "接続できません",
-        "no_server" => "サーバー未設定",
-        "local_missing" => "このデバイスのフォルダが見つかりません",
-        // 「アプリの設定」 is in no folder of the share
-        "remote_missing" if app_settings => "サーバーのフォルダが見つかりません",
-        "remote_missing" => "共有のフォルダが見つかりません",
-        "server_changed" => "サーバーが変更されました",
-        "disk_full" => "空き容量不足",
-        "update_required" => "更新が必要",
-        "unsupported" => "サーバーが未対応",
-        "failed" => "同期エラー",
-        "removing" => "解除中",
+        "up_to_date" => "up to date",
+        "syncing" => "syncing",
+        "paused" => "paused",
+        "pausing" => "pausing",
+        "reverting" => "undoing",
+        "confirm" => "needs confirmation",
+        "offline" => "cannot connect",
+        "no_server" => "no server set",
+        "local_missing" => "the folder on this device is missing",
+        // The app settings are in no folder of the share
+        "remote_missing" if app_settings => "the folder on the server is missing",
+        "remote_missing" => "the folder on the share is missing",
+        "server_changed" => "the server has changed",
+        "disk_full" => "not enough space",
+        "update_required" => "update required",
+        "unsupported" => "not supported by the server",
+        "failed" => "sync error",
+        "removing" => "removing",
         other => other,
     }
 }
@@ -73,19 +79,20 @@ pub fn state(state: &str, app_settings: bool) -> &str {
 pub fn server_state(state: &str) -> Option<&str> {
     match state {
         "ok" => None,
-        "unset" => Some("サーバー未設定"),
-        "unsupported" => Some("サーバーが未対応です"),
-        "update_required" => Some("更新が必要です"),
-        "offline" => Some("接続できません"),
+        "unset" => Some("no server set"),
+        "unsupported" => Some("the server does not support this"),
+        "update_required" => Some("update required"),
+        "offline" => Some("cannot connect"),
         other => Some(other),
     }
 }
 
+/// With the word which `policy` takes.
 pub fn policy(policy: Option<&str>) -> &str {
     match policy {
-        Some("latest") => "最新を採用",
-        Some(_) => "手動で選択",
-        None => "不明",
+        Some("latest") => "latest (the newest content wins)",
+        Some(_) => "manual (choose by hand)",
+        None => "unknown",
     }
 }
 
@@ -106,10 +113,10 @@ pub fn outdated(apps: &[String]) -> Vec<String> {
         .collect();
     let mut texts = Vec::new();
     if !older.is_empty() {
-        texts.push(format!("{} の更新が必要", older.join("・")));
+        texts.push(format!("update needed: {}", older.join(", ")));
     }
     if apps.iter().any(|app| unmoved(app)) {
-        texts.push("サインインし直して Kakiume を開くと同期開始".to_owned());
+        texts.push("sign in again and open Kakiume to start its sync".to_owned());
     }
     texts
 }
@@ -118,66 +125,66 @@ fn counts(parts: &[(&str, u64)]) -> Vec<String> {
     parts
         .iter()
         .filter(|(_, count)| *count > 0)
-        .map(|(what, count)| format!("{what} {count} 件"))
+        .map(|(what, count)| format!("{count} {what}"))
         .collect()
 }
 
-/// 「このデバイス → 共有　削除 240 件」. 「アプリの設定」 goes to the server instead.
+/// `this device → share: 240 deleted`. The app settings go to the server instead.
 pub fn confirm(confirm: &Confirm, app_settings: bool) -> String {
+    let side = if app_settings { "server" } else { "share" };
     let source = match confirm.source.as_str() {
-        "this" => "このデバイス → 共有",
-        "server" => "共有 → このデバイス",
-        _ => "共有",
-    };
-    let source = if app_settings {
-        source.replace("共有", "サーバー")
-    } else {
-        source.to_owned()
+        "this" => format!("this device → {side}"),
+        "server" => format!("{side} → this device"),
+        _ => side.to_owned(),
     };
     let counts = counts(&[
-        ("削除", confirm.deleted),
-        ("変更", confirm.changed),
-        ("追加", confirm.added),
+        ("deleted", confirm.deleted),
+        ("changed", confirm.changed),
+        ("added", confirm.added),
     ]);
-    format!("{source}　{}", counts.join("・"))
+    format!("{source}: {}", counts.join(", "))
 }
 
 /// The first line of a folder, and where it is.
 pub fn folder(folder: &Folder) -> Vec<String> {
     let mut parts = vec![state(&folder.state, folder.app_settings).to_owned()];
     if folder.conflicts > 0 {
-        parts.push(format!("競合 {} 件", folder.conflicts));
+        parts.push(plural(folder.conflicts, "conflict"));
     }
     if let Some(waiting) = &folder.confirm {
         parts.extend(counts(&[
-            ("削除", waiting.deleted),
-            ("変更", waiting.changed),
-            ("追加", waiting.added),
+            ("deleted", waiting.deleted),
+            ("changed", waiting.changed),
+            ("added", waiting.added),
         ]));
     }
     if folder.problems > 0 {
-        parts.push(format!("同期できないファイル {} 件", folder.problems));
+        parts.push(format!("cannot sync {}", plural(folder.problems, "file")));
     }
     parts.extend(outdated(&folder.outdated));
     parts.push(match folder.last_synced_ms {
-        Some(ms) => format!("最終同期 {}", time(ms)),
-        None => "未同期".to_owned(),
+        Some(ms) => format!("last sync {}", time(ms)),
+        None => "not synced yet".to_owned(),
     });
-    let place = if folder.app_settings {
-        format!("  {}", shown(&folder.root))
+    // The app settings are named as they are typed
+    let (name, place) = if folder.app_settings {
+        (
+            "app-settings".to_owned(),
+            format!("  {}", shown(&folder.root)),
+        )
     } else {
-        format!("  {} → public/{}", shown(&folder.root), shown(&folder.path))
+        (
+            shown(&folder.name),
+            format!("  {} → public/{}", shown(&folder.root), shown(&folder.path)),
+        )
     };
-    vec![
-        format!("{}: {}", shown(&folder.name), parts.join("、")),
-        place,
-    ]
+    vec![format!("{name}: {}", parts.join(", ")), place]
 }
 
 /// A folder of the server which this device does not have.
 pub fn remote_folder(folder: &ServerFolder) -> Vec<String> {
     vec![
-        format!("{}: このデバイスに未追加", shown(&folder.name)),
+        format!("{}: not on this device", shown(&folder.name)),
         format!("  public/{}", shown(&folder.path)),
     ]
 }
@@ -185,28 +192,28 @@ pub fn remote_folder(folder: &ServerFolder) -> Vec<String> {
 /// How another device's folder stands.
 pub fn device(device: &Device, me: &str) -> String {
     let state = match device.status {
-        DeviceStatus::Latest => "最新".to_owned(),
-        DeviceStatus::Syncing => "同期中".to_owned(),
-        DeviceStatus::Paused => "一時停止中".to_owned(),
-        _ if device.pending > 0 => format!("未反映 {} 件", device.pending),
-        _ => "未確認".to_owned(),
+        DeviceStatus::Latest => "up to date".to_owned(),
+        DeviceStatus::Syncing => "syncing".to_owned(),
+        DeviceStatus::Paused => "paused".to_owned(),
+        _ if device.pending > 0 => format!("{} pending", device.pending),
+        _ => "not checked".to_owned(),
     };
     let this = if device.id == me {
-        "（このデバイス）"
+        " (this device)"
     } else {
         ""
     };
     let synced = match device.synced_ms {
-        Some(ms) if device.status != DeviceStatus::Latest => format!("、最終同期 {}", time(ms)),
+        Some(ms) if device.status != DeviceStatus::Latest => format!(", last sync {}", time(ms)),
         _ => String::new(),
     };
     format!("{}{this}: {state}{synced}", shown(&device.name))
 }
 
-/// Who made a content; `share`: how a write to the share is named.
-pub fn who(who: &Who, share: &str) -> String {
+/// Who made a content: a device, or a write to the share.
+pub fn who(who: &Who) -> String {
     if who.device.is_empty() {
-        share.to_owned()
+        "share".to_owned()
     } else {
         shown(&who.device)
     }
@@ -216,50 +223,50 @@ pub fn who(who: &Who, share: &str) -> String {
 pub fn entry_title(entry: &Entry) -> String {
     let path = shown(&entry.path);
     match (entry.target_ms, entry.kind) {
-        (Some(ms), ChangeKind::Undo) => format!("{} の取り消し", time(ms)),
-        (Some(ms), ChangeKind::Point) => format!("{} の時点を復元", time(ms)),
-        (_, ChangeKind::File | ChangeKind::Version) => format!("{path} の復元"),
-        (_, ChangeKind::Resolve) => format!("{path} の競合の解決"),
-        _ if entry.files > 1 => format!("{path} 他 {} 件", entry.files - 1),
+        (Some(ms), ChangeKind::Undo) => format!("undo of {}", time(ms)),
+        (Some(ms), ChangeKind::Point) => format!("restored to {}", time(ms)),
+        (_, ChangeKind::File | ChangeKind::Version) => format!("restored {path}"),
+        (_, ChangeKind::Resolve) => format!("resolved the conflict of {path}"),
+        _ if entry.files > 1 => format!("{path} and {} more", entry.files - 1),
         _ => path,
     }
 }
 
 pub fn entry_counts(changes: &ChangeCounts) -> String {
     counts(&[
-        ("追加", changes.added),
-        ("変更", changes.changed),
-        ("削除", changes.deleted),
-        ("移動", changes.moved),
+        ("added", changes.added),
+        ("changed", changes.changed),
+        ("deleted", changes.deleted),
+        ("moved", changes.moved),
     ])
-    .join("・")
+    .join(", ")
 }
 
 pub fn action(action: FileAction) -> &'static str {
     match action {
-        FileAction::Added => "追加",
-        FileAction::Deleted => "削除",
-        FileAction::Moved => "移動",
-        FileAction::Changed | FileAction::Unknown => "変更",
+        FileAction::Added => "added",
+        FileAction::Deleted => "deleted",
+        FileAction::Moved => "moved",
+        FileAction::Changed | FileAction::Unknown => "changed",
     }
 }
 
 pub fn problem(kind: &str) -> &'static str {
     match kind {
-        "invalid_name" => "使えない名前",
-        "name_clash" => "大文字と小文字のみ違う名前",
-        "link" => "リンク",
-        "special" => "通常のファイルではありません",
-        "other_file_system" => "別のドライブ",
-        "unreadable" => "読み取れません",
-        "blocked" => "書き込めません",
-        "bad_server_entry" => "サーバーの内容が不正",
-        "rejected" => "サーバーが拒否",
-        "server_no_space" => "サーバーの空き容量不足",
-        "server_permission" => "サーバーで書き込めません",
-        "server_failed" => "サーバーで失敗",
-        "failed" => "読み書きに失敗",
-        _ => "同期できません",
+        "invalid_name" => "the name cannot be used",
+        "name_clash" => "another name differs only in letter case",
+        "link" => "a link",
+        "special" => "not a regular file",
+        "other_file_system" => "on another drive",
+        "unreadable" => "cannot be read",
+        "blocked" => "cannot be written",
+        "bad_server_entry" => "invalid data from the server",
+        "rejected" => "rejected by the server",
+        "server_no_space" => "no space on the server",
+        "server_permission" => "cannot be written on the server",
+        "server_failed" => "failed on the server",
+        "failed" => "reading or writing failed",
+        _ => "cannot sync",
     }
 }
 

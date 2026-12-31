@@ -402,7 +402,7 @@ fn the_commands_are_answered_like_the_screen() {
         .any(|l| l.contains("photos/") || l.contains("big/")));
     assert_eq!(
         refused(edit(ExcludeEdit::Remove { lines: gone })),
-        "指定がありません: photos/"
+        "no such line: photos/"
     );
     let reset = ask(edit(ExcludeEdit::Reset));
     assert!(!strings(&reset["list"]).contains(&"*.bak".into()));
@@ -480,7 +480,7 @@ fn the_commands_are_answered_like_the_screen() {
         refused(Request::Now {
             id: Some(id.clone())
         }),
-        "一時停止中です"
+        "the folder is paused"
     );
     assert_eq!(
         refused(Request::Add {
@@ -491,7 +491,19 @@ fn the_commands_are_answered_like_the_screen() {
             if_empty: false,
             choice: None,
         }),
-        "フォルダがありません"
+        "no such folder"
+    );
+    // What the screen says of this is said in English
+    assert_eq!(
+        refused(Request::Add {
+            root: text(&root).into(),
+            path: "notes".into(),
+            all: None,
+            here: vec![],
+            if_empty: false,
+            choice: None,
+        }),
+        "already added"
     );
 
     // Over the endpoint, as the CLI asks

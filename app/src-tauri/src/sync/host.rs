@@ -574,31 +574,51 @@ fn either(a: &[String], b: &[String]) -> Vec<String> {
     lines.filter(|l| !l.starts_with('!')).cloned().collect()
 }
 
+/// What is wrong with a line of a list.
+pub(crate) enum Mistake {
+    Condition(conditions::Problem),
+    /// A pattern which cannot be read.
+    Pattern,
+}
+
 /// The mistakes of a list, by line, to show before it is saved.
 pub(crate) fn mistakes(list: &[String]) -> Vec<String> {
-    // `this:` is the screen's own condition; only alone
-    let ours = |line: &str| {
-        let head = line.split_once(':').map(|(head, _)| head.trim());
-        head.is_some_and(|head| head.eq_ignore_ascii_case(tree::THIS))
-    };
-    let mut found: Vec<(usize, String)> = conditions::check(list)
+    let mut found: Vec<(usize, String)> = mistaken(list)
         .into_iter()
-        .filter(|issue| {
-            !matches!(&issue.problem, conditions::Problem::UnknownCondition(word)
-                if word.eq_ignore_ascii_case(tree::THIS) && ours(&list[issue.line - 1]))
+        .map(|(line, mistake)| match mistake {
+            Mistake::Condition(problem) => (line, problem.to_string()),
+            Mistake::Pattern => (line, "指定の誤り".into()),
         })
-        .map(|issue| (issue.line, issue.problem.to_string()))
         .collect();
-    for rule in conditions::rules(list) {
-        if Excludes::new(std::slice::from_ref(&rule.pattern)).is_err() {
-            found.push((rule.index + 1, "指定の誤り".into()));
-        }
-    }
     found.sort();
     found
         .into_iter()
         .map(|(line, mistake)| format!("{line} 行目: {mistake}"))
         .collect()
+}
+
+/// As [`mistakes`], for `3pino-works sync`, which says them in its own words.
+pub(crate) fn mistaken(list: &[String]) -> Vec<(usize, Mistake)> {
+    // `this:` is the screen's own condition; only alone
+    let ours = |line: &str| {
+        let head = line.split_once(':').map(|(head, _)| head.trim());
+        head.is_some_and(|head| head.eq_ignore_ascii_case(tree::THIS))
+    };
+    let mut found: Vec<(usize, Mistake)> = conditions::check(list)
+        .into_iter()
+        .filter(|issue| {
+            !matches!(&issue.problem, conditions::Problem::UnknownCondition(word)
+                if word.eq_ignore_ascii_case(tree::THIS) && ours(&list[issue.line - 1]))
+        })
+        .map(|issue| (issue.line, Mistake::Condition(issue.problem)))
+        .collect();
+    for rule in conditions::rules(list) {
+        if Excludes::new(std::slice::from_ref(&rule.pattern)).is_err() {
+            found.push((rule.index + 1, Mistake::Pattern));
+        }
+    }
+    found.sort_by_key(|(line, _)| *line);
+    found
 }
 
 /// `list` with a file or folder turned round (`excluded` now) under `condition` (`""`: all devices).
