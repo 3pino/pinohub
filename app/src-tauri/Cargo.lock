@@ -3696,6 +3696,7 @@ dependencies = [
  "jni 0.21.1",
  "libc",
  "minisign-verify 0.2.5",
+ "notify",
  "pinohub-sync-core",
  "pinohub-sync-ipc",
  "reqwest 0.12.28",

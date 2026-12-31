@@ -1,8 +1,14 @@
 package dev.pinohub.hub.push
 
+import android.content.BroadcastReceiver
 import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.os.Build
 import dev.pinohub.hub.AppLog
+import dev.pinohub.hub.Companions
 import dev.pinohub.hub.DeviceName
+import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.link.Link
 import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.Diagnostics
@@ -55,8 +61,14 @@ object PushClient {
     private var socket: WebSocket? = null
     private var retry: ScheduledFuture<*>? = null
     private var nameCheck: ScheduledFuture<*>? = null
-    /** This device's name as the connection's hello said it; null: none said. */
-    private var saidName: String? = null
+    /** The hello the connection sent; null: none sent. */
+    private var saidHello: String? = null
+    /** An app was installed, updated or removed: the hello says the versions of the apps of 3pino Works. */
+    private val installs = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            scheduler.execute(::helloChanged)
+        }
+    }
     private var generation = 0
     private var backoffMs = MIN_BACKOFF_MS
     private val history = ConnectionLog()
@@ -69,6 +81,14 @@ object PushClient {
         val url = TunnelSettings(ctx).serverUrl
         if (url.isEmpty()) return
         context = ctx.applicationContext
+        ctx.applicationContext.registerReceiver(
+            installs,
+            IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply {
+                addAction(Intent.ACTION_PACKAGE_REPLACED)
+                addAction(Intent.ACTION_PACKAGE_REMOVED)
+                addDataScheme("package")
+            },
+        )
         server = url
         client = OkHttpClient.Builder()
             .proxy(Proxy(Proxy.Type.SOCKS, InetSocketAddress("127.0.0.1", proxyPort)))
@@ -86,29 +106,38 @@ object PushClient {
     private fun checkName() {
         Thread({
             runCatching { Diagnostics.tailscale() }
-            renamed()
+            helloChanged()
         }, "pinohub-device-name").start()
     }
 
-    /** This device's name is not the one the server was told: connects again, which says the new one. */
+    /** What the server was told (this device's name, the apps' versions) no longer holds: connects again, which says it anew. */
     @Synchronized
-    fun renamed() {
+    fun helloChanged() {
         val ctx = context ?: return
-        val said = saidName ?: return
-        if (client == null || said == DeviceName.shown(ctx)) return
+        val said = saidHello ?: return
+        if (client == null || said == hello(ctx)) return
         generation++
         retry?.cancel(false)
         retry = null
         socket?.close(1000, null)
         socket = null
-        saidName = null
+        saidHello = null
         serverTakesUp = false
         connect(generation)
     }
 
+    private fun hello(ctx: Context): String {
+        // The apps of 3pino Works on this device, with their versions
+        val apps = Catalog.ENTRIES
+            .mapNotNull { app -> Companions.versionName(ctx, app.pkg)?.let { app.id to it } }
+            .toMap()
+        val os = "Android ${Build.VERSION.RELEASE}"
+        return PushProtocol.hello(TunnelSettings(ctx).deviceId, DeviceName.shown(ctx), os, apps)
+    }
+
     @Synchronized
-    private fun said(gen: Int, name: String) {
-        if (gen == generation) saidName = name
+    private fun said(gen: Int, hello: String) {
+        if (gen == generation) saidHello = hello
     }
 
     @Synchronized
@@ -118,7 +147,9 @@ object PushClient {
         retry = null
         nameCheck?.cancel(false)
         nameCheck = null
-        saidName = null
+        // Not registered while no server was set
+        context?.let { runCatching { it.unregisterReceiver(installs) } }
+        saidHello = null
         socket?.close(1000, null)
         socket = null
         client = null
@@ -170,7 +201,7 @@ object PushClient {
         if (gen != generation) return
         history.lost(why, wasConnected = state == State.CONNECTED)?.let { AppLog.w(TAG, it, change = true) }
         socket = null
-        saidName = null
+        saidHello = null
         state = State.CONNECTING
         serverTakesUp = false
         if (shown.isNotEmpty()) error = shown
@@ -184,9 +215,9 @@ object PushClient {
             val ctx = context ?: return
             // Read first: the first connection may come before anything else has read the name
             runCatching { Diagnostics.tailscale() }
-            val name = DeviceName.shown(ctx)
-            webSocket.send(PushProtocol.hello(TunnelSettings(ctx).deviceId, name))
-            said(gen, name)
+            val hello = hello(ctx)
+            webSocket.send(hello)
+            said(gen, hello)
         }
 
         override fun onMessage(webSocket: WebSocket, text: String) {

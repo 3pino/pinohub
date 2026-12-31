@@ -7,6 +7,8 @@ mod android;
 mod mask;
 #[cfg(any(windows, target_os = "linux"))]
 mod pc;
+#[cfg(any(windows, target_os = "linux"))]
+pub use pc::os_version;
 
 #[cfg(any(windows, target_os = "linux"))]
 use std::sync::{

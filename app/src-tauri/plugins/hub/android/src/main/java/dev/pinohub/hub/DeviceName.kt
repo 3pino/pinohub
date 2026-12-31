@@ -34,6 +34,6 @@ object DeviceName {
         val settings = TunnelSettings(ctx)
         if (settings.tailnetName == name) return
         settings.tailnetName = name
-        PushClient.renamed()
+        PushClient.helloChanged()
     }
 }

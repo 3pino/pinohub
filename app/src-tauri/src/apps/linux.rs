@@ -8,6 +8,7 @@ use super::{
     running::Proc,
     Failure, Installed,
 };
+use notify::{EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use std::{
     os::unix::{fs::MetadataExt, process::CommandExt},
     path::{Path, PathBuf},
@@ -15,6 +16,7 @@ use std::{
     time::{Duration, Instant},
 };
 use tauri_kit::session_end;
+use tokio::sync::watch;
 
 /// What this OS downloads for an app.
 pub const PACKAGE: Package = Package::Deb;
@@ -31,6 +33,28 @@ fn deb_version(entry: &Entry) -> Option<String> {
 
 pub fn installed(entry: &Entry) -> Option<Installed> {
     deb_version(entry).map(|version| Installed { version })
+}
+
+/// Signals `changes` whenever dpkg rewrites its record of the installed packages, while what is returned is kept.
+pub fn watch_installs(changes: watch::Sender<()>) -> Option<RecommendedWatcher> {
+    let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
+        // Changes only: dpkg-query, which the reading runs, opens the file too
+        if event.is_ok_and(|e| {
+            matches!(e.kind, EventKind::Create(_) | EventKind::Modify(_))
+                && e.paths.iter().any(|path| path.ends_with("status"))
+        }) {
+            changes.send_replace(());
+        }
+    });
+    let started = watcher.and_then(|mut watcher| {
+        watcher.watch(Path::new("/var/lib/dpkg"), RecursiveMode::NonRecursive)?;
+        Ok(watcher)
+    });
+    started
+        .inspect_err(|e| {
+            crate::diag::warn("apps", &format!("cannot watch the installed packages: {e}"));
+        })
+        .ok()
 }
 
 /// The installed program of the app: what its desktop file runs.

@@ -49,8 +49,10 @@ object PushProtocol {
 
     fun apiUrl(server: String, path: String): String = "$server/pinohub/api/$path"
 
-    fun hello(device: String, name: String): String =
-        JSONObject().put("type", "hello").put("device", device).put("name", name).put("platform", "android").toString()
+    /** [os]: the OS's name and version. [apps]: the installed apps of 3pino Works and their versions. */
+    fun hello(device: String, name: String, os: String, apps: Map<String, String>): String =
+        JSONObject().put("type", "hello").put("device", device).put("name", name).put("platform", "android")
+            .put("os", os).put("apps", JSONObject(apps)).toString()
 
     fun ack(seq: Long): String = JSONObject().put("type", "ack").put("seq", seq).toString()
 

@@ -1,6 +1,6 @@
 # 通知の配達と Pinohub Clip（push）
 
-最終更新: v0.3.21
+最終更新: v0.3.24-beta.2
 
 Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pino-works-server) の `/pinohub`）に WebSocket を 1 本つなぎ、サーバーからのメッセージを受け取る。Google の FCM の代わり。サーバー側の仕様は [pino-works-server の Pinohub クレート](https://github.com/3pino/pino-works-server/blob/master/crates/pinohub/README.md) を参照。
 
@@ -11,6 +11,7 @@ Pinohub は 3pino Works Server（[pino-works-server](https://github.com/3pino/pi
 - Pinohub 自身のプロキシ（`127.0.0.1:<プロキシのポート>`、SOCKS5）を通す。サーバーの tailnet の名前とアドレスが、AdGuard の有無にかかわらず使える
 - 利用者は、サーバーから見た接続元（Pinohub の tailnet のノード）の Tailscale のアカウント。パスワードやトークンは無い
 - デバイスの ID は、最初に作る乱数（32 文字）。サーバーは、デバイスごとに「どこまで受け取ったか」を持つ
+- 最初の `hello` で、デバイスの ID・名前・OS の種類と版・インストールされている 3pino Works のアプリと版を送る。名前か版が変わったら、つなぎ直して送る。版の変化は、Android はパッケージの追加・更新・削除の通知で検知する。サーバーの管理者は `pino-works-server devices` で確認する
 - 切れたら、2 秒から 1 分まで、待つ時間を倍にしながらつなぎ直す
 - 記録（`native.log`）: 切断の行（`connection lost`）は、接続できていた接続が切れたときと、理由が変わったときのみ書く（PC と同じ）。つながった行（`connected as`）には、それまでに失敗した回数を書く（`push/ConnectionLog.kt`）
 - サーバーが `ready` で `"up": true` と言えば、アプリのメッセージをサーバーへ送る（`{"type":"up","app":…,"data":…}`）。アプリからの送信インターフェースは [development/link.md](link.md) の「サーバーに送る」
@@ -90,6 +91,7 @@ KDE Connect のクリップボードの同期の代わり。自分のデバイ�
 - Pinohub が起動している間つなぐ。ウィンドウを閉じてもトレイに残り、接続は続く（`tray.rs`）。閉じたウィンドウは、隠さずに WebView ごと破棄する（隠した WebView は、接続を続けるのみのときも数百 MB を持つ）。開くときに作り直す（トレイの「開く」・2 回目の起動）。ログイン時の起動（`--hidden`）では、ウィンドウを作らない。ウィンドウの設定は `tauri.linux.conf.json` と `tauri.windows.conf.json`（`create: false`）に置き、Android は `tauri.conf.json` のまま。終了はトレイのメニューから。トレイが使えない環境（Linux で libayatana-appindicator が無いなど）では、閉じると終了する
 - 「ログイン時に起動」（tauri-plugin-autostart）は `--hidden` で起動し、ウィンドウを出さない。もう一度起動すると、ウィンドウが出る（tauri-kit の単一インスタンス）
 - `hello` の `platform` は `linux` か `windows`、`name` は[デバイスの名前](tunnel.md#デバイスの名前)（変わったら、つなぎ直す）
+- 版の変化は、Linux は `/var/lib/dpkg` の監視、Windows はアンインストール情報のレジストリの通知で検知する（`apps/versions.rs`）
 - `pinohub` 宛て: クリップとテストは、OS の通知にする（ボタンは無い。コピーと保存は画面で）。自分の PC から送ったものは出さない。自分の他のデバイスから来たテキストと画像は、通知せずにクリップボードに入れる（上の「受け取ったテキストと画像」）。クリップが来た・消えたときは、画面に `pinohub://clips` を送り、開いている履歴を読み直す
 - 他のアプリ宛て: 起動していれば、ローカルのソケット（Windows は名前付きパイプ）でそのアプリに渡す（[link.md](link.md) の「起動しているアプリとの受け渡し（PC）」）。起動していなければ渡さない。どちらも `ack` する
 - アプリの `up` は、この接続で送る（サーバーが `ready` で `"up": true` と言ったときのみ）

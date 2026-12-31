@@ -21,6 +21,7 @@ mod parse;
 mod release;
 mod running;
 mod signature;
+pub mod versions;
 #[cfg(windows)]
 mod windows;
 
