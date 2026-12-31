@@ -8,7 +8,7 @@ publish = false
 
 # Shared by the app (app/src-tauri) and the CLI (crates/cli), on Windows and Linux.
 [dependencies]
-dev-ipc = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.1" }
+dev-ipc = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.2" }
 pinohub-sync-protocol = { path = "../sync-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
