@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { test } from 'node:test';
 import {
   builtCliName,
+  cargoArgs,
   hostTripleFrom,
   isWindowsTriple,
   parseArgs,
@@ -84,17 +85,22 @@ test('plan: a real build uses crates/cli/Cargo.toml with --locked and copies to 
     cliDir: '/repo/crates/cli',
   });
   assert.equal(p.mode, 'real');
-  assert.deepEqual(p.cargo, [
-    'build',
-    '--release',
-    '--manifest-path',
-    'crates/cli/Cargo.toml',
-    '--locked',
-    '--target',
-    'x86_64-pc-windows-msvc',
-  ]);
+  assert.deepEqual(p.cargo, cargoArgs('x86_64-pc-windows-msvc'));
   assert.equal(p.source, '/t/x86_64-pc-windows-msvc/release/3pino-works.exe');
   assert.equal(p.dest, '/app/binaries/3pino-works-x86_64-pc-windows-msvc.exe');
+});
+
+test('only the Windows MSVC CLI links the C runtime statically', () => {
+  const plain = (triple) => [
+    'build', '--release', '--manifest-path', 'crates/cli/Cargo.toml', '--locked', '--target', triple,
+  ];
+  assert.deepEqual(cargoArgs('x86_64-pc-windows-msvc'), [
+    ...plain('x86_64-pc-windows-msvc'),
+    '--config', 'target.x86_64-pc-windows-msvc.rustflags=["-Ctarget-feature=+crt-static"]',
+  ]);
+  for (const triple of ['x86_64-unknown-linux-gnu', 'x86_64-pc-windows-gnu']) {
+    assert.deepEqual(cargoArgs(triple), plain(triple));
+  }
 });
 
 test('plan: the stub mode never runs cargo', () => {

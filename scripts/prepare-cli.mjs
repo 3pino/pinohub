@@ -60,6 +60,21 @@ export function builtCliName(triple) {
   return `3pino-works${isWindowsTriple(triple) ? '.exe' : ''}`;
 }
 
+/**
+ * The cargo arguments which build the CLI.
+ *
+ * On Windows (MSVC) the CLI links the C runtime statically, so that it starts on a Windows without the Visual C++
+ * runtime. Given to this build only: in a .cargo/config.toml it could reach the app's own build too. cargo ignores it
+ * when RUSTFLAGS is set, so release.yml checks what the built CLI imports.
+ */
+export function cargoArgs(triple) {
+  const args = ['build', '--release', '--manifest-path', CLI_MANIFEST, '--locked', '--target', triple];
+  if (triple.endsWith('-windows-msvc')) {
+    args.push('--config', `target.${triple}.rustflags=["-Ctarget-feature=+crt-static"]`);
+  }
+  return args;
+}
+
 export function plan({
   stub,
   target,
@@ -78,15 +93,7 @@ export function plan({
     mode: 'real',
     triple,
     dest,
-    cargo: [
-      'build',
-      '--release',
-      '--manifest-path',
-      CLI_MANIFEST,
-      '--locked',
-      '--target',
-      triple,
-    ],
+    cargo: cargoArgs(triple),
     source: join(targetDir, triple, 'release', builtCliName(triple)),
   };
 }
