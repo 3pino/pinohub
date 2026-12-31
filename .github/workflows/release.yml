@@ -8,7 +8,7 @@
 # 鍵は手元の ~/.config/pinohub-keys/ にある。失うと、自動更新と APK の更新ができなくなる（入れ直しになる）。
 name: Release
 
-# 手で動かしたとき（workflow_dispatch）は、ビルドだけ（リリースは作らず、何も添付しない）。
+# 手で動かしたとき（workflow_dispatch）は、ビルドのみ（リリースは作らない。デスクトップの配布物は artifact に残す）。
 on:
   workflow_dispatch:
   push:
@@ -76,6 +76,8 @@ jobs:
           updaterJsonPreferNsis: true
           # latest.json は各ジョブでは書かず、publish でまとめて作る（並列にできる）
           uploadUpdaterJson: false
+          # タグの無い実行では、配布物を artifact に残す（公開せずに、試験用の仮想マシンで確認できる）
+          uploadWorkflowArtifacts: ${{ github.event_name == 'workflow_dispatch' }}
       - name: Check the installed Linux core permissions
         if: runner.os == 'Linux'
         run: |
@@ -96,6 +98,21 @@ jobs:
           test ! -e /usr/bin/pinohub
           [[ $(/usr/bin/3pino-works --version) == '3pino-works '* ]]
           /usr/bin/3pino-works --help > /dev/null
+      # Visual C++ ランタイムの無い Windows でも動くように、CLI は C ランタイムを静的に組み込む（scripts/prepare-cli.mjs）。
+      # runner にはランタイムがあるので、起動ではなく import の表で確認する。失敗すると公開に進まない
+      - name: Check that the Windows CLI loads no C runtime DLL
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $dumpbin = & $vswhere -latest -products * -find 'VC\Tools\MSVC\**\bin\Hostx64\x64\dumpbin.exe' | Select-Object -First 1
+          $cli = 'app/src-tauri/binaries/3pino-works-x86_64-pc-windows-msvc.exe'
+          $dlls = @(& $dumpbin /nologo /dependents $cli | ForEach-Object { $_.Trim() } | Where-Object { $_ -like '*.dll' })
+          if ($LASTEXITCODE -ne 0 -or $dlls.Count -eq 0) { throw "cannot read the imports of $cli" }
+          $dlls
+          $crt = @($dlls -match '^(vcruntime|msvcp|msvcr|ucrtbase|api-ms-win-crt-)')
+          if ($crt.Count -gt 0) { throw "the CLI loads C runtime DLLs: $($crt -join ', ')" }
       - name: Check Windows NSIS CLI binary and PATH hooks
         if: runner.os == 'Windows'
         shell: pwsh
