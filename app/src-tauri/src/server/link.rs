@@ -13,7 +13,6 @@ use crate::device_name;
 use crate::tunnel::{proxy_url, Route, Tunnel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
