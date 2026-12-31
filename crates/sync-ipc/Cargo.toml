@@ -1,6 +1,6 @@
 [package]
 name = "pinohub-sync-ipc"
-version = "0.3.23-beta.3"
+version = "0.3.23-beta.4"
 description = "What `3pino-works sync` asks the running Pinohub, and how"
 edition = "2021"
 license = "GPL-3.0-only"
