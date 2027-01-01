@@ -483,9 +483,32 @@ fn only_the_login_of_an_older_version_is_taken_over() {
     assert_eq!(store::server_url_in(&layout), "http://s:8100");
     assert_eq!(text(&state), "node-1, as the new version left it");
     // Signed in again under the older version
-    write(&pc.old("tunnel/tailscale/tailscaled.state"), "node-2");
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        &signed_in("two"),
+    );
     pc.start();
-    assert_eq!(text(&state), "node-2");
+    assert_eq!(text(&state), signed_in("two"));
+}
+
+#[test]
+fn an_older_version_which_is_not_signed_in_takes_nothing_over() {
+    let pc = Pc::new("not-signed-in");
+    pc.set_up_old();
+    std::fs::remove_dir_all(pc.old("tunnel/tailscale")).unwrap();
+    pc.start();
+    let state = pc
+        .app()
+        .secrets_dir()
+        .join("tailscale-state/tailscaled.state");
+    write(&state, &signed_in("new"));
+    // The older version runs, and no one signs in there
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        r#"{"_machinekey":"k"}"#,
+    );
+    pc.start();
+    assert_eq!(text(&state), signed_in("new"));
 }
 
 /// config.json as v0.3.15 wrote it.
@@ -791,7 +814,7 @@ fn what_the_new_files_do_not_hold_stays() {
         .app()
         .secrets_dir()
         .join("tailscale-state/tailscaled.state");
-    write(&state, r#"{"_machinekey":"m"}"#);
+    write(&state, r#"{"_machinekey":"m","profile-1a2b":null}"#);
     pc.launch();
     assert_eq!(
         left(&pc),
@@ -804,6 +827,55 @@ fn what_the_new_files_do_not_hold_stays() {
             "config/tunnel/tailscale/tailscaled.state",
         ]
     );
+}
+
+/// The key is not needed once the node is signed in.
+#[test]
+fn a_cleared_key_goes_once_the_node_is_signed_in() {
+    let pc = Pc::new("cleared-key");
+    pc.set_up_everything();
+    pc.launch();
+    std::fs::remove_file(pc.app().secrets_dir().join("tunnel-auth.json")).unwrap();
+    pc.launch();
+    assert_eq!(left(&pc), Vec::<String>::new());
+}
+
+#[test]
+fn the_old_key_stays_while_the_new_file_of_it_is_broken() {
+    let pc = Pc::new("broken-key");
+    pc.set_up_everything();
+    pc.launch();
+    write(&pc.app().secrets_dir().join("tunnel-auth.json"), "{ broken");
+    pc.launch();
+    assert!(pc.old("config.json").exists());
+    assert!(pc.old("tunnel/config.json").exists());
+}
+
+/// A new file which is a link to the old one: removing the old one would end both.
+#[cfg(unix)]
+#[test]
+fn an_old_file_which_a_new_one_is_a_link_to_stays() {
+    let pc = Pc::new("linked-new");
+    pc.set_up_everything();
+    pc.launch();
+    let links = [
+        (
+            pc.app()
+                .secrets_dir()
+                .join("tailscale-state/tailscaled.state"),
+            pc.old("tunnel/tailscale/tailscaled.state"),
+        ),
+        (pc.app().device_json(), pc.old("config.json")),
+    ];
+    for (new, old) in &links {
+        std::fs::remove_file(new).unwrap();
+        std::os::unix::fs::symlink(old, new).unwrap();
+    }
+    pc.launch();
+    for (new, old) in &links {
+        assert!(old.is_file(), "{}", old.display());
+        assert!(new.is_file(), "{}", new.display());
+    }
 }
 
 #[test]
