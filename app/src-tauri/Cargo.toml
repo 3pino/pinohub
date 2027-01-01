@@ -62,6 +62,22 @@ resvg = "0.51"
 input-capture = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
 input-event = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
 
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.rustls]
+# マウスとキーボードの共有の入力の接続（互いの証明書を固定した TLS）
+version = "0.23"
+default-features = false
+features = ["ring", "std", "tls12"]
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.tokio-rustls]
+version = "0.26"
+default-features = false
+features = ["ring", "tls12"]
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.rcgen]
+version = "0.14"
+default-features = false
+features = ["crypto", "ring"]
+
 # arboard: クリップボードに書く部品（tauri-plugin-clipboard-manager の中身）。書いた画像が同じ画素で読めることの試験
 [target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
 pinohub-sync-core = { path = "../../crates/sync-core", features = ["test-support"] }

@@ -3,6 +3,10 @@
 
 use serde::{Deserialize, Serialize};
 
+/// Where a target listens, on its `127.0.0.1`: the core hands it the tailnet's connections to this port. It is
+/// fixed, because the core's rule which closes it to others is written with it (`ConfigBuilder.kt`).
+pub const PORT: u16 = 47824;
+
 /// An edge of a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -69,6 +73,8 @@ pub enum FromTarget {
     /// The cursor left through the edge it came in at.
     Back,
     Pong,
+    /// It does not have this device's certificate.
+    Unapproved,
     Unknown,
 }
 
@@ -81,6 +87,7 @@ pub fn from_target(line: &str) -> FromTarget {
             .map_or(FromTarget::Unknown, FromTarget::State),
         Some("back") => FromTarget::Back,
         Some("pong") => FromTarget::Pong,
+        Some("unapproved") => FromTarget::Unapproved,
         _ => FromTarget::Unknown,
     }
 }
@@ -97,6 +104,7 @@ mod tests {
         );
         assert_eq!(from_target("back"), FromTarget::Back);
         assert_eq!(from_target("pong"), FromTarget::Pong);
+        assert_eq!(from_target("unapproved"), FromTarget::Unapproved);
         assert_eq!(from_target("state what"), FromTarget::Unknown);
         assert_eq!(from_target(""), FromTarget::Unknown);
     }

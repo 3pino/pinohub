@@ -125,6 +125,7 @@ pub fn run() {
                 tunnel::notify_setup_needed(handle);
             });
             let link = server::ServerLink::start(app.handle(), &tunnel);
+            app.manage(share::start(app.handle(), tunnel.clone(), link.clone()));
             app.manage(tunnel);
             server::clipsync::start(link.clone());
             sync::start(app.handle(), &link);
@@ -188,6 +189,10 @@ pub fn run() {
             display::display_options,
             display::display_dialog_requested,
             display::display_pen_permit,
+            share::share_status,
+            share::share_candidates,
+            share::share_add,
+            share::share_remove,
             server::server_status,
             server::set_server,
             server::server_test,

@@ -15,7 +15,7 @@ mod protocol;
 mod reach;
 
 pub use clips::*;
-pub use link::ServerLink;
+pub use link::{PeerEvent, ServerLink};
 pub(crate) use protocol::normalize_server;
 
 use crate::data::store;
