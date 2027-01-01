@@ -12,7 +12,7 @@ use pinohub_sync_protocol::api::{
     Choice, CommitRequest, NewContent, Op, OpResult, ResolveRequest, RestoreRequest, RevertMode,
     RevertRequest, RevertResponse, UpdateFolder,
 };
-use pinohub_sync_protocol::exclude::Platform;
+use pinohub_sync_protocol::exclude::{Platform, DEFAULT_EXCLUDES};
 use pinohub_sync_protocol::hash;
 use pinohub_sync_protocol::history::APPEND_SYNC_MS;
 use pinohub_sync_protocol::path::MARKER_DIR;
@@ -2206,6 +2206,41 @@ pub fn confirmation_covers_only_what_was_shown(server: Server) {
     let second = needs_confirm(&a.sync());
     assert_ne!(first.token, second.token);
     assert_eq!(rig.share().len(), 40);
+}
+
+pub fn a_line_taken_out_is_watched(server: Server) {
+    let rig = Rig::new(server);
+    let mut a = rig.device("a");
+    let list = DEFAULT_EXCLUDES.iter().filter(|line| **line != "*.tmp");
+    let request = UpdateFolder {
+        settings: FolderSettings {
+            ignore: Some(list.map(|line| (*line).to_owned()).collect()),
+            ..FolderSettings::default()
+        },
+        base: None,
+    };
+    rig.remote()
+        .update_folder(&rig.folder, &request)
+        .expect("settings");
+    let (send, reports) = mpsc::channel();
+    let watch = Triggers {
+        interval: None,
+        watch: Some(Duration::from_millis(100)),
+    };
+    let runner = Runner::start(a.take_engine(), watch, move |report| {
+        let _ = send.send(report.expect("sync"));
+    });
+    let wait = Duration::from_secs(30);
+    // the cycle which hears of the list
+    runner.sync_now();
+    reports.recv_timeout(wait).expect("asked");
+    a.write("kept.tmp", "kept");
+    while reports
+        .recv_timeout(wait)
+        .expect("a change is noticed")
+        .uploaded
+        != 1
+    {}
 }
 
 pub fn runner_follows_its_triggers(server: Server) {

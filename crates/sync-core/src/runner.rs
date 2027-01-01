@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
-use std::sync::Arc;
+use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 
@@ -75,9 +75,12 @@ fn matters(root: &Path, excludes: &Excludes, app_settings: bool, path: &Path) ->
         || !excludes.is_excluded(&path, true)
 }
 
+/// `listed`: what the folder left out in the last cycle. A line may have been taken out of the defaults there: what it
+/// named counts then.
 fn watcher(
     root: PathBuf,
     app_settings: bool,
+    listed: Arc<Mutex<Option<Excludes>>>,
     commands: Sender<Command>,
 ) -> notify::Result<RecommendedWatcher> {
     let base = root.clone();
@@ -92,11 +95,14 @@ fn watcher(
         let changed = match event {
             Ok(event) => {
                 !matches!(event.kind, EventKind::Access(_))
-                    && (event.paths.is_empty()
-                        || event
-                            .paths
-                            .iter()
-                            .any(|p| matters(&base, &excludes, app_settings, p)))
+                    && (event.paths.is_empty() || {
+                        let listed = listed.lock().unwrap_or_else(PoisonError::into_inner);
+                        let listed = listed.as_ref().filter(|_| !app_settings);
+                        event.paths.iter().any(|p| {
+                            matters(&base, &excludes, app_settings, p)
+                                || listed.is_some_and(|listed| matters(&base, listed, false, p))
+                        })
+                    })
             }
             // events were lost: look at everything
             Err(_) => true,
@@ -145,7 +151,8 @@ impl State {
         } else if self.triggers.watch.is_some() && self.watching.is_none() {
             let config = self.engine.config();
             let (root, app_settings) = (config.root.clone(), config.app_settings);
-            self.watching = watcher(root, app_settings, self.commands.clone()).ok();
+            let listed = self.engine.listed();
+            self.watching = watcher(root, app_settings, listed, self.commands.clone()).ok();
         }
         let failed = self.triggers.watch.is_some() && self.watching.is_none();
         self.watch_failed.store(failed, Ordering::Relaxed);
@@ -376,7 +383,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
         let (send, changes) = mpsc::channel();
-        let _watching = watcher(root.clone(), false, send).unwrap();
+        let _watching = watcher(root.clone(), false, Arc::default(), send).unwrap();
         std::fs::write(outside.join("a.md"), "a").unwrap();
         let noticed = changes.recv_timeout(Duration::from_millis(500));
         assert!(noticed.is_err(), "a change outside was noticed");

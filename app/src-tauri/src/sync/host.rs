@@ -113,6 +113,9 @@ struct Folder {
     interrupt: Mutex<Interrupt>,
     /// Its cycles were asked to end, until [`SyncHost::resume`].
     quiesced: AtomicBool,
+    /// Saving what is left out, one at a time: each save goes back to the lines which it found when it fails. Not
+    /// one for all folders: a save waits for its folder's running cycle, which a large file keeps for hours.
+    excluding: Mutex<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -846,6 +849,7 @@ impl Inner {
             runner: Mutex::new(None),
             interrupt: Mutex::default(),
             quiesced: AtomicBool::new(false),
+            excluding: Mutex::default(),
         })
     }
 
@@ -2137,6 +2141,7 @@ impl SyncHost {
         let (all, here) = tree::parted(list);
         let (base, _) = tree::parted(base);
         excludes_of(&all, &here, &lock(&self.inner.names))?;
+        let _excluding = lock(&folder.excluding);
         let before = lock(&folder.record).ignore.clone();
         if all != base {
             let info = folder
@@ -2153,6 +2158,9 @@ impl SyncHost {
             }
             if let Err(e) = write_list(&folder.remote, &info, &all, &base) {
                 self.keep_here(&folder, before)?;
+                // Keeping the lines of both ends a running cycle, and the one which goes on may have ended
+                // with them: what they left out would wait for the next trigger
+                self.sync_now(Some(id));
                 return Err(e);
             }
         }
@@ -2573,6 +2581,14 @@ impl SyncHost {
                 std::mem::forget(runner);
             }
         }
+    }
+
+    /// Whether the running cycle of a folder was asked to end.
+    #[cfg(test)]
+    pub(crate) fn interrupting(&self, id: &str) -> bool {
+        self.inner
+            .find(id)
+            .is_some_and(|folder| lock(&folder.interrupt).is_requested())
     }
 
     #[cfg(test)]

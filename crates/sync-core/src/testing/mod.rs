@@ -722,6 +722,7 @@ macro_rules! sync_scenarios {
             an_old_copy_left_out_does_not_win,
             pause_and_preview,
             confirmation_covers_only_what_was_shown,
+            a_line_taken_out_is_watched,
             runner_follows_its_triggers,
             unread_share_writes_are_kept,
             share_rewrites_are_applied_and_can_be_undone,
