@@ -208,10 +208,19 @@ class Devices:
 failures = []
 
 
+def window(part, pattern):
+    """What one part of the window manager's dump has (the whole of it also keeps what was on the screen at the last
+    ANR). A dead system gives nothing, so that a report of a failure goes on."""
+    said = subprocess.run(ADB + ["shell", "dumpsys", "window", part], capture_output=True, text=True, timeout=120)
+    return re.findall(pattern, said.stdout)
+
+
 def check(what, ok, found):
     print(f"{'ok  ' if ok else 'FAIL'} {what}", flush=True)
     if not ok:
         print(f"     told: {[(k, a) for k, a, _ in found]}", flush=True)
+        # What had the input: another window over the screen takes the pen and the fingers
+        print(f"     focus: {window('displays', r'mCurrentFocus=(.*)')}", flush=True)
         failures.append(what)
 
 
@@ -273,6 +282,23 @@ def shown():
     return out
 
 
+def close_error_dialogs():
+    """A new emulator is slow enough for the system's own apps to stop answering, and the dialog that says so lies over
+    the whole screen and takes the pen and the fingers: none is shown from here on, and one that is up is closed."""
+    adb("shell", "settings", "put", "global", "hide_error_dialogs", "1")
+    for _ in range(5):
+        found = window("windows", r"(?:Application Not Responding|Application Error): [^}\s]+")
+        if not found:
+            return
+        print(f"  on the screen: {found[0]}", flush=True)
+        texts = shown()
+        button = texts.get("Wait") or texts.get("Close app")
+        if button:
+            adb("shell", "input", "tap", str(button[0]), str(button[1]))
+        time.sleep(1)
+    sys.exit("FAIL: a dialog of the system stays over the screen")
+
+
 def in_front():
     found = re.findall(r"ResumedActivity[=:].*? (\S+/\S+)[ }]", adb("shell", "dumpsys", "activity", "activities"))
     return found[0] if found else ""
@@ -306,6 +332,7 @@ def main():
     adb("shell", "am", "force-stop", APP)
     # The system's note about leaving the full screen, on a new device, lies over the screen and takes the touches
     adb("shell", "settings", "put", "secure", "immersive_mode_confirmations", "confirmed")
+    close_error_dialogs()
     adb("shell", "settings", "delete", "system", LISTED)
     pc = start()
     devices = Devices()
