@@ -2091,10 +2091,11 @@ mod tests {
         let _env = ENV.lock().await;
         let dir = temp("update-test");
         std::fs::create_dir_all(&dir).unwrap();
-        let core = dir.join("fake-core");
+        // Named as the core is, and with no `exec`: only a process of that name is ended
+        let core = dir.join("pinohub-core");
         std::fs::write(
             &core,
-            "#!/bin/sh\ncase \"$1\" in\n run) echo >> \"$0.starts\"; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+            "#!/bin/sh\ncase \"$1\" in\n run) echo >> \"$0.starts\"; while :; do sleep 0.2; done;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
         )
         .unwrap();
         std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
@@ -2102,7 +2103,7 @@ mod tests {
         std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
         let starts = || {
-            std::fs::read_to_string(dir.join("fake-core.starts"))
+            std::fs::read_to_string(dir.join("pinohub-core.starts"))
                 .map_or(0, |said| said.lines().count())
         };
         let started = |times: usize| async move {
