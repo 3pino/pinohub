@@ -576,7 +576,7 @@ fn serve(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::display::inject::{Input, REFUSE_PEN};
+    use crate::display::inject::{monitor_pixel, Input, REFUSE_PEN, TOLD_AGAIN};
     use crate::display::protocol::{Pen, PenAction, Touch, TouchAction};
     use crate::display::vdd::Monitor;
     use std::sync::atomic::{AtomicIsize, Ordering};
@@ -695,19 +695,55 @@ mod tests {
         }
     }
 
-    /// `middle` runs once the pen is down.
-    fn line(input: &Input, middle: impl FnOnce()) {
+    /// Waits for what a window got: how soon it gets it is the machine's.
+    fn until(what: &str, done: impl Fn() -> bool) {
+        let since = Instant::now();
+        while !done() {
+            assert!(
+                since.elapsed() < Duration::from_secs(5),
+                "{what} did not come"
+            );
+            std::thread::sleep(Duration::from_millis(5));
+        }
+    }
+
+    /// `middle` runs once the pen is down, `moved` after each move, with the pixel it goes to.
+    fn line(input: &Input, middle: impl FnOnce(), moved: impl Fn(i32)) {
         input.pen(at(PenAction::Hover, 16384, 0));
         input.pen(at(PenAction::Down, 16384, 32768));
         std::thread::sleep(Duration::from_millis(100));
         middle();
         for step in 1..=5 {
-            input.pen(at(PenAction::Move, 16384 + step * 4000, 32768));
+            let x = 16384 + step * 4000;
+            input.pen(at(PenAction::Move, x, 32768));
             std::thread::sleep(Duration::from_millis(20));
+            moved(monitor_pixel(x, 0, (0, 0, 800, 600)).0);
         }
         input.pen(at(PenAction::Up, 36384, 0));
         input.pen(at(PenAction::Leave, 36384, 0));
+        // Windows keeps touches out for a moment after a pen
         std::thread::sleep(Duration::from_millis(600));
+    }
+
+    /// A line in the window that knows the mouse only. Each move is waited for: Windows gives a window which is behind
+    /// only the latest of the moves which wait for it.
+    fn mouse_line(input: &Input) {
+        line(
+            input,
+            || {},
+            |x| {
+                until("a move", || {
+                    let seen = MOUSE_SEEN.lock().unwrap();
+                    seen.iter()
+                        .any(|s| s.0 == WM_MOUSEMOVE && (s.1 - x).abs() <= 2)
+                });
+            },
+        );
+        until("the button's release", || {
+            let seen = MOUSE_SEEN.lock().unwrap();
+            seen.iter().any(|s| s.0 == WM_LBUTTONUP)
+        });
+        assert_mouse_line();
     }
 
     fn assert_mouse_line() {
@@ -724,25 +760,22 @@ mod tests {
             last.0 == WM_LBUTTONUP && near((last.1, last.2), (444, 150)),
             "{seen:?}"
         );
-        assert!(
-            seen.iter().filter(|s| s.0 == WM_MOUSEMOVE).count() >= 3,
-            "{seen:?}"
-        );
     }
 
     /// For an app that knows no pen, Windows makes the left button of a pen.
     fn a_pen_draws_in_every_app(input: &Input) {
         listen(mouse_only);
         MOUSE_SEEN.lock().unwrap().clear();
-        line(input, || {});
-        assert_mouse_line();
+        mouse_line(input);
         REFUSE_PEN.store(true, Ordering::SeqCst);
-        line(input, || {});
+        mouse_line(input);
         REFUSE_PEN.store(false, Ordering::SeqCst);
-        assert_mouse_line();
 
         listen(listening);
-        let drawn = || {
+        let came = |message, kind| POINTERS_SEEN.lock().unwrap().contains(&(message, kind));
+        // `end`: the kind of the pointer whose lifting ends the line
+        let drawn = |end| {
+            until("the end of the line", || came(WM_POINTERUP, end));
             let seen = std::mem::take(&mut *POINTERS_SEEN.lock().unwrap());
             let of = |message, kind| seen.iter().any(|s| *s == (message, kind));
             (
@@ -754,16 +787,20 @@ mod tests {
         };
         POINTERS_SEEN.lock().unwrap().clear();
         REFUSE_PEN.store(true, Ordering::SeqCst);
-        line(input, || {});
+        line(input, || {}, |_| {});
         REFUSE_PEN.store(false, Ordering::SeqCst);
-        let (pen, down, up, seen) = drawn();
+        let (pen, down, up, seen) = drawn(PT_TOUCH);
         assert!(!pen && down && up, "{seen:?}");
-        line(input, || REFUSE_PEN.store(true, Ordering::SeqCst));
+        let refuse_once_down = || {
+            until("the pen's down", || came(WM_POINTERDOWN, PT_PEN));
+            REFUSE_PEN.store(true, Ordering::SeqCst);
+        };
+        line(input, refuse_once_down, |_| {});
         REFUSE_PEN.store(false, Ordering::SeqCst);
-        let (pen, down, up, seen) = drawn();
+        let (pen, down, up, seen) = drawn(PT_TOUCH);
         assert!(pen && down && up, "{seen:?}");
-        line(input, || {});
-        let (pen, down, _, seen) = drawn();
+        line(input, || {}, |_| {});
+        let (pen, down, _, seen) = drawn(PT_PEN);
         assert!(pen && !down, "{seen:?}");
     }
 
@@ -787,11 +824,20 @@ mod tests {
         std::thread::sleep(Duration::from_millis(900));
         input.pen(pen(PenAction::Move, false, 65535));
         std::thread::sleep(Duration::from_millis(50));
+        let harder = |s: &PenSeen| s.message == WM_POINTERUPDATE && s.pressure == 1024;
+        until("the harder press", || {
+            PEN_SEEN.lock().unwrap().iter().any(harder)
+        });
         input.pen(pen(PenAction::Up, false, 0));
         input.pen(pen(PenAction::Hover, true, 0));
         input.pen(pen(PenAction::Down, true, 65535));
         input.pen(pen(PenAction::Up, true, 0));
         input.pen(pen(PenAction::Leave, true, 0));
+        until("the eraser's lifting", || {
+            let seen = PEN_SEEN.lock().unwrap();
+            seen.iter()
+                .any(|s| s.message == WM_POINTERUP && s.flags & PEN_FLAG_INVERTED != 0)
+        });
         std::thread::sleep(Duration::from_millis(500));
 
         let seen = PEN_SEEN.lock().unwrap().clone();
@@ -808,8 +854,6 @@ mod tests {
             "{seen:?}"
         );
         assert_eq!(downs[0].flags, 0, "{seen:?}");
-        let harder = |s: &PenSeen| s.message == WM_POINTERUPDATE && s.pressure == 1024;
-        assert!(seen.iter().any(harder), "{seen:?}");
         assert_eq!(
             downs[1].flags & (PEN_FLAG_INVERTED | PEN_FLAG_ERASER),
             PEN_FLAG_INVERTED | PEN_FLAG_ERASER,
@@ -870,8 +914,9 @@ mod tests {
             assert!(matches!(next(&mut canvas), Event::Painted { .. }));
         }
 
-        // A finger that comes down and does not move is there before the first `KEEP_ALIVE` (100 ms): Windows
-        // holds it back until a frame follows (`inject`). Here, not in a test of its own: one test screen at a time
+        // A finger that comes down and does not move gets a frame of its own, without waiting for a `KEEP_ALIVE`:
+        // Windows holds it back until a frame follows (`inject`). Not asserted by how soon it is there, which is the
+        // machine's. Here, not in a test of its own: one test screen at a time
         let input = Input::new(&Monitor {
             name: String::new(),
             output_index: 0,
@@ -888,15 +933,15 @@ mod tests {
             x: 32768,
             y: 32768,
         };
-        let down_at = Instant::now();
         input.touch(finger(TouchAction::Down));
+        until("a frame after the finger's down", || {
+            TOLD_AGAIN.load(Ordering::SeqCst) > 0
+        });
         assert!(matches!(
             next(&mut canvas),
             Event::Touched { down: true, .. }
         ));
-        let took = down_at.elapsed();
         input.touch(finger(TouchAction::Up));
-        assert!(took < Duration::from_millis(80), "the finger came after {took:?}");
 
         std::thread::sleep(Duration::from_millis(500));
         a_pen_arrives_as_a_pen(&input);
