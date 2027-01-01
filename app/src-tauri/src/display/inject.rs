@@ -51,7 +51,7 @@ pub fn desktop_position(
 #[cfg(windows)]
 pub use platform::Input;
 #[cfg(all(windows, test))]
-pub use platform::REFUSE_PEN;
+pub use platform::{REFUSE_PEN, TOLD_AGAIN};
 
 #[cfg(windows)]
 mod platform {
@@ -101,6 +101,9 @@ mod platform {
 
     #[cfg(test)]
     pub static REFUSE_PEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+    /// Frames injected because a finger had just come down.
+    #[cfg(test)]
+    pub static TOLD_AGAIN: AtomicUsize = AtomicUsize::new(0);
 
     /// The touches are the mouse when Windows does not take the injection. The monitor turns with the device while the
     /// touches go on.
@@ -357,7 +360,8 @@ mod platform {
                 from_pen.extend(pen.keep_alive(monitor));
                 pen_due = now + KEEP_ALIVE;
             }
-            let due = now >= fingers_due || again.first().is_some_and(|at| now >= *at);
+            let told_again = again.first().is_some_and(|at| now >= *at);
+            let due = now >= fingers_due || told_again;
             if frame.is_empty() && due {
                 frame = fingers.keep_alive();
             }
@@ -372,7 +376,12 @@ mod platform {
             if frame.is_empty() {
                 continue;
             }
-            if let Err(error) = inject(&frame, monitor) {
+            let injected = inject(&frame, monitor);
+            #[cfg(test)]
+            if told_again && injected.is_ok() {
+                TOLD_AGAIN.fetch_add(1, Ordering::SeqCst);
+            }
+            if let Err(error) = injected {
                 // Windows takes every touch back when one frame is wrong, so what is kept here goes as well
                 fingers.release();
                 failures += 1;
