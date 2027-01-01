@@ -77,9 +77,8 @@ pub(crate) const PROTECT_FOLDER: &str = r"function Set-ProtectedFolder($path, $r
 }
 ";
 
-/// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The core's path and arguments are the ones the
-/// task used to run directly; the folder is the one the file is in, without its last backslash (a path that ends in
-/// one would take the closing quote of an argument with it).
+/// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The folder is the one the file is in, without
+/// its last backslash (a path that ends in one would take the closing quote of an argument with it).
 const RUN_CORE_CMD: &str = concat!(
     "@echo off\r\n",
     "setlocal\r\n",
@@ -173,7 +172,6 @@ pub struct Installed {
     pub secret: String,
 }
 
-/// The setup in place, if any.
 pub fn installed(layout: &Layout) -> Option<Installed> {
     let text = std::fs::read_to_string(&layout.setup).ok()?;
     serde_json::from_str(&text).ok()
@@ -695,7 +693,6 @@ pub fn service_running(name: &str) -> bool {
         .unwrap_or(false)
 }
 
-/// Starts the task (the core runs elevated).
 #[cfg(windows)]
 pub fn start() -> Result<(), String> {
     let out = run::powershell(&start_script()).map_err(|e| e.to_string())?;

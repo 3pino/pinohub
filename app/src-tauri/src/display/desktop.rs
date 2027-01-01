@@ -22,7 +22,7 @@ const AGAIN: Duration = Duration::from_secs(30);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-/// What the asking thread is doing, and what it saw last.
+/// What the asking thread saw last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
     /// The driver's adapter is there (its device is enabled).

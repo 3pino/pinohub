@@ -2,7 +2,6 @@
 //! Each comes from the GitHub releases of one repository, and every file must carry a signature
 //! made with the pinned key (the `updater` public key of the app's `tauri.conf.json`).
 
-/// One app of the catalog.
 pub struct Entry {
     pub id: &'static str,
     pub name: &'static str,

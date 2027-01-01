@@ -43,7 +43,7 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
         .clear_extra(|_| clear(&sources()))
 }
 
-/// The OS's name and version, short: what the server is told (apps/versions.rs).
+/// The OS's name and version, short.
 pub fn os_version() -> String {
     #[cfg(windows)]
     {

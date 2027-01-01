@@ -19,10 +19,8 @@
 
 mod config;
 mod elevated;
-// The display's driver is installed the same way (the approval asks once)
 #[cfg(windows)]
 pub(crate) use elevated::run_elevated;
-// Whether an app's installer may need the rights to end it (`apps::windows`)
 #[cfg(windows)]
 pub(crate) use elevated::administrator;
 pub(crate) use elevated::PROTECT_FOLDER;
@@ -589,8 +587,6 @@ fn setup(_: &Options) -> Result<(), String> {
     Err("Windows のみ対応しています".into())
 }
 
-// ---------------------------------------------------------------------------------------------- the process
-
 /// Where the core is: next to pinohub (Tauri puts the `externalBin` there). `PINOHUB_CORE` replaces it (a path).
 fn core_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PINOHUB_CORE").map(PathBuf::from) {
@@ -664,12 +660,10 @@ impl Paths {
         }
     }
 
-    /// Records the running core's process.
     fn keep_pid(&self, pid: u32) {
         let _ = std::fs::write(&self.pid, pid.to_string());
     }
 
-    /// The core ended: nothing is left to look for.
     fn forget_pid(&self) {
         let _ = std::fs::remove_file(&self.pid);
     }
@@ -809,7 +803,6 @@ pub(crate) fn stop_left_core(pid_file: &Path) -> Result<(), String> {
     Ok(())
 }
 
-/// Whether the process `pid` is a core that still runs.
 fn runs_as_core(pid: u32) -> bool {
     #[cfg(target_os = "linux")]
     {
@@ -881,7 +874,6 @@ fn write_private(path: &Path, body: &[u8]) -> std::io::Result<()> {
     options.open(path)?.write_all(body)
 }
 
-/// The last line of a log (what the core said when it stopped).
 fn last_line(path: &Path) -> Option<String> {
     use std::io::{Read, Seek, SeekFrom};
     let mut file = std::fs::File::open(path).ok()?;
@@ -893,8 +885,6 @@ fn last_line(path: &Path) -> Option<String> {
     let line = text.lines().rev().find(|l| !l.trim().is_empty())?;
     Some(line.trim().chars().take(240).collect())
 }
-
-// ---------------------------------------------------------------------------------------------- the loop
 
 async fn run(
     tunnel: Tunnel,
@@ -1162,7 +1152,6 @@ fn unavailable_note(why: &str) -> &'static str {
     }
 }
 
-/// How the core is run, and what to say of the tun device.
 fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) {
     let failed = tunnel.inner.tun_failed.lock().ok().and_then(|f| f.clone());
     let unavailable = |note: String| {
@@ -1465,6 +1454,7 @@ fn apply(
     }
     tunnel.set_route(route);
     if state == "running" {
+        // Not `backend.network`, which is the tailnet's display name, nor another node's name
         search_domain(tunnel, dns_suffix(&backend.self_dns));
     } else {
         forget_dns_suffix();
@@ -1476,8 +1466,7 @@ fn apply(
     }
 }
 
-/// The tailnet's DNS suffix becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`
-/// Use this node's MagicDNS name rather than the network's display name or another node's suffix.
+/// The tailnet's DNS suffix becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`.
 ///
 /// Linux: best effort, in the background; without the device (no tun) or without `resolvectl` it does nothing.
 /// The core's own setting of the device (`~.`, the DNS) is kept.
@@ -1556,8 +1545,6 @@ fn with_domain(printed: &str, network: &str) -> Option<Vec<String>> {
     domains.push(network.to_owned());
     Some(domains)
 }
-
-// ---------------------------------------------------------------------------------------------- the core's answer
 
 /// What `sing-box api tailscale status` says of the endpoint.
 #[derive(Debug, Default, PartialEq)]

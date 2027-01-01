@@ -236,7 +236,6 @@ pub fn install_self(file: &Path, app: &AppHandle) -> Result<(), Failure> {
     Ok(())
 }
 
-/// The installed program of the app.
 pub fn exe(entry: &Entry) -> Option<PathBuf> {
     let out = registry(entry)?;
     let dir = parse::unquote(&parse::reg_value(&out, "InstallLocation")?).to_string();
@@ -258,7 +257,6 @@ fn session(pid: u32) -> Option<u32> {
     (unsafe { ProcessIdToSessionId(pid, &mut session) } != 0).then_some(session)
 }
 
-/// The program a process runs.
 fn program_of(pid: u32) -> Option<String> {
     // SAFETY: the handle is closed; the buffer is as large as it is said to be
     unsafe {

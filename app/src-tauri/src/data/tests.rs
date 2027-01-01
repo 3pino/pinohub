@@ -44,7 +44,7 @@ impl Pc {
         json_of(&self.old("config.json"))
     }
 
-    /// What the version before this one left.
+    /// What a version from before the unified folder left.
     fn set_up_old(&self) {
         write(
             &self.old("config.json"),

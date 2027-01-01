@@ -17,7 +17,7 @@ pub fn deb_version_matches(installed: &str, target: &str) -> bool {
 }
 
 /// The program of a `.desktop` file: the first word of the first `Exec=` of `[Desktop Entry]`. A deb's executable may
-/// be named differently from its package (Disnans installs `disnans-app`; its `disnans` is a helper).
+/// be named differently from its package.
 pub fn desktop_exec(text: &str) -> Option<&str> {
     let line = text
         .lines()

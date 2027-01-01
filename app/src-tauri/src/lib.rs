@@ -1,37 +1,25 @@
-// Installing and updating the 3pino Works apps on a PC (Android does it in the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod apps;
-// Where a PC keeps its settings and files (~/.3pino-works/pinohub/), and the move there from the old folders.
 #[cfg(any(windows, target_os = "linux"))]
 mod data;
-// A PC's name, the one on the tailnet (Android: the Kotlin plugin's DeviceName.kt).
 #[cfg(any(windows, target_os = "linux"))]
 mod device_name;
-// The link to 3pino Works Server on a PC: messages, notifications and the clips (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
-// A clip's content for the screen: its pictures, previews and the text the history came without.
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 mod clip_media;
-// A device on USB as an extra screen of this PC (Windows and KDE; the device side is the Kotlin plugin's display/).
 #[cfg(any(windows, target_os = "linux"))]
 mod display;
-// Pinohub Sync: folders of this device kept the same as folders of the server's share (development/sync.md).
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 mod sync;
-// Start at login: kept across updates (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod autostart;
-// The first-run setup on a PC (whether it is over).
 #[cfg(any(windows, target_os = "linux"))]
 mod onboarding;
-// The tray icon and the window that hides instead of closing (a PC).
 #[cfg(any(windows, target_os = "linux"))]
 mod tray;
-// The tailnet on a PC: the core (sing-box) as a child process, a local proxy (Android: the Kotlin plugin).
 #[cfg(any(windows, target_os = "linux"))]
 mod tunnel;
-// The diagnostic log (設定 → アプリについて → 診断ログ): what Pinohub gives tauri-kit's tauri-plugin-diag.
 mod diag;
 #[cfg(all(test, windows))]
 mod session_end_test;
@@ -66,7 +54,7 @@ pub fn run() {
     #[cfg(any(windows, target_os = "linux"))]
     let _in_use = data::hold();
 
-    // Single instance first (desktop only; the shared part is in tauri-kit).
+    // Single instance first (desktop only).
     let builder = tauri::Builder::default();
     // A second launch opens the window (a PC: it is made again when it was closed)
     #[cfg(any(windows, target_os = "linux"))]
@@ -78,9 +66,7 @@ pub fn run() {
         .with_session_end()
         .with_platform(DEFAULT_GLOBAL_NAME, &PlatformInfo::detect())
         .plugin(tauri_plugin_opener::init())
-        // Desktop self-update (updater and process). No-op on Android.
         .with_updater()
-        // The diagnostic log: `app.log`, the report, saving, sharing and sending it
         .plugin(tauri_plugin_diag::init(diag::config()))
         // The theme shared by the apps (on a phone, its plugin asks pinohub's own link provider)
         .plugin(tauri_plugin_theme::init("pinohub"));
@@ -131,18 +117,14 @@ pub fn run() {
             });
             let link = server::ServerLink::start(app.handle(), &tunnel);
             app.manage(tunnel);
-            // What is copied on this PC goes to the user's other devices (Pinohub Clip)
             server::clipsync::start(link.clone());
-            // The folders which are synchronised (nothing runs while there is none)
             sync::start(app.handle(), &link);
             app.manage(link);
-            // A change of settings.jsonc made by hand takes effect at once
             if let Some(layout) = &layout {
                 data::watch::start(app.handle(), layout);
             }
             let display = display::Display::new();
             app.manage(display.clone());
-            // The question, when a device with USB debugging is joined, whether it is to be the extra screen
             display::start_background(app.handle(), display);
             // Before quitting or restarting for an update: the files being saved are removed, the extra screen ends as
             // when it is stopped, then the core
@@ -282,7 +264,6 @@ pub fn run() {
             if let Some(tunnel) = _app.try_state::<tunnel::Tunnel>() {
                 tunnel.stop_now();
             }
-            // The extra monitor goes with the app
             if let Some(display) = _app.try_state::<display::Display>() {
                 display.stop_now();
             }

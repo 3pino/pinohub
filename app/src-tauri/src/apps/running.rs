@@ -31,7 +31,6 @@ pub struct AppWork {
     pub mark: String,
 }
 
-/// A process of an app.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Proc {
     pub pid: u32,
@@ -111,7 +110,6 @@ pub trait LinuxOs: Os {
     fn pause(&self, time: Duration);
 }
 
-/// Whether two paths name one program.
 pub fn same_program(a: &Path, b: &Path) -> bool {
     let clean = |path: &Path| {
         let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
@@ -256,7 +254,6 @@ pub fn install_windows(
     done
 }
 
-/// Opens an app that ran before its update; false when it cannot be started.
 fn open_again(os: &impl Os, entry: &'static Entry, hidden: bool) -> bool {
     os.launch(entry, hidden)
         .inspect_err(|e| {

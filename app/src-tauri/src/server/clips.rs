@@ -251,7 +251,6 @@ async fn send_path(link: &ServerLink, path: &Path, to: &[String]) -> Result<Valu
     link.send_clip(query, mime, file.into(), meta.len()).await
 }
 
-/// Puts a text clip on this PC's clipboard.
 #[tauri::command]
 pub async fn clip_copy(
     app: AppHandle,
@@ -277,8 +276,8 @@ pub async fn clip_write_image(webview: Webview, image: JsImage) -> Result<(), St
 }
 
 /// The type of an image clip, for its `data:` address: `image/<name>` and nothing else in it (the
-/// sender names it). An SVG is an image here as in Fixplor: it is drawn by an `<img>` (no script runs,
-/// nothing is loaded from outside), and the server hands the content out as an attachment.
+/// sender names it). An SVG is an image here: it is drawn by an `<img>` (no script runs, nothing is
+/// loaded from outside), and the server hands the content out as an attachment.
 fn image_mime(clip: &Value) -> Option<&str> {
     if clip.get("kind").and_then(Value::as_str) != Some("image") {
         return None;

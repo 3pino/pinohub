@@ -1,5 +1,5 @@
-//! The OS's version and the installed apps of 3pino Works with theirs, as the server is told (server/link.rs): read at
-//! the start, and again whenever the OS's list of installed programs changes.
+//! The OS's version and the installed apps of 3pino Works with theirs, as the server is told: read at the start, and
+//! again whenever the OS's list of installed programs changes.
 
 use super::{catalog, platform, SELF_ID};
 use std::collections::BTreeMap;

@@ -35,7 +35,6 @@ pub fn parse_pong(payload: &[u8], back_us: u64) -> Option<Exchange> {
 }
 
 impl Exchange {
-    /// The time on the line, both ways.
     pub fn rtt_us(&self) -> f64 {
         (self.back_us as f64 - self.sent_us as f64)
             - (self.answered_ns as f64 - self.got_ns as f64) / 1000.0
@@ -471,7 +470,6 @@ impl Variant {
         out
     }
 
-    /// The setting's part of the report.
     pub fn summary(&self, clock: &Clock) -> String {
         let s = self.setting;
         let mut out = format!(

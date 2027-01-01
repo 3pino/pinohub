@@ -33,7 +33,6 @@ pub const ACTIVITY: &str = "dev.pinohub.app/dev.pinohub.hub.display.DisplayActiv
 /// What takes the PC's word that the device may be the extra screen (it posts the notification).
 pub const OFFER_RECEIVER: &str = "dev.pinohub.app/dev.pinohub.hub.display.OfferReceiver";
 
-/// The screen of a device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screen {
     /// Its pixels, as it is held now: width and height are turned with the device.

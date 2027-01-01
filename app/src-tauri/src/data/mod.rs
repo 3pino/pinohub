@@ -163,7 +163,6 @@ impl Layout {
         self.display_log().with_file_name("display-measure.log")
     }
 
-    /// Why the last use of the extra screen ended in an error.
     #[cfg(any(windows, target_os = "linux", test))]
     pub fn display_last_error(&self) -> PathBuf {
         match &self.unified {

@@ -131,7 +131,6 @@ impl Host {
         }
     }
 
-    /// The picture of the monitor.
     pub(super) async fn capture(&mut self, mode: vdd::Mode, fps: u32) -> Result<Capture, String> {
         let node = self.kwin.node().ok_or("仮想モニターがありません")?;
         let picture =
