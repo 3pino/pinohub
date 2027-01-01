@@ -213,6 +213,7 @@ class DataFolder(
      * before which runs again starts anew there.
      */
     private fun removeOld() {
+        val paths = TunnelPaths.leftBehind(filesDir) ?: return
         val carried = readable(Place.SETTINGS) && readable(Place.SECRETS)
         val node = when (signedIn(File(oldState, STATE_FILE))) {
             false -> true
@@ -223,7 +224,6 @@ class DataFolder(
         val retired = File(local, RETIRED)
         if (!retired.exists()) write(retired, bytes(JSONObject().put(SCHEMA, SCHEMA_VERSION)))
 
-        val paths = TunnelPaths(filesDir)
         val old = OldFiles(paths.base.toPath())
         // The config libbox was given, with the auth key and the passwords
         old.file("configuration.json", carried)
