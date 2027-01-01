@@ -155,6 +155,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
                         }
                     }
                     CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Modifiers { group, .. })) => {
+                        log.line(&format!("modifiers group {group}"));
                         if let Some(text) = layouts.current(Some(group)) {
                             log.line(&format!("layout {text}"));
                         }
