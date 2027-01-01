@@ -1,5 +1,4 @@
-//! What must hold, scenario by scenario. The numbers are those of the plan's table of the ways to
-//! lose data.
+//! What must hold, scenario by scenario.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -241,7 +240,7 @@ fn let_time_pass(rig: &Rig) {
     rig.server.age_history(&rig.folder, APPEND_SYNC_MS + 60_000);
 }
 
-/// 1: however much is deleted or rewritten, it is applied; one operation brings it back on every
+/// However much is deleted or rewritten, it is applied; one operation brings it back on every
 /// device.
 pub fn large_changes_are_applied_and_can_be_undone(server: Server) {
     let rig = Rig::new(server);
@@ -288,7 +287,7 @@ pub fn large_changes_are_applied_and_can_be_undone(server: Server) {
     assert!(rig.conflicts().is_empty());
 }
 
-/// 1: what a device sends close together is one entry: taking it back returns to before all of
+/// What a device sends close together is one entry: taking it back returns to before all of
 /// it, and what was in between comes back from the versions of each file.
 pub fn sends_of_one_entry_are_taken_back_together(server: Server) {
     let rig = Rig::new(server);
@@ -390,7 +389,7 @@ pub fn taking_back_leaves_what_is_excluded(server: Server) {
     kept(&a, &b);
 }
 
-/// 1: what was read of a file before it was received again is not taken for what is there now.
+/// What was read of a file before it was received again is not taken for what is there now.
 /// Windows shows two versions of one size and time alike, which would send the old one back.
 pub fn a_received_file_is_read_again(server: Server) {
     // b tells files apart as on Windows
@@ -461,7 +460,7 @@ pub fn a_received_file_is_read_again(server: Server) {
     assert_eq!(rig.share().get("n.md").map(String::as_str), Some("new"));
 }
 
-/// 1: a file which is rewritten with its size and time put back is sent: the change time of the
+/// A file which is rewritten with its size and time put back is sent: the change time of the
 /// file system still tells of it.
 pub fn a_rewrite_with_the_same_time_is_sent(server: Server) {
     let rig = Rig::new(server);
@@ -480,7 +479,7 @@ pub fn a_rewrite_with_the_same_time_is_sent(server: Server) {
     assert_eq!(b.read("n.md").as_deref(), Some("two"));
 }
 
-/// 2: while the host holds a folder back nothing is sent or changed, also when it starts to do so
+/// While the host holds a folder back nothing is sent or changed, also when it starts to do so
 /// in the middle of a cycle: a system which hides files makes them look removed.
 pub fn a_held_folder_sends_and_deletes_nothing(server: Server) {
     let rig = Rig::new(server);
@@ -584,7 +583,7 @@ fn held_on_the_way(device: &mut Device, hold: Hold) -> OnTheWay {
     held
 }
 
-/// 2: a folder which is held back while a content is sent or received stops there (a phone which
+/// A folder which is held back while a content is sent or received stops there (a phone which
 /// left its Wi-Fi), and the same goes on once it may. A storage which is taken out meanwhile (a
 /// card, whose files are sent and received in parts) is taken as a folder which is not found.
 pub fn a_hold_ends_a_transfer(server: Server) {
@@ -668,7 +667,7 @@ pub fn a_file_being_written_is_not_deleted(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
-/// 2: emptying the whole folder waits for a person; "apply" sends it, and the other devices ask
+/// Emptying the whole folder waits for a person; "apply" sends it, and the other devices ask
 /// in turn.
 pub fn emptied_folder_can_be_applied(server: Server) {
     let rig = Rig::new(server);
@@ -702,7 +701,7 @@ pub fn emptied_folder_can_be_applied(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
-/// 2: a device can refuse that the others emptied the folder: its own files become current
+/// A device can refuse that the others emptied the folder: its own files become current
 /// again.
 pub fn incoming_deletions_can_be_refused(server: Server) {
     let rig = Rig::new(server);
@@ -964,7 +963,7 @@ pub fn share_entries_are_listed(server: Server) {
     assert!(remote.folders().expect("folders").is_empty());
 }
 
-/// 21: the list of what is not synchronised is edited for all devices; nothing is deleted by it.
+/// The list of what is not synchronised is edited for all devices; nothing is deleted by it.
 pub fn an_edited_exclude_list_is_used(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1010,7 +1009,7 @@ pub fn an_edited_exclude_list_is_used(server: Server) {
     assert!(!rig.share().contains_key("private/p.md"));
 }
 
-/// 2: the folder is renamed, replaced or emptied.
+/// The folder is renamed, replaced or emptied.
 pub fn folder_gone_or_emptied_stops(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1048,7 +1047,7 @@ pub fn folder_gone_or_emptied_stops(server: Server) {
     assert_eq!(rig.share(), both);
 }
 
-/// 3: the server's storage is away, or the folder is no longer registered.
+/// The server's storage is away, or the folder is no longer registered.
 pub fn storage_gone_stops(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1071,7 +1070,7 @@ pub fn storage_gone_stops(server: Server) {
     assert_eq!(b.files(), map(&[("x.md", "x")]));
 }
 
-/// 4: two devices edit one file while apart: both contents can be had, and no file is added.
+/// Two devices edit one file while apart: both contents can be had, and no file is added.
 pub fn offline_edits_keep_both(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1098,7 +1097,7 @@ pub fn offline_edits_keep_both(server: Server) {
     assert_eq!(rig.conflicts().len(), 1);
 }
 
-/// 4: with `latest`, the one edited later is current, and the other is in the history.
+/// With `latest`, the one edited later is current, and the other is in the history.
 pub fn offline_edits_latest_wins(server: Server) {
     let rig = Rig::with(server, latest());
     let (mut a, mut b) = pair(&rig);
@@ -1160,7 +1159,7 @@ fn writes(path: PathBuf, content: &'static str) -> impl Fn() + Send + Sync + 'st
     move || fs::write(&path, content).expect("write during the cycle")
 }
 
-/// 5: the file changes between the comparison and the change of the local file.
+/// The file changes between the comparison and the change of the local file.
 pub fn edits_during_a_cycle_are_kept(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1299,7 +1298,7 @@ fn check_busy(rig: &Rig, a: &Device, b: &Device) {
     }
 }
 
-/// 6: the process ends at each step in turn, without any clean-up; the next run completes without
+/// The process ends at each step in turn, without any clean-up; the next run completes without
 /// loss. `child` is the name of the test which runs [`super::crash_child`].
 pub fn killed_at_every_step(server: Server, child: &str) {
     let url = server.url();
@@ -1338,7 +1337,7 @@ pub fn killed_at_every_step(server: Server, child: &str) {
     }
 }
 
-/// 7: the device's state is lost: both sides are joined, and nothing is deleted.
+/// The device's state is lost: both sides are joined, and nothing is deleted.
 pub fn lost_state_deletes_nothing(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1358,7 +1357,6 @@ pub fn lost_state_deletes_nothing(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
-/// 8: the server's database goes back to an older copy.
 pub fn server_rollback_deletes_nothing(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1414,7 +1412,7 @@ fn has_problem(report: &SyncReport, path: &str, kind: &ProblemKind) -> bool {
         .any(|p| p.path == path && p.kind == *kind)
 }
 
-/// 9: names which differ only by case, or cannot be used everywhere, are listed and never deleted.
+/// Names which differ only by case, or cannot be used everywhere, are listed and never deleted.
 pub fn unusable_names_are_listed(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1480,7 +1478,7 @@ pub fn unusable_names_are_listed(server: Server) {
     }
 }
 
-/// 10: a folder with other contents is added: both sides are joined, and differing files conflict.
+/// A folder with other contents is added: both sides are joined, and differing files conflict.
 pub fn first_sync_of_different_folders(server: Server) {
     let rig = Rig::new(server);
     let mut a = rig.device("a");
@@ -1506,7 +1504,7 @@ pub fn first_sync_of_different_folders(server: Server) {
     assert_eq!(a.files(), joined);
 }
 
-/// 11: no space: refused before writing, and the file there is not replaced.
+/// No space: refused before writing, and the file there is not replaced.
 pub fn no_space(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1550,7 +1548,7 @@ pub fn no_space(server: Server) {
     assert_eq!(left, 0, "temporary files remain");
 }
 
-/// 13: a file being written is not sent before it is still.
+/// A file being written is not sent before it is still.
 pub fn file_being_written(server: Server) {
     let rig = Rig::new(server);
     let mut a = rig.device("a");
@@ -1581,7 +1579,6 @@ pub fn file_being_written(server: Server) {
     );
 }
 
-/// 14: a write to the share itself keeps what was there before.
 pub fn share_overwrite_keeps_the_previous(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1607,7 +1604,7 @@ pub fn share_overwrite_keeps_the_previous(server: Server) {
     assert!(rig.server_has("v2 over smb"));
 }
 
-/// 16: wrong times of files change nothing but the choice of `latest`, which then takes the one
+/// Wrong times of files change nothing but the choice of `latest`, which then takes the one
 /// which arrives later.
 pub fn clocks_do_not_matter(server: Server) {
     let rig = Rig::new(server.clone());
@@ -1669,7 +1666,7 @@ fn link_to_dir(target: &Path, link: &Path) {
     }
 }
 
-/// 19: links are not followed, neither to read nor to write nor to delete.
+/// Links are not followed, neither to read nor to write nor to delete.
 pub fn links_are_not_followed(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -1706,7 +1703,7 @@ pub fn links_are_not_followed(server: Server) {
     assert_eq!(fs::read_dir(&replaced).unwrap().count(), 1);
 }
 
-/// 20: paths which leave the folder are refused by the device and by the server.
+/// Paths which leave the folder are refused by the device and by the server.
 pub fn bad_paths_are_refused(server: Server) {
     let rig = Rig::new(server);
     let mut a = rig.device("a");
@@ -1974,7 +1971,6 @@ pub fn obsidian_settings_do_not_conflict(server: Server) {
     assert!(!a.sync_ok().changed());
 }
 
-/// 21: excluding a path deletes it nowhere.
 pub fn excluding_does_not_delete(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2431,7 +2427,7 @@ pub fn runner_follows_its_triggers(server: Server) {
     assert!(runner.stop().is_some());
 }
 
-/// 1, 14: what is written to the share and not read yet is never overwritten or removed.
+/// What is written to the share and not read yet is never overwritten or removed.
 pub fn unread_share_writes_are_kept(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2509,7 +2505,7 @@ fn in_history(rig: &Rig, path: &str, content: &str) -> bool {
         .any(|v| v.content.as_ref().is_some_and(|c| c.hash == wanted))
 }
 
-/// 1: rewrites on the share are applied; one operation brings the files back on every device.
+/// Rewrites on the share are applied; one operation brings the files back on every device.
 pub fn share_rewrites_are_applied_and_can_be_undone(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2548,7 +2544,7 @@ pub fn share_rewrites_are_applied_and_can_be_undone(server: Server) {
     assert!(in_history(&rig, "ransom.txt", "pay"));
 }
 
-/// 2: emptying the folder over the share waits for a person. What is added while it waits is not
+/// Emptying the folder over the share waits for a person. What is added while it waits is not
 /// part of it, and "undo" keeps it.
 pub fn an_emptied_share_waits_and_keeps_what_is_added(server: Server) {
     let rig = Rig::new(server);
@@ -2599,7 +2595,7 @@ pub fn an_emptied_share_waits_and_keeps_what_is_added(server: Server) {
     assert!(in_history(&rig, "new-work.md", "a day of work"));
 }
 
-/// 2: files which the folder leaves out stay on the server's record, and do not make an emptied
+/// Files which the folder leaves out stay on the server's record, and do not make an emptied
 /// folder look less empty.
 pub fn an_emptied_folder_with_left_out_files_waits(server: Server) {
     let rig = Rig::new(server);
@@ -2667,7 +2663,7 @@ fn roll_back_after(rig: &Rig, a: &mut Device, b: &mut Device, count: usize) {
     rig.server.share_notice(&rig.folder);
 }
 
-/// 1, 6: an "undo" which is stopped half way is finished; the rest is not sent or applied.
+/// An "undo" which is stopped half way is finished; the rest is not sent or applied.
 pub fn interrupted_undo_is_finished(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2726,7 +2722,7 @@ pub fn interrupted_undo_is_finished(server: Server) {
     assert!(in_history(&rig, "f059.md", "content 59"));
 }
 
-/// 1: "undo" does not overwrite what another device changed after the change was shown.
+/// "Undo" does not overwrite what another device changed after the change was shown.
 pub fn undo_keeps_later_edits(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2756,7 +2752,7 @@ pub fn undo_keeps_later_edits(server: Server) {
     converge(&rig, &mut [&mut a, &mut b, &mut c]);
 }
 
-/// 6: what a stopped process left aside never keeps the folder from being synchronised.
+/// What a stopped process left aside never keeps the folder from being synchronised.
 pub fn leftovers_do_not_stop_sync(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2794,7 +2790,7 @@ pub fn leftovers_do_not_stop_sync(server: Server) {
     b.take_engine().remove().expect("remove");
 }
 
-/// 9: a rename of the case only, met by an edit of the same file or folder elsewhere.
+/// A rename of the case only, met by an edit of the same file or folder elsewhere.
 pub fn case_renames_meet_edits(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2840,7 +2836,7 @@ pub fn case_renames_meet_edits(server: Server) {
     }
 }
 
-/// 10: contents which a joining device has without knowing what they are based on never take the
+/// Contents which a joining device has without knowing what they are based on never take the
 /// place of the current ones unchosen, however new the times of the files are.
 pub fn old_copies_do_not_win(server: Server) {
     for settings in [latest(), FolderSettings::default()] {
@@ -2883,7 +2879,7 @@ pub fn old_copies_do_not_win(server: Server) {
     assert!(rig.server_has("edited, then the state was lost"));
 }
 
-/// 2: the folder is emptied while files are received: nothing is written there, or deleted.
+/// The folder is emptied while files are received: nothing is written there, or deleted.
 pub fn folder_emptied_during_a_cycle(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2912,7 +2908,7 @@ pub fn folder_emptied_during_a_cycle(server: Server) {
     assert_eq!(rig.share().len(), 21);
 }
 
-/// 4, 6: requests or answers which are lost lead to no deletion and no conflict.
+/// Requests or answers which are lost lead to no deletion and no conflict.
 pub fn lost_requests_and_answers(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -2957,7 +2953,7 @@ pub fn lost_requests_and_answers(server: Server) {
     assert!(in_history(&rig, "mine.md", "mine"));
 }
 
-/// 9: the choice of a conflict and the restore of a version never make two names which differ only
+/// The choice of a conflict and the restore of a version never make two names which differ only
 /// by case, and always end.
 pub fn choices_keep_names_apart(server: Server) {
     let rig = Rig::new(server);
@@ -3032,7 +3028,7 @@ fn mode(path: &Path) -> u32 {
     fs::metadata(path).expect("metadata").permissions().mode() & 0o777
 }
 
-/// 10: whose content is taken where a folder which is added differs is the person's choice; the
+/// Whose content is taken where a folder which is added differs is the person's choice; the
 /// other is kept.
 pub fn join_choice_decides_what_differs(server: Server) {
     for settings in [latest(), FolderSettings::default()] {
@@ -3088,7 +3084,7 @@ pub fn join_choice_decides_what_differs(server: Server) {
     }
 }
 
-/// 1: what is edited after "undo" was asked for, and before it was done, is not taken back.
+/// What is edited after "undo" was asked for, and before it was done, is not taken back.
 pub fn undo_leaves_later_edits(server: Server) {
     // changed files: one is written again while the server is not reached
     let rig = Rig::new(server.clone());
@@ -3134,7 +3130,7 @@ pub fn undo_leaves_later_edits(server: Server) {
     converge(&rig, &mut [&mut a, &mut b]);
 }
 
-/// 6: a cycle can be ended between two files, to pause or to end the app; the next one goes on.
+/// A cycle can be ended between two files, to pause or to end the app; the next one goes on.
 pub fn cycles_end_between_files(server: Server) {
     let rig = Rig::new(server);
     let (mut a, mut b) = pair(&rig);
@@ -3226,7 +3222,7 @@ pub fn cycles_end_between_files(server: Server) {
     assert_eq!(b.files(), a.files());
 }
 
-/// 4: what the server cannot do is told with its reason, and tried again.
+/// What the server cannot do is told with its reason, and tried again.
 pub fn server_failures_have_a_reason(server: Server) {
     let rig = Rig::new(server);
     let mut a = rig.device("a");

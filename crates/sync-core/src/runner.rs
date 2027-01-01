@@ -19,7 +19,6 @@ use crate::{Engine, EngineError, Hold, Interrupt, Status, SyncReport};
 /// When to synchronise by itself. The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Triggers {
-    /// Every so often.
     pub interval: Option<Duration>,
     /// When files of the folder change, after they have been still for this long.
     pub watch: Option<Duration>,
@@ -284,14 +283,13 @@ impl Runner {
         let _ = self.commands.send(Command::Triggers(triggers));
     }
 
-    /// Runs `task` with the engine, between two cycles (approve, revert and so on).
+    /// Runs `task` with the engine, between two cycles.
     pub fn run(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         let _ = self.commands.send(Command::Run(Box::new(task)));
     }
 
     /// [`Runner::run`] without waiting for the whole cycle which is running: it ends at the next
-    /// file boundary, and after `task` another one goes on. For what cannot wait, such as
-    /// pausing.
+    /// file boundary, and after `task` another one goes on. For what cannot wait.
     pub fn interrupt_then(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         self.interrupt.request();
         let interrupt = self.interrupt.clone();

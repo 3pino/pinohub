@@ -405,7 +405,6 @@ pub(crate) fn free_space(dir: &Path) -> io::Result<u64> {
     imp::free_space(dir)
 }
 
-/// Whether an error is a full disk.
 pub(crate) fn is_disk_full(e: &io::Error) -> bool {
     e.kind() == io::ErrorKind::StorageFull
 }
