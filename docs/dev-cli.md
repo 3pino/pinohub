@@ -1,6 +1,6 @@
 # 開発者 CLI（`3pino-works dev`）
 
-最終更新: v0.3.22
+最終更新: v0.3.27
 
 起動中の Windows・Linux のデスクトップ版 3pino Works アプリを、ターミナルから操作します。
 
@@ -10,7 +10,7 @@ Windows では、インストーラーが PATH に追加する `3pino-works.exe`
 
 ## 対象アプリ
 
-`pinohub`・`disnans`・`fixplor`・`offsave`・`kakiume`（Kakiume ツール）
+`pinohub`・`disnans`・`fixplor`・`offsave`・`kakiume`（Kakiume ツール）・`hastrok`
 
 ## コマンド
 
@@ -19,6 +19,7 @@ Windows では、インストーラーが PATH に追加する `3pino-works.exe`
 3pino-works dev <アプリ> mobile [on|off]
 3pino-works dev <アプリ> dom <SELECTOR> [--all] [--text | --inner | --attr <NAME> | --css <PROP> | --count]
 3pino-works dev <アプリ> eval <CODE>
+3pino-works dev <アプリ> logs
 ```
 
 各コマンドで `--json` を指定できます。Pinohub のウィンドウを閉じてトレイに常駐している間は、ウィンドウを開かずエラーを返します。
@@ -69,6 +70,14 @@ echo 'document.title' | 3pino-works dev pinohub eval -
 ```
 
 式はその値が結果になります。複数の文は `return` で値を返します。Promise は完了を待ちます。待つ時間は `--timeout-ms`（100〜30000、既定 5000）で、時間切れのあともコードは動き続けることがあります。結果と例外は伏せ字にしません。
+
+### logs
+
+```sh
+3pino-works dev offsave logs
+```
+
+起動してからの警告とエラーを、新しいものから最大 200 件保持して表示します。Disnans はプラグインの `console.log` も表示します。パスワードやトークンらしい値は `[REDACTED]` になります。ログを保持しない版のアプリはエラーを返します。
 
 ## 終了コード
 
