@@ -58,6 +58,7 @@ public final class UhidMain {
 
     public static void main(String[] args) throws Exception {
         int country = Integer.parseInt(args[0]);
+        ShellStrips strips = new ShellStrips();
         FileDescriptor mouse = create("Pinohub Probe Mouse", 1, 0, MOUSE);
         FileDescriptor keyboard = create(KEYBOARD_NAME, country == 15 ? 2 : 3, country, KEYBOARD);
         System.out.println("ready");
@@ -95,6 +96,12 @@ public final class UhidMain {
                     break;
                 case "o":
                     override(word[1]);
+                    break;
+                case "S":
+                    strips.show(number(word[1]), number(word[2]), number(word[3]) != 0);
+                    break;
+                case "H":
+                    strips.hide();
                     break;
                 default:
                     System.out.println("unknown " + line);
