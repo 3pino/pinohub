@@ -15,7 +15,7 @@ use crate::args::{DevAction, DevApp, DevArgs, EvalArgs, MobileArgs, ScreenshotAr
 use crate::output;
 
 /// Added to the app's own timeouts, so that the app's answer arrives.
-const MARGIN: Duration = Duration::from_secs(3);
+pub(crate) const MARGIN: Duration = Duration::from_secs(3);
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
 #[derive(Debug)]
@@ -120,6 +120,11 @@ fn report_error(app: DevApp, error: &Error, json: bool, stderr: &mut impl Write)
         }
     }
     error.exit_code()
+}
+
+/// Says why a request to a running app failed, for a command outside `dev` which asks one.
+pub(crate) fn report_dev_error(app: DevApp, error: DevError, stderr: &mut impl Write) -> u8 {
+    report_error(app, &Error::Dev(error), false, stderr)
 }
 
 struct Context<'a> {

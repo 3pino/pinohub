@@ -93,6 +93,7 @@ jobs:
           test ! -e /usr/bin/pinohub
           [[ $(/usr/bin/3pino-works --version) == '3pino-works '* ]]
           /usr/bin/3pino-works --help > /dev/null
+          /usr/bin/3pino-works theme guide | grep -e '--space-8:'
       # Visual C++ ランタイムの無い Windows でも動くように、CLI は C ランタイムを静的に組み込む（scripts/prepare-cli.mjs）。
       # runner にはランタイムがあるので、起動ではなく import の表で確認する
       - name: Check that the Windows CLI loads no C runtime DLL

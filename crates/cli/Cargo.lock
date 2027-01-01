@@ -62,6 +62,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "app-paths"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?rev=79d1e7dfb79877bc5776e0a19ea70fb30b224cf1#79d1e7dfb79877bc5776e0a19ea70fb30b224cf1"
+dependencies = [
+ "serde",
+ "serde_json",
+ "tempfile",
+]
+
+[[package]]
 name = "base64"
 version = "0.22.1"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -423,6 +433,7 @@ dependencies = [
  "serde_json",
  "similar",
  "tempfile",
+ "theme-store",
  "tokio",
  "windows-sys 0.61.2",
 ]
@@ -636,6 +647,16 @@ dependencies = [
  "once_cell",
  "rustix",
  "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "theme-store"
+version = "0.1.0"
+source = "git+https://github.com/3pino/tauri-kit?rev=79d1e7dfb79877bc5776e0a19ea70fb30b224cf1#79d1e7dfb79877bc5776e0a19ea70fb30b224cf1"
+dependencies = [
+ "app-paths",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]

@@ -85,6 +85,10 @@ Linux は KDE Plasma 6（Wayland）のみに対応します。デバイスで US
 3pino-works dev pinohub eval 'document.title'
 ```
 
+### テーマ（Windows・Linux）
+
+`3pino-works theme` で、テーマの一覧・オン・オフと、誤りの確認ができます。AI にテーマを作らせるときは、「`3pino-works guide` を読んで」と伝えます。
+
 ## ライセンス
 
 GPL-3.0
