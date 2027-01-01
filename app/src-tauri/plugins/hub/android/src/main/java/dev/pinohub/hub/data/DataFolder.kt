@@ -232,12 +232,16 @@ class DataFolder(
             (1..CoreLogs.KEEP).map { paths.lostLog(it) }
         logs.forEach { old.file(it.name) }
         // libbox's own, besides what the app names
-        listOf("command.sock", "${paths.crashOutput.name}.old", "PlatformMetadata-pinohub.json").forEach { old.file(it) }
+        listOf("cache.db", "command.sock", "${paths.crashOutput.name}.old", "PlatformMetadata-pinohub.json")
+            .forEach { old.file(it) }
         // The crash records hold copies of the config
         listOf(paths.crashReports.name, paths.temp.name, "oom_reports", "oom_draft", "power_reports", "power_draft")
             .forEach { old.folder(it) }
+        // Files which were received are the user's
+        old.emptyFolder("Taildrop")
         old.emptied()
-        if (old.removed + old.left + old.failed.size > 0) {
+        // Without a removal nothing is said: what is left stays at every start
+        if (old.removed > 0 || old.failed.isNotEmpty()) {
             info("files/tunnel: ${old.removed} removed, ${old.left} left, failed: ${old.failed}")
         }
     }

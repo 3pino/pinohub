@@ -606,7 +606,7 @@ class DataFolderTest {
     /** What a version before leaves in `files/tunnel/` besides the node's state and the log. */
     private fun oldCoreFiles() {
         val names = listOf(
-            "configuration.json", "core.prev.log", "core.lost.1.log", "core.running", "command.sock",
+            "configuration.json", "core.prev.log", "core.lost.1.log", "core.running", "command.sock", "cache.db",
             "CrashReport-pinohub.log", "crash_reports/1/configuration.json", "oom_reports/1/configuration.json",
             "tmp/a",
         )
@@ -615,6 +615,23 @@ class DataFolderTest {
             file.parentFile!!.mkdirs()
             file.writeText(secretValues[0])
         }
+        File(files, "tunnel/Taildrop").mkdirs()
+    }
+
+    @Test
+    fun aReceivedFileStaysInTheOldFolder() {
+        oldInstall()
+        oldCoreFiles()
+        File(files, "tunnel/Taildrop/photo.jpg").writeText("mine")
+        start()
+
+        start()
+
+        assertEquals(listOf("Taildrop"), File(files, "tunnel").list()!!.sorted())
+        assertTrue(File(files, "tunnel/Taildrop/photo.jpg").exists())
+        // Said once: a later start removes nothing
+        start()
+        assertEquals(1, log.count { it.startsWith("files/tunnel:") })
     }
 
     @Test

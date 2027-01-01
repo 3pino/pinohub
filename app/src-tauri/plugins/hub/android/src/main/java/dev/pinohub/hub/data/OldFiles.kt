@@ -30,11 +30,16 @@ internal class OldFiles(private val top: Path) {
     /** With what is in it: only for a folder which the app alone makes. */
     fun folder(name: String, ready: Boolean = true) = remove(top.resolve(name), ready, folder = true)
 
+    /** Only when nothing is in it: for a folder which may hold files of the user's. */
+    fun emptyFolder(name: String) = removeIfEmpty(top.resolve(name))
+
     /** [top] itself, once nothing is left in it. */
-    fun emptied() {
-        if (!Files.isDirectory(top, LinkOption.NOFOLLOW_LINKS)) return
+    fun emptied() = removeIfEmpty(top)
+
+    private fun removeIfEmpty(folder: Path) {
+        if (!Files.isDirectory(folder, LinkOption.NOFOLLOW_LINKS)) return
         attempt {
-            if (Files.newDirectoryStream(top).use { it.iterator().hasNext() }) left++ else delete(top)
+            if (Files.newDirectoryStream(folder).use { it.iterator().hasNext() }) left++ else delete(folder)
         }
     }
 
