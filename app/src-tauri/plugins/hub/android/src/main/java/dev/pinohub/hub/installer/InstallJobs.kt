@@ -4,8 +4,8 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.locks.ReentrantLock
 
 /**
- * Tracks in-flight installs from Pinohub's apps screen and serializes the `pm install` step so
- * downloads run in parallel while only one install uses Shizuku at a time.
+ * Tracks in-flight installs and serializes the `pm install` step so downloads run in parallel
+ * while only one install uses Shizuku at a time.
  */
 object InstallJobs {
     const val DOWNLOADING = "downloading"

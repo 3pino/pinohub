@@ -17,7 +17,7 @@ import java.io.InputStream
  * The clipboard listener makes Android emit a denial while Pinohub is in the background; the line
  * triggers [CopyReader], which briefly focuses an invisible overlay to read and send the clipboard.
  * While Pinohub is in front there is no denial: the listener itself is called, and triggers the same read.
- * [refresh] starts or stops the watch as the conditions say; [CopyFeature] calls it when they may have changed.
+ * [refresh] starts or stops the watch as the conditions say.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"

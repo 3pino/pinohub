@@ -4,9 +4,9 @@ import java.io.File
 
 /**
  * The core's log of the run that ended without a clean stop. `core.log` is the last words of a
- * run that died (the system killed it, it ended itself, the stop hung), but the next start used
- * to overwrite it, and a restart after an update (three starts within a minute) pushed it out
- * of the one "previous run" slot before anyone could read it.
+ * run that died (the system killed it, it ended itself, the stop hung). It is kept apart, as the
+ * next starts (an update brings three within a minute) would push it out of the one "previous
+ * run" slot before anyone could read it.
  *
  * A marker file exists while a core runs ([TunnelPaths.running]); a clean stop removes it. When
  * the next start finds it, the run ended unexpectedly and its log goes to `core.lost.N.log`

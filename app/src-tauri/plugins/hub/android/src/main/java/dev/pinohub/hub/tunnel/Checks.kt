@@ -132,7 +132,6 @@ object Checks {
         val out = mutableListOf<Item>()
         val cm = Hub.connectivity
 
-        // What can be seen of the chain; the items follow.
         // Is pinohub's own traffic inside a VPN? Then Tailscale/DERP traffic would loop into AdGuard.
         val ownInVpn = cm.activeNetwork?.let { cm.getNetworkCapabilities(it) }
             ?.hasTransport(NetworkCapabilities.TRANSPORT_VPN) == true
