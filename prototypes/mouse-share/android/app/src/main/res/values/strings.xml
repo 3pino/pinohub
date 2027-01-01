@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="layouts_label">mouse-share probe</string>
+    <string name="layout_jis">probe JIS (override)</string>
+    <string name="layout_jis_auto">probe JIS (country code)</string>
+    <string name="layout_us">probe US</string>
+</resources>

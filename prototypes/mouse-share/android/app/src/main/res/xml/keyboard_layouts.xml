@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Two ways to pick a layout are compared.
+     zxx never matches a language, so Android never picks it by itself: only the override from the shell process does.
+     The others are picked from the country code of the HID keyboard (15: ja, 33: en-US). -->
+<keyboard-layouts xmlns:android="http://schemas.android.com/apk/res/android">
+    <keyboard-layout
+        android:name="probe_jis"
+        android:label="@string/layout_jis"
+        android:keyboardLayout="@raw/keyboard_layout_jis"
+        android:keyboardLocale="zxx" />
+    <keyboard-layout
+        android:name="probe_jis_auto"
+        android:label="@string/layout_jis_auto"
+        android:keyboardLayout="@raw/keyboard_layout_jis"
+        android:keyboardLocale="ja-Latn,ja" />
+    <keyboard-layout
+        android:name="probe_us"
+        android:label="@string/layout_us"
+        android:keyboardLayout="@raw/keyboard_layout_us"
+        android:keyboardLocale="en-Latn-US,ja-JP" />
+</keyboard-layouts>

@@ -1,0 +1,48 @@
+# Builds the prototypes in prototypes/mouse-share. Only on their branch: they are not merged.
+name: Mouse share prototype
+
+on:
+  push:
+    branches: [3pino/mouse-share-proto]
+    paths: [prototypes/mouse-share/**, .github/workflows/mouse-share-proto.yml]
+
+concurrency:
+  group: mouse-share-proto
+  cancel-in-progress: true
+
+jobs:
+  android:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 21
+      - run: app/src-tauri/gen/android/gradlew -p prototypes/mouse-share/android assembleDebug
+      - uses: actions/upload-artifact@v7
+        with:
+          name: probe-apk
+          path: prototypes/mouse-share/android/app/build/outputs/apk/debug/app-debug.apk
+          if-no-files-found: error
+
+  capture:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-26.04, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - uses: dtolnay/rust-toolchain@stable
+      - if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y libxkbcommon-dev
+      - run: cargo build --release --locked
+        working-directory: prototypes/mouse-share/capture
+      - uses: actions/upload-artifact@v7
+        with:
+          name: capture-${{ runner.os }}
+          path: |
+            prototypes/mouse-share/capture/target/release/mouse-share-proto
+            prototypes/mouse-share/capture/target/release/mouse-share-proto.exe
+          if-no-files-found: error

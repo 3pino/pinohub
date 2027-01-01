@@ -1,0 +1,34 @@
+[package]
+name = "mouse-share-proto"
+version = "0.0.0"
+edition = "2021"
+license = "GPL-3.0-only"
+publish = false
+
+# Not a part of the app or of crates/: only the prototype workflow builds it.
+[workspace]
+
+[dependencies]
+futures = "0.3"
+tokio = { version = "1", features = ["rt", "macros", "sync", "time"] }
+# The released 0.5.0 lacks the fixes for a capture that does not end (the `End` event and others).
+input-capture = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
+input-event = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
+
+[target.'cfg(target_os = "linux")'.dependencies]
+input-capture = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false, features = ["layer_shell"] }
+tempfile = "3"
+wayland-client = "0.31"
+wayland-protocols = { version = "0.32", features = ["client"] }
+wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+xkbcommon = { version = "0.9", features = ["wayland"] }
+
+[target.'cfg(windows)'.dependencies]
+windows = { version = "0.61", features = [
+    "Win32_Foundation",
+    "Win32_UI_Input_KeyboardAndMouse",
+    "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+strip = true
