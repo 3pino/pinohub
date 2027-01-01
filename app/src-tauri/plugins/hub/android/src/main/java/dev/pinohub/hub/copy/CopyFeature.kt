@@ -12,7 +12,7 @@ import dev.threepino.shizuku.SettingChecks
 import dev.threepino.shizuku.ShizukuShell
 import rikka.shizuku.Shizuku
 
-/** The Android setting "Pinohub Clip 送信". The watcher and Shizuku's binder both live in the core process. */
+/** The watcher and Shizuku's binder both live in the core process. */
 object CopyFeature {
     data class Status(val on: Boolean, val hasShizuku: Boolean)
 
@@ -22,7 +22,7 @@ object CopyFeature {
 
     fun status(ctx: Context): Status = Status(CopySettings(ctx).wanted, shizukuReady(ctx))
 
-    /** Called once at core startup. Start and stop in response to Shizuku, not to the WebView lifecycle. */
+    /** Call once at the core's start. The watch follows Shizuku, not the WebView's lifecycle. */
     fun init(ctx: Context) {
         val app = ctx.applicationContext
         runCatching {
@@ -42,12 +42,11 @@ object CopyFeature {
             },
             IntentFilter(Intent.ACTION_SCREEN_ON),
         )
-        // The overlay permission given or taken in Android's settings: at once
         app.getSystemService(AppOpsManager::class.java)
             .startWatchingMode(AppOpsManager.OPSTR_SYSTEM_ALERT_WINDOW, app.packageName) { _, _ -> CopyWatch.refresh(app) }
     }
 
-    /** Turns it on or off. Null when done, otherwise the words for the screen. */
+    /** Returns null when done, otherwise the words for the screen. */
     fun set(ctx: Context, on: Boolean): String? {
         if (on) {
             val ready = ShizukuShell.awaitPermission(ctx) == ShizukuShell.State.READY

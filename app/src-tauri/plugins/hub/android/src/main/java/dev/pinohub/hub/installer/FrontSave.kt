@@ -3,7 +3,7 @@ package dev.pinohub.hub.installer
 /**
  * Has an app save before its update, with its window brought to the front when it does not save from behind: a screen
  * in the background may not run, and then an app that holds what must not be lost (drafts, unsent messages) answers
- * with an error every time. No Android API, so it is tested on the JVM ([ScreenInstall] does the work).
+ * with an error every time. No Android API, so it is tested on the JVM.
  */
 object FrontSave {
     /** How long its window has to come to the front. */
@@ -15,16 +15,13 @@ object FrontSave {
     private const val ASK_STEP_MS = 1_000L
 
     class App(
-        /** Asks it to save and interrupt. */
         val prepare: () -> Survey.Gate,
-        /** Whether its window is on screen. */
         val visible: () -> Boolean,
-        /** Brings its window to the front. */
         val open: () -> Unit,
         val pause: (Long) -> Unit = Thread::sleep,
     )
 
-    /** The answer of the last time it was asked. */
+    /** Returns the answer of the last time the app was asked. */
     fun save(app: App): Survey.Gate {
         var gate = app.prepare()
         // In front already: it is not the background that keeps it from saving

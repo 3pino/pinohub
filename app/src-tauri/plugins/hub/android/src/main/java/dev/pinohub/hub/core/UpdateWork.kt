@@ -5,11 +5,7 @@ import dev.threepino.updaterestart.WorkKind
 import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 
-/**
- * Runs [block] as work of the core that an update of pinohub would interrupt: registered with tauri-kit's
- * `tauri-plugin-update-restart`, which pinohub asks as it asks the other apps (installer/RunningApps.kt). [cancel] ends
- * it before the update, which waits a moment for [block] to clean up.
- */
+/** [cancel] ends the work before an update of pinohub, which waits a moment for [block] to clean up. */
 fun <T> duringWork(kind: WorkKind, cancel: (() -> Unit)? = null, block: () -> T): T {
     val ended = CountDownLatch(1)
     val work = UpdateRestart.begin(kind) {

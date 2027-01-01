@@ -25,10 +25,8 @@ import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
 
 /**
- * The one WebSocket to 3pino Works Server, while the service runs. It goes through pinohub's own
- * local proxy, so the server's tailnet name and address work in every mode (with or without
- * AdGuard). Messages are handed on by [Delivery], then confirmed (ack). Connects again by itself,
- * waiting longer after each failure (up to a minute).
+ * Goes through pinohub's own local proxy, so the server's tailnet name and address work in every mode (with or without
+ * AdGuard). A message is confirmed (ack) after [Delivery] handed it on.
  */
 object PushClient {
     private const val TAG = "PushClient"
@@ -69,7 +67,6 @@ object PushClient {
     private var backoffMs = MIN_BACKOFF_MS
     private val history = ConnectionLog()
 
-    /** Starts (or restarts) with the saved server, through the proxy at 127.0.0.1:[proxyPort]. */
     @Synchronized
     fun start(ctx: Context, proxyPort: Int) {
         stop()
@@ -122,7 +119,6 @@ object PushClient {
     }
 
     private fun hello(ctx: Context): String {
-        // The apps of 3pino Works on this device, with their versions
         val apps = Catalog.ENTRIES
             .mapNotNull { app -> Companions.versionName(ctx, app.pkg)?.let { app.id to it } }
             .toMap()
@@ -165,7 +161,7 @@ object PushClient {
         return if (ws.send(PushProtocol.up(app, data))) null else "not_connected"
     }
 
-    /** The client for the server's HTTP API (same proxy), while running. */
+    /** Null while not running. */
     fun http(): Pair<OkHttpClient, String>? = synchronized(this) { api?.let { it to server } }
 
     /**

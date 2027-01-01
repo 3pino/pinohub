@@ -38,7 +38,6 @@ class TunnelPaths private constructor(
     /** The crash output not yet archived (libbox names it after `crashReportSource`). */
     val crashOutput = File(base, "CrashReport-pinohub.log")
 
-    /** Makes the folders the core and pinohub write into. */
     fun makeDirs() {
         listOfNotNull(base, temp, log.parentFile, running.parentFile).forEach { it.mkdirs() }
     }
@@ -136,7 +135,6 @@ object ConfigBuilder {
         return root.toString(2)
     }
 
-    /** The config with secrets replaced by `***` (for the report). */
     fun mask(config: String): String =
         config.replace(Regex("(\"(?:auth_key|password|username)\"\\s*:\\s*\")[^\"]*(\")"), "$1***$2")
 
@@ -234,9 +232,9 @@ object ConfigBuilder {
     private fun route(o: TunnelOptions, hasTun: Boolean): JSONObject {
         val rules = JSONArray()
 
-        // 1. Connections that arrive from the tailnet (the endpoint rewrites the destination
-        //    to 127.0.0.1) must reach local apps such as KDE Connect. Without this they would
-        //    fall through to the exit and die silently.
+        // Connections that arrive from the tailnet (the endpoint rewrites the destination
+        // to 127.0.0.1) must reach local apps such as KDE Connect. Without this they would
+        // fall through to the exit and die silently.
         rules.put(
             JSONObject()
                 .put("inbound", JSONArray().put(TAG_TS))
@@ -244,8 +242,8 @@ object ConfigBuilder {
                 .put("outbound", TAG_DIRECT),
         )
 
-        // 2. Learn domains from TLS/HTTP when the client (AdGuard) sends bare IPs, so that
-        //    domain exclusions work.
+        // Learn domains from TLS/HTTP when the client (AdGuard) sends bare IPs, so that
+        // domain exclusions work.
         val local = JSONArray().put(TAG_IN)
         if (hasTun) local.put(TAG_TUN)
         rules.put(
@@ -263,7 +261,7 @@ object ConfigBuilder {
             )
         }
 
-        // 3. Tailnet: names and addresses the node claims (machines, subnets).
+        // The names and addresses the node claims: machines and subnets
         rules.put(
             JSONObject()
                 .put("preferred_by", JSONArray().put(TAG_TS))
@@ -285,7 +283,7 @@ object ConfigBuilder {
                 .put("outbound", TAG_TS),
         )
 
-        // 4. LAN and loopback stay local (a DNS server on the LAN too: local names).
+        // A DNS server on the LAN stays local too: local names
         rules.put(
             JSONObject()
                 .put("ip_is_private", true)
@@ -293,14 +291,13 @@ object ConfigBuilder {
                 .put("outbound", TAG_DIRECT),
         )
 
-        // 5. Public DNS servers (AdGuard's upstream): answered by pinohub (see the class comment).
+        // Public DNS servers (AdGuard's upstream): answered by pinohub (see the class comment).
         rules.put(
             JSONObject()
                 .put("protocol", "dns")
                 .put("action", "hijack-dns"),
         )
 
-        // 6. User exclusions.
         val excluded = o.excludedDomainList()
         if (excluded.isNotEmpty()) {
             val suffixes = JSONArray()

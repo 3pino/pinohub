@@ -12,8 +12,7 @@ import java.io.ByteArrayOutputStream
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * An installed app's launcher icon as a small PNG (base64) for the screen. Cached per package
- * and version: the status is polled every few seconds.
+ * Cached: the status is polled every few seconds.
  *
  * Adaptive icons are drawn on a rounded square (the shape of the 3pino Works icons and of the
  * screen's placeholders), not with the launcher's mask (a circle on Pixel).

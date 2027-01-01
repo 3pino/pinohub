@@ -13,7 +13,6 @@ class InputTrace {
     private val told = LinkedHashMap<String, Int>()
     private var changed = false
 
-    /** What an event says of one of its pointers. */
     class Seen(
         /** "down", "hover", "cancel" (Android took the gesture back) or "canceled" (a pointer it says was not meant). */
         val kind: String,
@@ -29,7 +28,7 @@ class InputTrace {
         val buttons: Int,
     )
 
-    /** An event came to the window; the line to log when it is the first of its kind. */
+    /** Returns the line to log when the event is the first of its kind. */
     @Synchronized
     fun came(seen: Seen): String? {
         val key = "${tool(seen.tool)} ${seen.kind}"
@@ -42,14 +41,13 @@ class InputTrace {
             ", buttons ${seen.buttons}"
     }
 
-    /** A frame of input went to the PC: the pen or a finger, and what of it. */
     @Synchronized
     fun told(what: String) {
         told[what] = (told[what] ?: 0) + 1
         changed = true
     }
 
-    /** The counts so far, or null when nothing came or went since they were told last. */
+    /** Null when nothing came or went since the counts were told last. */
     @Synchronized
     fun counts(): String? {
         if (!changed) return null
@@ -59,7 +57,6 @@ class InputTrace {
         return "input so far: ${list(came)}; told the PC: ${list(told)}"
     }
 
-    /** What a frame for the PC is, when it is input (`PEN`, `TOUCH`); null for the rest. */
     fun frame(frame: ByteArray): String? {
         // [type, length: u32, payload]; the payload of both starts with the action
         if (frame.size < 6) return null

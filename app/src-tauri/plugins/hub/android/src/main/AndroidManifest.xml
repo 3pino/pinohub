@@ -15,7 +15,7 @@
          (copy/CopyReader.kt). Granted once through Shizuku. -->
     <uses-permission android:name="android.permission.SYSTEM_ALERT_WINDOW" />
     <!-- The copy of the settings in the shared storage (.3pino-works/pinohub/, data/SharedCopy.kt), and Pinohub Sync's
-         folders (sync/). Given from the settings' list of Android permissions -->
+         folders (sync/) -->
     <uses-permission
         android:name="android.permission.MANAGE_EXTERNAL_STORAGE"
         tools:ignore="ScopedStorage" />
@@ -27,7 +27,6 @@
         android:protectionLevel="signature" />
     <uses-permission android:name="dev.pinohub.permission.DELIVER" />
 
-    <!-- AdGuard and AdGuard VPN: whether they are installed, and the buttons that open them -->
     <queries>
         <package android:name="com.adguard.android" />
         <package android:name="com.adguard.vpn" />
@@ -41,7 +40,6 @@
     </queries>
 
     <application>
-        <!-- The files as they are (res/xml/pinohub_media_capabilities.xml) -->
         <property
             android:name="android.media.PROPERTY_MEDIA_CAPABILITIES"
             android:resource="@xml/pinohub_media_capabilities" />
@@ -49,22 +47,20 @@
         <!-- Shizuku's queries and its provider (where it hands its binder: the core's process, the default one)
              come from tauri-kit's tauri-plugin-shizuku -->
 
-        <!-- What the 3pino Works apps ask: the server, the login on it, the connection (link/Link.kt, development/link.md).
-             Open to every app; the provider refuses all but the catalog's apps itself. -->
+        <!-- Open to every app; the provider refuses all but the catalog's apps itself (development/link.md). -->
         <provider
             android:name="dev.pinohub.hub.link.LinkProvider"
             android:authorities="dev.pinohub.app.link"
             android:exported="true" />
 
-        <!-- The screen's way into the core (core/CoreProvider.kt). The screen (MainActivity) runs in its
-             own process, ":ui"; everything declared here has no process attribute and runs in the
-             app's own process with the service (development/tunnel.md, "プロセス"). -->
+        <!-- The screen (MainActivity) runs in its own process, ":ui"; everything declared here has no process
+             attribute and runs in the app's own process with the service (development/tunnel.md, "プロセス"). -->
         <provider
             android:name="dev.pinohub.hub.core.CoreProvider"
             android:authorities="${applicationId}.core"
             android:exported="false" />
 
-        <!-- pinohub://setup?server=...: an app hands over the address it used to keep; the screen asks the user -->
+        <!-- pinohub://setup?server=... from any app: the screen asks the user before it uses the address -->
         <activity
             android:name="dev.pinohub.hub.link.SetupActivity"
             android:exported="true"
@@ -78,7 +74,6 @@
             </intent-filter>
         </activity>
 
-        <!-- Another app's "share": the text or the files wait for the clips screen, which asks who they go to -->
         <activity
             android:name="dev.pinohub.hub.push.ShareActivity"
             android:exported="true"
@@ -97,12 +92,11 @@
             </intent-filter>
         </activity>
 
-        <!-- The PC's extra screen over USB. The PC starts it with `adb shell am start` (display/, development/display.md): the shell
-             cannot start what is not exported, and only it holds DUMP, so no app can start this. The way up it is held in
-             is the user's setting, which the activity asks for itself (DisplayOrientation); a turn does not remake it
-             (`configChanges`): the PC is told and sends the picture in the new shape. It has a task of its own
-             (`taskAffinity`): back ends it, and nothing of it is left in the app's own task. It is in the recent apps:
-             another app in front does not end it, and that is one of the ways back (the other is Pinohub's icon) -->
+        <!-- The PC starts it with `adb shell am start` (development/display.md): the shell cannot start what is not
+             exported, and only it holds DUMP, so no app can start this. No `screenOrientation`: the activity asks for
+             the user's setting itself. A turn does not remake it (`configChanges`): the PC is told and sends the picture
+             in the new shape. It has a task of its own (`taskAffinity`): back ends it, and nothing of it is left in the
+             app's own task. It stays in the recent apps, as a way back to it. -->
         <activity
             android:name="dev.pinohub.hub.display.DisplayActivity"
             android:exported="true"
@@ -113,9 +107,8 @@
             android:label="Pinohub"
             android:theme="@android:style/Theme.Black.NoTitleBar.Fullscreen" />
 
-        <!-- A PC with a device joined by USB (debugging on) offers the extra screen: it sends this its port with
-             `adb shell am broadcast`, and the notification it posts opens the dialog through OfferActivity. Only the
-             shell holds DUMP: no app can make Pinohub offer. -->
+        <!-- The PC sends its port with `adb shell am broadcast`. Only the shell holds DUMP: no app can make Pinohub
+             offer. -->
         <receiver
             android:name="dev.pinohub.hub.display.OfferReceiver"
             android:exported="true"
@@ -126,8 +119,7 @@
             android:excludeFromRecents="true"
             android:theme="@android:style/Theme.NoDisplay" />
 
-        <!-- The resident service: the tailnet node and the local proxy that AdGuard points at.
-             Without AdGuard it is the VPN itself (also as Android's always-on VPN). -->
+        <!-- Without AdGuard the service is the VPN itself (also as Android's always-on VPN). -->
         <service
             android:name="dev.pinohub.hub.tunnel.TunnelService"
             android:exported="false"
@@ -142,21 +134,18 @@
                 android:value="local proxy, VPN and tailnet node" />
         </service>
 
-        <!-- Every 15 minutes: starts the service again when it should run and does not (tunnel/Recovery.kt) -->
         <service
             android:name="dev.pinohub.hub.tunnel.RecoveryJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Every 15 minutes: the notices of missing permissions, for Pinohub and the apps (permissions/PermissionNotices.kt) -->
         <service
             android:name="dev.pinohub.hub.permissions.PermissionJob"
             android:exported="false"
             android:permission="android.permission.BIND_JOB_SERVICE" />
 
-        <!-- Pinohub Sync has a process of its own, ":sync" (sync/SyncEngine.kt): Android ends a process which has a file
-             open on a card that is taken out, and the VPN must live on. The core's way into it, what keeps it while
-             there is a sync folder, and the job every 15 minutes: what no push or watcher told of -->
+        <!-- Pinohub Sync has a process of its own, ":sync": Android ends a process which has a file open on a card that
+             is taken out, and the VPN must live on. -->
         <provider
             android:name="dev.pinohub.hub.sync.SyncProvider"
             android:authorities="${applicationId}.sync"
@@ -172,7 +161,6 @@
             android:permission="android.permission.BIND_JOB_SERVICE"
             android:process=":sync" />
 
-        <!-- The buttons of a received clip's notification (copy, save) -->
         <receiver
             android:name="dev.pinohub.hub.push.ClipActions"
             android:exported="false" />

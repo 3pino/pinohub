@@ -24,8 +24,7 @@ import java.util.Locale
  *
  * Only what any app may look at, plus the always-on VPN setting through Shizuku when it is
  * available. AdGuard's own settings (its proxy, HTTPS filtering) cannot be read: the proxy is
- * judged by the traffic that arrives. The texts are shown to the user (Japanese). All calls
- * block: run them off the main thread.
+ * judged by the traffic that arrives. All calls block: run them off the main thread.
  */
 object Checks {
 
@@ -51,15 +50,13 @@ object Checks {
     private var alwaysOnCache: Pair<Long, String?>? = null
 
     /**
-     * @param tailnetIps the tailnet addresses this device knows (self and peers); may be empty.
-     * @param tailscaleRunning whether the Tailscale endpoint reports `Running`.
-     * @param uptimeMs how long the service has been running.
+     * @param tailnetIps self and peers; may be empty.
      * @param o the options the core runs with (AdGuard / AdGuard VPN left out when not installed).
      */
     fun run(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, tailscaleRunning: Boolean, uptimeMs: Long): List<Item> {
         val out = mutableListOf<Item>()
 
-        // 0. The app that fights for the VPN slot.
+        // The app that fights for the VPN slot.
         if (Companions.installed(ctx, Companions.TAILSCALE)) {
             out += Item(
                 Level.WARN, "Tailscale 公式アプリがインストールされています",
@@ -68,7 +65,6 @@ object Checks {
         }
         out += if (o.ownVpn) ownVpn(ctx, o, tailnetIps, uptimeMs) else viaAdguard(ctx, o, tailnetIps, uptimeMs)
 
-        // Tailscale itself (details and the login button are in the tailnet block).
         if (!tailscaleRunning) out += Item(Level.BAD, "tailnet に接続されていません")
 
         // Things that silently break a background service.
@@ -100,7 +96,6 @@ object Checks {
         }
     }
 
-    /** pinohub is the VPN (no AdGuard): its own routes, and the exit. */
     private fun ownVpn(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, uptimeMs: Long): List<Item> {
         val out = mutableListOf<Item>()
         val vpns = vpnNetworks()
@@ -127,7 +122,6 @@ object Checks {
         return out
     }
 
-    /** AdGuard is the VPN and sends everything to pinohub's proxy. */
     private fun viaAdguard(ctx: Context, o: TunnelOptions, tailnetIps: List<String>, uptimeMs: Long): List<Item> {
         val out = mutableListOf<Item>()
         val cm = Hub.connectivity
@@ -155,7 +149,6 @@ object Checks {
             )
         }
 
-        // 1. pinohub outside AdGuard.
         if (ownInVpn && !vpnMode) {
             out += Item(
                 Level.BAD, "Pinohub の通信が VPN を経由しています",
@@ -164,7 +157,6 @@ object Checks {
             )
         }
 
-        // 2. Is a VPN (AdGuard) up at all, and does it route the tailnet?
         if (vpns.isEmpty()) {
             out += if (always != null) {
                 Item(
@@ -196,7 +188,6 @@ object Checks {
             }
         }
 
-        // 3. Does anything from AdGuard actually arrive at the local proxy?
         if (arrives) {
             out += Item(Level.OK, "AdGuard の通信が Pinohub を経由しています")
         } else if (vpns.isNotEmpty() && uptimeMs >= SETTLE_MS && !vpnMode) {
@@ -207,7 +198,6 @@ object Checks {
             )
         }
 
-        // 4. The exit (AdGuard VPN's SOCKS5 mode).
         if (exitItem != null && !vpnMode) out += exitItem
         return out
     }
@@ -235,7 +225,7 @@ object Checks {
         pm.getApplicationLabel(pm.getApplicationInfo(pkg, 0)).toString()
     }.getOrDefault(pkg)
 
-    // ---- exit probe: a real SOCKS5 greeting (and RFC 1929 login), without opening a tunnel ----
+    // The exit probe is a real SOCKS5 greeting (and RFC 1929 login), without opening a tunnel.
 
     private fun exit(o: TunnelOptions): Item {
         val now = System.currentTimeMillis()
@@ -245,7 +235,6 @@ object Checks {
         return item
     }
 
-    /** Forget the cached probes (after the settings changed). */
     fun forgetExit() {
         exitCache = null
         alwaysOnCache = null
@@ -253,7 +242,7 @@ object Checks {
 
     const val SOCKS_PATH = "AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード → SOCKS5"
 
-    /** AdGuard VPN's SOCKS5 as [o] reaches it, now (the setup screen; no cache). */
+    /** Not cached. */
     fun probeExit(o: TunnelOptions): Item {
         val where = "${o.exitHost}:${o.exitPort}"
         val sock = Socket()
@@ -319,8 +308,6 @@ object Checks {
         return n
     }
 
-    // ---- connections other apps sent through the proxy (from the core log) ----
-
     /** Counts inbound connections of this run, ignoring our own checks (the external IP and the connection test). */
     private fun trafficFromOthers(ctx: Context): Pair<Int, Int> {
         val f: File = TunnelPaths.of(ctx.filesDir).log
@@ -336,7 +323,7 @@ object Checks {
         return countInbound(text, System.currentTimeMillis() - 5 * 60_000)
     }
 
-    /** (connections since [sinceMillis], all connections) in a core log. */
+    /** Returns (connections since [sinceMillis], all connections). */
     fun countInbound(log: String, sinceMillis: Long): Pair<Int, Int> {
         val fmt = SimpleDateFormat("Z yyyy-MM-dd HH:mm:ss", Locale.US)
         var total = 0

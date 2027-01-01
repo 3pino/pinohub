@@ -4,7 +4,7 @@ import android.app.job.JobParameters
 import android.app.job.JobService
 import dev.pinohub.hub.Hub
 
-/** The periodic job of [PermissionNotices.schedule]. Runs in the core's process (no `android:process`). */
+/** Runs in the core's process (no `android:process`). */
 class PermissionJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Hub.init(this)

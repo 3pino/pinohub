@@ -53,11 +53,8 @@ import org.json.JSONObject
 import java.util.concurrent.Executors
 
 /**
- * What the screen asks the core (through [CoreProvider]), run in the core's process, where the
- * service, the server connection and the settings live. The answers are the JSON the screen's
- * commands resolve with (HubPlugin passes them on); the method names are the commands' in snake case.
- * Everything that needs an activity (a picker, a permission dialog, opening another app) stays in
- * HubPlugin.
+ * The method names are the screen's commands in snake case, and the answers are what those resolve with. What needs an
+ * activity (a picker, a permission dialog, opening another app) stays in HubPlugin.
  */
 object CoreApi {
     private const val TAG = "CoreApi"
@@ -67,7 +64,6 @@ object CoreApi {
 
     private fun refuse(message: String): Nothing = throw Refusal(message)
 
-    /** The latest-release lookups of the catalog run side by side. */
     private val lookups = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-lookup").apply { isDaemon = true } }
 
     /** The methods that save a setting: the unified folder's files (DataFolder) and the shared copy follow. */
@@ -108,7 +104,6 @@ object CoreApi {
         }
         "clip_send_file" -> JSONObject().put("clip", Clips.sendFile(ctx, Uri.parse(a.getString("uri")), a.strings("to")))
         "pending_share" -> pendingShare(ctx)
-        // The device as a PC's extra screen: it asks the PC over the line the PC offered (display/DisplayControl.kt)
         "display_status" -> displayStatus()
         "display_start" -> displayStart(ctx, a)
         "display_stop" -> JSONObject().also { DisplayControl.cancel() }
@@ -138,7 +133,6 @@ object CoreApi {
             JSONObject().put("viaProxy", via).put("direct", direct)
         }
         "connection_test" -> DiagReport.runConnectionTest(ctx)
-        // The diagnostic report's parts (diag/DiagReport.kt)
         "diag_route" -> {
             val (server, proxy, device) = DiagReport.route(ctx)
             JSONObject().put("serverUrl", server).put("proxyUrl", proxy ?: JSONObject.NULL).put("device", device)
@@ -170,22 +164,18 @@ object CoreApi {
         "settings_check" -> settingsJson(ctx, SettingChecks.check(ctx, items(a)))
         "settings_fix" -> SettingChecks.fix(ctx, items(a)).let { settingsJson(ctx, it.items, it.shizuku) }
         "permissions" -> permissions(ctx)
-        // Pinohub Sync (sync/SyncCore.kt): `{ method, args }`, the answer under `value`
+        // `{ method, args }`, the answer under `value`
         "sync" -> try {
             JSONObject().put("value", SyncCore.call(ctx, a.getString("method"), a.getJSONObject("args")))
         } catch (e: SyncCore.Refused) {
             refuse(e.message.orEmpty())
         }
-        // asked by the sync's process (sync/SyncEngine.kt)
         "sync_env" -> SyncCore.env(ctx)
         "sync_keep" -> JSONObject().also { SyncCore.keep(ctx, a.getBoolean("on")) }
         else -> throw IllegalArgumentException("unknown method: $method")
     }
 
-    /**
-     * The settings the features in use need, and those of them not in place: `{ needed, missing }`, each
-     * `[{ id, name }]`. Asked when the screen comes to the front: the notices follow.
-     */
+    /** `{ needed, missing }`, each `[{ id, name }]`. The notices follow this check. */
     private fun permissions(ctx: Context): JSONObject {
         val needed = PermissionNeeds.items(ctx)
         val missing = PermissionWatch.missing(ctx, needed)
@@ -199,7 +189,6 @@ object CoreApi {
         val s = TunnelSettings(ctx)
         val o = s.options
         val state = TunnelService.state
-        // What the core runs with (or would start with): the companion apps it uses.
         val used = TunnelService.runningOptions ?: s.effectiveOptions
         val out = JSONObject()
         out.put("routing", JSONObject().put("adguard", used.useAdguard).put("adguardVpn", used.exitEnabled))
@@ -259,9 +248,8 @@ object CoreApi {
     }
 
     /**
-     * Saves the settings. Answers `{ restart, allowVpn, ownVpn }`: whether the running service must
-     * restart with them (the screen asks for the VPN consent first when [TunnelOptions.ownVpn], then
-     * sends the restart), and how it was running.
+     * Answers `{ restart, allowVpn, ownVpn }`. `restart`: the running service must restart with the settings.
+     * `allowVpn`: what it runs with now. `ownVpn`: with the settings Pinohub is the VPN, which needs the consent first.
      */
     private fun setSettings(ctx: Context, a: JSONObject): JSONObject {
         val proxyPort = a.optInt("proxyPort", 1081)
@@ -315,13 +303,12 @@ object CoreApi {
             .put("ownVpn", s.effectiveOptions.ownVpn)
     }
 
-    /** The app set as Android's always-on VPN when it is not pinohub: `{ label }` (null when none). */
+    /** `{ label }` is null when there is no always-on VPN or it is pinohub. */
     private fun alwaysOnVpn(ctx: Context): JSONObject {
         val always = runCatching { Checks.alwaysOnVpn(ctx) }.getOrNull()?.takeIf { it != ctx.packageName }
         return JSONObject().put("label", always?.let { Checks.appLabel(ctx, it) } ?: JSONObject.NULL)
     }
 
-    /** Asks the server for a test message to this user's devices (it comes back as a notification). */
     private fun serverTest(): JSONObject {
         val (client, server) = PushClient.http() ?: refuse("サーバーに接続していません")
         val request = okhttp3.Request.Builder()
@@ -334,7 +321,7 @@ object CoreApi {
         return JSONObject()
     }
 
-    /** What the PC says of the use (the same words as its own `display_status`); `linked`: the line to the PC is there. */
+    /** `linked`: the line to the PC is there. */
     private fun displayStatus(): JSONObject {
         val s = DisplayControl.state()
         return JSONObject()
@@ -346,7 +333,6 @@ object CoreApi {
             .put("joined", JSONArray(DisplayControl.peerAddresses()))
     }
 
-    /** What the dialog shows: the choices, and whether this screen shows 120 Hz. */
     private fun displayOptions(ctx: Context): JSONObject {
         val s = TunnelSettings(ctx)
         val screen = ctx.getSystemService(DisplayManager::class.java).getDisplay(Display.DEFAULT_DISPLAY)
@@ -389,7 +375,7 @@ object CoreApi {
         return JSONObject().put("checked", devices.size).put("found", list)
     }
 
-    /** Checks AdGuard's settings export the user picked; its Automation password is kept (the buttons need it). */
+    /** The export's Automation password is kept: the setup check's buttons need it. */
     private fun adguardRead(ctx: Context, uri: Uri): JSONObject {
         val json = AdGuardBackup.read(ctx, uri)
         val s = TunnelSettings(ctx)
@@ -402,7 +388,6 @@ object CoreApi {
             .put("pinSet", pinSet)
     }
 
-    /** Writes the fixed copy of the export to Download/pinohub. Answers `{ path }`. */
     private fun adguardSaveFixed(ctx: Context, src: Uri): JSONObject {
         val port = TunnelSettings(ctx).options.proxyPort
         val fixed = AdGuardBackup.fix(AdGuardBackup.read(ctx, src), ctx.packageName, port)
@@ -412,7 +397,7 @@ object CoreApi {
         return JSONObject().put("path", saved.path)
     }
 
-    /** The setup check's buttons that drive AdGuard / AdGuard VPN. `ok` is false without the app's Automation password. */
+    /** `ok` is false without the app's Automation password. */
     private fun automation(ctx: Context, action: String): JSONObject {
         val s = TunnelSettings(ctx)
         val ok = when (action) {
@@ -424,10 +409,7 @@ object CoreApi {
         return JSONObject().put("ok", ok)
     }
 
-    /**
-     * The catalog and what is installed, and the installed companion apps; with [checkLatest] also each latest release.
-     * Without icons (the screen draws them).
-     */
+    /** Without icons: the screen's process draws them. */
     private fun catalog(ctx: Context, checkLatest: Boolean): JSONObject {
         val list = JSONArray()
         val beta = TunnelSettings(ctx).beta
@@ -481,10 +463,8 @@ object CoreApi {
     }
 
     /**
-     * The Android settings of the setup, granted through Shizuku (tauri-kit's SettingChecks): the
-     * notifications and the exception from battery optimization; also turns on start-on-boot.
-     * Answers `{ notifications, battery }`. Shizuku's binder comes to the core's process (its provider
-     * lives here), so this runs here.
+     * Also turns on start-on-boot. Shizuku's binder comes to the core's process (its provider lives here), so this runs
+     * here.
      */
     private fun grantWithShizuku(ctx: Context): JSONObject {
         if (ShizukuShell.state(ctx) == ShizukuShell.State.READY) {
@@ -504,7 +484,6 @@ object CoreApi {
         .put("on", s.on)
         .put("hasShizuku", s.hasShizuku)
 
-    /** `{ state, items: [{ id, ok, error }] }` (the screen adds the installed Shizuku app). */
     private fun settingsJson(
         ctx: Context,
         items: List<SettingChecks.Outcome>,

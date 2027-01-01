@@ -11,14 +11,12 @@ import dev.pinohub.hub.AppLog
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * An H.264 decoder that draws on [surface] as soon as a picture is ready (no waiting for the picture's time:
- * the extra screen is worth more when it is quick; of pictures that are ready before the screen's next refresh,
- * only the newest is shown). [feed] takes one access unit; a second thread hands the decoded pictures to the
- * surface. [onFirstPicture] is called (on the thread that hands them over) once the first
- * picture has been drawn.
+ * Pictures are drawn as soon as they are ready, without waiting for their time: the extra screen is worth more when it
+ * is quick. Of pictures that are ready before the screen's next refresh, only the newest is shown. [onFirstPicture] is
+ * called on the thread that hands the pictures over.
  *
- * [lowLatencyKeys] asks for the chips' own low-latency modes; a decoder that refuses them is made without (one that
- * takes them and then fails is the caller's: [tookKeys], [stuck]). For the measurement, [records] gets the times.
+ * A decoder that refuses the [lowLatencyKeys] is made without them; one that takes them and then fails is the caller's
+ * ([tookKeys], [stuck]).
  */
 class VideoDecoder(
     surface: Surface,
@@ -34,11 +32,9 @@ class VideoDecoder(
     private val made = System.nanoTime()
     private var renderedThread: HandlerThread? = null
 
-    /** Whether the decoder took the extra low-latency keys. */
     var tookKeys = false
         private set
 
-    // For the log: what came, what had to wait for the decoder, what was dropped, what was drawn
     private val fed = AtomicInteger()
     private val waited = AtomicInteger()
     private val dropped = AtomicInteger()
@@ -87,7 +83,6 @@ class VideoDecoder(
         drain.start()
     }
 
-    /** For the log: the decoder's name, what it says of low latency, and the keys of its maker about it. */
     fun describe(): String {
         val info: MediaCodecInfo = codec.codecInfo
         val lowLatency = if (Build.VERSION.SDK_INT >= 30) {
@@ -167,7 +162,6 @@ class VideoDecoder(
     /** It took no picture for long and has not drawn one. */
     val stuck get() = dropped.get() > 0 && drawnCount.get() == 0
 
-    /** For the log: `120 fed, 3 waited, 0 dropped, 118 drawn, the first after 850 ms`. */
     fun stats(): String =
         "${fed.get()} fed, ${waited.get()} waited, ${dropped.get()} dropped, ${drawnCount.get()} drawn, " +
             if (firstMs >= 0) "the first after $firstMs ms" else "none drawn"

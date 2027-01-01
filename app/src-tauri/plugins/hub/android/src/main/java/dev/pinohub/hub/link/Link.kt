@@ -14,11 +14,8 @@ import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
 
 /**
- * What the 3pino Works apps ask pinohub: which server, as whom, whether it is connected, and how the tailnet is
- * (development/link.md). Read through [LinkProvider]; a change is announced with [announce].
- *
- * Every question and every message is tied to the catalog (installer/Catalog.kt): an app counts
- * only when it is installed and signed with the catalog's certificate.
+ * Every question and every message of the 3pino Works apps is tied to the catalog (installer/Catalog.kt): an app
+ * counts only when it is installed and signed with the catalog's certificate (development/link.md).
  */
 object Link {
     /** The version of this interface (the `v` in the answers and in the broadcasts). */
@@ -37,13 +34,11 @@ object Link {
         val login: String,
         val state: String,
         val error: String,
-        /** [Reach.tailnet]; empty when not said. */
+        /** Empty when not said. */
         val tailnet: String = "",
-        /** [Reach.serverPeer]. */
         val serverPeer: String = "unknown",
         /** What is wrong with the route from this device (a PC's administrator rights): nothing on Android. */
         val problem: String = "",
-        /** This device's Pinohub id, and the name it is shown by (DeviceName.kt). */
         val deviceId: String = "",
         val deviceName: String = "",
     ) {
@@ -62,7 +57,7 @@ object Link {
         return s.copy(deviceId = settings.deviceId, deviceName = DeviceName.shown(ctx))
     }
 
-    /** [server] with the tailnet, for an app's question (it asks the running core). */
+    /** Like [server], with the tailnet: it asks the running core. */
     fun answer(ctx: Context): Server {
         val s = server(ctx)
         val core = TunnelService.state
@@ -76,7 +71,7 @@ object Link {
         return s.copy(tailnet = tailnet, serverPeer = peer)
     }
 
-    /** The catalog entry of an installed app signed with the catalog's certificate; null for anything else. */
+    /** Null unless the app is installed and signed with the catalog's certificate. */
     fun trusted(ctx: Context, pkg: String?): Catalog.Entry? {
         if (pkg == null) return null
         val entry = Catalog.ENTRIES.find { it.pkg == pkg } ?: return null
@@ -101,8 +96,8 @@ object Link {
     private var announced: Triple<String, String, String>? = null
 
     /**
-     * Tells the installed apps the server (and who we are on it) when it, or this device's name, differs from the
-     * last time told. The apps ask for the rest.
+     * Tells the apps only when the server (and who we are on it) or this device's name differs from the last time. They
+     * ask for the rest.
      */
     fun announce(ctx: Context) {
         val s = server(ctx)

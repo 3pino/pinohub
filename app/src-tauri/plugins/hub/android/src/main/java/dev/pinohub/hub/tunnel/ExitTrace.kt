@@ -22,7 +22,6 @@ object ExitTrace {
         )
     }
 
-    /** The threads that are inside `System.exit`, with where they came from. */
     fun callers(stacks: Map<Thread, Array<StackTraceElement>> = Thread.getAllStackTraces()): String {
         val found = stacks.entries.filter { (_, frames) -> frames.any(::isExitFrame) }
         if (found.isEmpty()) return "(no thread is inside System.exit)"

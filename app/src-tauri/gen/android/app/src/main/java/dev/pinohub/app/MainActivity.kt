@@ -34,7 +34,7 @@ class MainActivity : TauriActivity() {
   /**
    * Pinohub's icon, while this device is a PC's extra screen behind another app: back to that screen
    * (development/display.md). Only the launcher's start does it (it alone resets the task): a
-   * notification or a share still opens this screen. Back on the extra screen ends it.
+   * notification or a share still opens this screen.
    */
   private fun returnToExtraScreen(intent: Intent) {
     if (intent.action != Intent.ACTION_MAIN || intent.flags and Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED == 0) return

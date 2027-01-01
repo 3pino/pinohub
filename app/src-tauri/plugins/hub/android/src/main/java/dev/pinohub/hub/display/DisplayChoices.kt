@@ -1,9 +1,6 @@
 package dev.pinohub.hub.display
 
-/**
- * What the user chooses for the extra screen's picture in the dialog (the PC reads the same two words when it starts:
- * `src/display/options.rs`).
- */
+/** The PC reads the same two words when it starts: `src/display/options.rs`. */
 object DisplayChoices {
     /** The size of the picture: the percent of the device's screen. */
     val SCALES = listOf(100, 75, 50)
@@ -14,6 +11,5 @@ object DisplayChoices {
 
     fun scale(value: Int): Int = if (value in SCALES) value else SCALES.first()
 
-    /** The Hz the user chose, 0 for none. */
     fun hz(value: Int): Int = if (value in RATES) value else 0
 }

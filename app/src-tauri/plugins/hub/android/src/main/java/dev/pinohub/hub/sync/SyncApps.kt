@@ -17,7 +17,7 @@ internal object SyncApps {
         App("widfull", "dev.widfull.app", "0.0.4-beta.1"),
     )
 
-    /** `{ ready, outdated }`, as src-tauri/src/sync reads it. [version]: the installed one of a package, or null. */
+    /** `{ ready, outdated }`, as src-tauri/src/sync reads it. [version]: the installed version of a package, or null. */
     fun said(version: (String) -> String?): JSONObject {
         val (outdated, ready) = APPS.partition { app ->
             version(app.pkg)?.let { Catalog.compareVersions(it, app.since) < 0 } == true

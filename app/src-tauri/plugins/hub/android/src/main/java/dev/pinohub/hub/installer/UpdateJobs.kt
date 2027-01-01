@@ -4,8 +4,7 @@ import java.io.File
 
 /**
  * The install each app asked pinohub for, by package: what a request does with it, and when the APK held for
- * `update_install` is let go (development/link.md, "更新を頼む"). No Android API, so it is tested on the JVM
- * ([AppUpdates] does the work).
+ * `update_install` is let go (development/link.md, "更新を頼む"). No Android API, so it is tested on the JVM.
  */
 class UpdateJobs(private val now: () -> Long = System::currentTimeMillis) {
     data class Job(
@@ -25,7 +24,6 @@ class UpdateJobs(private val now: () -> Long = System::currentTimeMillis) {
         val running get() = state == DOWNLOADING || state == INSTALLING
     }
 
-    /** What a request does. */
     sealed class Step {
         /** Start the work: install [apk], or download when it is null. */
         data class Start(val apk: File? = null) : Step()
@@ -67,7 +65,6 @@ class UpdateJobs(private val now: () -> Long = System::currentTimeMillis) {
         return Step.Start()
     }
 
-    /** `update_install`. */
     @Synchronized
     fun install(pkg: String, tag: String): Step {
         val job = get(pkg)
@@ -92,7 +89,7 @@ class UpdateJobs(private val now: () -> Long = System::currentTimeMillis) {
         jobs[pkg]?.let { jobs[pkg] = it.copy(downloaded = downloaded, total = total) }
     }
 
-    /** The download is over: true when it is to be installed now, else it is held. */
+    /** Returns true when the download is to be installed now, else it is held. */
     @Synchronized
     fun fetched(pkg: String, apk: File): Boolean {
         val job = jobs[pkg] ?: return false
@@ -127,7 +124,6 @@ class UpdateJobs(private val now: () -> Long = System::currentTimeMillis) {
         }
     }
 
-    /** Whether any app's update is being downloaded or installed. */
     @Synchronized
     fun running(): Boolean = jobs.values.any { it.running }
 

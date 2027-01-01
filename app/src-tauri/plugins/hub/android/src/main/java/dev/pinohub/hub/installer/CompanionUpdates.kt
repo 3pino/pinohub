@@ -18,11 +18,7 @@ import java.net.URL
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.ExecutorService
 
-/**
- * Updates of the companion apps (Shizuku, AdGuard, AdGuard VPN) from their vendors' own distribution, for their rows on
- * the apps screen (development/installer.md). Only an installed app with the pinned signer is offered one. All calls
- * block.
- */
+/** Only an installed app with the pinned signer is offered an update (development/installer.md). All calls block. */
 object CompanionUpdates {
     private const val TAG = "CompanionUpdates"
     /** AdGuard's protection takes about 30 seconds to come back when the device is offline. */
@@ -36,10 +32,7 @@ object CompanionUpdates {
     /** What each link served last, by its ETag: while the file stays the same, a check costs one request. */
     private val seen = ConcurrentHashMap<String, Pair<String, ApkManifest.Info>>()
 
-    /**
-     * The apps screen's rows of the installed companions, as the catalog's (`companion: true`). With [checkLatest],
-     * `latest` is the newer version the source offers, and null when there is none.
-     */
+    /** With [checkLatest], `latest` is the newer version the source offers, and null when there is none. */
     fun rows(ctx: Context, checkLatest: Boolean, lookups: ExecutorService): List<JSONObject> =
         Companions.UPDATABLE
             .mapNotNull { app -> installed(ctx, app)?.let { app to it } }
@@ -56,7 +49,7 @@ object CompanionUpdates {
             }
             .map { (app, installed, found) -> row(app, installed, found?.get()) }
 
-    /** Updates one companion. Answers as [ScreenInstall.install]: `{ ok, version }` or `{ ok: false, code, message }`. */
+    /** Answers as [ScreenInstall.install]: `{ ok, version }` or `{ ok: false, code, message }`. */
     fun install(ctx: Context, app: Companions.Updatable): JSONObject {
         // Listed with the installs under way: pinohub's own update waits for it
         if (!InstallJobs.begin(app.id)) return failure("busy", "このアプリのインストールを実行中です")
@@ -77,7 +70,7 @@ object CompanionUpdates {
     /** Shizuku's version names carry the build (`13.6.0.r1086.2650830c`); its releases are tagged with the numbers. */
     fun numbers(version: String): String = NUMBERS.find(version)?.value ?: version
 
-    /** The address of the only `-release.apk` of GitHub's answer for a release, on [repo] itself. */
+    /** Taken only when the release has one `-release.apk`, on [repo] itself. */
     fun releaseApk(repo: String, json: String): String? {
         val assets = JSONObject(json).getJSONArray("assets")
         return (0 until assets.length())
@@ -151,7 +144,6 @@ object CompanionUpdates {
             ?.takeIf { app.certSha256 in it.certs }
             ?.let { Installed(it.versionName, it.versionCode) }
 
-    /** The version the source has, when it is newer than the installed one. */
     private fun newer(app: Companions.Updatable, installed: Installed): String? = when (val source = app.source) {
         is Companions.Source.Releases -> Installer.latestRelease(source.repo)?.version
             ?.takeIf { Catalog.compareVersions(it, numbers(installed.version)) > 0 }
@@ -161,7 +153,6 @@ object CompanionUpdates {
             ?.versionName
     }
 
-    /** The APK the link serves now. */
     private fun offered(link: Companions.Source.Link): ApkManifest.Info {
         val head = head(URL(link.url))
         try {

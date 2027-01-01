@@ -5,8 +5,8 @@ import android.content.SharedPreferences
 import dev.pinohub.hub.Companions
 
 /**
- * Stored settings of the tunnel, plus the hub's own switches. Read and written here in SharedPreferences; the settings'
- * master copy is in the unified folder, which [dev.pinohub.hub.data.DataFolder] keeps the same.
+ * Read and written here in SharedPreferences; the settings' master copy is in the unified folder, which
+ * [dev.pinohub.hub.data.DataFolder] keeps the same.
  */
 class TunnelSettings(private val context: Context) {
     private val prefs: SharedPreferences =
@@ -57,12 +57,12 @@ class TunnelSettings(private val context: Context) {
             Companions.installed(context, Companions.ADGUARD_VPN),
         )
 
-    /** Password of AdGuard's Automation (Settings > Automation). Used by the fix buttons only. */
+    /** In AdGuard: Settings > Automation. */
     var adguardPassword: String
         get() = secret("adguard_pw")
         set(v) = secrets.edit().putString("adguard_pw", v.trim()).apply()
 
-    /** Password of AdGuard VPN's Automation (Settings > General > Advanced > Automation). */
+    /** In AdGuard VPN: Settings > General > Advanced > Automation. */
     var adguardVpnPassword: String
         get() = secret("adguard_vpn_pw")
         set(v) = secrets.edit().putString("adguard_vpn_pw", v.trim()).apply()
@@ -71,12 +71,11 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getBoolean("start_on_boot", false)
         set(v) = prefs.edit().putBoolean("start_on_boot", v).apply()
 
-    /** 「モバイル通信でも同期」: Pinohub Sync on metered networks too. */
+    /** 「モバイル通信でも同期」 */
     var syncMobile: Boolean
         get() = prefs.getBoolean("sync_mobile", false)
         set(v) = prefs.edit().putBoolean("sync_mobile", v).apply()
 
-    /** The size and the rate of the extra screen's picture (the dialog's choices; [dev.pinohub.hub.display.DisplayChoices]). */
     var displayScale: Int
         get() = dev.pinohub.hub.display.DisplayChoices.scale(prefs.getInt("display_scale", 0))
         set(v) = prefs.edit().putInt("display_scale", dev.pinohub.hub.display.DisplayChoices.scale(v)).apply()
@@ -88,7 +87,7 @@ class TunnelSettings(private val context: Context) {
             if (v in dev.pinohub.hub.display.DisplayChoices.RATES) prefs.edit().putInt("display_hz", v).apply()
         }
 
-    /** The way up the extra screen is held in (a [dev.pinohub.hub.display.DisplayOrientation] word). */
+    /** A [dev.pinohub.hub.display.DisplayOrientation] word. */
     var displayOrientation: String
         get() = dev.pinohub.hub.display.DisplayOrientation.clean(prefs.getString("display_orientation", null))
         set(v) = prefs.edit().putString("display_orientation", dev.pinohub.hub.display.DisplayOrientation.clean(v)).apply()
@@ -131,7 +130,6 @@ class TunnelSettings(private val context: Context) {
         get() = prefs.getLong("push_last_seq", 0)
         set(v) = prefs.edit().putLong("push_last_seq", v).apply()
 
-    /** The apps screen offers pre-releases (beta versions) of the 3pino Works apps too. */
     var beta: Boolean
         get() = prefs.getBoolean("beta", false)
         set(v) = prefs.edit().putBoolean("beta", v).apply()

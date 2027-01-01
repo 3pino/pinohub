@@ -11,14 +11,14 @@ class HzTally {
     private var looks = 0
     private var told = 0
 
-    /** A look at the screen; how many there were so far. */
+    /** Returns how many looks there were so far. */
     @Synchronized
     fun add(hz: Int): Int {
         seconds[hz] = (seconds[hz] ?: 0) + 1
         return ++looks
     }
 
-    /** The line for the logs, or null when there was no look since the last one. */
+    /** Null when there was no look since the last line. */
     @Synchronized
     fun line(): String? {
         if (looks == told) return null

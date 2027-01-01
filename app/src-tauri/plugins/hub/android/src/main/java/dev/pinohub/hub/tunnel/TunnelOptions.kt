@@ -1,9 +1,5 @@
 package dev.pinohub.hub.tunnel
 
-/**
- * The user's choices for the tunnel, as plain values (the config is generated from these;
- * see [ConfigBuilder]). Stored by [TunnelSettings].
- */
 data class TunnelOptions(
     /** Tailscale auth key (tskey-...). Empty: sign in through the link the core sends. */
     val authKey: String = "",
@@ -16,9 +12,7 @@ data class TunnelOptions(
      * installed), pinohub is the VPN itself (see [ConfigBuilder]).
      */
     val useAdguard: Boolean = true,
-    /** Local SOCKS5/HTTP proxy (127.0.0.1) that AdGuard (or any app) is pointed at. */
     val proxyPort: Int = 1081,
-    /** Send traffic that is not for the tailnet to the exit SOCKS5 proxy below. */
     val exitEnabled: Boolean = true,
     /** The exit: AdGuard VPN in SOCKS5 mode listens on 127.0.0.1:1080. */
     val exitHost: String = "127.0.0.1",
@@ -33,7 +27,6 @@ data class TunnelOptions(
 ) {
     fun excludedDomainList(): List<String> = parseDomains(excludedDomains)
 
-    /** pinohub holds the VPN (no AdGuard in front of it). */
     val ownVpn: Boolean get() = !useAdguard
 
     /**

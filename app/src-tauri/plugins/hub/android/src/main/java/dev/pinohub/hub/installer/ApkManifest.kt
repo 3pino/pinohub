@@ -14,7 +14,6 @@ import java.util.zip.Inflater
 object ApkManifest {
     data class Info(val pkg: String, val versionCode: Long, val versionName: String)
 
-    /** The APK's bytes: [length] of them from [offset]. */
     fun interface Bytes {
         fun range(offset: Long, length: Int): ByteArray
     }
@@ -31,7 +30,6 @@ object ApkManifest {
     private const val VERSION_NAME = 0x0101021c
     private const val VERSION_CODE_MAJOR = 0x01010576
 
-    /** Reads the APK of [size] bytes. */
     fun read(size: Long, apk: Bytes): Info = try {
         parse(manifest(size, apk))
     } catch (e: IOException) {
@@ -41,7 +39,6 @@ object ApkManifest {
         throw IOException("unreadable APK: ${e.javaClass.simpleName}")
     }
 
-    /** `AndroidManifest.xml`, uncompressed. */
     private fun manifest(size: Long, apk: Bytes): ByteArray {
         val tailSize = minOf(size, (END_SIZE + MAX_COMMENT).toLong()).toInt()
         if (tailSize < END_SIZE) throw IOException("not a zip")
@@ -146,7 +143,6 @@ object ApkManifest {
         return Info(pkg, (major shl 32) or code, name)
     }
 
-    /** The string [index] of the pool at [pool]. */
     private fun string(xml: ByteArray, pool: Int, index: Int): String {
         val b = le(xml)
         if (index < 0 || index >= b.u32(pool + 8)) throw IOException("bad string index")

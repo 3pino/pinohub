@@ -29,9 +29,9 @@ import java.net.NetworkInterface
 import io.nekohasekai.libbox.NetworkInterface as LibboxNetworkInterface
 
 /**
- * What the core needs from Android. The TUN exists only without AdGuard ([openTun] is the
- * service's). Callbacks run on Go threads: nothing here may throw except where the Java
- * signature declares it (an escaping exception aborts the process).
+ * The TUN exists only without AdGuard ([openTun] is the service's). Callbacks run on Go
+ * threads: nothing here may throw except where the Java signature declares it (an escaping
+ * exception aborts the process).
  */
 class TunnelPlatform(
     private val context: Context,
@@ -176,10 +176,7 @@ class TunnelPlatform(
     override fun createBridge(options: BridgeOptions): BridgeSession =
         throw UnsupportedOperationException("platform bridge not used")
 
-    /**
-     * The core asks the user to do something, typically "open this link to sign in to Tailscale".
-     * Not shown: the screen reads the login link from the status and leads the user there.
-     */
+    /** Not shown: the screen reads the login link from the status and leads the user there. */
     override fun sendNotification(notification: Notification) {
         // Its title only: the body and the address are a sign-in link, with which anyone could take this device
         AppLog.i(TAG, "core notification (not shown): ${notification.title}${if (notification.openURL.isNullOrEmpty()) "" else " (with a link)"}")

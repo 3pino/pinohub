@@ -8,7 +8,7 @@ import android.os.Build
 import java.io.File
 import java.security.MessageDigest
 
-/** What an APK file is, read by Android itself (package name, version, signers). */
+/** Read by Android itself. */
 object ApkCheck {
     data class Info(val pkg: String, val versionName: String, val versionCode: Long, val certs: List<String>)
 
@@ -30,7 +30,6 @@ object ApkCheck {
         info.versionCode.toLong()
     }
 
-    /** An installed package; null when it is not installed. */
     fun installed(ctx: Context, pkg: String): Info? = runCatching {
         val pm = ctx.packageManager
         val info = if (Build.VERSION.SDK_INT >= 33) {
@@ -42,7 +41,6 @@ object ApkCheck {
         Info(info.packageName, info.versionName ?: "", code(info), certs(info))
     }.getOrNull()
 
-    /** The signers of an installed package; empty when it is not installed. */
     fun installedCerts(ctx: Context, pkg: String): List<String> = installed(ctx, pkg)?.certs ?: emptyList()
 
     private fun certs(info: PackageInfo): List<String> {

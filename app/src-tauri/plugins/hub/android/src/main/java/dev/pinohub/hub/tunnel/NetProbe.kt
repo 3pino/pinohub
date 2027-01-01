@@ -38,7 +38,6 @@ object NetProbe {
     private const val TCP6_TARGET = "2606:4700:4700::1111"
     private const val DNS_SERVER = "1.1.1.1"
     private const val SLOW_MS = 2_000L
-    /** What is asked for through the proxy: the external IP check's address ([Diagnostics.testInternet]). */
     const val PROXY_HOST = "api.ipify.org"
 
     enum class Kind { DNS, TCP, TCP6, UDP, HTTPS }
@@ -67,9 +66,6 @@ object NetProbe {
         }
     }
 
-    // ---- the pure parts (tested) ----
-
-    /** A DNS query for the A records of [name]: the packet to send to a resolver. */
     fun dnsQuery(name: String, id: Int): ByteArray {
         val out = java.io.ByteArrayOutputStream()
         out.write(id shr 8)
@@ -91,7 +87,7 @@ object NetProbe {
         return out.toByteArray()
     }
 
-    /** What a DNS answer says; throws when it is not the answer to the query [id]. */
+    /** Throws when it is not the answer to the query [id]. */
     fun dnsSummary(buf: ByteArray, length: Int, id: Int): String {
         if (length < 12) throw IOException("short answer ($length bytes)")
         val got = ((buf[0].toInt() and 0xff) shl 8) or (buf[1].toInt() and 0xff)
@@ -102,7 +98,7 @@ object NetProbe {
         return "$answers answers"
     }
 
-    /** Device clock minus the server's `Date` header, in milliseconds; null when there is none or it is unreadable. */
+    /** The device's clock minus the server's; null without a readable `Date` header. */
     fun clockSkewMs(dateHeader: String?, nowMs: Long): Long? {
         if (dateHeader.isNullOrBlank()) return null
         val parsed = runCatching {
@@ -113,7 +109,6 @@ object NetProbe {
 
     private fun skewText(ms: Long): String = "clock ${if (ms >= 0) "+" else "-"}${Math.abs(ms) / 1000}s vs server"
 
-    /** What the results say, in plain sentences, to read first. */
     fun summarize(paths: List<PathResult>): List<String> {
         fun PathResult.ok(kind: Kind) = probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.any { it.outcome.ok } }
         fun PathResult.failed(kind: Kind) = probes.filter { it.kind == kind }.let { list -> list.isNotEmpty() && list.none { it.outcome.ok } }
@@ -158,14 +153,11 @@ object NetProbe {
         return out
     }
 
-    /** What the screen's row names (`connectionSummary` in checks.ts): what was checked, and what of it failed. */
     data class Summary(val checked: List<String>, val failed: List<String>) {
         val ok get() = checked.isNotEmpty() && failed.isEmpty()
     }
 
     /**
-     * What the screen says about a run (the report has every detail).
-     *
      * The first of [paths] is Pinohub's own default network, named 直接接続 (VPN 経由 when it is a VPN), with each of
      * its tests that failed on all of its targets. IPv6 and the other networks are not named: a network without IPv6
      * is not a fault. [adguardVpn]: whether AdGuard VPN's SOCKS5 takes this device; null when it is not used.
@@ -202,8 +194,6 @@ object NetProbe {
         }
         return sb.toString().trimEnd()
     }
-
-    // ---- the tests that touch the network ----
 
     private fun dns(net: Network?, host: String): Outcome = timed {
         val all = if (net != null) net.getAllByName(host) else InetAddress.getAllByName(host)
@@ -250,9 +240,8 @@ object NetProbe {
     }
 
     /**
-     * A request through the Pinohub proxy on this device, on to AdGuard VPN when that is used. The host goes to the
-     * proxy as a name, so the core's log shows it, and the home screen's check does not count it as another app's
-     * traffic ([Checks.countInbound]).
+     * The host goes to the proxy as a name, so the core's log shows it, and the setup check does not count it as
+     * another app's traffic ([Checks.countInbound]).
      */
     fun throughProxy(port: Int, url: String = "https://$PROXY_HOST"): Outcome = timed {
         val client = OkHttpClient.Builder()
@@ -269,7 +258,6 @@ object NetProbe {
         }
     }
 
-    /** Runs the tests on every path at once. */
     fun run(specs: List<PathSpec>): List<PathResult> {
         if (specs.isEmpty()) return emptyList()
         val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }

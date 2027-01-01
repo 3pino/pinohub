@@ -13,8 +13,8 @@ import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
 /**
- * The apps screen's installs (development/installer.md), in the core's process. A running app saves and interrupts
- * right before its `pm install`; one that does not save from the background is brought to the front and asked again
+ * A running app saves and interrupts right before its `pm install` (development/installer.md); one that does not save
+ * from the background is brought to the front and asked again
  * ([FrontSave]). One install can take several calls: it stops to ask about work that started since the screen's
  * question, about updating an app that cannot save and, for pinohub itself, for the screen to save; the checked APK is
  * held for the next call (`resume`) until [discard].
@@ -24,12 +24,10 @@ object ScreenInstall {
 
     private class Held(val latest: Installer.Latest, val apk: File)
 
-    /** What stopped an install before `pm install`. */
     private class Stopped(val gate: Survey.Gate) : Exception()
 
     private val held = ConcurrentHashMap<String, Held>()
 
-    /** The work that updating [ids] would interrupt. */
     fun work(ctx: Context, ids: List<String>): List<AppWork> =
         Survey.survey(ids, Catalog.ENTRIES, tailnet = TunnelService.state == CoreState.Running) {
             RunningApps.status(ctx, it.pkg)
@@ -42,7 +40,7 @@ object ScreenInstall {
     }
 
     /**
-     * Installs or updates a catalog app. `{ ok: true, version }`, `{ ok: false, code: "confirm", apps }`,
+     * Answers `{ ok: true, version }`, `{ ok: false, code: "confirm", apps }`,
      * `{ ok: false, code: "unsaved", name }` (it did not save: with `discard`, it is updated all the same),
      * `{ ok: false, code: "save" }` (pinohub's own: the screen saves, and calls again) or `{ ok: false, code, message }`.
      * Updating pinohub itself ends both processes when Android replaces it. A companion app's update
@@ -86,15 +84,11 @@ object ScreenInstall {
         }
     }
 
-    /** The user cancelled: the APK held for the next call is let go. */
     fun discard(id: String) {
         held.remove(id)?.apk?.delete()
     }
 
-    /**
-     * Before pinohub's update from the settings screen (the system's installer), whose screen has saved: the service's
-     * work that was [confirmed] is interrupted.
-     */
+    /** For the update by the system's installer, after the screen has saved: the [confirmed] work is interrupted. */
     fun prepareOwn(ctx: Context, confirmed: String?) {
         waitForOtherInstalls()
         val entry = Catalog.byId(UpdateRules.SELF) ?: return
@@ -104,10 +98,7 @@ object ScreenInstall {
         SelfUpdate.askReopen(ctx.filesDir, Hub.versionName())
     }
 
-    /**
-     * Has the app save and interrupt, and installs; with [discard], also when it could not save. [beforeInstall] runs
-     * once it may be installed, right before `pm install`.
-     */
+    /** With [discard], installs also when the app could not save. [beforeInstall] runs right before `pm install`. */
     private fun replace(
         ctx: Context,
         entry: Catalog.Entry,
@@ -146,7 +137,6 @@ object ScreenInstall {
                 is Survey.Gate.Ask -> confirm(listOf(gate.work))
                 is Survey.Gate.Stop -> {
                     AppLog.w(TAG, "${entry.id} is not installed: ${gate.code} (${gate.detail})")
-                    // The screen asks whether to update without saving
                     val code = if (FrontSave.notSaved(gate)) UNSAVED else gate.code
                     failure(code, gate.message).put("name", entry.name)
                 }

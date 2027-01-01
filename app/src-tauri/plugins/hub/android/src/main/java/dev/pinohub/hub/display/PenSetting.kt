@@ -12,9 +12,7 @@ import dev.pinohub.hub.AppLog
  * The values are Lenovo's own settings, which any app can read; other devices have none of them.
  */
 object PenSetting {
-    /** What the settings say of this app. */
     data class State(
-        /** This app is in the list. */
         val listed: Boolean,
         /** The pen is kept in every app, whatever the list says (「全画面手書き入力」). */
         val everywhere: Boolean,
@@ -40,7 +38,6 @@ object PenSetting {
         )
     }
 
-    /** The system's screen with the list: Lenovo's refresh rate screen, else the display settings. */
     fun open(context: Context) {
         fun start(action: String) = context.startActivity(Intent(action).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
         runCatching { start("com.zui.settings.SCREEN_REFRESH_RATE") }

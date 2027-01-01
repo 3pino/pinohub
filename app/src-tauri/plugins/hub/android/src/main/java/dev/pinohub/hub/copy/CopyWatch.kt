@@ -17,7 +17,6 @@ import java.io.InputStream
  * The clipboard listener makes Android emit a denial while Pinohub is in the background; the line
  * triggers [CopyReader], which briefly focuses an invisible overlay to read and send the clipboard.
  * While Pinohub is in front there is no denial: the listener itself is called, and triggers the same read.
- * [refresh] starts or stops the watch as the conditions say.
  */
 object CopyWatch {
     private const val TAG = "CopyWatch"
@@ -29,14 +28,14 @@ object CopyWatch {
     @Volatile private var ownAtMs: Long? = null
     private var pendingRead: Runnable? = null
 
-    /** Pinohub puts text on the clipboard (e.g. from another device): ignore briefly and never echo it back. */
+    /** Call when Pinohub puts text on the clipboard: it is not sent back. */
     fun ownText(text: String) {
         ownAtMs = SystemClock.elapsedRealtime()
         cancelPendingRead()
         CopyReader.markOwn(CopyRules.clipSignature(text, null))
     }
 
-    /** Pinohub puts a file/image URI on the clipboard: ignore briefly and never echo it back. */
+    /** Call when Pinohub puts a file or image on the clipboard: it is not sent back. */
     fun ownUri(uri: String) {
         ownAtMs = SystemClock.elapsedRealtime()
         cancelPendingRead()
@@ -70,7 +69,6 @@ object CopyWatch {
         if (!wanted) CopyReader.reset()
     }
 
-    /** One line for the log and the report: why copies are or are not being watched. */
     @Synchronized
     fun describe(ctx: Context): String =
         "auto-send: ${if (CopySettings(ctx).wanted) "on" else "off"}, " +

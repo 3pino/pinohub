@@ -33,7 +33,6 @@ object Recovery {
 
     enum class Action { NOTHING, CANCEL_JOB, START, GIVE_UP }
 
-    /** What the job does. Pure, so that it can be tested. */
     fun decide(wantRunning: Boolean, state: CoreState, lastError: String, attempts: Int): Action = when {
         !wantRunning -> Action.CANCEL_JOB
         state != CoreState.Stopped -> Action.NOTHING
@@ -43,7 +42,6 @@ object Recovery {
         else -> Action.START
     }
 
-    /** What the job remembers, for the report. */
     interface Store {
         var attempts: Int
         var lastRunAt: Long
@@ -51,7 +49,7 @@ object Recovery {
         var lastStartAt: Long
     }
 
-    /** One run of the job. [start] asks the system to start the service; it may throw when the system refuses. */
+    /** [start] may throw when the system refuses. */
     fun tick(
         wantRunning: Boolean,
         state: CoreState,
@@ -97,7 +95,7 @@ object Recovery {
         return action
     }
 
-    /** Makes sure the job is scheduled (once; the system keeps it across reboots). */
+    /** The system keeps the job across reboots. */
     fun schedule(context: Context) {
         runCatching {
             val scheduler = context.getSystemService(JobScheduler::class.java) ?: return
@@ -118,7 +116,7 @@ object Recovery {
     fun isScheduled(context: Context): Boolean =
         runCatching { context.getSystemService(JobScheduler::class.java)?.getPendingJob(JOB_ID) != null }.getOrDefault(false)
 
-    /** [Store] in SharedPreferences (the core's process only writes and reads it). */
+    /** Only the core's process writes and reads it. */
     class Prefs(context: Context) : Store {
         private val prefs = context.applicationContext.getSharedPreferences("pinohub-recovery", Context.MODE_PRIVATE)
 

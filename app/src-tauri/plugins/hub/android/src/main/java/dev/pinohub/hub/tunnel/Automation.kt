@@ -7,9 +7,8 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Companions
 
 /**
- * Drives AdGuard and AdGuard VPN through their documented "Automation" broadcast receivers.
- * Each app has Automation switched on in its own settings and shows a password there; the password
- * goes in as the `password` extra of every intent. No Shizuku/root needed.
+ * AdGuard's and AdGuard VPN's documented "Automation" broadcast receivers: switched on in each app's settings, which
+ * show the password that goes in as the `password` extra of every intent. No Shizuku/root needed.
  */
 object Automation {
     private const val ADGUARD_RECEIVER = "com.adguard.android.receiver.AutomationReceiver"
@@ -22,7 +21,6 @@ object Automation {
     fun adguardVpn(ctx: Context, s: TunnelSettings, action: String, vararg extra: Pair<String, String>): Boolean =
         send(ctx, Companions.ADGUARD_VPN, VPN_RECEIVER, s.adguardVpnPassword, action, extra)
 
-    /** Point AdGuard's outbound proxy at pinohub, switch it on and make sure protection is running. */
     fun adguardUsePinohub(ctx: Context, s: TunnelSettings, quiet: Boolean): Boolean {
         val q = if (quiet) arrayOf("quiet" to "true") else emptyArray()
         val server = "type=SOCKS5&host=127.0.0.1&port=${s.options.proxyPort}&udp=true"

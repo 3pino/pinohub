@@ -5,11 +5,6 @@ import dev.pinohub.hub.core.Core
 import dev.threepino.diag.DiagSections
 import org.json.JSONObject
 
-/**
- * The screen's side of the diagnostic report: the core's sections, asked through CoreProvider as the report is made.
- * tauri-kit puts them in the report in the order of their titles, each with a time limit of its own (a core that does
- * not answer shows as `(timeout)` and does not stop the rest).
- */
 object DiagBridge {
     /** The titles [DiagReport.section] knows. */
     val SECTIONS = listOf(

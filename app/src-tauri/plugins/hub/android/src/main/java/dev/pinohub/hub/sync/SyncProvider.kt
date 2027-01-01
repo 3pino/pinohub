@@ -13,9 +13,8 @@ import dev.pinohub.hub.core.Core
 import org.json.JSONObject
 
 /**
- * The core's way into the sync's process: what happened (`wake`), the screen's commands (`call`) and the diagnostic
- * report's lines (`diagnose`). Not exported, and refuses any caller but pinohub itself. The core asks with an unstable
- * reference ([Core.ask]), so that it lives on when the system ends this process.
+ * Not exported, and refuses any caller but pinohub itself. The core asks with an unstable reference ([Core.ask]), so
+ * that it lives on when the system ends this process.
  */
 class SyncProvider : ContentProvider() {
     override fun onCreate(): Boolean {

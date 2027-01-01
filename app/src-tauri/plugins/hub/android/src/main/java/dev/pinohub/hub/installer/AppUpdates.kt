@@ -11,9 +11,8 @@ import java.io.File
 import kotlin.concurrent.thread
 
 /**
- * The 3pino Works apps ask pinohub to update themselves (development/link.md, "更新を頼む"): tauri-kit's
- * `apk-updater` calls `update_download` and `update_install` with the tag it found (the app saves between them), or
- * `update` for both at once, and reads `update_status` until the app is replaced. Pinohub installs only the asking app
+ * The link's methods by which an app updates itself (development/link.md, "更新を頼む"): `update`, or `update_download`
+ * and `update_install` with the app saving between them, and `update_status`. Pinohub installs only the asking app
  * ([Link.trusted] checked its signer), only from the catalog's repository, only a newer version, and only an APK signed
  * with the catalog's certificate ([Installer.installFetched]), so an app cannot make pinohub install anything else.
  * The app is opened again after the install: its button was pressed.
@@ -29,13 +28,12 @@ object AppUpdates {
         return if (state == ShizukuShell.State.READY) null else "shizuku_${state.code}"
     }
 
-    /** `update_ready`: whether the app may hand its update to pinohub. */
     fun ready(ctx: Context): Bundle {
         val why = notReady(ctx)
         return answer(why == null, why ?: "")
     }
 
-    /** `update`: starts installing [tag] of the asking app. Answers at once; the install goes on in the background. */
+    /** `update`. Answers at once; the install goes on in the background. */
     fun start(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle = fetch(ctx, entry, tag, install = true)
 
     /** `update_download`: as `update`, but the APK is held for `update_install` once it is downloaded and checked. */
@@ -69,7 +67,6 @@ object AppUpdates {
         return answer(true, "")
     }
 
-    /** `update_install`: installs what `update_download` holds. */
     @Synchronized
     fun install(ctx: Context, entry: Catalog.Entry, tag: String?): Bundle {
         if (tag == null) return answer(false, "bad_tag")
@@ -84,7 +81,7 @@ object AppUpdates {
         return answer(true, "")
     }
 
-    /** `update_status`: the asking app's install. `state` is empty when there is none. */
+    /** `update_status`: `state` is empty when there is no install. */
     fun status(ctx: Context, entry: Catalog.Entry): Bundle {
         sweep(ctx)
         val job = jobs.get(entry.pkg) ?: return answer(true, "").apply { putString("state", "") }
@@ -97,7 +94,6 @@ object AppUpdates {
         }
     }
 
-    /** Whether an app's update is being downloaded or installed (pinohub's own update waits for it). */
     fun running(): Boolean = jobs.running()
 
     /** Lets go what is held for an app that is gone or already has that version. */
@@ -120,7 +116,7 @@ object AppUpdates {
         }
     }
 
-    /** Installs [apk] and opens the app again. The app saved before it asked: it is not told to here. */
+    /** The app saved before it asked: it is not told to here. */
     private fun replace(ctx: Context, entry: Catalog.Entry, tag: String, apk: File) {
         var reopen = false
         try {

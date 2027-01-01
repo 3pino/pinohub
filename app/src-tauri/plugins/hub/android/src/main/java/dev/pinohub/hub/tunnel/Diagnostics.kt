@@ -18,7 +18,7 @@ import java.net.InetSocketAddress
 import java.net.Proxy
 import java.net.URL
 
-/** The live state of the tunnel, for the status screen and the report. All calls block. */
+/** All calls block. */
 object Diagnostics {
 
     /**
@@ -133,10 +133,9 @@ object Diagnostics {
         }
     }
 
-    /** Tailscale status and the setup checks. Only meaningful while the core runs. */
+    /** Only meaningful while the core runs. */
     fun status(o: TunnelOptions): Status {
         val ts = tailscale()
-        // Tailnet addresses known to this device: the setup check probes AdGuard's routes with them.
         val tailnetIps = ts.selfIps + ts.peers.map { it.ip }.filter { it.isNotEmpty() }
         val uptime = TunnelService.uptimeMs()
         val checks = runCatching { Checks.run(Hub.context, o, tailnetIps, ts.running, uptime) }
@@ -145,7 +144,7 @@ object Diagnostics {
         return Status(ts, checks, settling)
     }
 
-    /** The public IP through the local proxy (proves proxy, exit and internet at once) and directly. */
+    /** Returns the public IP through the local proxy (which proves proxy, exit and internet at once) and directly. */
     fun testInternet(o: TunnelOptions): Pair<String, String> {
         fun fetch(proxy: Proxy?): String = try {
             val url = URL("https://api.ipify.org")
