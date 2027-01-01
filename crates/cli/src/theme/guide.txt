@@ -1,8 +1,8 @@
 3pino Works themes: how to make one, check it and look at it.
 
 A theme is one CSS file which overrides CSS variables of the 3pino Works apps with a screen: Pinohub, Disnans,
-Fixplor, Offsave and the Kakiume tool. Running apps show a saved theme at once, and Pinohub Sync takes it to the
-user's other devices.
+Fixplor, Offsave, Hastrok (a theme leaves its paper and ink) and the Kakiume tool. Running apps show a saved theme
+at once, and Pinohub Sync takes it to the user's other devices.
 
 Files (`3pino-works theme list` prints the folder; it is in ~/.3pino-works, or in $THREEPINO_WORKS_HOME)
   shared/themes/<name>.css   one theme. <name> is its name.
@@ -26,7 +26,7 @@ Steps
      (or 'light'). Read the value first, and put it back afterwards; when there was none, remove it with
      "delete document.documentElement.dataset.theme".
 
-<app> is pinohub, disnans, fixplor, offsave or kakiume (the Kakiume tool). It has to be running.
+<app> is pinohub, disnans, fixplor, offsave, hastrok or kakiume (the Kakiume tool). It has to be running.
 
 The user's other themes
   `theme list` shows which themes are on, in the order they apply (a later one wins). Do not change the user's
