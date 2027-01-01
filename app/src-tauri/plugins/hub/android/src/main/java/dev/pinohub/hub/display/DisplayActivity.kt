@@ -333,7 +333,13 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         surfaceView.layoutParams = params
     }
 
-    /** The pen is out of the screen's reach: told once nothing followed what may be its leaving. */
+    /**
+     * The pen is out of the screen's reach: told once nothing followed what may be its leaving. Neither HOVER_EXIT nor
+     * ACTION_UP says whether more follows: a pen that comes down or goes on hovering gives the same one as a pen that
+     * goes away, and after that nothing comes. So no wait is sure to be long enough, and the PC may be told that the pen
+     * left just before it comes down (or hovers again after a lift). A line loses nothing by that: it starts at the same
+     * place with the same pressure.
+     */
     private val penGone = Runnable { session?.pens?.gone() }
 
     private fun penMayBeGone(view: View) {
@@ -429,7 +435,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
                 for (h in 0 until event.historySize) active.pens.hover(penSample(view, event, 0, h))
                 active.pens.hover(penSample(view, event, 0))
             }
-            // Also just before the pen comes down, whose event removes this again
+            // Also just before the pen comes down, whose event removes this again if it is here in time (`penGone`)
             MotionEvent.ACTION_HOVER_EXIT -> penMayBeGone(view)
             else -> return false
         }
