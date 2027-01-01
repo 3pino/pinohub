@@ -334,12 +334,24 @@ impl Tunnel {
 
     /// Ends the core now (pinohub is exiting; the child would not outlive it for long, but not on its own).
     pub fn stop_now(&self) {
+        self.end_core(self.take_core());
+    }
+
+    /// The running core, for the one caller that ends it: whether it is the elevated task, and its child process.
+    fn take_core(&self) -> (bool, Option<u32>) {
         forget_dns_suffix();
-        if self.inner.elevated.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
+        let elevated = self.inner.elevated.swap(false, Ordering::Relaxed);
+        let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
+        (elevated, pid)
+    }
+
+    fn end_core(&self, (elevated, pid): (bool, Option<u32>)) {
+        #[cfg(windows)]
+        if elevated {
             elevated::stop();
         }
-        let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
+        #[cfg(not(windows))]
+        let _ = elevated;
         if let Some(pid) = pid {
             kill_process(pid);
             // While the Windows session ends nothing ends it here (Windows does): the next start looks again
@@ -354,9 +366,12 @@ impl Tunnel {
     /// Ends the core for an update that is about to replace its program. It starts again only when Pinohub still runs
     /// after `grace`: the update did not end it.
     pub fn stop_for_update(&self, grace: Duration) {
+        // Taken before `held` wakes the loop, which then finds nothing to end: this call returns only once the core
+        // has ended, and the installer is started after it
+        let core = self.take_core();
         // Before the core ends: the loop would start it again
         self.inner.held.send_replace(Some(Instant::now() + grace));
-        self.stop_now();
+        self.end_core(core);
     }
 
     fn set_status(&self, change: impl FnOnce(&mut TunnelStatus)) {
