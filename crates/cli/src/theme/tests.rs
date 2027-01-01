@@ -34,11 +34,12 @@ fn handler(request: DevRequest) -> HandlerFuture {
         let report = if code.contains("--accnt") {
             serde_json::json!({
                 "variables": 2,
+                "unread": ["--text", "--hue"],
                 "unknown": ["--accnt"],
                 "invalid": [{"name": "--bg", "value": "lihgt-dark(#fff, #000)", "kind": "color"}],
             })
         } else {
-            serde_json::json!({"variables": 0, "unknown": [], "invalid": []})
+            serde_json::json!({"variables": 0, "unread": [], "unknown": [], "invalid": []})
         };
         DevResponse::success(DevPayload::Eval(EvalResult {
             value_type: "object".into(),
@@ -166,9 +167,10 @@ async fn check_tells_what_the_running_app_finds() {
     assert_eq!((code, err.as_str()), (1, ""));
     assert_eq!(
         out,
-        "error: --bg: lihgt-dark(#fff, #000) is not a color\n\
+        "error: not read: --text, --hue (a bracket or a semicolon may be missing where the first of these is)\n\
+         error: --bg: lihgt-dark(#fff, #000) is not a color\n\
          warning: --accnt: Disnans does not use this variable\n\
-         bad in Disnans: variables set 2, errors 1, warnings 1\n\
+         bad in Disnans: variables set 2, errors 2, warnings 1\n\
          note: bad is not on for disnans (`3pino-works theme on`)\n"
     );
 

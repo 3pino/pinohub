@@ -41,6 +41,8 @@ impl From<io::Error> for Error {
 #[derive(Debug, Deserialize)]
 struct Report {
     variables: usize,
+    /// Declared in the file, but lost to a syntax error.
+    unread: Vec<String>,
     unknown: Vec<String>,
     invalid: Vec<Invalid>,
 }
@@ -285,6 +287,14 @@ async fn check(
     let who = app.display_name();
     let report = report.ok_or_else(|| Error::Failed(format!("{who} gave no usable answer")))?;
 
+    // One mistake, however many declarations it takes with it
+    if !report.unread.is_empty() {
+        writeln!(
+            stdout,
+            "error: not read: {} (a bracket or a semicolon may be missing where the first of these is)",
+            names(&report.unread, &[])
+        )?;
+    }
     for Invalid { name, value, kind } in &report.invalid {
         writeln!(
             stdout,
@@ -309,12 +319,12 @@ async fn check(
             "warning: no variable is set (the rules may be commented out, or broken)"
         )?;
     }
+    let errors = usize::from(!report.unread.is_empty()) + report.invalid.len();
     let shown = escape_human(name);
     writeln!(
         stdout,
-        "{shown} in {who}: variables set {}, errors {}, warnings {warnings}",
-        report.variables,
-        report.invalid.len()
+        "{shown} in {who}: variables set {}, errors {errors}, warnings {warnings}",
+        report.variables
     )?;
     if !state.applied.iter().any(|theme| theme == name) {
         writeln!(
@@ -323,5 +333,5 @@ async fn check(
             app.id()
         )?;
     }
-    Ok(u8::from(!report.invalid.is_empty()))
+    Ok(u8::from(errors > 0))
 }

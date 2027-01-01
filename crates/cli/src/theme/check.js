@@ -74,8 +74,15 @@ for (const [name, value] of theme.set) {
 box.remove();
 
 const names = [...new Set(theme.set.map(([name]) => name))];
+
+// A missing bracket swallows the declarations after it without a word, so what the text declares is compared with
+// what the browser read
+const text = css.replace(/\/\*[\s\S]*?(\*\/|$)/g, '');
+const declared = [...text.matchAll(/(?:^|[{;])\s*(--[^\s:;{}()]+)\s*:/g)].map(([, name]) => name);
+
 return {
   variables: names.length,
+  unread: [...new Set(declared)].filter((name) => !names.includes(name)),
   unknown: names.filter((name) => !defaults.has(name) && !used.has(name)),
   invalid,
 };
