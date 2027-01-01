@@ -772,7 +772,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.27-beta.1"
+version = "0.3.27"
 dependencies = [
  "app-paths",
  "jiff",
@@ -790,7 +790,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-ipc"
-version = "0.3.27-beta.1"
+version = "0.3.27"
 dependencies = [
  "dev-ipc",
  "pinohub-sync-protocol",
@@ -802,7 +802,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.27-beta.1"
+version = "0.3.27"
 dependencies = [
  "conditions",
  "ignore",
