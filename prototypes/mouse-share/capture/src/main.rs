@@ -5,6 +5,8 @@
 //! Meta+Shift+Esc gives the input back. Lines on stdin: `release` (as a return from the other device would), `hang`
 //! (the main loop stops, as a bug would make it).
 
+#[cfg(target_os = "linux")]
+mod drive;
 mod layout;
 
 use std::collections::HashSet;
@@ -58,7 +60,11 @@ async fn main() -> Result<(), Box<dyn std::error::Error>> {
     let mut position = Position::Right;
     let mut log = Log(Arc::default());
     let mut watchdog = true;
-    let mut args = std::env::args().skip(1);
+    let mut args = std::env::args().skip(1).peekable();
+    #[cfg(target_os = "linux")]
+    if args.peek().is_some_and(|arg| arg == "drive") {
+        return drive::run();
+    }
     while let Some(arg) = args.next() {
         match arg.as_str() {
             "left" => position = Position::Left,
