@@ -18,12 +18,8 @@ const ENGLISH: &[(&str, &str)] = &[
         "the exclusions of this device have changed",
     ),
     (
-        "サーバーに接続できないため、保存できたか確認できません",
-        "cannot connect to the server, so the save cannot be confirmed",
-    ),
-    (
-        "サーバーに接続できないため、前の保存を確認できません",
-        "cannot connect to the server, so the former save cannot be confirmed",
+        "保存を確認できないため、このデバイスには前と後の指定を両方残しています",
+        "the save cannot be confirmed, so this device keeps both the former and the new exclusions",
     ),
     ("同期停止中", "sync is stopped"),
     ("同期フォルダがありません", "the sync folder is gone"),

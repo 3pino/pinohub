@@ -31,21 +31,6 @@ pub(crate) struct Record {
     /// What this device leaves out besides the folder's list (gitignore syntax).
     #[serde(default)]
     pub ignore: Vec<String>,
-    /// A save whose end is not known. `ignore` has the lines from before it and of it until it is.
-    #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub unsettled: Option<Unsettled>,
-}
-
-/// A save which changes the folder's list and this device's lines.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "camelCase")]
-pub(crate) struct Unsettled {
-    /// The folder's list which the save starts from, and the one which it writes.
-    pub base: Vec<String>,
-    pub all: Vec<String>,
-    /// This device's lines before it and with it.
-    pub before: Vec<String>,
-    pub here: Vec<String>,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -205,12 +190,6 @@ mod tests {
             added_ms: 1,
             last_synced_ms: None,
             ignore: vec!["*.mp4".into()],
-            unsettled: Some(Unsettled {
-                base: vec!["*.tmp".into()],
-                all: Vec::new(),
-                before: Vec::new(),
-                here: vec!["*.tmp".into()],
-            }),
         };
         store.save(std::slice::from_ref(&record)).unwrap();
         assert_eq!(store.load().unwrap(), std::slice::from_ref(&record));

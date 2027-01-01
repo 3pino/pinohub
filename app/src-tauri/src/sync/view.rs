@@ -157,8 +157,6 @@ pub(crate) struct FolderView {
     pub app_settings: bool,
     /// Apps whose settings are not synchronised here as their version is an older one.
     pub outdated: Vec<&'static str>,
-    /// Whether a save of what is left out is not known to be written yet.
-    pub unconfirmed: bool,
 }
 
 impl FolderView {
@@ -295,7 +293,6 @@ pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path
         watch_failed: watch_failed && matches!(state, State::UpToDate | State::Syncing),
         app_settings,
         outdated,
-        unconfirmed: record.unsettled.is_some(),
     }
 }
 
@@ -346,7 +343,6 @@ mod tests {
             added_ms: 0,
             last_synced_ms: None,
             ignore: Vec::new(),
-            unsettled: None,
         }
     }
 

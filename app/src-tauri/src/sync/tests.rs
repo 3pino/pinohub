@@ -1431,35 +1431,9 @@ fn assert_video_not_sent(pc: &Pc, server: &Arc<dyn TestServer>, id: &str) {
 /// The server may have written a list although its answer does not arrive. Taking this device's lines back then
 /// leaves a line which moved to them in neither list, and what it names is sent.
 #[test]
-fn a_save_whose_answer_is_lost_goes_by_the_list_which_the_server_has() {
-    for written in [true, false] {
-        let server = Arc::new(HttpMemoryServer::new());
-        let tested: Arc<dyn TestServer> = server.clone();
-        let pc = Pc::new("NucBox", &tested.url());
-        let (id, shown, moved) = about_to_move_a_line(&pc);
-        let write = at_the_server(&tested, &id, &moved, written);
-        let saved = failing(&pc, &id, moved, shown, move |request| {
-            if request != 1 {
-                return Ok(());
-            }
-            write();
-            Err("lost".into())
-        });
-
-        let expected = match written {
-            true => Ok(()),
-            false => Err("サーバーに接続できません".to_owned()),
-        };
-        assert_eq!(saved.join().unwrap(), expected);
-        let here = if written { "/video/" } else { "/own/" };
-        assert_eq!(here_of(&pc, &id), [here]);
-        assert_video_not_sent(&pc, &tested, &id);
-    }
-}
-
-#[test]
-fn a_save_which_cannot_be_looked_up_leaves_out_both_until_it_can() {
-    for written in [true, false] {
+fn a_save_whose_answer_is_lost_goes_through_once_the_list_is_read_as_written() {
+    // whether the server wrote the list, and whether it is reached when the list is read again
+    for (written, reached) in [(true, true), (false, true), (true, false)] {
         let server = Arc::new(HttpMemoryServer::new());
         let tested: Arc<dyn TestServer> = server.clone();
         let pc = Pc::new("NucBox", &tested.url());
@@ -1470,61 +1444,47 @@ fn a_save_which_cannot_be_looked_up_leaves_out_both_until_it_can() {
             if request != 1 {
                 return Ok(());
             }
-            // the server is not reached from here on
-            lock(&address.0).clear();
             write();
+            if !reached {
+                lock(&address.0).clear();
+            }
             Err("lost".into())
         });
 
-        assert_eq!(
-            saved.join().unwrap().unwrap_err(),
-            "サーバーに接続できないため、保存できたか確認できません"
-        );
-        assert_eq!(here_of(&pc, &id), ["/own/", "/video/"]);
-        assert!(pc.folder().unconfirmed);
-        let both = pc.host().excludes(Some(&id), None).unwrap().list;
-        assert_eq!(
-            pc.host().set_excludes(&id, &both, &both).unwrap_err(),
-            "サーバーに接続できないため、前の保存を確認できません"
-        );
-
+        let known = written && reached;
+        let expected = match known {
+            true => Ok(()),
+            false => Err(
+                "保存を確認できないため、このデバイスには前と後の指定を両方残しています".to_owned(),
+            ),
+        };
+        assert_eq!(saved.join().unwrap(), expected);
         *lock(&pc.address.0) = tested.url();
-        if written {
-            // looked up after a cycle
-            pc.host().sync_now(None);
-            eventually("confirmed", || !pc.folder().unconfirmed);
-        }
-        // and, without one, once the screen is opened
-        let here = if written { "/video/" } else { "/own/" };
-        eventually("the lines", || here_of(&pc, &id) == [here]);
-        assert!(!pc.folder().unconfirmed);
+        let here: &[&str] = match known {
+            true => &["/video/"],
+            false => &["/own/", "/video/"],
+        };
+        assert_eq!(here_of(&pc, &id), here);
         assert_video_not_sent(&pc, &tested, &id);
     }
 }
 
+/// The server holds a write up while it takes in a large commit, for longer than the client waits, and does it all the
+/// same: the list which is read at the failure is still the former one.
 #[test]
-fn a_save_which_was_not_looked_up_is_after_a_restart() {
+fn a_list_written_after_the_save_gave_up_sends_nothing_of_a_moved_line() {
     let server = Arc::new(HttpMemoryServer::new());
     let tested: Arc<dyn TestServer> = server.clone();
-    let mut pc = Pc::new("NucBox", &tested.url());
+    let pc = Pc::new("NucBox", &tested.url());
     let (id, shown, moved) = about_to_move_a_line(&pc);
     let write = at_the_server(&tested, &id, &moved, true);
-    let address = pc.address.clone();
-    let saved = failing(&pc, &id, moved, shown, move |request| {
-        if request != 1 {
-            return Ok(());
-        }
-        lock(&address.0).clear();
-        write();
-        Err("lost".into())
+    let saved = failing(&pc, &id, moved, shown, |request| match request {
+        1 => Err("timed out".into()),
+        _ => Ok(()),
     });
     assert!(saved.join().unwrap().is_err());
 
-    pc.end();
-    *lock(&pc.address.0) = tested.url();
-    pc.start();
-    eventually("confirmed", || !pc.folder().unconfirmed);
-    eventually("the lines", || here_of(&pc, &id) == ["/video/"]);
+    write();
     assert_video_not_sent(&pc, &tested, &id);
 }
 

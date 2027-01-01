@@ -93,7 +93,6 @@ mod tests {
                 watch_failed: false,
                 app_settings: false,
                 outdated: Vec::new(),
-                unconfirmed: false,
             }],
         }
     }

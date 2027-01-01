@@ -31,7 +31,7 @@ use serde::{Deserialize, Serialize};
 
 use super::detect;
 use super::remote::{error_text, is_unsupported, lock, LinkRemote, NewFolder, Server};
-use super::store::{usable_id, Record, Store, Unsettled};
+use super::store::{usable_id, Record, Store};
 use super::tree::{self, Level, Listing, Lists, Selection};
 use super::view::{folder_view, state_of, who, Live, Me, Parts, ProblemView, State, SyncView, Who};
 
@@ -51,8 +51,7 @@ const BAD_PATTERN: &str = "指定が正しくありません";
 const OLD_SERVER: &str = "サーバーが未対応です";
 const LIST_CHANGED: &str = "他のデバイスで指定が変わりました";
 const HERE_CHANGED: &str = "このデバイスの指定が変わりました";
-const UNCONFIRMED: &str = "サーバーに接続できないため、保存できたか確認できません";
-const UNSETTLED: &str = "サーバーに接続できないため、前の保存を確認できません";
+const BOTH_KEPT: &str = "保存を確認できないため、このデバイスには前と後の指定を両方残しています";
 const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
 const NO_ACCESS: &str = "権限が必要";
@@ -553,32 +552,6 @@ fn either(a: &[String], b: &[String]) -> Vec<String> {
     lines.filter(|l| !l.starts_with('!')).cloned().collect()
 }
 
-impl Unsettled {
-    /// Whether the save is in the server's list `now`: as it writes it, or with what it changes and more besides,
-    /// which another device wrote after it.
-    fn written(&self, now: &[String]) -> bool {
-        let added: Vec<_> = self.all.iter().filter(|line| !self.base.contains(line)).collect();
-        let removed: Vec<_> = self.base.iter().filter(|line| !self.all.contains(line)).collect();
-        now == self.all
-            // a save which only moves lines about has nothing to be known by
-            || (now != self.base
-                && (!added.is_empty() || !removed.is_empty())
-                && added.iter().all(|line| now.contains(line))
-                && !removed.iter().any(|line| now.contains(line)))
-    }
-
-    /// This device's lines which go with `now`. Of a list which tells neither, those of both: they leave out more.
-    fn lines(&self, now: &[String]) -> Vec<String> {
-        if self.written(now) {
-            self.here.clone()
-        } else if now == self.base || self.here == self.before {
-            self.before.clone()
-        } else {
-            either(&self.before, &self.here)
-        }
-    }
-}
-
 pub(crate) enum Mistake {
     Condition(conditions::Problem),
     /// A pattern which cannot be read.
@@ -650,9 +623,9 @@ pub(crate) fn turn(
 
 /// Why a list is not known to be written.
 enum WriteError {
-    /// The server has the list which it had.
+    /// The server did not write it.
     Refused(String),
-    /// The request may have arrived: only the server's list tells.
+    /// It may have been written, or may still be.
     Unknown(String),
 }
 
@@ -694,7 +667,12 @@ fn write_list(
             e => WriteError::Unknown(error_text(&e)),
         })?;
     if patterns(&written.settings) != all {
-        return Err(WriteError::Refused(OLD_SERVER.into()));
+        return Err(match written.settings.ignore {
+            // a server which does not keep such a list
+            None => WriteError::Refused(OLD_SERVER.into()),
+            // another device wrote it between ours and the answer
+            Some(_) => WriteError::Unknown(LIST_CHANGED.into()),
+        });
     }
     Ok(written)
 }
@@ -703,10 +681,7 @@ fn write_list(
 fn shared_list(folder: &Folder) -> Option<Vec<String>> {
     let found = folder.remote.folders().ok()?;
     let found = found.into_iter().find(|f| f.id == folder.id)?;
-    let list = patterns(&found.settings);
-    // what is shown while the server is away
-    lock(&folder.remote.heard).folder = Some(found);
-    Some(list)
+    Some(patterns(&found.settings))
 }
 
 fn server_files(remote: &dyn Remote, id: &str, listing: &mut Listing) -> Result<(), String> {
@@ -1069,10 +1044,6 @@ impl Inner {
             }
         }
         self.check_undo(&folder);
-        let host = SyncHost {
-            inner: self.clone(),
-        };
-        host.settle_later(&folder);
         self.changed();
     }
 
@@ -1315,13 +1286,6 @@ impl SyncHost {
             if id.is_none_or(|id| id == folder.id) {
                 // a runner takes this up after the cycle which was asked for
                 let _ = self.ask(&folder, |_| ());
-                // Here too: Android may stop the process once this returns
-                if lock(&folder.record).unsettled.is_some() {
-                    let _excluding = lock(&folder.excluding);
-                    if let Err(e) = self.settle(&folder) {
-                        crate::diag::info("sync", &format!("a save stays unconfirmed: {e}"));
-                    }
-                }
             }
         }
     }
@@ -1615,7 +1579,6 @@ impl SyncHost {
             added_ms: now_ms(),
             last_synced_ms: None,
             ignore: Vec::new(),
-            unsettled: None,
         };
         let folder = self.inner.new_folder(record, true);
         let config = self.inner.config(&info.id, &root, true);
@@ -2007,7 +1970,6 @@ impl SyncHost {
             added_ms: now_ms(),
             last_synced_ms: None,
             ignore: chosen.here.clone(),
-            unsettled: None,
         };
         let folder = self.inner.new_folder(record, false);
         let mut config = self.inner.config(&info.id, &root, false);
@@ -2101,10 +2063,6 @@ impl SyncHost {
         chosen: Option<Chosen>,
     ) -> Result<ExcludeLists, String> {
         let local = id.and_then(|id| self.inner.find(id));
-        // Not waited for, as it waits for the running cycle: the screen reads again once it is settled
-        if let Some(folder) = &local {
-            self.settle_later(folder);
-        }
         let info = match id {
             None => None,
             Some(id) => {
@@ -2222,8 +2180,6 @@ impl SyncHost {
         let (base, shown) = tree::parted(base);
         excludes_of(&all, &here, &lock(&self.inner.names))?;
         let _excluding = lock(&folder.excluding);
-        // which lines there are to start from is not known before
-        self.settle(&folder)?;
         let before = lock(&folder.record).ignore.clone();
         // Another save added or took away lines since these were shown: this one would undo that
         if shown != tree::parted(&tree::joined(&[], &before)).1 {
@@ -2237,86 +2193,39 @@ impl SyncHost {
                 .into_iter()
                 .find(|f| f.id == id)
                 .ok_or("フォルダが見つかりません")?;
-            let save = Unsettled {
-                base,
-                all,
-                before,
-                here: here.clone(),
-            };
             // Until both are written, what either state leaves out is left out: a line which moves from one
             // to the other is at no time in neither
-            if save.here != save.before {
-                // saved with the lines: Pinohub may end before the server answers
-                lock(&folder.record).unsettled = Some(save.clone());
-                self.keep_here(&folder, either(&save.before, &save.here))?;
+            if here != before {
+                self.keep_here(&folder, either(&before, &here))?;
             }
-            match write_list(&folder.remote, &info, &save.all, &save.base) {
+            match write_list(&folder.remote, &info, &all, &base) {
                 Ok(_) => {}
                 Err(WriteError::Refused(e)) => {
-                    self.conclude(&folder, save.before)?;
+                    self.keep_here(&folder, before)?;
+                    // Keeping the lines of both ends a running cycle, and the one which goes on may have ended
+                    // with them: what they left out would wait for the next trigger
+                    self.sync_now(Some(id));
                     return Err(e);
                 }
-                // The answer did not come: the server's list tells whether it is written
-                Err(WriteError::Unknown(e)) => match shared_list(&folder) {
-                    Some(now) if save.written(&now) => {}
-                    Some(now) => {
-                        self.conclude(&folder, save.lines(&now))?;
-                        return Err(e);
-                    }
-                    // The lines stay as they are until [`Self::settle`] can ask
-                    None => {
+                // The server may still write the list after the client gave up: lines taken back now could
+                // leave one which moved to them in neither list
+                Err(WriteError::Unknown(e)) => {
+                    if shared_list(&folder).is_none_or(|now| now != all) {
+                        let left = lock(&folder.record).ignore != before;
                         self.inner.changed();
                         self.sync_now(Some(id));
-                        let kept = save.here != save.before;
-                        return Err(if kept { UNCONFIRMED.into() } else { e });
+                        // said, as the lines on the screen alone would not be noticed
+                        return Err(if left { BOTH_KEPT.into() } else { e });
                     }
-                },
+                }
             }
         }
-        let unsettled = lock(&folder.record).unsettled.take().is_some();
-        if unsettled || lock(&folder.record).ignore != here {
+        if lock(&folder.record).ignore != here {
             self.keep_here(&folder, here)?;
         }
         self.inner.changed();
         self.sync_now(Some(id));
         Ok(())
-    }
-
-    /// This device keeps `lines`, as it is known what became of a save.
-    fn conclude(&self, folder: &Folder, lines: Vec<String>) -> Result<(), String> {
-        lock(&folder.record).unsettled = None;
-        self.keep_here(folder, lines)?;
-        self.inner.changed();
-        // Keeping other lines ends a running cycle, and the one which goes on may have ended with the former
-        // ones: what those left out would wait for the next trigger
-        self.sync_now(Some(&folder.id));
-        Ok(())
-    }
-
-    /// A save whose end is not known is looked up: once the server's list can be read, this device keeps the lines
-    /// which go with it. The caller holds the folder's `excluding`.
-    fn settle(&self, folder: &Folder) -> Result<(), String> {
-        let Some(save) = lock(&folder.record).unsettled.clone() else {
-            return Ok(());
-        };
-        let now = shared_list(folder).ok_or(UNSETTLED)?;
-        self.conclude(folder, save.lines(&now))
-    }
-
-    /// [`Self::settle`] on a thread of its own: it waits for the engine's, which may be the caller's.
-    fn settle_later(&self, folder: &Arc<Folder>) {
-        if lock(&folder.record).unsettled.is_none() {
-            return;
-        }
-        let (host, folder) = (self.clone(), folder.clone());
-        thread::spawn(move || {
-            // a save which runs looks it up itself
-            if let Ok(_excluding) = folder.excluding.try_lock() {
-                if let Err(e) = host.settle(&folder) {
-                    crate::diag::info("sync", &format!("a save stays unconfirmed: {e}"));
-                }
-            }
-        });
     }
 
     /// What this device leaves out by itself becomes `lines`, for every cycle from the return on.
@@ -2752,30 +2661,6 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_save_is_told_from_the_list_which_the_server_has() {
-        let list = |lines: &[&str]| lines.iter().map(|l| (*l).to_owned()).collect::<Vec<_>>();
-        let save = Unsettled {
-            base: list(&["/a/", "/moved/"]),
-            all: list(&["/a/", "/new/"]),
-            before: list(&["/own/"]),
-            here: list(&["/moved/"]),
-        };
-        // as it was written, and with what another device did after it
-        assert_eq!(save.lines(&save.all), save.here);
-        assert_eq!(save.lines(&list(&["/a/", "/new/", "/other/"])), save.here);
-        assert_eq!(save.lines(&save.base), save.before);
-        // neither: another device changed the list
-        let both = list(&["/own/", "/moved/"]);
-        assert_eq!(save.lines(&list(&["/a/", "/moved/", "/other/"])), both);
-        assert_eq!(save.lines(&list(&["/a/"])), both);
-        let reordered = Unsettled {
-            all: list(&["/moved/", "/a/"]),
-            ..save
-        };
-        assert_eq!(reordered.lines(&list(&["/b/"])), both);
-    }
-
-    #[test]
     fn the_last_sync_is_of_a_complete_cycle() {
         let mut record = Record {
             id: "f".into(),
@@ -2788,7 +2673,6 @@ mod tests {
             added_ms: 0,
             last_synced_ms: None,
             ignore: Vec::new(),
-            unsettled: None,
         };
         // A cycle which left something: what fails every time does not look synchronised
         assert!(!note_cycle(&mut record, false, "http://s", 1_000_000));

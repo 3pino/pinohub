@@ -80,7 +80,6 @@ const folder = (over: Partial<SyncFolder> = {}): SyncFolder => ({
   policy: 'manual',
   lastSyncedMs: 0,
   watchFailed: false,
-  unconfirmed: false,
   ...over,
 });
 
@@ -977,24 +976,6 @@ describe('a new folder', () => {
     press('保存');
     await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenLastCalledWith('f', ['.git/'], ['*.tmp']));
     await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp'));
-  });
-
-  it('reads the list again once a save which was not confirmed is looked up', async () => {
-    vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists({ list: ['*.tmp', 'this:', '  /own/', '  /video/'] }));
-    vi.mocked(native.syncTree).mockResolvedValue(tree());
-    await excludePage();
-    press('指定');
-    await vi.waitFor(() => expect(lines('対象外の指定').value).toContain('/own/'));
-    view = { ...view, folders: [folder({ unconfirmed: true })] };
-    await sync.refresh();
-    flushSync();
-    expect(text()).toContain('保存を確認できていません');
-
-    vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists({ list: ['*.tmp', 'this:', '  /video/'] }));
-    view = { ...view, folders: [folder()] };
-    await sync.refresh();
-    await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp\nthis:\n  /video/'));
-    expect(text()).not.toContain('保存を確認できていません');
   });
 
   it('has this device\'s own lines in the one list, under this:', async () => {
