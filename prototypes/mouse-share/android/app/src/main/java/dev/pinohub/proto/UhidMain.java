@@ -58,7 +58,6 @@ public final class UhidMain {
 
     public static void main(String[] args) throws Exception {
         int country = Integer.parseInt(args[0]);
-        ShellStrips strips = new ShellStrips();
         FileDescriptor mouse = create("Pinohub Probe Mouse", 1, 0, MOUSE);
         FileDescriptor keyboard = create(KEYBOARD_NAME, country == 15 ? 2 : 3, country, KEYBOARD);
         System.out.println("ready");
@@ -97,11 +96,8 @@ public final class UhidMain {
                 case "o":
                     override(word[1]);
                     break;
-                case "S":
-                    strips.show(number(word[1]), number(word[2]), number(word[3]) != 0);
-                    break;
-                case "H":
-                    strips.hide();
+                case "D":
+                    delegate(number(word[1]), number(word[2]) != 0);
                     break;
                 default:
                     System.out.println("unknown " + line);
@@ -177,6 +173,27 @@ public final class UhidMain {
         event.putInt(UHID_DESTROY);
         Os.write(fd, event.array(), 0, 4);
         Os.close(fd);
+    }
+
+    /**
+     * Lends the shell's INTERNAL_SYSTEM_WINDOW to the app (what UiAutomation does), so that the app can put windows
+     * above the status bar. The permission is looked at when a window is added: it can be taken back right after.
+     */
+    private static void delegate(int uid, boolean on) {
+        try {
+            Object activity = Class.forName("android.app.ActivityManager").getMethod("getService").invoke(null);
+            Class<?> type = Class.forName("android.app.IActivityManager");
+            if (on) {
+                type.getMethod("startDelegateShellPermissionIdentity", int.class, String[].class)
+                        .invoke(activity, uid, new String[] {"android.permission.INTERNAL_SYSTEM_WINDOW"});
+            } else {
+                type.getMethod("stopDelegateShellPermissionIdentity").invoke(activity);
+            }
+            System.out.println("delegate " + on);
+        } catch (ReflectiveOperationException e) {
+            Throwable cause = e.getCause() != null ? e.getCause() : e;
+            System.out.println("delegate failed: " + cause);
+        }
     }
 
     /**

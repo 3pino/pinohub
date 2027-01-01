@@ -14,19 +14,27 @@ import android.view.WindowManager.LayoutParams;
 import java.util.ArrayList;
 import java.util.List;
 
-/** A thin overlay window on each edge of the screen, which logs the mouse pointer reaching it. */
+/**
+ * A thin window on each edge of the screen, which logs the mouse pointer reaching it. The type is an overlay
+ * (2038, under the status bar) or a system type, which needs INTERNAL_SYSTEM_WINDOW (2015 is above the bars).
+ */
 final class Strips {
     private static final List<View> shown = new ArrayList<>();
 
-    static void show(Context app, int width, boolean visible) {
-        Display display = app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-        Context context = app.createWindowContext(display, LayoutParams.TYPE_APPLICATION_OVERLAY, null);
-        WindowManager windows = context.getSystemService(WindowManager.class);
+    static void show(Context app, int width, boolean visible, int type) {
         hide(app);
-        add(context, windows, "left", Gravity.LEFT, width, LayoutParams.MATCH_PARENT, visible);
-        add(context, windows, "right", Gravity.RIGHT, width, LayoutParams.MATCH_PARENT, visible);
-        add(context, windows, "top", Gravity.TOP, LayoutParams.MATCH_PARENT, width, visible);
-        add(context, windows, "bottom", Gravity.BOTTOM, LayoutParams.MATCH_PARENT, width, visible);
+        try {
+            Display display = app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            Context context = app.createWindowContext(display, type, null);
+            WindowManager windows = context.getSystemService(WindowManager.class);
+            add(context, windows, type, "left", Gravity.LEFT, width, LayoutParams.MATCH_PARENT, visible);
+            add(context, windows, type, "right", Gravity.RIGHT, width, LayoutParams.MATCH_PARENT, visible);
+            add(context, windows, type, "top", Gravity.TOP, LayoutParams.MATCH_PARENT, width, visible);
+            add(context, windows, type, "bottom", Gravity.BOTTOM, LayoutParams.MATCH_PARENT, width, visible);
+            Log.i(ProbeActivity.TAG, "strips shown, type " + type);
+        } catch (RuntimeException e) {
+            Log.i(ProbeActivity.TAG, "strips failed, type " + type + ": " + e);
+        }
     }
 
     static void hide(Context app) {
@@ -36,7 +44,7 @@ final class Strips {
         shown.clear();
     }
 
-    private static void add(Context context, WindowManager windows, String edge, int gravity, int width,
+    private static void add(Context context, WindowManager windows, int type, String edge, int gravity, int width,
             int height, boolean visible) {
         View view = new View(context) {
             @Override
@@ -49,7 +57,7 @@ final class Strips {
         if (visible) {
             view.setBackgroundColor(0xffff0000);
         }
-        LayoutParams params = new LayoutParams(width, height, LayoutParams.TYPE_APPLICATION_OVERLAY,
+        LayoutParams params = new LayoutParams(width, height, type,
                 LayoutParams.FLAG_NOT_FOCUSABLE | LayoutParams.FLAG_LAYOUT_IN_SCREEN
                         | LayoutParams.FLAG_LAYOUT_NO_LIMITS,
                 PixelFormat.TRANSLUCENT);

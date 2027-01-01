@@ -14,13 +14,14 @@ import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.WindowInsets;
+import android.view.WindowManager;
 import android.widget.EditText;
 import android.widget.TextView;
 
 /**
  * Logs what reaches an app from the virtual mouse and keyboard. Extras: {@code edit} shows a text field (to try an
- * IME), {@code immersive} hides the system bars, {@code strips} puts the edge strips (with {@code width} and
- * {@code visible}).
+ * IME), {@code immersive} hides the system bars, {@code strips} puts the edge strips (with {@code width},
+ * {@code visible} and the window {@code type}).
  */
 public final class ProbeActivity extends Activity implements InputManager.InputDeviceListener {
     static final String TAG = "PHPROBE";
@@ -85,7 +86,8 @@ public final class ProbeActivity extends Activity implements InputManager.InputD
         if (intent.hasExtra("strips")) {
             if (intent.getBooleanExtra("strips", false)) {
                 Strips.show(getApplicationContext(), intent.getIntExtra("width", 1),
-                        intent.getBooleanExtra("visible", false));
+                        intent.getBooleanExtra("visible", false),
+                        intent.getIntExtra("type", WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY));
             } else {
                 Strips.hide(getApplicationContext());
             }
