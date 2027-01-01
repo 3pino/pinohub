@@ -1283,7 +1283,10 @@ fn a_save_of_one_folder_does_not_hold_up_another() {
         pc.add(&root, name);
         // what it returns is the first folder's
         let folders = pc.host().view().folders.into_iter();
-        folders.filter(|f| f.name == name).map(|f| f.id).collect::<String>()
+        folders
+            .filter(|f| f.name == name)
+            .map(|f| f.id)
+            .collect::<String>()
     };
     let (one, two) = (add("one"), add("two"));
     assert!(!two.is_empty() && two != one);
