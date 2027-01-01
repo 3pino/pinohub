@@ -15,10 +15,12 @@ class ConfigBuilderTest {
 
     @Test
     fun tailnetInboundReachesLocalApps() {
-        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(1)
+        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(2)
         assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
         assertEquals(ConfigBuilder.TAG_DIRECT, rule.getString("outbound"))
         assertFalse(rule.has("port"))
+        assertFalse(rule.has("port_range"))
+        assertFalse(rule.has("network"))
     }
 
     @Test
@@ -32,6 +34,37 @@ class ConfigBuilderTest {
             assertEquals(1, ports.length())
             assertEquals(root.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"), ports.getInt(0))
         }
+    }
+
+    @Test
+    fun tailnetUdpToTheOsAssignedPortsIsRefusedBeforeThat() {
+        for (o in listOf(TunnelOptions(), TunnelOptions(useAdguard = false, exitEnabled = false))) {
+            val root = JSONObject(ConfigBuilder.build(paths, o, null, localPorts = 40000..50000))
+            val rule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(1)
+            assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
+            assertEquals("udp", rule.getJSONArray("network").getString(0))
+            assertEquals("40000:50000", rule.getJSONArray("port_range").getString(0))
+            assertEquals("reject", rule.getString("action"))
+            assertFalse(rule.has("port"))
+        }
+    }
+
+    @Test
+    fun localPortsAreReadFromTheOs() {
+        val file = File.createTempFile("ip_local_port_range", null).apply { deleteOnExit() }
+        file.writeText("1024\t65535\n")
+        assertEquals(1024..65535, ConfigBuilder.localPorts(file))
+    }
+
+    @Test
+    fun localPortsFallBackWhenUnreadable() {
+        val file = File.createTempFile("ip_local_port_range", null).apply { deleteOnExit() }
+        for (text in listOf("", "32768", "a b", "60999 32768", "0 100", "1000 70000", "1 2 3")) {
+            file.writeText(text)
+            assertEquals(text, 32768..60999, ConfigBuilder.localPorts(file))
+        }
+        file.delete()
+        assertEquals(32768..60999, ConfigBuilder.localPorts(file))
     }
 
     @Test

@@ -33,7 +33,7 @@ AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound �
              ├─ 除外するドメイン                   ──> direct
              └─ それ以外                           ──> socks 127.0.0.1:1080 = AdGuard VPN（SOCKS5 モード）
 
-tailnet の相手 ──> tailscale endpoint ──>（ルール 2）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
+tailnet の相手 ──> tailscale endpoint ──>（ルール 3）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
 ```
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
@@ -65,19 +65,22 @@ dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経
 dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以外 -> local
 route.rules（この順）:
   1. inbound=tailscale, port=<port>            -> reject   # プロキシは、このデバイスの中のアプリのみが使う
-  2. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
-  3. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
+  2. inbound=tailscale, udp, port=<OS の範囲>  -> reject   # 同じく、プロキシの UDP
+  3. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
+  4. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
      inbound=tun, protocol=dns: hijack-dns
-  4. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
-  5. プライベートなアドレス                      -> direct
-  6. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
-  7. 除外するドメイン                            -> direct
+  5. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
+  6. プライベートなアドレス                      -> direct
+  7. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
+  8. 除外するドメイン                            -> direct
   route.final                                  -> exit（AdGuard VPN を切っていれば direct）
 ```
 
-ルール 1・2 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。ルール 2 が無いと `route.final`（exit）へ流れて、黙って失敗する。プロキシ（認証なし）も `127.0.0.1` で待ち受けるので、その前のルール 1 で拒む。
+ルール 1〜3 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。ルール 3 が無いと `route.final`（exit）へ流れて、黙って失敗する。プロキシも `127.0.0.1` で待ち受けるので、その前のルール 1・2 で拒む。
 
-ルール 6: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
+ルール 2 の範囲は、OS がソケットに自動で割り当てる番号（`/proc/sys/net/ipv4/ip_local_port_range`。読めないときは 32768〜60999）。プロキシの UDP のポートは OS が決めるので、範囲で拒む。そのため、**この範囲で待ち受けるアプリの UDP にも、tailnet からは届かない**（KDE Connect の 1716 などは範囲の外）。次にコアを更新するときに、コアの側で対象をプロキシに狭めて、このルールを外す。それまで、tailnet からこの範囲の UDP を受ける機能は作れない。
+
+ルール 7: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
 
 ## SOCKS5 の UDP（パッチ）
 
@@ -188,6 +191,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **古い管理者用のコア**: 残すのは、`%ProgramData%` のコアのハッシュと今のオプションから、`setup.json` の指紋が作れるときのみ（許可で置いたファイルのまま、同じオプション）。状態を尋ねるのは、アプリに同梱した新しいコアの `api` コマンド。新しいアプリで前の設定や API が使えなくなる変更、または前のコアを動かしてはいけない修正（セキュリティ）を入れるときは、`SETUP_VERSION` を上げて、`OLDEST_USABLE_SETUP` も同じ値にする。そうすると、許可するまではプロキシになる。ただし、古いタスクとコアは残り、そのユーザーのどのプログラムからも始められる。無くすには許可が要るので、脆弱性の修正では、リリースの説明で「許可」を押すように伝える。
 - **次にコアを上げるときの確認**（`core.release` の `TAG` を変えると、試験 `a_new_core_comes_with_a_decision_on_the_old_ones` が失敗する）:
   - 前の管理者用のコアを動かし続けてよいかを決める（上の定数）。
+  - Android の設定の、UDP のポートの範囲の規則を外す（[設定の形](#設定の形)のルール 2）。
   - 管理者用と利用者用のノードの状態は別々で、管理者用へのコピーは最初の許可の 1 回のみ。許可し直した後やプロキシに戻ったときに、ログインを求められないことを実機で確認する。
   - タスクが動作中のまま API が応答しないと、プロキシに戻らない（`session_elevated`）。前のコアに新しいアプリから尋ねられることを確認する。
 - **CI**: Linux は、本物のコアが権限なしで失敗し、`CAP_NET_ADMIN` ありで tun の経路を作ることを確認する（`scripts/test-tun-privilege.sh`）。Windows は、管理者のランナーで、設定・タスクの起動・更新後に前のコアが動くこと・許可での置き換え・アンインストールのコマンド、利用者の `AutoRun` が実行されないこと、設定の失敗で前のコアが残ること、タスクの削除・ポートの使用中・読めない設定でプロキシに戻ること、`display` フォルダが先にある状態での設定と追加ディスプレイの設定を確認する（`privileged_windows_…`）。UAC の画面・管理者でないユーザー・NSIS のアンインストーラーは、実機で確認する。
@@ -218,6 +222,7 @@ Pinohub と 3pino Works のアプリで出すデバイスの名前は、tailnet 
 - `core/build.sh` が、`core/core.pin` の `sing-box-lx` のタグと `sagernet/tailscale` のコミットを取り、`core/patches/**` を当てて、arm64 の `libbox.aar`（`core/build.sh android`）と、PC の `pinohub-core-x86_64-unknown-linux-gnu`・`pinohub-core-x86_64-pc-windows-msvc.exe`（`core/build.sh desktop`。cgo なしの Go で、Linux 上で両方作る。タグは `with_gvisor,with_quic,with_utls,with_tailscale,with_lx_command` など）を作る。CI は `.github/workflows/core.yml`（タグ `core-*` で、3 つを 1 つのリリースに載せる）
 - アプリのビルドは、`core/core.release` が指すリリースの `libbox.aar`（Android。`scripts/fetch-core.sh` が `app/src-tauri/libs/` に置く）と `pinohub-core-*`（PC。`scripts/fetch-core.sh --desktop` が `app/src-tauri/binaries/` に置く）を使う。hub プラグインは compileOnly で参照し、アプリのモジュールが同梱する（ライブラリはローカルの `.aar` を同梱できないため）
 - コアを作り直したら、タグ `core-<番号>` を push し、`core.yml` がリリースを出したあとで `core/core.release` の `TAG` を上げる
+- 次にコアを更新するときは、tailnet から拒む UDP をプロキシの分に狭め、`ConfigBuilder` の範囲の規則を外す（[設定の形](#設定の形)のルール 2）
 
 ## 実機で確認したこと（neptuel、Pixel 9a・Android 17）
 
