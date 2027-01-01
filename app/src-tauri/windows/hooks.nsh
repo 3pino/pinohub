@@ -54,9 +54,9 @@
 ; is ended first (the template does that only after this hook). The core is chosen by the path of its program, not its
 ; name: the administrator's core is a copy in ProgramData, which the installer neither ends nor overwrites.
 ; The path goes through the environment, so that it needs no quoting. `-InputFormat None`: PowerShell would otherwise
-; wait on the input nsExec leaves open. Win32_Process, because the installer and what it
-; starts are 32-bit, and `Get-Process` does not tell them the path of a 64-bit program. (The Restart Manager, which
-; ends the app, waits 30 seconds for a program without a window.)
+; wait on the input nsExec leaves open. Win32_Process, because the installer and what it starts are 32-bit, and
+; `Get-Process` does not tell them the path of a 64-bit program. (The Restart Manager, which ends the app, waits 30
+; seconds for a program without a window.)
 !macro PINOHUB_END_CORE
   ${If} ${FileExists} "$INSTDIR\pinohub-core.exe"
     !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
