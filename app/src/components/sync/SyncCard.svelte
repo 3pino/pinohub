@@ -1,4 +1,3 @@
-<!-- One sync folder in the list: on this device (its state), or only on others (「ダウンロード」). -->
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';

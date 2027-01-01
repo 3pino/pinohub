@@ -5,7 +5,6 @@ import { holdWhileWaiting, INSTALL_WAIT_STEP_MS, saveScreen, withOthersWork, typ
 
 const disnans: AppWork = { id: 'disnans', name: 'Disnans', work: ['通話中', '送信中'], mark: 'd:1' };
 
-/** Pinohub's own plugin, which only knows Pinohub's work. */
 function plugin(own: string[]) {
   return {
     os: () => 'linux' as const,
@@ -16,7 +15,6 @@ function plugin(own: string[]) {
   } as unknown as RestartPlugin;
 }
 
-/** The rest of the PC; `work` alone by default. */
 function others(work: () => Promise<AppWork[]>, rest: Partial<Others> = {}): Others {
   return { work, installing: async () => false, restartWhenClear: vi.fn(async () => {}), ...rest };
 }
@@ -44,7 +42,6 @@ describe("Pinohub's own update button", () => {
     expect(first.result).toBe('confirm');
     expect(first.result === 'confirm' && labels(first.status.work)).toEqual(['Disnans: 通話中・送信中']);
     expect(inner.installDeb).not.toHaveBeenCalled();
-    // Confirmed: the same work is not asked about again
     expect(await wrapped.installDeb(1, 'p:1')).toEqual({ result: 'installed' });
     expect(await wrapped.prepare('p:1')).toEqual({ result: 'ready' });
 
@@ -156,7 +153,6 @@ describe("Pinohub's restart after its install (Linux)", () => {
 });
 
 describe('the update button while the installed Pinohub waits for a restart', () => {
-  /** An Updater whose check finds `latest`. */
   function updater(latest: string) {
     const fake = {
       state: { kind: 'idle' },

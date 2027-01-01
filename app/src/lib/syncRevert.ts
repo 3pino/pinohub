@@ -1,4 +1,4 @@
-// Taking back what an entry of the history changed: counted first, then asked, then done.
+// Counted (a preview) and asked before anything is done.
 import { errorText } from './errors';
 import { native } from './native';
 import type { RevertMode, RevertResult } from './sync';
@@ -8,7 +8,6 @@ import { ui } from './ui.svelte';
 export interface RevertQuestion {
   title: string;
   okLabel: string;
-  /** Said when it is done. */
   done: string;
   /** The title and the button already say that it deletes. */
   deletes?: boolean;
@@ -16,7 +15,6 @@ export interface RevertQuestion {
   nothing?: string;
 }
 
-/** What else it does: 「1 件を削除します。後の変更があります。」 */
 function consequences(counted: RevertResult, asked: RevertQuestion): string | undefined {
   const said = [
     counted.removed > 0 && !asked.deletes ? `${counted.removed} 件を削除します。` : '',

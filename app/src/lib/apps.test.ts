@@ -40,7 +40,6 @@ describe('appAction', () => {
   });
   it('updates a companion app by its numbers, however many, and never installs it from here', () => {
     const companion = (installed: string | null, latest: string | null) => ({ ...app(installed, latest), companion: true });
-    // AdGuard's `4.16` and Shizuku's `13.6.0`
     expect(appAction(companion('4.15.2', '4.16'))).toBe('update');
     expect(appAction(companion('4.16', '4.16.4'))).toBe('update');
     expect(appAction(companion('13.5.4', '13.6.0'))).toBe('update');

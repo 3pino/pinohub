@@ -1,4 +1,4 @@
-/** 例外 → 画面に出す文章。Tauri のプラグインの reject は `{ message }` の形で来る */
+/** Tauri のプラグインの reject は `{ message }` の形で来る */
 export function errorText(e: unknown): string {
   if (e instanceof Error) return e.message;
   if (typeof e === 'string') return e;
@@ -10,7 +10,7 @@ export function errorText(e: unknown): string {
   }
 }
 
-/** pinohub could not become the VPN (HubPlugin's messages start with 「VPN の」). */
+/** HubPlugin's messages for not becoming the VPN start with 「VPN の」. */
 export function isVpnProblem(text: string): boolean {
   return text.startsWith('VPN の');
 }

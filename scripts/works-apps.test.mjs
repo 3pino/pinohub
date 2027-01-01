@@ -10,7 +10,7 @@ test('the PC table gives a step after the install to the input method only', () 
   assert.equal(table.match(/after_install: None,/g).length, PC_APPS.length - 1);
 });
 
-/** Replaces fetch with answers in order (a number is a status, an Error is thrown) and counts the calls. */
+/** In `list`, a number is a status and an Error is thrown. */
 function answers(t, list) {
   const calls = { n: 0 };
   t.mock.method(globalThis, 'fetch', async () => {

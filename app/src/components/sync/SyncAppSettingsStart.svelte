@@ -1,4 +1,3 @@
-<!-- 「開始」 of 「アプリの設定」: what becomes of this device's settings and the server's is shown first. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -15,11 +14,10 @@
   import { ui } from '../../lib/ui.svelte';
   import SyncFiles from './SyncFiles.svelte';
 
-  /** The host's word for Android's access to all files, which is granted in the settings' first page. */
+  /** Must match the host's message (sync/host.rs) for Android's missing access to all files. */
   const NO_ACCESS = '権限が必要';
 
   let check = $state<AppSettingsCheck | null>(null);
-  /** Whose content is taken where the two differ. */
   let choice = $state<JoinChoice>('download');
   let starting = $state(false);
   let error = $state<string | null>(null);

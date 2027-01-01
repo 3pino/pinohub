@@ -34,7 +34,6 @@
 
   onMount(() => hub.start());
 
-  // Developer CLI bridge (desktop Windows/Linux only; no-op elsewhere).
   onMount(() => {
     if (isAndroid || !isTauri()) return;
     let active = true;
@@ -52,17 +51,15 @@
     };
   });
 
-  // The sync folders (the Sync tab and its number). Android: 11 or later (「すべてのファイルへのアクセス」)
+  // Android: 11 or later has 「すべてのファイルへのアクセス」
   const hasSync = $derived(isTauri() && (!isAndroid || (hub.status?.sdk ?? 0) >= 30));
   $effect(() => {
     if (hasSync) return untrack(() => sync.start());
   });
 
-  // The 3pino Works apps' updates: read as often as Pinohub's own (the Apps tab's badge)
+  // Read also while the Apps tab is closed, for its badge
   onMount(() => (isTauri() ? startCatalogWatch() : undefined));
 
-  // How installs ended that no screen was told about (before Pinohub started again for its own update, or with a PC's
-  // window closed meanwhile)
   onMount(() => {
     if (!isTauri()) return;
     const show = () => void catalog.showLeftResults();
@@ -95,8 +92,8 @@
     });
   });
 
-  // A PC: the same count on the taskbar and the tray icon (kept by Rust while the window is closed). Only once the
-  // latest versions are read: a new window's empty list would clear it.
+  // Rust keeps the count while the window is closed. Only once the latest versions are read: a new window's empty
+  // list would clear it.
   $effect(() => {
     if (isAndroid || !isTauri() || !catalog.checked) return;
     void native.setUpdateBadge(catalog.updates).catch(() => {});
@@ -109,7 +106,6 @@
     confirmLayer: { request: () => ui.shell.confirmReq, pushLayer: (close) => ui.pushLayer(close) },
   });
 
-  // Android: what was changed in the settings file (.3pino-works/pinohub/) is taken in when pinohub comes to the front.
   onMount(() => {
     if (!isAndroid) return;
     const take = () => {
@@ -120,10 +116,8 @@
     return () => document.removeEventListener('visibilitychange', take);
   });
 
-  // Android: the permissions the features in use need (the Settings tab's mark); a permission notice opens their rows.
   onMount(() => (isAndroid ? permissions.start(() => ui.showPermissions()) : undefined));
-  // Read again after what can change what is needed. A derived value: the status is read every few seconds, and only a
-  // change of these asks again
+  // A derived value: the status is read every few seconds, and only a change of these asks again
   const needs = $derived(
     [hub.status?.state, hub.status?.onboarded, settings.value?.startOnBoot, ui.tab, ui.onboarding].join(),
   );
@@ -132,13 +126,11 @@
     if (isAndroid) untrack(() => void permissions.refresh());
   });
 
-  // An app can hand over the server address it used to keep (`pinohub://setup`): ask when pinohub comes to the front.
   onMount(() => {
     if (!isAndroid) return;
     const check = () => {
       if (document.visibilityState !== 'visible') return;
       void native.pendingSetup().then((server) => server && ui.offerServer(server)).catch(() => {});
-      // Another app shared something to pinohub: the clips screen asks who it goes to
       void native
         .pendingShare()
         .then((shared) => {
@@ -152,8 +144,7 @@
     return () => document.removeEventListener('visibilitychange', check);
   });
 
-  // The notification "extra screen?" was tapped (an Android device's, or the toast of a PC): the dialog opens.
-  // The tap can come before this window exists, so it is also asked at the start.
+  // The tap on the extra screen's notification can come before this window exists, so it is also asked at the start.
   onMount(() => {
     if (!isTauri()) return;
     const ask = () => {
@@ -164,8 +155,7 @@
         .catch(() => {});
     };
     ask();
-    // Android: the screen comes to the front (or is in front already, and nothing changes: it is asked every second).
-    // A PC: Rust says so
+    // Android: asked every second, as a tap with the screen already in front changes nothing. A PC: Rust says so
     document.addEventListener('visibilitychange', ask);
     const timer = isAndroid ? setInterval(ask, 1000) : undefined;
     let unlisten: (() => void) | undefined;
@@ -182,7 +172,6 @@
     };
   });
 
-  // The first-run setup opens by itself once, while it has not been finished.
   $effect(() => {
     const s = hub.status;
     if (!s || s.onboarded || ui.onboardingOpened) return;
@@ -193,7 +182,6 @@
     });
   });
 
-  // A PC: the same, once, for a new install (an old one with the server set has nothing to do)
   onMount(() => {
     if (isAndroid || !isTauri() || ui.onboardingOpened) return;
     ui.onboardingOpened = true;
@@ -225,7 +213,6 @@
   const items = $derived<NavBarItem[]>([
     { id: 'home', label: 'Home', icon: House, alert: homeAlert },
     { id: 'clips', label: 'Clip', icon: ClipboardList },
-    // The number: conflicts, changes to confirm and folders which stopped
     ...(hasSync ? [{ id: 'sync', label: 'Sync', icon: FolderSync, badge: sync.view?.attention ?? null }] : []),
     { id: 'apps', label: 'Apps', icon: LayoutGrid, badge: catalog.checked ? catalog.updates : null },
     { id: 'settings', label: 'Settings', icon: Settings, alert: settingsAlert },

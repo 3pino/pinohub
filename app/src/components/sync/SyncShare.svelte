@@ -1,6 +1,4 @@
-<!-- Choosing where a new sync folder is on the share. Pressing a folder selects it and 「>」 opens it; with nothing
-     selected, a folder of the same name is made where one is. Sync folders are marked and not opened (they are not
-     nested). -->
+<!-- Sync folders are not nested: one is marked and not opened. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
@@ -18,7 +16,6 @@
   import { ui } from '../../lib/ui.svelte';
 
   const setup = sync.setup;
-  /** The name a new folder gets where one is. */
   const name = baseName(setup.path);
 
   let at = $state(parentPath(setup.path));

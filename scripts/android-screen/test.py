@@ -170,8 +170,6 @@ class Devices:
         self.say({"id": number, "command": "inject", "events": flat + [SYN, 0, 0]})
         time.sleep(0.02)
 
-    # The pen: near (hovering) at a place, down, moving, up, gone
-
     def near(self, x, y, tool=BTN_TOOL_PEN):
         self.frame(self.PEN, (ABS, ABS_X, x), (ABS, ABS_Y, y), (ABS, ABS_DISTANCE, 1), (KEY, tool, 1))
 
@@ -195,8 +193,6 @@ class Devices:
         self.lift()
         time.sleep(0.1)
         self.away(tool)
-
-    # A finger (or a hand that rests)
 
     def touch(self, slot, x, y):
         self.frame(self.FINGERS, (ABS, ABS_MT_SLOT, slot), (ABS, ABS_MT_TRACKING_ID, 100 + slot),

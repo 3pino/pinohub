@@ -9,8 +9,7 @@
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
 
-  // The tailnet login: the device name is only used when the device first joins, so it is asked here.
-  // A new name restarts the service; the login link of the new run is opened once it is there.
+  // The device name is only used when the device first joins, so it is asked here.
   let { authUrl, hostname, onclose }: { authUrl: string; hostname: string; onclose: () => void } = $props();
 
   // svelte-ignore state_referenced_locally

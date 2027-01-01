@@ -1,12 +1,10 @@
-/* 本体のスタイルの入り口。デザインは共有パッケージ @3pino/design-system（DESIGN.md）。
-   画面の枠（.shell）・設定の行は design-system、汎用クラス（.card・.pill など）は parts.css。
-   このファイルには、pinohub 本体だけのグローバルなスタイルを置く */
+/* pinohub だけのグローバルなスタイルを置く。共通のものは @3pino/design-system（DESIGN.md）。 */
 @import '@3pino/design-system';
-/* UI の文字は、長押し・ドラッグで選択させない（入力欄の中身と、`.selectable` を付けたものだけ選べる） */
+/* 選択させる文字には `.selectable` を付ける（入力欄の中身は、付けなくても選べる） */
 @import '@3pino/design-system/no-select.css';
 @import '@3pino/design-system/parts.css';
 
-/* アプリの色味（package.json の icons で 3pino/works の make-app-icons に渡す --hue と同じ値にする） */
+/* package.json の icons の --hue と同じ値にする */
 :root {
   --hue: 170;
 }
@@ -21,7 +19,7 @@
 .label-info .icon-btn {
   margin-block: -8px;
 }
-/* An info button at the upper right of a setting's name (the button is bigger than the icon: it must not make the row taller). */
+/* The button is bigger than its icon: it must not make the row taller. */
 .name-with-info {
   display: inline-flex;
   align-items: flex-start;

@@ -1,5 +1,4 @@
 // @vitest-environment jsdom
-// What the rows and the list's button of the アプリ screen show while 「すべて更新」 goes on.
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { flushSync, mount, unmount } from 'svelte';
 import Apps from './Apps.svelte';
@@ -7,27 +6,22 @@ import { catalog } from '../lib/catalog.svelte';
 import type { AppWork, BatchInstallResult, CatalogApp, InstallPhase, InstallResult } from '../lib/native';
 import { updater } from '../lib/updater.svelte';
 
-/** The device: what is installed on it, and how the installs under way are answered. */
 const device = vi.hoisted(() => ({
   android: false,
   installed: {} as Record<string, string>,
-  /** The Pinohub that is installed and not yet running (Linux). */
   pending: null as string | null,
-  /** The companion apps on the device, and the newer versions of theirs (only when there is one). */
+  /** `latest`: only a newer version. */
   companions: {} as Record<string, { installed: string; latest: string | null }>,
   shizuku: 'ready',
-  /** Reads of the list are not answered. */
   hold: false,
   states: {} as Record<string, InstallPhase>,
   done: [] as BatchInstallResult[],
   installs: new Map<string, (r: InstallResult) => void>(),
   batch: null as null | ((r: { results: BatchInstallResult[]; restarting?: boolean }) => void),
-  /** The work in progress an update would interrupt. */
   work: [] as AppWork[],
   confirm: vi.fn(async (_opts: { title: string; body: string; okLabel: string }) => true),
 }));
 
-/** The dependency rows' apps, as pinohub's status lists them. */
 const hubMock = vi.hoisted(() => ({
   apps: [] as { id: string; name: string; installed: boolean; version: string | null; icon: null }[],
   refresh: () => {},
@@ -115,7 +109,6 @@ const row = (name: string): HTMLElement => {
   if (!found) throw new Error(`no row: ${name}`);
   return found;
 };
-/** What the control of a row shows: its button (marked when it cannot be pressed) or its state. */
 const shows = (name: string): string => {
   flushSync();
   const control = row(name).querySelector('.setting-row-control')!;
@@ -124,18 +117,15 @@ const shows = (name: string): string => {
   return button.textContent!.trim() + (button.disabled ? '（押せない）' : '');
 };
 const rows = () => ({ Disnans: shows('Disnans'), Fixplor: shows('Fixplor'), Pinohub: shows('Pinohub') });
-/** The lines under a row's name. */
 const lines = (name: string) => [...row(name).querySelectorAll('.setting-row-description')].map((e) => e.textContent!.trim());
 const listButton = () => [...document.querySelectorAll('button')].find((b) => b.textContent!.includes('すべて更新'));
 
-/** The screen with the latest versions read: every app has an update. */
 async function open(): Promise<void> {
   page = mount(Apps, { target: document.body });
   flushSync();
   await vi.waitFor(() => expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '更新' }));
 }
 
-/** An install on Android ends: the device has the new version, unless it failed. */
 function end(id: string, result: InstallResult): void {
   if (result.ok) device.installed[id] = result.version;
   device.installs.get(id)!(result);
@@ -158,7 +148,7 @@ describe('「すべて更新」 on Android', () => {
     await updateAll();
     end('disnans', { ok: true, version: '1.1.0' });
     end('fixplor', { ok: true, version: '1.2.0' });
-    // Pinohub's turn. Android ends the app when its new version goes in: nothing is read after this
+    // Android ends the app when its new version goes in: nothing is read after this
     await vi.waitFor(() => expect(device.installs.has('pinohub')).toBe(true));
     expect(rows()).toEqual({ Disnans: '開く', Fixplor: '開く', Pinohub: 'ダウンロード中' });
     expect(lines('Disnans')).toEqual(['v1.1.0']);
@@ -273,7 +263,7 @@ describe('「すべて更新」 on a PC', () => {
     expect(shows('Fixplor')).toBe('インストール中');
     expect(shows('Pinohub')).toBe('待機中');
 
-    // Failed: said at once. Its 更新 waits for the batch that still has Pinohub
+    // Its 更新 waits for the batch, which still has Pinohub
     device.states = { pinohub: 'waiting' };
     device.done = [...device.done, { id: 'fixplor', ok: false, code: 'install_failed', message: 'x' }];
     await vi.waitFor(() => expect(shows('Fixplor')).toBe('更新（押せない）'));
@@ -292,7 +282,6 @@ describe('「すべて更新」 on a PC', () => {
     expect(listButton()!.textContent).toContain('すべて更新（2）');
     expect(catalog.updates).toBe(2);
 
-    // A release newer than the installed one is offered
     device.pending = '0.3.5';
     await catalog.loadApps(true);
     expect(shows('Pinohub')).toBe('更新');
@@ -370,7 +359,7 @@ describe('while Pinohub updates from the settings screen', () => {
     expect(rows()).toEqual(held);
     expect(listButton()!.disabled).toBe(true);
 
-    // dpkg is over and only the restart waits
+    // dpkg is over: only the restart waits
     device.pending = '0.4.0';
     await catalog.loadApps(false);
     expect(rows()).toEqual({ Disnans: '更新', Fixplor: '更新', Pinohub: '待機中' });

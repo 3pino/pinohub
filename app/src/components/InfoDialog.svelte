@@ -8,7 +8,6 @@
   import { ui } from '../lib/ui.svelte';
   import OpenAppButton from './OpenAppButton.svelte';
 
-  // Where a setting comes from, with a button to the app where it is set.
   let { title, app, onclose, children }: { title: string; app: CompanionApp['id']; onclose: () => void; children: Snippet } = $props();
 
   const companion = $derived(hub.apps.find((a) => a.id === app));

@@ -1,4 +1,3 @@
-// Small pure helpers for the status screen.
 import type {
   CheckItem,
   CheckLevel,
@@ -13,7 +12,6 @@ import type {
   TunnelStatus,
 } from './native';
 
-/** One line that sums up the setup check. */
 export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error'; text: string } {
   const bad = items.filter((i) => i.level === 'bad').length;
   const warn = items.filter((i) => i.level === 'warn').length;
@@ -23,15 +21,13 @@ export function checkSummary(items: CheckItem[]): { kind: 'ok' | 'warn' | 'error
 }
 
 /**
- * The connection test's result as its row says it: what was checked and 成功, or what failed. Never 成功 alone: the
- * test does not cover every way an app can lose the connection (the core stopped, the tailnet).
+ * Never 成功 alone: the test does not cover every way an app can lose the connection (the core stopped, the tailnet).
  */
 export function connectionSummary(result: ConnectionResult): string {
   if (result.ok) return `${result.checked.join('・')}: 成功`;
   return result.failed.length ? `失敗: ${result.failed.join('、')}` : '失敗';
 }
 
-/** Problems first, then warnings, then what is fine (stable within a level). */
 export function sortChecks(items: CheckItem[]): CheckItem[] {
   const rank = { bad: 0, warn: 1, ok: 2 } as const;
   return items.map((item, i) => ({ item, i })).sort((a, b) => rank[a.item.level] - rank[b.item.level] || a.i - b.i).map((x) => x.item);
@@ -44,12 +40,11 @@ export const SERVICE_LABEL: Record<ServiceState, string> = {
   stopping: '停止処理中',
 };
 
-/** The service line: still "starting" while the setup settles after a start. */
+/** Still "starting" while the setup settles after a start. */
 export function serviceLabel(s: Pick<HubStatus, 'state' | 'settling'>): string {
   return s.state === 'running' && s.settling ? SERVICE_LABEL.starting : SERVICE_LABEL[s.state];
 }
 
-/** The worst level of the checks while the service runs (the icon left of its state); null while starting. */
 export function serviceLevel(s: Pick<HubStatus, 'state' | 'settling' | 'checks'>): CheckLevel | null {
   if (s.state !== 'running' || s.settling) return null;
   if (s.checks.some((c) => c.level === 'bad')) return 'bad';
@@ -57,7 +52,6 @@ export function serviceLevel(s: Pick<HubStatus, 'state' | 'settling' | 'checks'>
   return 'ok';
 }
 
-/** The way the traffic takes, under the service state. */
 export interface RouteGroup {
   name: string;
   steps: string[];
@@ -72,44 +66,37 @@ export function routeGroups(r: Routing): RouteGroup[] {
   ];
 }
 
-/** Checks.kt's item when AdGuard's traffic arrives at pinohub. */
+/** Must match the item's name in Checks.kt. */
 export const ADGUARD_ARRIVES = 'AdGuard の通信が Pinohub を経由しています';
 
-/**
- * AdGuard is set up and working with pinohub: its traffic arrives and nothing about AdGuard
- * itself is wrong (AdGuard VPN's own problems do not count).
- */
+/** AdGuard VPN's own problems do not count. */
 export function adguardWorking(s: Pick<HubStatus, 'state' | 'routing' | 'checks'> | null): boolean {
   if (!s || s.state !== 'running' || !s.routing.adguard) return false;
   const bad = s.checks.some((c) => c.level === 'bad' && !c.what.startsWith('AdGuard VPN'));
   return !bad && s.checks.some((c) => c.level === 'ok' && c.what === ADGUARD_ARRIVES);
 }
 
-/** The state of the connection to 3pino Works Server. */
 export function serverLabel(s: Pick<ServerStatus, 'state' | 'error'>, serviceRunning: boolean): string {
   if (s.state === 'connected') return '接続済み';
   if (s.state === 'connecting') return s.error ? '再接続中' : '接続中';
   return serviceRunning ? '未接続' : 'Pinohub が停止中です';
 }
 
-/** What to say about a server found on the tailnet; empty for one that can be used. */
+/** Empty for a server which can be used. */
 export function foundNote(kind: FoundServer['kind']): string {
   if (kind === 'old') return 'サーバーの更新が必要です';
   if (kind === 'down') return '動作に問題があります';
   return '';
 }
 
-/** The line after a search that found nothing usable. */
 export function searchNothing(result: FoundServers): string {
   if (result.checked === 0) return 'オンラインのデバイスがありません';
   if (result.found.length === 0) return `${result.checked} 台に問い合わせましたが、サーバーは見つかりませんでした`;
   return '使えるサーバーはありません';
 }
 
-/** The tailnet is still starting (its line says 起動中): the row then has the loader. */
 export const tailnetStarting = (ts: TailscaleStatus | null) => !ts || (!ts.error && !ts.state);
 
-/** The tailnet line under the service state. */
 export function tailnetLabel(ts: TailscaleStatus | null): string {
   if (!ts) return '';
   if (ts.error) return `状態を取得できません（${ts.error}）`;
@@ -120,7 +107,6 @@ export function tailnetLabel(ts: TailscaleStatus | null): string {
   return ts.stateText || ts.state;
 }
 
-/** A PC: the tailnet core's line (what the user reads under "tailnet"). */
 export function pcTunnelLabel(t: TunnelStatus | null): string {
   if (!t) return '';
   switch (t.state) {
@@ -143,10 +129,10 @@ export function pcTunnelLabel(t: TunnelStatus | null): string {
   }
 }
 
-/** Why other applications cannot use the tailnet of a PC, and whether administrator rights would change it. */
 export interface PcTunProblem {
   name: string;
   detail: string;
+  /** Administrator rights would change it. */
   approve: boolean;
 }
 
@@ -163,7 +149,6 @@ export function pcTunProblem(t: TunnelStatus | null): PcTunProblem | null {
   }
 }
 
-/** Parses a port typed by the user; null when it is not a whole number in range. */
 export function parsePort(text: string, min = 1): number | null {
   if (!/^\d{1,5}$/.test(text.trim())) return null;
   const n = Number(text.trim());

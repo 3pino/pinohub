@@ -12,10 +12,9 @@
   import { isAndroid, native, type ConnectionResult, type DisplayStatus } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
 
-  // 診断ログ: the shared page, plus Android's two checks of the connection and a Windows PC's diagnosis of the extra
-  // screen's delay. Each is a button of its own (they can take long, and the report must not wait for them); the report
-  // has their last results. One check of the connection runs at a time: the page does not rebuild the report while it
-  // is building it, so a second result would be left out.
+  // Each check is a button of its own: they can take long, and the report must not wait for them. One check of the
+  // connection runs at a time: the page does not rebuild the report while it is building it, so a second result would
+  // be left out.
   let { onback }: { onback: () => void } = $props();
 
   let page = $state<{ refresh: () => Promise<void> }>();
@@ -31,7 +30,6 @@
     busy(true);
     try {
       await work();
-      // The report shown (and sent) has the new result
       await page?.refresh();
     } catch (e) {
       ui.toast(errorText(e), 'error');
@@ -69,7 +67,6 @@
       const now = await native.displayStatus();
       const ended = diagnosing && !goes(now.diagnosis);
       display = now;
-      // The report shown (and sent) has what was found
       if (ended) await page?.refresh();
     } catch {
       // The next read tries again

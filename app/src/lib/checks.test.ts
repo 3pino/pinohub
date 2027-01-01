@@ -151,7 +151,7 @@ describe('pcTunnelLabel', () => {
   });
   it('says why other applications cannot connect, with a button only when it helps', () => {
     expect(pcTunProblem(null)).toBeNull();
-    // Nothing to say: working, the Tailscale app carries them, not decided yet
+    // off: the Tailscale app carries them. '': not decided yet
     for (const tun of ['on', 'off', ''] as const) expect(pcTunProblem(tunnel({ tun }))).toBeNull();
     expect(pcTunProblem(tunnel({ tun: 'setup' }))).toEqual({
       name: '管理者権限が必要',

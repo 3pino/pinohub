@@ -1,22 +1,19 @@
-// Pure helpers for the apps screen.
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import type { CatalogApp, InstallNotice, InstallPhase, ShizukuState } from './native';
 import { WORKS_APPS } from './worksApps';
 
 export type AppAction = 'install' | 'update' | 'none';
 
-/** A 3pino Works app's icon: the `--hue` of its make-app-icons and its line art (inside the 24-unit `<svg>`). */
+/** `hue`: make-app-icons' `--hue`. `art`: inside a 24-unit `<svg>`. */
 export interface WorksLogo {
   hue: number;
   art: string;
 }
 
-/** The logos of the 3pino Works apps (3pino/works apps.json, the same line art as each app's icon.svg). */
 export const WORKS_LOGOS: Record<string, WorksLogo> = Object.fromEntries(
   Object.entries(WORKS_APPS).map(([id, a]) => [id, { hue: a.hue, art: a.art }]),
 );
 
-/** A pre-release (`0.2.0-beta.1`): shown as a beta. */
 export const isPrerelease = (v: string | null | undefined): boolean => !!v && v.replace(/^v/, '').split('+', 1)[0].includes('-');
 
 /**
@@ -34,9 +31,8 @@ function isHigher(latest: string, installed: string): boolean {
   return false;
 }
 
-/** What the button of an app does: install it, update it, or nothing (up to date or unknown). */
 export function appAction(app: CatalogApp): AppAction {
-  // A companion app is only updated here; its row installs it in the setup's way
+  // A companion app is not installed from here: it needs the setup's way
   if (app.companion) return app.installed && app.latest && isHigher(app.latest, app.installed) ? 'update' : 'none';
   if (!app.installed) return app.latest ? 'install' : 'none';
   if (!app.latest) return 'none';
@@ -47,11 +43,10 @@ export function appAction(app: CatalogApp): AppAction {
 export interface AppUpdateResult {
   ok: boolean;
   text: string;
-  /** Installed, but something is left to the user (shown as a warning). */
+  /** Installed, but something is left to the user. */
   warn?: boolean;
 }
 
-/** What is left to the user after an install. */
 export const INSTALL_NOTICE_TEXT: Record<InstallNotice, string> = {
   restartFcitx5: 'fcitx5 の再起動が必要',
 };
@@ -82,7 +77,6 @@ export function keepLatest(next: CatalogApp[], prev: CatalogApp[]): CatalogApp[]
   });
 }
 
-/** The list with one app's installed version replaced: what an install has just put on the device. */
 export function withInstalled(apps: CatalogApp[], id: string, version: string): CatalogApp[] {
   return apps.map((a) => (a.id === id ? { ...a, installed: version } : a));
 }
@@ -92,7 +86,7 @@ export function cleanPassword(s: string): string {
   return s.trim().replace(/^password\s*[:：]\s*/i, '');
 }
 
-/** The screen's words for Installer.Failure's codes (Installer.kt). */
+/** `code`: Installer.Failure's (Installer.kt). */
 export function installErrorText(code: string, message: string): string {
   if (code.startsWith('shizuku_')) return SHIZUKU_TEXT[code.slice('shizuku_'.length) as ShizukuState] ?? 'Shizuku を利用できません';
   switch (code) {
@@ -114,8 +108,8 @@ export function installErrorText(code: string, message: string): string {
 }
 
 /**
- * The Shizuku apps the screens offer (any one of them is enough). Only these two are offered; any app that answers
- * Shizuku's API (Shizuku+, Porter's compatibility app) is still found and used (ShizukuShell.state).
+ * Only these are offered, but any app which answers Shizuku's API (Shizuku+, Porter's compatibility app) is found and
+ * used (ShizukuShell.state).
  */
 export const SHIZUKU_SOURCES: { name: string; url: string; note: string }[] = [
   { name: 'Shizuku', url: 'https://github.com/RikkaApps/Shizuku/releases', note: '本家' },

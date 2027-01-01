@@ -1,8 +1,5 @@
-# Builds the core with the patches in core/patches/** (core/build.sh):
-#   aar     Android: sing-box-lx's libbox.aar
-#   desktop a PC: sing-box itself (linux/amd64 and windows/amd64), which the app runs as a child process
-# Both are uploaded as artifacts; a tag `core-*` also publishes them as one release, which core/core.release can
-# then name for the app builds (scripts/fetch-core.sh).
+# A tag `core-*` publishes the builds as one release, which core/core.release can then name for the app builds
+# (scripts/fetch-core.sh).
 name: Core (libbox.aar and the desktop binaries)
 
 on:
@@ -89,8 +86,8 @@ jobs:
       - name: Build the desktop binaries
         run: core/build.sh desktop
 
-      # The linux binary runs here: it must start, know the `api` command the app asks the tailnet's state with, and
-      # accept the config the app makes (core/desktop-sample.json; the app's own test keeps it equal to the code)
+      # `api`: the command the app asks the tailnet's state with. The app's own test keeps core/desktop-sample.json
+      # equal to the config the app makes.
       - name: Check the linux binary
         run: |
           core=core/out/pinohub-core-x86_64-unknown-linux-gnu

@@ -1,5 +1,5 @@
 <script lang="ts">
-  // A bar from 0 to 100 percent, with the text it stands for (read out by screen readers).
+  // `percent`: 0 to 100. `label`: read out by screen readers.
   let { percent, label }: { percent: number; label: string } = $props();
 
   const value = $derived(Math.max(0, Math.min(100, Math.round(percent))));

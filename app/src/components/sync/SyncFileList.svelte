@@ -1,4 +1,3 @@
-<!-- The files of a folder, the last changed first; each leads to its versions. -->
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';
@@ -15,7 +14,7 @@
 
   let files = $state<ListedFile[] | null>(null);
   let error = $state<string | null>(null);
-  /** How many are listed; every file can be reached. */
+  /** Listed in steps: every file can be reached. */
   const STEP = 200;
   let shown = $state(STEP);
 

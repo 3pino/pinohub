@@ -1,4 +1,3 @@
-<!-- The files a change is about: asked for when opened, listed in steps. -->
 <script lang="ts">
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
@@ -21,7 +20,7 @@
     try {
       files = await load();
     } catch (e) {
-      // Asked again when it is opened again
+      // After an error, opening it again asks again
       asked = false;
       error = errorText(e);
     }

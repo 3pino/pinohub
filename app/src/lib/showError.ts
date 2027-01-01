@@ -2,7 +2,7 @@ import { errorText, isVpnProblem } from './errors';
 import { native } from './native';
 import { ui } from './ui.svelte';
 
-/** Shows an error as a toast; a VPN problem (no consent, another app's always-on VPN) gets a button to Android's VPN settings. */
+/** A VPN problem is no consent, or another app's always-on VPN. */
 export function showError(e: unknown): void {
   const text = errorText(e);
   if (!isVpnProblem(text)) {

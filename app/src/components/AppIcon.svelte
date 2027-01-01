@@ -2,9 +2,8 @@
   import Package from '@lucide/svelte/icons/package';
   import type { WorksLogo } from '../lib/apps';
 
-  // An app's launcher icon (PNG, base64). When the app is not installed: a 3pino Works app is drawn
-  // the way works' make-app-icons draws it (line art on a rounded square, colored by the app's hue);
-  // any other app gets a package glyph.
+  // A 3pino Works app which is not installed is drawn as works' make-app-icons draws its icon: line art on a rounded
+  // square in the app's hue.
   let { icon, logo = null }: { icon: string | null | undefined; logo?: WorksLogo | null } = $props();
 </script>
 

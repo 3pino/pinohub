@@ -51,7 +51,6 @@ describe('a folder row', () => {
     expect(rowStatus(folder({ state: 'local_missing', conflicts: 2 })).text).toBe('フォルダが見つかりません');
     expect(rowStatus(folder({ state: 'syncing', transferred: 128 })).text).toBe('同期中 128 件');
     expect(rowStatus(folder({ state: 'offline' }))).toEqual({ text: '接続できません', tone: 'muted' });
-    // Android
     expect(rowStatus(folder({ state: 'no_access' }))).toEqual({ text: '権限が必要', tone: 'warn' });
     expect(rowStatus(folder({ state: 'waiting' }))).toEqual({ text: 'Wi-Fi 接続待ち', tone: 'muted' });
     // What runs and is to be waited for comes before the rest
@@ -174,7 +173,6 @@ describe('what is not synchronised', () => {
   it('names its conditions, and finds the names of no device', () => {
     expect(['', 'this', 'android', 'not @desk'].map(conditionLabel)).toEqual(['すべて', 'このデバイス', 'Android', 'not @desk']);
     expect(missingNames(['Desk', 'phone', 'pinohub-desk'], ['desk'])).toEqual(['phone']);
-    // not connected: nothing is said to be missing
     expect(missingNames(['phone'], null)).toEqual([]);
   });
 
@@ -208,7 +206,6 @@ describe('what is not synchronised', () => {
       ['b', 0],
       ['c.md', 0],
     ]);
-    // one which was closed: what was read of it is not shown
     expect(shown([])).toEqual([
       ['a', 0],
       ['b', 0],

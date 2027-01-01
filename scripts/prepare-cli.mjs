@@ -61,8 +61,6 @@ export function builtCliName(triple) {
 }
 
 /**
- * The cargo arguments which build the CLI.
- *
  * On Windows (MSVC) the CLI links the C runtime statically, so that it starts on a Windows without the Visual C++
  * runtime. Given to this build only: in a .cargo/config.toml it could reach the app's own build too. cargo ignores it
  * when RUSTFLAGS is set, so release.yml checks what the built CLI imports.

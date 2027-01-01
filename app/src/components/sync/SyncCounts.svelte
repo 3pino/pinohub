@@ -1,4 +1,3 @@
-<!-- How many files an entry of the history added, changed, deleted and moved. -->
 <script lang="ts">
   import type { ChangeCounts } from '../../lib/sync';
 

@@ -112,7 +112,6 @@ const serverFolder = (over: Partial<ServerFolder> = {}): ServerFolder => ({
   ...over,
 });
 
-/** A new folder of the share and an empty one of this device. */
 const nothing: SyncCheck = {
   exists: false,
   localFiles: 0,
@@ -133,7 +132,6 @@ const nothing: SyncCheck = {
   policy: null,
 };
 
-/** What 「開始」 of 「アプリの設定」 would do. */
 const checked = (over: Partial<AppSettingsCheck> = {}): AppSettingsCheck => ({
   exists: false,
   upload: 0,
@@ -151,7 +149,6 @@ const excludeLists = (over: Partial<ExcludeLists> = {}): ExcludeLists => ({
   ...over,
 });
 
-/** A tree of one file. */
 const tree = (row: Partial<ExcludeRow> = {}, over: Partial<ExcludeTree> = {}): ExcludeTree => ({
   levels: [
     {
@@ -208,7 +205,6 @@ const press = (name: string, within?: string) => {
   button(name, within).click();
   flushSync();
 };
-/** Opens a folder of the list. */
 const card = (name: string) => {
   const found = [...document.querySelectorAll<HTMLButtonElement>('.sync-card .main')].find(
     (b) => b.querySelector('.name')!.textContent === name,
@@ -260,7 +256,6 @@ describe('the sync screen', () => {
     const chips = [...document.querySelector('.sync-card')!.querySelectorAll('.device')].map((d) =>
       d.textContent!.replace(/\s+/g, ' ').trim(),
     );
-    // this device first
     expect(chips).toEqual(['NucBox', 'MINI-S', 'Pixel 8 3 日前']);
     expect(document.querySelectorAll('.sync-card')[1]!.textContent).toContain('ダウンロード');
   });
@@ -315,7 +310,7 @@ describe('the sync screen', () => {
     await vi.waitFor(() => expect(native.syncRevert).toHaveBeenCalledWith('f', 't2'));
     await vi.waitFor(() => expect(button('元に戻す').disabled).toBe(false));
     expect(told).not.toHaveBeenCalled();
-    // 「反映」 is made by the cycle which follows: nothing is said to be done
+    // 「反映」 is made by the cycle which follows
     press('反映');
     await vi.waitFor(() => expect(native.syncApprove).toHaveBeenCalledWith('f', 't2'));
     await vi.waitFor(() => expect(button('反映').disabled).toBe(false));
@@ -595,7 +590,6 @@ describe('the sync screen', () => {
     press('競合 1 件');
     await vi.waitFor(() => expect(text()).toContain('両方を残す'));
     flushSync();
-    // One conflict: no list in between, and this device's version is on the left
     expect(ui.syncPages.map((p) => p.name)).toEqual(['folder', 'conflict']);
     expect([...document.querySelectorAll('.version header b')].map((b) => b.textContent)).toEqual(['NucBox', 'MINI-S']);
     expect(document.querySelectorAll('.version pre span.diff')).toHaveLength(2);
@@ -661,7 +655,6 @@ describe('the apps’ settings', () => {
       outdated: [],
       ...over,
     });
-  /** The page of 「開始」, from the list. */
   async function startPage(): Promise<void> {
     await open();
     await vi.waitFor(() => expect(button('開始', '.app-settings').disabled).toBe(false));
@@ -891,7 +884,6 @@ describe('a new folder', () => {
     press('work を開く');
     await vi.waitFor(() => expect(text()).toContain('docs'));
     flushSync();
-    // A sync folder is marked and not opened
     expect(text()).toContain('同期フォルダ');
     expect(document.querySelector('[aria-label="vault を開く"]')).toBeNull();
     // Nothing selected: the same name, here
@@ -940,7 +932,6 @@ describe('a new folder', () => {
     );
   });
 
-  /** The screen of what the folder of this device does not synchronise. */
   async function excludePage(row: RegExp = /対象外/) {
     view = { attention: 0, unreadable: false, folders: [folder()] };
     ui.syncPages = [{ name: 'folder', id: 'f' }];
@@ -964,7 +955,6 @@ describe('a new folder', () => {
     vi.mocked(native.syncExcluded).mockResolvedValue({ files: 13, names: ['phone'] });
     vi.mocked(native.syncExcludes).mockResolvedValue(excludeLists({ defaults: ['.git/'] }));
     vi.mocked(native.syncTree).mockResolvedValue(tree());
-    // the folder's screen counts, and says which name is of no device
     await excludePage(/対象外 ?tailnet に無いデバイス名: phone ?13 件/);
     press('指定');
     await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp'));
@@ -985,7 +975,6 @@ describe('a new folder', () => {
     vi.mocked(native.syncSetExcludes).mockRejectedValueOnce('他のデバイスで指定が変わりました');
     press('保存');
     await vi.waitFor(() => expect(native.syncSetExcludes).toHaveBeenLastCalledWith('f', ['.git/'], ['*.tmp']));
-    // what the folder has now is shown again
     await vi.waitFor(() => expect(lines('対象外の指定').value).toBe('*.tmp'));
   });
 
@@ -1025,7 +1014,7 @@ describe('a new folder', () => {
 });
 
 describe('a folder of another device', () => {
-  // On Android, the download screen keeps the sync's process as the screen of a new folder does
+  // On Android, leaving it lets the sync's process go
   it('tells that the download screen was left', async () => {
     server.folders = [serverFolder({ devices: [device({ id: 'x', name: 'MINI-S' })] })];
     vi.mocked(native.syncDefaultFolder).mockResolvedValue(null);

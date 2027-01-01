@@ -9,8 +9,7 @@
   import { openExternal } from '../lib/open';
   import { ui } from '../lib/ui.svelte';
 
-  // A PC's tailnet login. The device name is asked here: it is the name the PC gets when it first joins. A new name
-  // makes the connection start again; the login link of the new run is opened once it is there.
+  // The device name is asked here: it is the name the PC gets when it first joins.
   let { authUrl, hostname, onclose }: { authUrl: string; hostname: string; onclose: () => void } = $props();
 
   // svelte-ignore state_referenced_locally
@@ -32,8 +31,7 @@
     try {
       const elevated = hub.pcTunnel?.tun === 'on' || hub.pcTunnel?.tun === 'outdated';
       await native.setTunnelOptions({ ...(await native.tunnelOptions()), hostname: wanted });
-      // Windows: the name is part of the administrator's setup. Before the rights are given, the first-run setup and
-      // the home screen ask for them.
+      // Windows: the name is part of the administrator's setup. Not asked for here before the rights were given
       if (elevated && !isLinuxDesktop()) await native.tunnelSetup();
       // Wait for the connection with the saved name, even if the core reuses the login URL.
       for (let i = 0; i < 40 && !closed; i++) {

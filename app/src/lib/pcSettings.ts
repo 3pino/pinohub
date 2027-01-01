@@ -5,7 +5,7 @@ import { isAndroid } from './native';
 /** Matches `SETTINGS_EVENT` (src-tauri/src/data/watch.rs). */
 const SETTINGS_EVENT = 'pinohub://settings';
 
-/** Calls `handler` after each change of the file with what is wrong with it (null: nothing). Returns the stopper. */
+/** `problem`: what is wrong with the file (null: nothing). */
 export function onPcSettingsChanged(handler: (problem: string | null) => void): () => void {
   if (isAndroid || !isTauri()) return () => {};
   let active = true;

@@ -28,7 +28,6 @@ work="$here/work"
 out="$here/out"
 mkdir -p "$work" "$out"
 
-# --- sagernet/tailscale at the pinned commit + our patches -------------------
 ts="$work/tailscale"
 if [ ! -d "$ts/.git" ]; then
   git clone --quiet "$SAGERNET_TS_REPO" "$ts"
@@ -42,7 +41,6 @@ for p in "$here"/patches/tailscale/*.patch; do
   git -C "$ts" apply --index "$p"
 done
 
-# --- sing-box-lx at the pinned tag + our patches -----------------------------
 sb="$work/sing-box-lx"
 if [ ! -d "$sb/.git" ]; then
   git clone --quiet "$SING_BOX_LX_REPO" "$sb"
@@ -59,10 +57,8 @@ for p in "$here"/patches/sing-box-lx/*.patch; do
   git -C "$sb" apply --index "$p"
 done
 
-# Point the sagernet/tailscale module at our patched checkout.
 (cd "$sb" && go mod edit -replace "github.com/sagernet/tailscale=$ts")
 
-# --- sagernet/sing (the version sing-box-lx requires) + our patches ----------
 # Taken from the module cache, so the version always follows sing-box-lx's go.mod.
 sing="$work/sing"
 sing_dir="$(cd "$sb" && go mod download -json github.com/sagernet/sing | sed -n 's/^\s*"Dir": "\(.*\)",$/\1/p')"
@@ -85,7 +81,6 @@ if [ "$target" = android ]; then
     commit --allow-empty --quiet -am "pinohub: patched core" || true
   git -C "$sb" tag -f "$SING_BOX_LX_TAG-pinohub" >/dev/null
 
-  # --- build libbox.aar (arm64 only) -----------------------------------------
   (
     cd "$sb"
     make lib_install
@@ -98,7 +93,6 @@ if [ "$target" = android ]; then
   exit 0
 fi
 
-# --- build the desktop binaries ----------------------------------------------
 # The tags are the ones the app needs: the tailscale endpoint (gvisor for its userspace network stack), the mixed
 # inbound's proxy, QUIC and uTLS for the connections the endpoint makes, and `with_lx_command`, which the `api`
 # service and `sing-box api tailscale status` (how the app reads the tailnet's state) need. What a PC does not

@@ -1,5 +1,3 @@
-// Android: the permissions the features in use need, and those missing. The core also tells them with notices while
-// the screen is away (development/permissions.md).
 import type { NamedSetting } from '@3pino/app-kit-web/android';
 import { onForeground } from '@3pino/app-kit-web/core/foreground';
 import { native } from './native';
@@ -21,7 +19,7 @@ class Permissions {
     }
   }
 
-  /** Reads now and whenever the screen comes to the front. `onopen`: a permission notice opened it. */
+  /** `onopen`: called when a permission notice opened the screen. */
   start(onopen: () => void): () => void {
     const read = () => {
       if (document.visibilityState !== 'visible') return;
