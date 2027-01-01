@@ -58,7 +58,7 @@ object CopyRules {
     /** Fingerprint of a content URI clip. */
     fun uriSignature(uri: String): String = "uri:$uri"
 
-    /** Fingerprint for a captured clip matching the existing send priority (non-blank text before URI). */
+    /** Fingerprint for a captured clip matching the send priority (non-blank text before URI). */
     fun clipSignature(text: String?, uri: String?): String? = when {
         !text.isNullOrBlank() -> textSignature(text)
         !uri.isNullOrEmpty() -> uriSignature(uri)
