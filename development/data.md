@@ -40,12 +40,37 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 2. `<設定のフォルダ>/pinohub/config.json` を分け、`tunnel/tailscale/`（ログを除く）とともに写す。すべて置けたときのみ、`app/local/migration-state.json` に記録する。
 3. 失敗したら、その回は今までの場所で動く。次の起動でもう一度行う。
 
-旧 `config.json` と `tunnel/` は消さない。壊れた `config.json` は移行せず、上書きもしない。ダウンロード、ツール、ログは写さず、新しい場所に作り直す。
+移行した起動では、旧 `config.json` と `tunnel/` を変えない。壊れた `config.json` は移行せず、上書きもしない。ダウンロード、ツール、ログは写さず、新しい場所に作り直す。
+
+### 古い場所の削除
+
+移行の次の起動から、古い場所のファイルを削除する。ゴミ箱は使わず、画面には何も出さない。条件は tauri-kit の `app_paths::old`、対象は `data/cleanup.rs`。
+
+| 場所 | 削除するもの |
+| --- | --- |
+| `<設定のフォルダ>/pinohub/` | `config.json`、`config.json.tmp`、`logs/` |
+| `<設定のフォルダ>/pinohub/tunnel/` | `config.json`、`tailscale/`、`core.pid`、コアのログ |
+| `<キャッシュ>/pinohub/` | `downloads/` |
+| `<ローカルデータ>/pinohub/display/` | `adb/`、`ffmpeg/`、その zip と展開の途中のフォルダ、ログ |
+| `<設定のフォルダ>/dev.pinohub.app/` | `.window-state.json` |
+
+- 表のもののみを削除する。空になったフォルダも削除する。`Taildrop/` は空の場合のみ。
+- Windows の `%LOCALAPPDATA%\pinohub\` はインストール先なので残る。
+- 次の場合は何も削除しない。
+  - 移行の記録がない、またはこの起動で移した。
+  - 古いノードの状態を取り込めない。
+  - `THREEPINO_WORKS_HOME` か `PINOHUB_CONFIG_DIR` がある。
+- ホームフォルダの外のファイルと、リンクやジャンクションの先は削除しない。
+- `config.json` と `tunnel/config.json` は、`settings.jsonc` が読めない場合と、`config.json` の認証キーか `device_id` が新しい方にない場合は残す。
+- `tunnel/tailscale/` は、古い方にログインがあるのに新しい方にない場合は残す。
+- 削除を始めるときに `app/local/old-places.json` を書き、その後は古い場所の内容を取り込まない。
+- 削除できなかったものは次の起動で削除する。件数は診断ログに残る。
 
 ### 旧版との併用
 
 - 旧版は、旧 `config.json` と `tunnel/` のみを読み書きする。新版は、移行のあと旧 `config.json` に書かない。
-- 旧版に戻して使ったあと、新版を起動すると、ノードの状態のみを取り込む（旧版でログインし直したとき）。旧版で変えた設定は取り込まない。
+- 旧版に戻してログインし直したあと、新版を起動すると、ノードの状態のみを取り込む。旧版で変えた設定は取り込まない。古い場所の削除を始めた後は、状態も取り込まない。
+- 移行の前の版は、削除の後は初期状態で起動する。サインイン、設定、tailnet のログインがやり直しになる。
 - コアの PID は `app/local/core.pid` に書く。
 
 ## Android
@@ -88,11 +113,20 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 2. 写しから、`secrets/tunnel-auth.json`・`local/device.json`・`settings.jsonc` の順に書く。
 3. `local/state.json` と `local/migration-state.json` を書く。
 
-途中で失敗した回は、`files/tunnel/` のまま動き、次にコアのプロセスが始まるときにもう一度行う。旧 `files/tunnel/` と、`SharedPreferences` の秘密でない値は消さない。ログとクラッシュの記録は写さない。
+途中で失敗した回は、`files/tunnel/` のまま動き、次にコアのプロセスが始まるときにもう一度行う。`SharedPreferences` の秘密でない値は消さない。ログとクラッシュの記録は写さない。
 
 `pinohub-tunnel` にある秘密の値は、コアのプロセスの開始時に `pinohub-secrets` へ移し、`pinohub-tunnel` からは消す。旧版に戻して書かれた値も同じ。空の値は、移してある値を消さない（移行の後はファイルの値を使う）。
 
-旧版に戻してログインし直したときは、次の開始時にノードの状態を取り込む。旧フォルダのログイン（`tailscaled.state` の `profile-` の項目）が前回と違い、使用中の状態より新しい場合のみです。
+旧版に戻してログインし直したときは、次の開始時にノードの状態を取り込む。旧フォルダのログイン（`tailscaled.state` の `profile-` の項目）が前回と違い、使用中の状態より新しい場合のみです。古いフォルダの削除を始めた後は取り込まない。
+
+### 古いフォルダの削除
+
+移行の次にコアのプロセスが始まるときから、`files/tunnel/` のファイルを削除する（`data/OldFiles.kt`）。
+
+- 削除するもの: ノードの状態、コアに渡した設定、ログ、クラッシュの記録、libbox の作業ファイル。空になった `files/tunnel/` も削除する。
+- 移行の記録が読めない、この開始で移した、古いノードの状態を取り込めない場合は何も削除しない。リンクの先は削除しない。
+- コアに渡した設定は `settings.jsonc` と `secrets/tunnel-auth.json` が読める場合のみ、ノードの状態は古い方のログインが新しい方にもある場合のみ削除する。
+- 削除を始めるときに `local/old-places.json` を書く。
 
 ### バックアップとデバイス間の移行
 

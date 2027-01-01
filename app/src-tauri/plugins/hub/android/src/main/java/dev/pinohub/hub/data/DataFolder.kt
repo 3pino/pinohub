@@ -7,7 +7,9 @@ import dev.pinohub.hub.copy.CopySettings
 import dev.pinohub.hub.display.DisplayChoices
 import dev.pinohub.hub.display.DisplayOrientation
 import dev.pinohub.hub.push.PushProtocol
+import dev.pinohub.hub.tunnel.CoreLogs
 import dev.pinohub.hub.tunnel.TunnelOptions
+import dev.pinohub.hub.tunnel.TunnelPaths
 import dev.pinohub.hub.tunnel.TunnelSettings
 import dev.threepino.sharedsettings.Spec
 import org.json.JSONArray
@@ -29,8 +31,8 @@ import dev.threepino.sharedsettings.Item as SharedItem
  * sync (the screen saved it, or an older version ran in between) or whose value at that sync is not known. The copy
  * of the secrets is in a file of its own ([TunnelSettings.SECRET_PREFS]), which the backup leaves out.
  *
- * [start] moves the settings and the node's state here once. The old `files/tunnel/` is not removed, and until
- * everything is placed (`local/migration-state.json`) it stays in use.
+ * [start] moves the settings and the node's state here once; a later one removes the old `files/tunnel/`. Until
+ * everything is placed (`local/migration-state.json`) the old folder stays in use.
  *
  * Only the core's process uses this: [dev.pinohub.hub.Hub.init] starts it before anything else of that process
  * runs, and the screen's process asks the core through CoreProvider.
@@ -53,6 +55,8 @@ class DataFolder(
     fun start() = synchronized(LOCK) {
         runCatching { separateSecrets() }
             .onFailure { warn("the secrets stay with the settings (${it.javaClass.simpleName})") }
+        // Before the move: what this start moves is removed by a later one
+        val movedBefore = recorded()
         if (!moved(filesDir)) {
             try {
                 move()
@@ -69,9 +73,14 @@ class DataFolder(
         if (record.exists() && runCatching { JSONObject(record.readText()) }.isFailure) {
             warn("$RECORD cannot be read; the unified folder stays in use")
         }
-        runCatching { takeOverState() }
+        val takenOver = File(local, RETIRED).exists() || runCatching { takeOverState() }
             .onFailure { warn("the old folder's node state is not taken over (${it.javaClass.simpleName})") }
+            .isSuccess && signedIn(File(oldState, STATE_FILE)) != null
         sync()
+        if (movedBefore && takenOver) {
+            runCatching { removeOld() }
+                .onFailure { warn("the old folder is not removed (${it.javaClass.simpleName})") }
+        }
     }
 
     /** Does nothing before the move. */
@@ -198,6 +207,55 @@ class DataFolder(
         }
         write(stateFile(), bytes(state.put(TAILNET, now)))
     }
+
+    /**
+     * Removes what the versions before left in `files/tunnel/`. From then on nothing is taken over from it: a version
+     * before which runs again starts anew there.
+     */
+    private fun removeOld() {
+        val carried = readable(Place.SETTINGS) && readable(Place.SECRETS)
+        val node = when (signedIn(File(oldState, STATE_FILE))) {
+            false -> true
+            true -> signedIn(File(newState, STATE_FILE)) == true
+            null -> false
+        }
+        // Noted first: with a part gone, what is left must not be taken over
+        val retired = File(local, RETIRED)
+        if (!retired.exists()) write(retired, bytes(JSONObject().put(SCHEMA, SCHEMA_VERSION)))
+
+        val paths = TunnelPaths(filesDir)
+        val old = OldFiles(paths.base.toPath())
+        // The config libbox was given, with the auth key and the passwords
+        old.file("configuration.json", carried)
+        old.folder(paths.tailscaleState.name, node)
+        val logs = listOf(paths.log, paths.prevLog, paths.running, paths.crashOutput) +
+            (1..CoreLogs.KEEP).map { paths.lostLog(it) }
+        logs.forEach { old.file(it.name) }
+        // libbox's own, besides what the app names
+        listOf("command.sock", "${paths.crashOutput.name}.old", "PlatformMetadata-pinohub.json").forEach { old.file(it) }
+        // The crash records hold copies of the config
+        listOf(paths.crashReports.name, paths.temp.name, "oom_reports", "oom_draft", "power_reports", "power_draft")
+            .forEach { old.folder(it) }
+        old.emptied()
+        if (old.removed + old.left + old.failed.size > 0) {
+            info("files/tunnel: ${old.removed} removed, ${old.left} left, failed: ${old.failed}")
+        }
+    }
+
+    private fun readable(place: Place) = runCatching { JSONObject(file(place).readText()) }.isSuccess
+
+    /** Whether a node's state file holds a sign-in. False without the file; null when it cannot be read. */
+    private fun signedIn(file: File): Boolean? {
+        if (!file.exists()) return false
+        val json = runCatching { JSONObject(file.readText()) }.getOrNull() ?: return null
+        return json.keys().asSequence().any { it.startsWith("profile-") }
+    }
+
+    /** Whether the record of the move is there and says so: for what cannot be undone, [moved] is too lenient. */
+    private fun recorded(): Boolean = runCatching {
+        val ids = JSONObject(File(local, RECORD).readText()).getJSONArray("migratedIds")
+        (0 until ids.length()).any { ids.optString(it) == SETTINGS_ID }
+    }.getOrDefault(false)
 
     /** Of the logins in the node's state (Tailscale saves a `profile-` entry only once signed in); null: none. */
     private fun loginDigest(dir: File): String? {
@@ -407,6 +465,9 @@ class DataFolder(
 
         private const val STATE_FILE = "tailscaled.state"
         private const val RECORD = "migration-state.json"
+
+        /** In `local/`, once the old folder is being removed. The PC writes the same file. */
+        private const val RETIRED = "old-places.json"
         private const val SCHEMA = "schemaVersion"
         private const val SCHEMA_VERSION = 1
 

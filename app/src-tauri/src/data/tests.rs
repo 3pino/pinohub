@@ -1,5 +1,6 @@
-use super::{migrate, store, take_window_state, Layout, Roots};
+use super::{cleanup, migrate, store, take_window_state, Layout, Roots};
 use serde_json::{json, Value};
+use std::ffi::OsString;
 use std::path::{Path, PathBuf};
 use tauri_kit::app_paths::{self, AppPaths};
 
@@ -31,7 +32,44 @@ impl Pc {
     }
 
     fn start(&self) -> Layout {
-        migrate::run(self.roots())
+        migrate::run(self.roots()).0
+    }
+
+    /// A start of the app, which also removes the old places.
+    fn launch(&self) -> Layout {
+        self.launch_with(self.roots(), &|_| None)
+    }
+
+    fn launch_with(&self, roots: Roots, env: &dyn Fn(&str) -> Option<OsString>) -> Layout {
+        let window = self.dir.join("identifier");
+        super::start(roots, |layout, earlier| {
+            cleanup::remove(layout, earlier, &window, &self.dir, env);
+        })
+    }
+
+    /// What a version before the move left, with the node signed in to the tailnet.
+    fn set_up_everything(&self) {
+        self.set_up_old();
+        write(
+            &self.old("tunnel/tailscale/tailscaled.state"),
+            &signed_in("one"),
+        );
+        for file in [
+            "config/config.json.tmp",
+            "config/tunnel/core.prev.log",
+            "config/tunnel/core.stderr.log",
+            "config/logs/app.log",
+            "cache/downloads/disnans/app.AppImage",
+            "local-data/display/adb/adb.exe",
+            "local-data/display/ffmpeg/bin/ffmpeg.exe",
+            "local-data/display/adb.zip",
+            "local-data/display/display.log",
+            "local-data/display/last-error.txt",
+            "identifier/.window-state.json",
+        ] {
+            write(&self.dir.join(file), "old");
+        }
+        std::fs::create_dir_all(self.old("tunnel/Taildrop")).unwrap();
     }
 
     fn old(&self, file: &str) -> PathBuf {
@@ -691,4 +729,203 @@ fn a_core_left_running_ends_before_its_state_is_copied() {
     let _ = child.kill();
     let _ = child.wait();
     assert!(ended.is_some(), "the core still runs");
+}
+
+/// A node state as Tailscale writes it once signed in.
+fn signed_in(login: &str) -> String {
+    json!({ "_machinekey": "m", "profile-1a2b": login }).to_string()
+}
+
+/// The files in the old places.
+fn left(pc: &Pc) -> Vec<String> {
+    let mut found: Vec<String> = ["config", "cache", "local-data", "identifier"]
+        .iter()
+        .flat_map(|folder| Pc::files(&pc.dir.join(folder)))
+        .map(|(path, _)| {
+            let path = path.strip_prefix(&pc.dir).unwrap();
+            path.to_string_lossy().replace('\\', "/")
+        })
+        .collect();
+    found.sort();
+    found
+}
+
+#[test]
+fn the_old_places_are_removed_by_the_start_after_the_move() {
+    let pc = Pc::new("removed");
+    pc.set_up_everything();
+    let before = left(&pc);
+    let layout = pc.launch();
+    assert!(layout.unified().is_some(), "{}", layout.describe());
+    assert_eq!(left(&pc), before);
+
+    let layout = pc.launch();
+    assert_eq!(left(&pc), Vec::<String>::new());
+    for folder in ["config", "cache", "local-data", "identifier"] {
+        assert!(!pc.dir.join(folder).exists(), "{folder}");
+    }
+    assert_eq!(store::server_url_in(&layout), "http://s:8100");
+    assert_eq!(
+        store::section_in(&layout, "tunnel").unwrap()["authKey"],
+        KEY
+    );
+    assert_eq!(
+        store::device_id_in(&layout, || "new".into()).unwrap(),
+        "device-1"
+    );
+    let state = pc
+        .app()
+        .secrets_dir()
+        .join("tailscale-state/tailscaled.state");
+    assert_eq!(text(&state), signed_in("one"));
+}
+
+#[test]
+fn what_the_new_files_do_not_hold_stays() {
+    let pc = Pc::new("not-held");
+    pc.set_up_everything();
+    pc.start();
+    // The key was cleared and the node signed out since
+    std::fs::remove_file(pc.app().secrets_dir().join("tunnel-auth.json")).unwrap();
+    let state = pc
+        .app()
+        .secrets_dir()
+        .join("tailscale-state/tailscaled.state");
+    write(&state, r#"{"_machinekey":"m"}"#);
+    pc.launch();
+    assert_eq!(
+        left(&pc),
+        [
+            "config/config.json",
+            "config/config.json.tmp",
+            "config/tunnel/config.json",
+            "config/tunnel/tailscale/profile-data/abc/netmap-cache",
+            "config/tunnel/tailscale/tailscaled.log1.txt",
+            "config/tunnel/tailscale/tailscaled.state",
+        ]
+    );
+}
+
+#[test]
+fn the_old_settings_stay_while_a_file_is_broken() {
+    for broken in ["settings", "device", "old"] {
+        let pc = Pc::new(&format!("broken-{broken}"));
+        pc.set_up_everything();
+        pc.start();
+        let file = match broken {
+            "settings" => pc.app().settings_jsonc(),
+            "device" => pc.app().device_json(),
+            _ => pc.old("config.json"),
+        };
+        write(&file, "{ broken");
+        pc.launch();
+        assert!(pc.old("config.json").exists(), "{broken}");
+    }
+}
+
+#[test]
+fn nothing_is_removed_while_a_variable_replaces_a_folder() {
+    let pc = Pc::new("replaced");
+    pc.set_up_everything();
+    pc.launch();
+    let before = left(&pc);
+    for name in ["THREEPINO_WORKS_HOME", "PINOHUB_CONFIG_DIR"] {
+        pc.launch_with(pc.roots(), &|asked| {
+            (asked == name).then(|| "/elsewhere".into())
+        });
+        assert_eq!(left(&pc), before, "{name}");
+    }
+}
+
+#[test]
+fn nothing_is_removed_while_an_older_version_s_sign_in_is_not_taken_over() {
+    let pc = Pc::new("not-taken");
+    pc.set_up_everything();
+    pc.launch();
+    // Signed in again under the older version, and the state in use cannot be written
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        &signed_in("two"),
+    );
+    let state = pc
+        .app()
+        .secrets_dir()
+        .join("tailscale-state/tailscaled.state");
+    std::fs::remove_file(&state).unwrap();
+    std::fs::create_dir(&state).unwrap();
+    let before = left(&pc);
+    pc.launch();
+    assert_eq!(left(&pc), before);
+
+    std::fs::remove_dir(&state).unwrap();
+    pc.launch();
+    assert_eq!(text(&state), signed_in("two"));
+    assert_eq!(left(&pc), Vec::<String>::new());
+}
+
+#[test]
+fn nothing_is_taken_over_once_the_old_places_are_retired() {
+    let pc = Pc::new("retired");
+    pc.set_up_everything();
+    pc.launch();
+    pc.launch();
+    // A version before runs again, starts anew there and signs in
+    write(
+        &pc.old("config.json"),
+        r#"{"server_url":"","device_id":"another"}"#,
+    );
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        &signed_in("two"),
+    );
+    let layout = pc.launch();
+    let state = pc
+        .app()
+        .secrets_dir()
+        .join("tailscale-state/tailscaled.state");
+    assert_eq!(text(&state), signed_in("one"));
+    assert_eq!(store::server_url_in(&layout), "http://s:8100");
+    // What it left is removed again
+    assert_eq!(left(&pc), Vec::<String>::new());
+}
+
+#[test]
+fn what_is_not_the_app_s_stays_in_the_old_places() {
+    let pc = Pc::new("kept");
+    pc.set_up_old();
+    write(
+        &pc.old("tunnel/tailscale/tailscaled.state"),
+        &signed_in("one"),
+    );
+    // On Windows the cache and the local data are one folder, and the app is installed there
+    let mut roots = pc.roots();
+    roots.local_data = roots.cache.clone();
+    write(&pc.dir.join("cache/display/adb/adb.exe"), "old");
+    write(&pc.dir.join("cache/downloads/app.apk"), "old");
+    let kept = [
+        "cache/pinohub.exe",
+        "config/link.sock",
+        "config/sync/folders.json",
+        "config/tunnel/Taildrop/photo.jpg",
+    ];
+    for file in kept {
+        write(&pc.dir.join(file), "kept");
+    }
+    pc.launch_with(roots.clone(), &|_| None);
+    pc.launch_with(roots, &|_| None);
+    assert_eq!(left(&pc), kept);
+}
+
+#[cfg(unix)]
+#[test]
+fn nothing_is_removed_through_a_linked_old_folder() {
+    let pc = Pc::new("linked");
+    pc.set_up_everything();
+    let dotfiles = pc.dir.join("dotfiles");
+    std::fs::rename(pc.dir.join("config"), &dotfiles).unwrap();
+    std::os::unix::fs::symlink(&dotfiles, pc.dir.join("config")).unwrap();
+    pc.launch();
+    let before = Pc::files(&dotfiles);
+    pc.launch();
+    assert_eq!(Pc::files(&dotfiles), before);
 }

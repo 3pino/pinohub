@@ -159,6 +159,21 @@ fn device(app: &AppPaths) -> Result<Map<String, Value>, String> {
     }
 }
 
+pub(super) fn has_device_id(map: &Map<String, Value>) -> bool {
+    map.get("device_id")
+        .and_then(Value::as_str)
+        .is_some_and(|id| !id.is_empty())
+}
+
+/// Whether `local/device.json` holds the device's ID. It is only read: a broken one stays.
+pub(super) fn device_has_id(app: &AppPaths) -> bool {
+    read_object(&app.device_json()).is_ok_and(|map| map.is_some_and(|map| has_device_id(&map)))
+}
+
+pub(super) fn settings_readable(app: &AppPaths) -> bool {
+    matches!(read_file(&app.settings_jsonc()), File::Values(_))
+}
+
 enum File {
     Values(Map<String, Value>),
     Missing,
@@ -375,7 +390,7 @@ fn auth_file(key: &str) -> Vec<u8> {
     json_bytes(&Map::from_iter([(AUTH_KEY.to_owned(), json!(key))]))
 }
 
-fn auth_key(app: &AppPaths) -> String {
+pub(super) fn auth_key(app: &AppPaths) -> String {
     match read_object(&auth_path(app)) {
         Ok(map) => map
             .and_then(|m| m.get(AUTH_KEY)?.as_str().map(str::to_owned))

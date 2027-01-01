@@ -256,7 +256,7 @@ class DataFolderTest {
         // An older version runs once: its core only makes a state file, with no login
         for ((minutes, made) in listOf(2 to "{}", 3 to state(null))) {
             writeAt(oldState, made, minutes)
-            start()
+            startWithTheOldFolderToCome()
             assertEquals(state("this version"), newState.readText())
         }
         // It signs in there, after this version wrote its state
@@ -275,6 +275,8 @@ class DataFolderTest {
         Files.createSymbolicLink(unreadable.toPath(), File(files, "nothing").toPath())
         start()
         assertEquals(oldLogin, newState.readText())
+        // Nothing of the old folder is removed while it is not taken over
+        assertTrue(File(files, "tunnel/core.log").exists())
         // Signed in with this version meanwhile: the next try keeps that
         writeAt(newState, state("this version"), 2)
         unreadable.delete()
@@ -593,6 +595,136 @@ class DataFolderTest {
         assertFalse(valid.getValue("server_url")("100.1.2.3:8100"))
         assertFalse(valid.getValue("beta")("true"))
         assertEquals("", JSONObject(DataFolder.sharedSpec.defaults).getString("server_url"))
+    }
+
+    /** A start after which the old folder counts as not removed yet: an older version can still run and be taken over. */
+    private fun startWithTheOldFolderToCome() {
+        start()
+        File(root, "local/old-places.json").delete()
+    }
+
+    /** What a version before leaves in `files/tunnel/` besides the node's state and the log. */
+    private fun oldCoreFiles() {
+        val names = listOf(
+            "configuration.json", "core.prev.log", "core.lost.1.log", "core.running", "command.sock",
+            "CrashReport-pinohub.log", "crash_reports/1/configuration.json", "oom_reports/1/configuration.json",
+            "tmp/a",
+        )
+        for (name in names) {
+            val file = File(files, "tunnel/$name")
+            file.parentFile!!.mkdirs()
+            file.writeText(secretValues[0])
+        }
+    }
+
+    @Test
+    fun theStartAfterTheMoveRemovesTheOldFolder() {
+        oldInstall()
+        oldCoreFiles()
+        start()
+        assertTrue(File(files, "tunnel/configuration.json").exists())
+
+        start()
+
+        assertFalse(File(files, "tunnel").exists())
+        assertEquals(oldLogin, newState.readText())
+        assertEquals(secretValues[0], json(secrets).getString("authKey"))
+        assertFalse(log.any { secretValues[0] in it })
+    }
+
+    @Test
+    fun whatTheNewFilesDoNotHoldStaysInTheOldFolder() {
+        oldInstall()
+        oldCoreFiles()
+        start()
+        // Signed out since, and the settings cannot be read
+        newState.writeText(state(null))
+        settings.delete()
+        File(settings, "in the way").mkdirs()
+
+        start()
+
+        assertEquals(listOf("configuration.json", "tailscale"), File(files, "tunnel").list()!!.sorted())
+    }
+
+    @Test
+    fun nothingIsRemovedWithoutAReadableRecord() {
+        oldInstall()
+        oldCoreFiles()
+        start()
+        record.writeText("{")
+
+        start()
+
+        assertTrue(File(files, "tunnel/configuration.json").exists())
+        assertTrue(oldState.exists())
+        assertFalse(File(root, "local/old-places.json").exists())
+    }
+
+    @Test
+    fun aLinkInTheOldFolderIsNotFollowed() {
+        oldInstall()
+        start()
+        val outside = File(files, "outside")
+        outside.mkdirs()
+        File(outside, "mine").writeText("x")
+        val linked = File(files, "tunnel/crash_reports").toPath()
+        Files.createSymbolicLink(linked, outside.toPath())
+        File(files, "tunnel/tmp").mkdirs()
+        Files.createSymbolicLink(File(files, "tunnel/tmp/out").toPath(), outside.toPath())
+
+        start()
+
+        assertTrue(File(outside, "mine").exists())
+        assertTrue(Files.isSymbolicLink(linked))
+        assertFalse(File(files, "tunnel/tmp").exists())
+    }
+
+    @Test
+    fun aLinkedOldFolderIsLeftWhole() {
+        oldInstall()
+        start()
+        val elsewhere = File(files, "elsewhere")
+        assertTrue(File(files, "tunnel").renameTo(elsewhere))
+        Files.createSymbolicLink(File(files, "tunnel").toPath(), elsewhere.toPath())
+
+        start()
+
+        assertTrue(File(elsewhere, "core.log").exists())
+        assertTrue(File(elsewhere, "tailscale/tailscaled.state").exists())
+    }
+
+    @Test
+    fun whatCannotBeRemovedIsTriedAgain() {
+        oldInstall()
+        start()
+        val locked = File(oldState.parentFile, "certs").toPath()
+        Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("r-x------"))
+        try {
+            start()
+            assertTrue(File(oldState.parentFile, "certs/a.crt").exists())
+            assertFalse(File(files, "tunnel/core.log").exists())
+        } finally {
+            Files.setPosixFilePermissions(locked, PosixFilePermissions.fromString("rwx------"))
+        }
+
+        start()
+
+        assertFalse(File(files, "tunnel").exists())
+    }
+
+    @Test
+    fun nothingIsTakenOverOnceTheOldFolderWasRemoved() {
+        oldInstall()
+        start()
+        start()
+        // A version before runs again and signs in there
+        writeAt(oldState, state("the older version"), 5)
+
+        start()
+
+        assertEquals(oldLogin, newState.readText())
+        assertFalse(oldState.exists())
     }
 
     private fun mode(file: File) = PosixFilePermissions.toString(Files.getPosixFilePermissions(file.toPath()))
