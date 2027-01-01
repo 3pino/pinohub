@@ -1,5 +1,5 @@
 // The shared clipboard and files (クリップ): what the screen shows. The server is pino-works-server's
-// crates/pinohub; the Kotlin side (push/Clips.kt) calls it through pinohub's proxy.
+// crates/pinohub.
 
 /** A clip as the server returns it (`GET /pinohub/api/clips`). */
 export interface Clip {

@@ -30,8 +30,7 @@
   let clips = $state<Clip[]>([]);
   let users = $state<ClipUser[]>([]);
   let me = $state('');
-  /** What is being read: the list again (更新), or the older clips (もっと見る). Its button has the loader (the
-      middle of an empty history, for the list). */
+  /** What is being read: the list again (更新), or the older clips (もっと見る). */
   let loading = $state<'list' | 'older' | null>(null);
   /** More older clips may be on the server. */
   let more = $state(false);

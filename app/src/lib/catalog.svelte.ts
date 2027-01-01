@@ -328,7 +328,6 @@ class CatalogState {
     toastNotices([...noticesOf(left), ...Object.values(notices)]);
   }
 
-  /** Clears the per-app result notices (called when the user presses 確認). */
   clearResults(): void {
     this.results = {};
   }

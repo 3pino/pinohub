@@ -13,9 +13,9 @@
   import { ui } from '../lib/ui.svelte';
 
   // A PC: whether other applications (ssh, file sharing) reach the tailnet. On Windows that takes administrator rights
-  // once, asked only by the button here. On the home screen and in the settings the row is there only while something
-  // is to be done or they cannot. That follows `tun` alone, not the connection's state, so the row does not come and
-  // go while the core starts or reconnects. The first-run setup shows it in every state (`always`): its step's result.
+  // once, asked only by the button here. The row is there only while something is to be done or they cannot (`always`:
+  // in every state, as the result of a setup step). That follows `tun` alone, not the connection's state, so the row
+  // does not come and go while the core starts or reconnects.
   let { always = false }: { always?: boolean } = $props();
 
   const name = '他のアプリケーション';

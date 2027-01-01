@@ -31,7 +31,7 @@ export const PC_TRAITS = {
   // An input method goes into the system, and the running one has to be restarted
   kakiume: { product: 'kakiume-tool', machineWide: true, afterInstall: 'ReloadIme' },
 };
-/** On Android: every app that ships an APK. The screen says this of pinohub itself. */
+/** The screen says this of pinohub itself. */
 const SELF_DESCRIPTION = 'このアプリ';
 
 const kt = (s) => JSON.stringify(s).replace(/\$/g, '\\$');
@@ -42,6 +42,7 @@ export function screen(apps) {
   return `// ${HEADER}\n\n/** The name, --hue and line art (inside the 24-unit <svg>) of each 3pino Works app. */\nexport const WORKS_APPS: Record<string, { name: string; hue: number; art: string }> = {\n${rows.join('\n')}\n};\n`;
 }
 
+/** On Android: every app that ships an APK. */
 export function android(apps) {
   const entries = apps.filter((a) => a.platforms.includes('android')).map((a) => {
     const description = a.id === 'pinohub' ? SELF_DESCRIPTION : a.description;

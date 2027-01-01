@@ -54,7 +54,7 @@
     { id: 'start', title: '起動' },
   ];
 
-  // Opened at one step (from the apps screen): back from there closes.
+  // Opened at one step: back from there closes.
   const firstStep = Math.max(0, STEPS.findIndex((s) => s.id === startAt));
   let step = $state(firstStep);
   const current = $derived(STEPS[step]);
@@ -70,7 +70,7 @@
   const adguardApp = $derived(hub.apps.find((a) => a.id === 'adguard'));
   const shizukuReady = $derived(shizuku?.state === 'ready');
 
-  // AdGuard VPN's SOCKS5 (edited here, saved to the settings).
+  // AdGuard VPN's SOCKS5.
   let exitPort = $state('1080');
   let exitUser = $state('');
   let exitPassword = $state('');

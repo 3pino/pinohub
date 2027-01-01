@@ -21,10 +21,9 @@ export type SyncPage =
   | { name: 'change'; id: string; change: string }
   | { name: 'diff'; id: string; entry: HistoryEntry; file: ChangedFile }
   | { name: 'versions'; id: string; path: string };
-/** Sub-pages inside the settings tab. */
-/** `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */
+/** Sub-pages inside the settings tab. `tunnel`: Android's tailnet and proxy, a PC's tailnet core. `diag`: 診断ログ. */
 export type SettingsSub = 'tunnel' | 'adguard' | 'server' | 'diag' | 'theme';
-/** The steps of the first-run setup (Onboarding.svelte). */
+/** The steps of the first-run setup. */
 export type OnboardingStep = 'welcome' | 'android' | 'shizuku' | 'adguardVpn' | 'adguard' | 'login' | 'server' | 'start';
 
 /** Screen state: toasts, confirmations, the current tab and the back layers (the shared TabUi), plus pinohub's own pages. */
@@ -40,7 +39,7 @@ class Ui extends TabUi<Tab> {
   pendingServer = $state<string | null>(null);
   /** What another app shared to pinohub; the clips screen asks who it goes to. */
   shared = $state<Shared | null>(null);
-  /** The dialog that makes a device the extra screen of another (DisplayDialog.svelte). */
+  /** The dialog that makes a device the extra screen of another. */
   displayDialog = $state(false);
   /** It opens on its own only once per launch (the status may still say "not done" for a moment after it). */
   onboardingOpened = false;

@@ -1,4 +1,3 @@
-// The Android hub plugin (app/src-tauri/plugins/hub): every command goes straight to Kotlin (HubPlugin.kt).
 import { Channel, invoke } from '@tauri-apps/api/core';
 import type { Clip, ClipUser, Shared } from './clips';
 import type {
@@ -102,7 +101,10 @@ export interface HubStatus {
 /** A PC: the tailnet core that pinohub runs (the Rust side, `tunnel/`). */
 export interface TunnelStatus {
   enabled: boolean;
-  /** `off`, `missing` (no core in this build), `starting`, `login`, `approval`, `running`, `error`. */
+  /**
+   * `off`, `missing` (no core in this build), `starting`, `login`, `approval`, `running`, `error`, `conflict` (the
+   * OS's Tailscale is running: the core waits until it stops).
+   */
   state: 'off' | 'missing' | 'starting' | 'login' | 'approval' | 'running' | 'error' | 'conflict';
   /** The node's name on the tailnet. */
   hostname: string;
@@ -334,9 +336,7 @@ export interface InstallOptions {
 /** `restarting` (a PC): Pinohub is ending or restarting for its own update. */
 type Restarting = { restarting?: boolean };
 
-// Android: the Kotlin plugin. A PC: the app's own commands (src-tauri/src), which have the 3pino Works apps' install
-// and update (`catalog`, `set_beta`, `install_app`, `open_catalog_app`), the server (`server_test`) and the clips
-// (`clips_list`, `clip_send_text`, ...), plus the PC's own below (`serverStatus`, `setServer`, ...).
+// Android: the hub plugin's commands (HubPlugin.kt). A PC: the app's own (app/src-tauri/src).
 const call = <T>(cmd: string, args?: Record<string, unknown>) =>
   isAndroid ? invoke<T>(`plugin:hub|${cmd}`, args) : invoke<T>(cmd, args);
 
@@ -534,9 +534,10 @@ export const native = {
    */
   syncCheck: (root: string, path: string, all: string[] | null, here: string[]) =>
     syncCall<SyncCheck>('sync_check', { root, path, all, here }),
-  /** false: the folder of the share has files which the counts did not show; nothing was added. */
-  /** `ifEmpty`: the share was not compared with a folder which holds files: false when it holds files too. */
-  /** `choice`: whose content is taken where the two sides differ. */
+  /**
+   * Adds a folder. `ifEmpty`: the share was not compared with this folder, which holds files; `choice`: whose content
+   * is taken where the two sides differ. False: the share's folder turns out to hold files, and nothing was added.
+   */
   syncAdd: (
     root: string,
     path: string,
@@ -583,8 +584,7 @@ export const native = {
   syncSetPolicy: (id: string, policy: ConflictPolicy) => syncCall<void>('sync_set_policy', { id, policy }),
   /** 「反映」 the large change named by `token`. */
   syncApprove: (id: string, token: string) => syncCall<void>('sync_approve', { id, token }),
-  /** 「元に戻す」. */
-  /** False: it is not complete yet, and is finished later. */
+  /** 「元に戻す」. False: it is not complete yet, and is finished later. */
   syncRevert: (id: string, token: string) => syncCall<boolean>('sync_revert', { id, token }),
   /** Stops synchronising the folder; the files stay. */
   syncRemove: (id: string) => syncCall<void>('sync_remove', { id }),

@@ -17,8 +17,8 @@
   import { ui } from '../lib/ui.svelte';
 
   // The address of 3pino Works Server: typed, or found on the tailnet (Android), with the state of the
-  // connection under it. Used in the settings and in the first-run setup. Android saves it with the
-  // other settings (the service restarts); a PC with its own command (src-tauri/src/server).
+  // connection under it. Android saves it with the other settings (the service restarts); a PC with its own command
+  // (src-tauri/src/server).
   let { test = false }: { test?: boolean } = $props();
 
   let url = $state('');
@@ -136,7 +136,6 @@
     <input class="input" type="url" autocomplete="off" spellcheck="false" placeholder="http://サーバー:8100" bind:value={url} />
   </label>
   <div class="row">
-    <!-- Searching goes through pinohub's own tailnet: Android only (a PC uses the OS's Tailscale) -->
     {#if isAndroid}
       <Button icon={Search} disabled={searching || !!searchBlock} onclick={search}>探す</Button>
     {/if}

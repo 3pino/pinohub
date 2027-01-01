@@ -1,4 +1,4 @@
-// Pure helpers for the apps screen (tested in apps.test.ts).
+// Pure helpers for the apps screen.
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import type { CatalogApp, InstallNotice, InstallPhase, ShizukuState } from './native';
 import { WORKS_APPS } from './worksApps';

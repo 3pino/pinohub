@@ -1,6 +1,6 @@
-// The sync folders as the Rust tells them: read at the start and on every `pinohub://sync` (the navigation bar's
-// number and the Sync screens). Android's Rust is in the core's process, which tells nothing: the view is read now and
-// then while the screen shows. What the server says of all folders is asked while the Sync screens are open.
+// The sync folders as the Rust tells them: read at the start and on every `pinohub://sync`. Android's Rust is in the
+// sync's process, which tells the screen nothing: the view is read now and then while the screen shows. What the server
+// says of all folders is asked while the Sync screens are open.
 import { errorText } from './errors';
 import { isAndroid, native } from './native';
 import type { JoinChoice, Place, ServerView, SyncView } from './sync';
