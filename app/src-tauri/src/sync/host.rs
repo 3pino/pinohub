@@ -2090,8 +2090,8 @@ impl SyncHost {
             || patterns(&FolderSettings::default()),
             |i| patterns(&i.settings),
         );
-        // Lines of `this:` written into the folder's list are no device's: shown as this one's, they would make
-        // every save from the screen look stale
+        // Lines of `this:` written into the folder's list hold on every device, as of any condition which cannot be
+        // told. Not shown all the same: as this device's own, they would make every save from the screen look stale
         all = tree::parted(&all).0;
         if let Some(chosen) = chosen {
             all = chosen.all.unwrap_or(all);
