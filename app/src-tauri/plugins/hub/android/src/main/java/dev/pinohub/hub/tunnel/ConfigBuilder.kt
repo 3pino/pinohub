@@ -74,8 +74,8 @@ class TunnelPaths private constructor(
  * pinohub: tailnet names by the tailnet, the rest by DNS over HTTPS through AdGuard VPN.
  * AdGuard VPN's SOCKS5 loses many UDP replies, and each lost one costs AdGuard 5 s.
  *
- * Rule order matters; the first one is what makes services that peers connect to (KDE Connect)
- * reachable.
+ * Rule order matters: what arrives from the tailnet is refused at the proxy, and the rest is let
+ * through to the services that peers connect to (KDE Connect).
  */
 object ConfigBuilder {
     const val TAG_IN = "in"
@@ -231,6 +231,15 @@ object ConfigBuilder {
 
     private fun route(o: TunnelOptions, hasTun: Boolean): JSONObject {
         val rules = JSONArray()
+
+        // The proxy asks for no password: it is for the apps of this device, not for the tailnet.
+        // Its loopback address is also where the next rule would take a connection from there.
+        rules.put(
+            JSONObject()
+                .put("inbound", JSONArray().put(TAG_TS))
+                .put("port", JSONArray().put(o.proxyPort))
+                .put("action", "reject"),
+        )
 
         // Connections that arrive from the tailnet (the endpoint rewrites the destination
         // to 127.0.0.1) must reach local apps such as KDE Connect. Without this they would

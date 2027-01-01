@@ -14,10 +14,24 @@ class ConfigBuilderTest {
         JSONObject(ConfigBuilder.build(paths, o, model))
 
     @Test
-    fun firstRuleSendsTailnetInboundToLocalApps() {
-        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+    fun tailnetInboundReachesLocalApps() {
+        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(1)
         assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
         assertEquals(ConfigBuilder.TAG_DIRECT, rule.getString("outbound"))
+        assertFalse(rule.has("port"))
+    }
+
+    @Test
+    fun tailnetInboundToTheProxyIsRefusedBeforeThat() {
+        for (o in listOf(TunnelOptions(), TunnelOptions(proxyPort = 2000, useAdguard = false, exitEnabled = false))) {
+            val root = build(o)
+            val rule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+            assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
+            assertEquals("reject", rule.getString("action"))
+            val ports = rule.getJSONArray("port")
+            assertEquals(1, ports.length())
+            assertEquals(root.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"), ports.getInt(0))
+        }
     }
 
     @Test

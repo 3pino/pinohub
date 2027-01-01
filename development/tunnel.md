@@ -1,6 +1,6 @@
 # tailnet とプロキシ（tunnel）
 
-最終更新: v0.3.21
+最終更新: v0.3.28
 
 Pinohub の常駐サービスの中心。Android で **AdGuard（広告ブロック）・AdGuard VPN・tailnet** を同時に使う。
 非公開の試作 neptuel（取り込んだあと、アーカイブした）から取り込んだ。設計は、この文書にまとめてある。考え方とコアは [LxBox](https://github.com/Leadaxe/LxBox) の `sing-box-lx`、電池の工夫は [lybox](https://github.com/3pino/lybox) から来ている。
@@ -33,7 +33,7 @@ AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound �
              ├─ 除外するドメイン                   ──> direct
              └─ それ以外                           ──> socks 127.0.0.1:1080 = AdGuard VPN（SOCKS5 モード）
 
-tailnet の相手 ──> tailscale endpoint ──>（ルール 1）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
+tailnet の相手 ──> tailscale endpoint ──>（ルール 2）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
 ```
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
@@ -64,19 +64,20 @@ outbounds:  exit（socks 127.0.0.1:1080）, direct
 dns.servers: local、ts-dns（tailnet）、remote（DoH 94.140.14.140、exit 経由。exit があるときのみ）
 dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以外 -> local
 route.rules（この順）:
-  1. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
-  2. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
+  1. inbound=tailscale, port=<port>            -> reject   # プロキシは、このデバイスの中のアプリのみが使う
+  2. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
+  3. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
      inbound=tun, protocol=dns: hijack-dns
-  3. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
-  4. プライベートなアドレス                      -> direct
-  5. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
-  6. 除外するドメイン                            -> direct
+  4. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
+  5. プライベートなアドレス                      -> direct
+  6. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
+  7. 除外するドメイン                            -> direct
   route.final                                  -> exit（AdGuard VPN を切っていれば direct）
 ```
 
-ルール 1 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。明示のルールが無いと `route.final`（exit）へ流れて、黙って失敗する。
+ルール 1・2 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。ルール 2 が無いと `route.final`（exit）へ流れて、黙って失敗する。プロキシ（認証なし）も `127.0.0.1` で待ち受けるので、その前のルール 1 で拒む。
 
-ルール 5: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
+ルール 6: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
 
 ## SOCKS5 の UDP（パッチ）
 
