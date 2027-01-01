@@ -10,19 +10,23 @@ use serde_json::Value;
 #[serde(tag = "share", rename_all = "lowercase")]
 pub enum Signal {
     /// Asks the node `to` to be controlled from here, by the holder of `cert`. Sent to every connected device until
-    /// it is known which one that node is.
+    /// it is known which one that node is. `add` is new each time the user adds the device, so that a target can
+    /// stay quiet about an addition it has refused, and ask about a later one.
     Request {
         node: String,
         to: String,
         cert: String,
+        add: String,
     },
     /// The target shows the question to its user.
     Pending {
         node: String,
     },
+    /// `peer` is the node which asked.
     Approved {
         node: String,
         cert: String,
+        peer: String,
     },
     Denied {
         node: String,
@@ -53,9 +57,11 @@ mod tests {
             node: "n1".into(),
             to: "n2".into(),
             cert: "AAAA".into(),
+            add: "0f".into(),
         };
-        let data =
-            serde_json::json!({"share": "request", "node": "n1", "to": "n2", "cert": "AAAA"});
+        let data = serde_json::json!(
+            {"share": "request", "node": "n1", "to": "n2", "cert": "AAAA", "add": "0f"}
+        );
         assert_eq!(request.data(), data);
         assert_eq!(Signal::read(&data), Some(request));
         assert_eq!(

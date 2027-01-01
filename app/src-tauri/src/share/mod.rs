@@ -13,7 +13,7 @@ pub mod wire;
 
 use crate::data::store;
 use crate::server::{PeerEvent, ServerLink};
-use crate::tunnel::Tunnel;
+use crate::tunnel::{Route, Tunnel};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use capture::Capture;
@@ -22,6 +22,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use signal::Signal;
 use std::collections::HashMap;
+use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Emitter, State};
@@ -42,12 +43,17 @@ struct Target {
     node: String,
     side: Side,
     name: String,
+    /// Of the request (signal.rs).
+    add: String,
     /// Its certificate, once it approved.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     cert: Option<String>,
     /// Its ID on the server, once it answered.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     device: Option<String>,
+    /// The node of this PC it approved: a PC has one with its own core and one with the OS's Tailscale.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    as_node: Option<String>,
     /// It did not approve, or took the approval back.
     #[serde(default)]
     refused: bool,
@@ -252,12 +258,16 @@ impl Manager {
                 }
                 self.drop_live(&node.id);
                 self.targets.retain(|t| t.node != node.id);
+                let kept = before.filter(|t| !t.refused);
+                let add = kept.as_ref().map_or_else(new_add, |t| t.add.clone());
                 self.targets.push(Target {
                     node: node.id,
                     side,
                     name: node.name,
-                    cert: before.as_ref().and_then(|t| t.cert.clone()),
-                    device: before.and_then(|t| t.device),
+                    add,
+                    cert: kept.as_ref().and_then(|t| t.cert.clone()),
+                    as_node: kept.as_ref().and_then(|t| t.as_node.clone()),
+                    device: kept.and_then(|t| t.device),
                     refused: false,
                 });
                 self.save();
@@ -362,9 +372,15 @@ impl Manager {
                 target.device = Some(from);
                 self.live.entry(node).or_default().ask = None;
             }
-            Signal::Approved { cert, .. } if waiting && BASE64.decode(&cert).is_ok() => {
+            Signal::Approved { cert, peer, .. } if waiting && BASE64.decode(&cert).is_ok() => {
                 target.device = Some(from);
                 target.cert = Some(cert);
+                target.as_node = Some(peer);
+                self.live.entry(node).or_default().due = Instant::now();
+            }
+            // Asked again from another node of this PC
+            Signal::Approved { cert, peer, .. } if target.cert.as_ref() == Some(&cert) => {
+                target.as_node = Some(peer);
                 self.live.entry(node).or_default().due = Instant::now();
             }
             Signal::Denied { .. } if waiting => target.refused = true,
@@ -380,14 +396,14 @@ impl Manager {
 
     fn connect_due(&mut self, events: &mpsc::UnboundedSender<ConnEvent>) {
         let now = Instant::now();
-        let due: Vec<(String, Vec<u8>)> = self
+        let due: Vec<(Target, Vec<u8>)> = self
             .targets
             .iter()
             .filter(|t| !t.refused)
-            .filter_map(|t| Some((t.node.clone(), BASE64.decode(t.cert.as_ref()?).ok()?)))
-            .filter(|(node, _)| {
+            .filter_map(|t| Some((t.clone(), BASE64.decode(t.cert.as_ref()?).ok()?)))
+            .filter(|(target, _)| {
                 self.live
-                    .get(node)
+                    .get(&target.node)
                     .is_none_or(|live| live.conn.is_none() && live.due <= now)
             })
             .collect();
@@ -397,16 +413,16 @@ impl Manager {
         let Some(me) = self.identity() else {
             return;
         };
-        for (node, theirs) in due {
+        for (target, theirs) in due {
             self.serial += 1;
             let serial = self.serial;
-            let (tunnel, id) = (self.tunnel.clone(), node.clone());
-            let reach = async move {
-                let found = devices::own_device(&tunnel, &id).await?;
-                let found = found.ok_or("相手が tailnet にありません")?;
-                let route = tunnel.route().borrow().clone();
-                Ok::<_, String>((found.ip, route))
-            };
+            let node = target.node.clone();
+            let reach = reach(
+                self.tunnel.clone(),
+                self.link.clone(),
+                target,
+                BASE64.encode(&me.cert),
+            );
             let (events, id) = (events.clone(), node.clone());
             let conn = target::connect(reach, me.clone(), theirs, move |event| {
                 let _ = events.send((id.clone(), serial, event));
@@ -474,7 +490,7 @@ impl Manager {
             return;
         }
         let now = Instant::now();
-        let due: Vec<(String, Option<String>)> = self
+        let due: Vec<Target> = self
             .targets
             .iter()
             .filter(|t| t.cert.is_none() && !t.refused)
@@ -483,7 +499,7 @@ impl Manager {
                     .get(&t.node)
                     .is_none_or(|live| live.ask.is_some_and(|at| at <= now))
             })
-            .map(|t| (t.node.clone(), t.device.clone()))
+            .cloned()
             .collect();
         if due.is_empty() {
             return;
@@ -491,12 +507,12 @@ impl Manager {
         let Some(me) = self.identity() else {
             return;
         };
-        for (node, device) in due {
-            self.live.entry(node.clone()).or_default().ask = Some(now + ASK_AGAIN);
+        for target in due {
+            self.live.entry(target.node.clone()).or_default().ask = Some(now + ASK_AGAIN);
             let (tunnel, link) = (self.tunnel.clone(), self.link.clone());
             let cert = BASE64.encode(&me.cert);
             tauri::async_runtime::spawn(async move {
-                if let Err(why) = ask(&tunnel, &link, node, device, cert).await {
+                if let Err(why) = ask(&tunnel, &link, target, cert).await {
                     crate::diag::info_change("share", &format!("the request was not sent: {why}"));
                 }
             });
@@ -683,25 +699,53 @@ impl Manager {
     }
 }
 
-/// Sends the request for the node `to`.
+const GONE: &str = "相手が tailnet にありません";
+
+/// Where to connect to `target` now. A target which approved another node of this PC is asked again first: it
+/// lets the same certificate in without a question.
+async fn reach(
+    tunnel: Tunnel,
+    link: ServerLink,
+    target: Target,
+    cert: String,
+) -> Result<(IpAddr, Route), String> {
+    let net = devices::tailnet(&tunnel, Some(&target.node)).await?;
+    let found = net.devices.iter().find(|node| node.id == target.node);
+    let ip = found.ok_or(GONE)?.ip;
+    if target.as_node.as_ref() != Some(&net.me) {
+        if let Some(device) = &target.device {
+            let request = Signal::Request {
+                node: net.me,
+                to: target.node,
+                cert,
+                add: target.add,
+            };
+            let _ = link.send_peer(device, &request.data());
+        }
+    }
+    let route = tunnel.route().borrow().clone();
+    Ok((ip, route))
+}
+
+/// Sends the request for `target`.
 async fn ask(
     tunnel: &Tunnel,
     link: &ServerLink,
-    to: String,
-    device: Option<String>,
+    target: Target,
     cert: String,
 ) -> Result<(), String> {
-    let net = devices::tailnet(tunnel, Some(&to)).await?;
-    if !net.devices.iter().any(|node| node.id == to) {
-        return Err("相手が tailnet にありません".into());
+    let net = devices::tailnet(tunnel, Some(&target.node)).await?;
+    if !net.devices.iter().any(|node| node.id == target.node) {
+        return Err(GONE.into());
     }
     let data = Signal::Request {
         node: net.me,
-        to,
+        to: target.node,
         cert,
+        add: target.add,
     }
     .data();
-    let devices = match device {
+    let devices = match target.device {
         Some(device) => vec![device],
         None => connected_devices(&link.get_json("/pinohub/api/me").await?, link.device()),
     };
@@ -709,6 +753,13 @@ async fn ask(
         link.send_peer(&device, &data)?;
     }
     Ok(())
+}
+
+fn new_add() -> String {
+    let mut bytes = [0u8; 8];
+    // A random value which failed to come is zeros: the target then only stays quiet about a refusal
+    let _ = getrandom::fill(&mut bytes);
+    bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
 /// The IDs of the other connected devices in what `GET /pinohub/api/me` answers.
@@ -741,7 +792,8 @@ mod tests {
 
     #[test]
     fn a_target_is_kept_as_it_was() {
-        let list = serde_json::json!([{"node": "n1", "side": "right", "name": "pixel"}]);
+        let list =
+            serde_json::json!([{"node": "n1", "side": "right", "name": "pixel", "add": "0f"}]);
         let targets: Vec<Target> = serde_json::from_value(list.clone()).unwrap();
         assert_eq!(targets[0].side, Side::Right);
         assert!(!targets[0].refused && targets[0].cert.is_none());
