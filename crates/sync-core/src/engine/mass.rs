@@ -25,14 +25,12 @@ pub(super) struct Key {
     pub version: Option<String>,
 }
 
-/// What a plan removes or replaces.
 pub(super) struct Destructive {
     /// Without moves: what is shown, and what "undo" brings back.
     pub keys: BTreeSet<Key>,
     /// With the old paths of moves.
     pub all: BTreeSet<Key>,
     pub counts: MassCounts,
-    /// Whether no file is left.
     pub empties: bool,
 }
 
@@ -178,8 +176,7 @@ pub(super) fn destructive(
 }
 
 impl Engine {
-    /// Stops on a change which waits for a person and is not approved. Returns whether this
-    /// device's own change which empties the folder is approved.
+    /// Returns whether this device's own change which empties the folder is approved.
     pub(super) fn check_mass(
         &self,
         look: &Look,

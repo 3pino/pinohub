@@ -1,12 +1,9 @@
-//! Which versions are this device's own: by the device's id, and by its name where the server gives no id.
-
 use std::sync::Arc;
 
 use pinohub_sync_core::testing::{HttpMemoryServer, Rig, Wrapped};
 use pinohub_sync_protocol::{ConflictPolicy, FolderSettings};
 
-/// The answer to a send is lost, then the device goes on editing and deleting. Returns the number of
-/// conflicts and whether the deleted file came back.
+/// Returns the number of conflicts and whether the deleted file came back.
 fn after_a_lost_answer(strip_ids: bool) -> (usize, bool) {
     let settings = FolderSettings {
         conflict: ConflictPolicy::Manual,
@@ -42,7 +39,6 @@ fn after_a_lost_answer(strip_ids: bool) -> (usize, bool) {
     (rig.conflicts().len(), a.exists("d.md"))
 }
 
-/// A server of before the ids (v0.3.18) makes no conflict of the device's own sends either.
 #[test]
 fn own_sends_are_known_with_and_without_ids() {
     assert_eq!(after_a_lost_answer(false), (0, false), "with ids");

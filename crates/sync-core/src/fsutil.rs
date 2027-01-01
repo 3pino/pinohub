@@ -1,5 +1,3 @@
-//! The few things of a file system which the standard library does not give.
-
 use std::fs::{self, File, Metadata};
 use std::io;
 use std::path::{Path, PathBuf};
@@ -21,15 +19,13 @@ fn ns(time: SystemTime) -> i64 {
     }
 }
 
-/// The place of a relative path below `root`. Component by component: Windows does not take `/`
-/// in the long form of a path.
+/// Component by component: Windows does not take `/` in the long form of a path.
 pub(crate) fn join_rel(root: &Path, rel: &str) -> PathBuf {
     let mut path = root.to_path_buf();
     path.extend(rel.split('/'));
     path
 }
 
-/// A name no earlier call gave.
 pub(crate) fn unique() -> String {
     static NEXT: AtomicU64 = AtomicU64::new(0);
     format!(
@@ -86,7 +82,6 @@ pub(crate) mod as_windows {
     }
 }
 
-/// What `meta`, which is that of `path`, tells of a file.
 pub(crate) fn stat_of(path: &Path, meta: &Metadata) -> Stat {
     let _ = path;
     let mtime_ns = meta.modified().map(ns).unwrap_or_default();
@@ -143,7 +138,7 @@ pub(crate) fn executable(meta: &Metadata) -> Option<bool> {
     }
 }
 
-/// The file system a folder is on. None where a mounted one shows as a link (Windows).
+/// None where a mounted file system shows as a link (Windows).
 pub(crate) fn file_system(meta: &Metadata) -> Option<u64> {
     #[cfg(unix)]
     {
@@ -210,12 +205,12 @@ pub(crate) fn sync_dir(dir: &Path) {
     let _ = dir;
 }
 
-/// The hash and the size of a file; ended with an error once `go` says no (the storage of a large one is going).
+/// Ends with an error once `go` says no (the storage of a large file is going).
 pub(crate) fn hash_file_while(path: &Path, go: impl Fn() -> bool) -> io::Result<(String, u64)> {
     hash::hash_reader(While::new(File::open(path)?, go))
 }
 
-/// Whether something is at a path, without following a link.
+/// Without following a link.
 pub(crate) fn exists(path: &Path) -> io::Result<bool> {
     match fs::symlink_metadata(path) {
         Ok(_) => Ok(true),
@@ -224,7 +219,7 @@ pub(crate) fn exists(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Renames `from` to `to`, failing with `AlreadyExists` when something is at `to`.
+/// Fails with `AlreadyExists` when something is at `to`.
 pub(crate) fn rename_no_replace(from: &Path, to: &Path) -> io::Result<()> {
     imp::rename_no_replace(from, to)
 }

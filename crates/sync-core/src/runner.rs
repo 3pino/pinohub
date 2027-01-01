@@ -1,7 +1,3 @@
-//! Runs an engine on its own thread. When to synchronise is the host's choice and can change at
-//! any time: at an interval, when local files change, both, or only when asked
-//! ([`Runner::sync_now`]).
-
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
@@ -16,7 +12,7 @@ use pinohub_sync_protocol::FolderSettings;
 
 use crate::{Engine, EngineError, Hold, Interrupt, Status, SyncReport};
 
-/// When to synchronise by itself. The default: never.
+/// The default: never.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct Triggers {
     pub interval: Option<Duration>,
@@ -55,8 +51,6 @@ pub struct Runner {
     interrupt: Interrupt,
 }
 
-/// Whether a change at a path can matter: not the engine's own files, nor what is excluded by
-/// default (「アプリの設定」: what it never synchronises).
 fn matters(root: &Path, excludes: &Excludes, app_settings: bool, path: &Path) -> bool {
     let Ok(rel) = path.strip_prefix(root) else {
         return true;
@@ -283,7 +277,7 @@ impl Runner {
         let _ = self.commands.send(Command::Triggers(triggers));
     }
 
-    /// Runs `task` with the engine, between two cycles.
+    /// `task` runs between two cycles.
     pub fn run(&self, task: impl FnOnce(&mut Engine) + Send + 'static) {
         let _ = self.commands.send(Command::Run(Box::new(task)));
     }
@@ -300,7 +294,7 @@ impl Runner {
         let _ = self.commands.send(Command::Urgent(Box::new(task)));
     }
 
-    /// Ends the thread, the running cycle at its next file boundary, and returns the engine.
+    /// The running cycle ends at its next file boundary.
     pub fn stop(mut self) -> Option<Engine> {
         self.interrupt.request();
         let _ = self.commands.send(Command::Stop);

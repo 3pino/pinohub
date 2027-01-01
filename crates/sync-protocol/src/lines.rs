@@ -19,7 +19,7 @@ fn set(bytes: &[u8]) -> HashSet<&[u8]> {
     lines(bytes).collect()
 }
 
-/// The bytes of `bytes` up to the end of its last whole line. What follows is still being written.
+/// What follows the last whole line is still being written.
 pub fn whole(bytes: &[u8]) -> &[u8] {
     let end = bytes.iter().rposition(|&byte| byte == b'\n');
     &bytes[..end.map_or(0, |at| at + 1)]
@@ -52,7 +52,7 @@ pub fn resume(journal: &[u8], from: u64, last: &str) -> u64 {
     }
 }
 
-/// The first whole lines of `lines` which fit in `limit` bytes (the first one whatever its length), and the rest.
+/// The first line is taken whatever its length.
 pub fn part(lines: &[u8], limit: usize) -> (&[u8], &[u8]) {
     if lines.len() <= limit {
         return (lines, &[]);
@@ -117,7 +117,6 @@ mod tests {
     fn joining_keeps_every_line_of_both() {
         assert_eq!(missing(b"# h\na\nb\n", b"# h\r\nb\r\nc\nc\nd\n"), b"c\nd\n");
         assert_eq!(missing(b"a\n", b"a\n"), b"");
-        // a line which is still being written is neither had nor taken
         assert_eq!(missing(b"a\nb", b"b\nc"), b"b\n");
         assert_eq!(appended(b"a\n", b"a\nb\n"), b"b\n");
         assert_eq!(appended(b"a\npart", b"b\n"), b"\nb\n");
@@ -134,7 +133,6 @@ mod tests {
         assert_eq!(resume(journal, 0, ""), 0);
         assert_eq!(resume(journal, 5, &at(5)), 5);
         assert_eq!(resume(journal, 7, &at(7)), 7);
-        // another line there, shorter than what was read, or within a line
         assert_eq!(resume(b"a\nxx\nc\n", 5, &at(5)), 0);
         assert_eq!(resume(b"a\n", 5, &at(5)), 0);
         assert_eq!(resume(journal, 4, &at(5)), 0);
@@ -149,7 +147,6 @@ mod tests {
     #[test]
     fn a_removed_line_does_not_come_back() {
         let base = b"# h\nfoo\nbar\n";
-        // one side removed foo, the other added baz
         assert_eq!(
             three_way(base, b"# h\nbar\n", b"# h\nfoo\nbar\nbaz\n"),
             b"# h\nbar\nbaz\n"
@@ -158,7 +155,6 @@ mod tests {
             three_way(base, b"# h\nfoo\nbar\nbaz\n", b"# h\nbar\n"),
             b"# h\nbar\nbaz\n"
         );
-        // both added the same, one edited a line
         assert_eq!(
             three_way(
                 base,
@@ -167,7 +163,6 @@ mod tests {
             ),
             b"# h\nfoo!\nbar\nnew\n"
         );
-        // both removed
         assert_eq!(three_way(base, b"# h\n", b"# h\n"), b"# h\n");
     }
 }

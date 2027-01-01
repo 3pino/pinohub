@@ -1,4 +1,4 @@
-//! What the screen says (app/src/lib/sync.ts), in English, for lines of a terminal.
+//! The English counterpart of app/src/lib/sync.ts.
 
 use pinohub_sync_ipc::protocol::{ChangeCounts, ChangeKind, Device, DeviceStatus, FileAction};
 use similar::{ChangeTag, TextDiff};
@@ -11,7 +11,6 @@ pub fn shown(value: &str) -> String {
     output::escape_human_multiline(value).replace('\n', "\\n")
 }
 
-/// `1 file`, `2 files`.
 pub fn plural(count: u64, one: &str) -> String {
     let s = if count == 1 { "" } else { "s" };
     format!("{count} {one}{s}")
@@ -46,7 +45,6 @@ pub fn size(bytes: u64) -> String {
     }
 }
 
-/// How many files and how large.
 pub fn files(count: u64, bytes: u64) -> String {
     format!("{}, {}", plural(count, "file"), size(bytes))
 }
@@ -75,7 +73,6 @@ pub fn state(state: &str, app_settings: bool) -> &str {
     }
 }
 
-/// What the server answered about its folders, unless it gave them.
 pub fn server_state(state: &str) -> Option<&str> {
     match state {
         "ok" => None,
@@ -96,7 +93,6 @@ pub fn policy(policy: Option<&str>) -> &str {
     }
 }
 
-/// The apps whose settings are left alone here.
 pub fn outdated(apps: &[String]) -> Vec<String> {
     // Its files have not moved yet, which it does when opened after signing in anew
     let unmoved = |app: &str| app == "kakiume-layout";
@@ -129,7 +125,6 @@ fn counts(parts: &[(&str, u64)]) -> Vec<String> {
         .collect()
 }
 
-/// `this device → share: 240 deleted`. The app settings go to the server instead.
 pub fn confirm(confirm: &Confirm, app_settings: bool) -> String {
     let side = if app_settings { "server" } else { "share" };
     let source = match confirm.source.as_str() {
@@ -145,7 +140,6 @@ pub fn confirm(confirm: &Confirm, app_settings: bool) -> String {
     format!("{source}: {}", counts.join(", "))
 }
 
-/// The first line of a folder, and where it is.
 pub fn folder(folder: &Folder) -> Vec<String> {
     let mut parts = vec![state(&folder.state, folder.app_settings).to_owned()];
     if folder.conflicts > 0 {
@@ -181,7 +175,6 @@ pub fn folder(folder: &Folder) -> Vec<String> {
     vec![format!("{name}: {}", parts.join(", ")), place]
 }
 
-/// A folder of the server which this device does not have.
 pub fn remote_folder(folder: &ServerFolder) -> Vec<String> {
     vec![
         format!("{}: not on this device", shown(&folder.name)),
@@ -189,7 +182,6 @@ pub fn remote_folder(folder: &ServerFolder) -> Vec<String> {
     ]
 }
 
-/// How another device's folder stands.
 pub fn device(device: &Device, me: &str) -> String {
     let state = match device.status {
         DeviceStatus::Latest => "up to date".to_owned(),
@@ -210,7 +202,6 @@ pub fn device(device: &Device, me: &str) -> String {
     format!("{}{this}: {state}{synced}", shown(&device.name))
 }
 
-/// Who made a content: a device, or a write to the share.
 pub fn who(who: &Who) -> String {
     if who.device.is_empty() {
         "share".to_owned()
@@ -219,7 +210,6 @@ pub fn who(who: &Who) -> String {
     }
 }
 
-/// What an entry of the history is listed as.
 pub fn entry_title(entry: &Entry) -> String {
     let path = shown(&entry.path);
     match (entry.target_ms, entry.kind) {
@@ -270,7 +260,6 @@ pub fn problem(kind: &str) -> &'static str {
     }
 }
 
-/// The lines of two texts: `-` only in `before`, `+` only in `after`.
 pub fn diff(before: &str, after: &str) -> Vec<String> {
     let before = before.replace("\r\n", "\n");
     let after = after.replace("\r\n", "\n");

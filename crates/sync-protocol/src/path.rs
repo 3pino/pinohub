@@ -8,7 +8,6 @@ use unicode_normalization::UnicodeNormalization;
 
 /// The folder of a device's marker, temporary files and trash, at the top of a sync folder.
 pub const MARKER_DIR: &str = ".pino-sync";
-/// The marker of the shared storage.
 const SHARE_MARKER: &str = ".pino-shared-id";
 /// The server's own files on the share.
 const INTERNAL_PREFIX: &str = ".disnans-";
@@ -25,7 +24,6 @@ const RESERVED: [&str; 32] = [
 /// Characters Windows cannot use (`/` and `\` included).
 const FORBIDDEN_CHARS: &str = "<>:\"/\\|?*";
 
-/// Why a name cannot be synchronised.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum NameError {
     Empty,
@@ -53,7 +51,6 @@ impl fmt::Display for NameError {
 
 impl std::error::Error for NameError {}
 
-/// Whether one component of a path can be synchronised.
 pub fn check_name(name: &str) -> Result<(), NameError> {
     if name.is_empty() {
         return Err(NameError::Empty);
@@ -85,8 +82,8 @@ pub fn check_name(name: &str) -> Result<(), NameError> {
     Ok(())
 }
 
-/// Whether a whole relative path can be synchronised. Refuses absolute paths, `..`, drive letters
-/// and backslashes, as each component must pass [`check_name`].
+/// Refuses absolute paths, `..`, drive letters and backslashes, as each component must pass
+/// [`check_name`].
 pub fn check_path(path: &str) -> Result<(), NameError> {
     if path.len() > MAX_PATH_BYTES {
         return Err(NameError::TooLong);
@@ -104,7 +101,6 @@ pub fn name_key(name: &str) -> String {
         .collect()
 }
 
-/// [`name_key`] of every component.
 pub fn path_key(path: &str) -> String {
     path.split('/').map(name_key).collect::<Vec<_>>().join("/")
 }
@@ -124,12 +120,12 @@ pub fn join(dir: Option<&str>, name: &str) -> String {
     }
 }
 
-/// Whether `path` is inside the folder `dir` (not `dir` itself).
+/// Not `dir` itself.
 pub fn is_under(path: &str, dir: &str) -> bool {
     path.len() > dir.len() && path.starts_with(dir) && path.as_bytes()[dir.len()] == b'/'
 }
 
-/// The folders above a path, the outermost first: `a`, `a/b` for `a/b/c`.
+/// The outermost first: `a`, `a/b` for `a/b/c`.
 pub fn ancestors(path: &str) -> impl Iterator<Item = &str> {
     path.match_indices('/').map(move |(i, _)| &path[..i])
 }
@@ -138,7 +134,6 @@ pub fn depth(path: &str) -> usize {
     path.matches('/').count()
 }
 
-/// A file inside an `.obsidian` folder: Obsidian's settings.
 pub fn is_obsidian_setting(path: &str) -> bool {
     parent(path).is_some_and(|dir| dir.split('/').any(|c| c.eq_ignore_ascii_case(".obsidian")))
 }

@@ -15,9 +15,8 @@ use crate::plan;
 use crate::scan::{Problem, ProblemKind};
 
 impl Engine {
-    /// Renames local files and folders, with their records, to the server's spelling. A rename
-    /// made here is taken back, and listed, while the server has changes under the old name.
-    /// Returns the paths which cannot be compared in this cycle.
+    /// A rename made here is taken back, and listed, while the server has changes under the old
+    /// name. Returns the paths which cannot be compared in this cycle.
     pub(super) fn follow_renames(
         &self,
         server: &BTreeMap<String, Entry>,
@@ -110,7 +109,6 @@ impl Engine {
         Ok(held)
     }
 
-    /// Moves the records of a path, and of what is below it, to another name.
     fn move_records(
         &self,
         base: &mut BTreeMap<String, BaseEntry>,

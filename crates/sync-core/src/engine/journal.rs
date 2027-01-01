@@ -36,7 +36,6 @@ fn read(file: &Path) -> io::Result<Vec<u8>> {
 }
 
 impl Engine {
-    /// Joins the journals of the apps which are synchronised here with the server's.
     pub(super) fn sync_journals(
         &self,
         server: &ServerSide,
@@ -139,7 +138,7 @@ impl Engine {
     }
 }
 
-/// Appends the lines of `incoming` which the file lacks, in one write. Returns how long it was and what was added.
+/// In one write. Returns how long the file was and what was added.
 fn append(file: &Path, incoming: &[u8]) -> io::Result<Option<(u64, Vec<u8>)>> {
     if incoming.is_empty() {
         return Ok(None);

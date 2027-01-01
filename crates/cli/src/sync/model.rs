@@ -1,5 +1,4 @@
-//! What the running Pinohub answers, as far as it is shown here: the values of its screen
-//! (app/src-tauri/src/sync/host.rs and view.rs).
+//! Mirrors the values of app/src-tauri/src/sync/host.rs and view.rs, as far as they are shown here.
 
 use pinohub_sync_ipc::protocol::{ChangeCounts, ChangeKind, ChangedFile, Device};
 use serde::Deserialize;
@@ -17,7 +16,6 @@ pub struct View {
     pub unreadable: bool,
 }
 
-/// A folder of this device.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Folder {
@@ -37,7 +35,6 @@ pub struct Folder {
     pub outdated: Vec<String>,
 }
 
-/// A large change which waits.
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Confirm {
@@ -63,7 +60,6 @@ pub struct AppSettingsServer {
     pub folder: Option<ServerFolder>,
 }
 
-/// A sync folder of the server.
 #[derive(Debug, Clone, Deserialize)]
 pub struct ServerFolder {
     pub id: String,
@@ -74,7 +70,6 @@ pub struct ServerFolder {
     pub devices: Vec<Device>,
 }
 
-/// What adding a folder would do.
 #[derive(Debug, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Check {
@@ -132,7 +127,6 @@ pub struct Affected {
     pub deleted: bool,
 }
 
-/// Who made a content.
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Who {

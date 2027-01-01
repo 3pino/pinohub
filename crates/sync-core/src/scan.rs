@@ -1,5 +1,5 @@
-//! Reads the local folder. What cannot be read is marked unknown, so that it is never taken as a
-//! deletion; links are not followed.
+//! What cannot be read is marked unknown, so that it is never taken as a deletion; links are not
+//! followed.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -18,7 +18,6 @@ use crate::Interrupt;
 /// How close to its reading a change may be for the next scan to read the file again.
 const RACY_NS: i64 = 2_000_000_000;
 
-/// A file or a folder which is not synchronised, for the list the person sees.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Problem {
     pub path: String,
@@ -31,7 +30,6 @@ pub enum ProblemKind {
     InvalidName,
     /// Differs from another name only by case.
     NameClash,
-    /// A symbolic link or a junction.
     Link,
     /// Neither a file nor a folder.
     Special,
@@ -43,11 +41,9 @@ pub enum ProblemKind {
     Blocked,
     /// The server sent a path or a content which cannot be used.
     BadServerEntry,
-    /// The server refused it.
     Rejected(String),
     /// The server could not apply it; it is tried again.
     Server(Failure),
-    /// Writing or removing it failed.
     Failed(String),
 }
 
@@ -66,7 +62,6 @@ pub(crate) enum Found {
 #[derive(Debug, Default)]
 pub(crate) struct Scan {
     pub files: BTreeMap<String, Found>,
-    /// Paths whose state is not known.
     pub unknown: BTreeSet<String>,
     /// Paths of which nothing at or below them is known.
     pub unknown_under: BTreeSet<String>,
@@ -120,9 +115,7 @@ pub(crate) struct Options<'a> {
     /// The paths which win when two differ only by case: those synchronised or on the server.
     pub preferred: &'a BTreeSet<String>,
     pub cache: &'a HashMap<String, Cached>,
-    /// The reading fails when it is asked to end.
     pub interrupt: &'a Interrupt,
-    /// Asked while a file is read: whether the storage of the folder is still there.
     pub present: &'a dyn Fn() -> bool,
     /// Android's media store names the files here: see [`pending_of`].
     pub media_store: bool,

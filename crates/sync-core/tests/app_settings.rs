@@ -1,5 +1,3 @@
-//! 「アプリの設定」: the apps' common folder, of which only the settings and the drafts are synchronised.
-
 use std::fs;
 use std::sync::{Arc, Mutex};
 
@@ -68,7 +66,6 @@ fn only_the_settings_and_the_drafts_leave_or_arrive() {
     assert_eq!(rig.share().keys().collect::<Vec<_>>(), expected);
     assert!(!rig.server_has("{\"secret\":1}"));
 
-    // what another writer put into the folder of the server does not arrive
     let mut other = rig.device("other");
     other.sync_ok();
     other.write("fixplor/secrets/dav-creds.json", "theirs");
@@ -98,7 +95,6 @@ fn the_themes_and_their_choice_go_to_the_other_devices() {
     assert_eq!(b.read(THEME).as_deref(), Some(":root[data-app]{}"));
     assert!(!b.exists("shared/settings.lock"));
 
-    // a deleted theme is deleted on the other devices too
     a.remove(THEME);
     a.sync_ok();
     b.sync_ok();
@@ -145,10 +141,8 @@ fn a_second_device_takes_the_servers_and_its_own_stays_a_version() {
     assert!(rig.server_has(B), "what was replaced is kept");
     a.sync_ok();
     assert_eq!(a.read(FIXPLOR).as_deref(), Some(A));
-    // what the first device did not have is added
     assert!(a.exists(OFFSAVE));
 
-    // and changes go both ways from then on
     b.write(FIXPLOR, B);
     b.sync_ok();
     a.sync_ok();
@@ -190,7 +184,6 @@ fn an_empty_or_broken_file_does_not_reach_the_others() {
     a.sync_ok();
     assert_eq!(a.read(FIXPLOR).as_deref(), Some(B));
 
-    // a device which joins with such a file takes the server's
     let mut c = device(&rig, "c");
     c.write(FIXPLOR, "{}");
     c.sync_ok();
@@ -228,7 +221,6 @@ fn an_app_of_an_older_version_is_left_alone() {
     // an app which records none is synchronised
     assert!(rig.share().contains_key(OFFSAVE));
 
-    // updated: its own is kept as a version and the server's arrives, after joining too
     migrated(&b);
     b.sync_ok();
     b.sync_ok();
@@ -288,8 +280,6 @@ fn a_deleted_settings_file_is_put_back_and_a_deleted_draft_is_not() {
     assert!(!b.exists(DRAFT));
 }
 
-/// The server goes back to an earlier state: what is newer here is asked about before it is replaced, in a folder
-/// as in the apps' settings.
 #[test]
 fn after_the_server_goes_back_nothing_of_the_settings_is_replaced_unasked() {
     for app_settings in [false, true] {
@@ -347,7 +337,6 @@ const W: &str = "{\"version\":1,\"backgroundDim\":10}\n";
 const W2: &str = "{\"version\":1,\"backgroundDim\":20}\n";
 const W3: &str = "{\"version\":1,\"backgroundDim\":30}\n";
 
-/// A phone, and the apps its host says are ready.
 fn phone(rig: &Rig, name: &str) -> (Device, Arc<Mutex<Vec<&'static str>>>) {
     let mut device = rig.app_settings_device(name);
     let ready = Arc::new(Mutex::new(vec!["fixplor", "widfull"]));
@@ -373,7 +362,6 @@ fn a_phone_synchronises_only_the_settings_of_its_shared_storage() {
     }
     pc.sync_ok();
 
-    // what is here of other apps, Kakiume's too, is left as it is
     let (mut b, ready) = phone(&rig, "b");
     // even a host which names them
     *ready.lock().unwrap() = vec!["fixplor", "widfull", "disnans", "offsave", "kakiume"];
@@ -445,7 +433,6 @@ fn what_is_missing_on_a_phone_is_no_deletion() {
     assert_eq!(rig.share()[FIXPLOR], A);
     assert_eq!(rig.share()[WIDFULL], W);
 
-    // a file cut off in the middle of being written reaches nobody
     let cut = "{\"version\":1,\"backgroundDim\":";
     b.write(WIDFULL, cut);
     b.sync();
@@ -468,7 +455,6 @@ fn an_app_to_be_updated_is_left_alone_on_a_phone() {
     assert_eq!(b.read(WIDFULL).as_deref(), Some(W2));
     assert_eq!(rig.share()[WIDFULL], W);
 
-    // updated: the server's arrives, and what was here is kept as a version
     ready.lock().unwrap().push("widfull");
     b.sync_ok();
     b.sync_ok();
@@ -476,7 +462,6 @@ fn an_app_to_be_updated_is_left_alone_on_a_phone() {
     assert_eq!(rig.share()[WIDFULL], W);
     assert!(rig.server_has(W2));
 
-    // and the other way: what an older version writes meanwhile is not sent
     *ready.lock().unwrap() = vec!["fixplor"];
     b.write(WIDFULL, W3);
     b.sync_ok();
@@ -525,7 +510,6 @@ fn a_server_which_does_not_take_widfulls_file_is_not_sent_it() {
     assert!(report.problems.is_empty(), "{report:?}");
     assert_eq!(rig.share().keys().collect::<Vec<_>>(), [FIXPLOR]);
 
-    // the server is updated
     server.set_apps_unsaid(&rig.folder, false);
     a.sync_ok();
     a.sync_ok();
@@ -597,7 +581,6 @@ fn what_two_devices_learned_apart_is_all_kept_on_both() {
     let rig = rig();
     let mut a = kakiume(&rig, "a");
     let mut b = kakiume(&rig, "b");
-    // both typed before either synchronised
     learn(&a, "R\ta1\nC\ta2\n");
     learn(&b, "R\tb1\n");
     a.sync_ok();
@@ -615,10 +598,8 @@ fn what_two_devices_learned_apart_is_all_kept_on_both() {
         .read(LEARNING)
         .unwrap()
         .starts_with(&format!("{HEAD}R\tb1\n")));
-    // it is not a file of the sync: no versions, and nothing of it in the folder
     assert!(!rig.share().contains_key(LEARNING));
 
-    // and again, both while the other is away
     learn(&a, "R\ta3\n");
     learn(&b, "R\tb3\n");
     b.sync_ok();
@@ -631,7 +612,6 @@ fn what_two_devices_learned_apart_is_all_kept_on_both() {
     a.sync_ok();
     assert_eq!(a.read(LEARNING), settled);
 
-    // a new device takes all of it, and one whose file was removed takes it again
     let mut c = kakiume(&rig, "c");
     c.sync_ok();
     assert_eq!(learned(&c), expected);
@@ -661,7 +641,6 @@ fn what_is_typed_while_the_learning_is_synchronised_is_kept() {
     b.sync_ok();
     b.observe(|_| {});
     assert_eq!(learned(&b), all_of(&["R\ta1", "R\tb1", "R\tb2", "R\tb"]));
-    // what had begun stays on a line of its own, and what follows is whole
     let text = b.read(LEARNING).unwrap();
     b.write(LEARNING, &(text + "R\tb3\n"));
     b.sync_ok();
@@ -716,7 +695,6 @@ fn a_removed_word_does_not_come_back_with_another_devices_change() {
     a.sync_ok();
     assert_words(&[&a, &b], "y\nz\n");
 
-    // the other way round: the one which adds is first
     a.write(WORDS, &words("y\nz\nw\n"));
     b.write(WORDS, &words("z\n"));
     a.sync_ok();
@@ -795,7 +773,7 @@ fn the_words_of_a_joining_pc_and_the_servers_are_all_kept() {
         a.sync_ok();
         let mut b = kakiume(&rig, "b");
         b.write(WORDS, &words("b\n"));
-        // 「開始」 does not ask which of the two lists to use
+        // Starting does not ask which of the two lists to use
         let found = pinohub_sync_core::preview(&b.config(), b.remote.as_ref()).expect("preview");
         assert!(found.different_paths.is_empty(), "{found:?}");
         if let Some(choice) = choice {
@@ -817,7 +795,6 @@ fn the_first_words_of_two_pcs_are_both_kept() {
     a.write(KAKIUME_SETTINGS, A);
     a.sync_ok();
     b.sync_ok();
-    // both have started, neither has a list yet
     a.write(WORDS, &words("a\n"));
     b.write(WORDS, &words("b\n"));
     a.sync_ok();
@@ -899,12 +876,10 @@ fn a_list_of_words_which_is_empty_or_broken_takes_nothing_from_the_others() {
         );
         a.sync_ok();
         assert_words(&[&a], "x\ny\n");
-        // it is left as it is
         assert_eq!(b.read(WORDS).as_deref(), Some(broken));
     }
 }
 
-/// A copy of the learning which was cut off takes no line from the others, and a broken line stops nothing.
 #[test]
 fn a_cut_off_copy_of_the_learning_loses_nothing() {
     let rig = rig();
@@ -950,7 +925,6 @@ fn kakiume_is_left_until_a_version_which_this_needs_has_run() {
     assert_eq!(b.read("kakiume/settings.jsonc").as_deref(), Some(B));
     assert_eq!(learned(&b), all_of(&["R\tb1"]));
 
-    // the version runs: the server's settings are taken, and the learning is joined
     b.write(
         "kakiume/app/local/migration-state.json",
         "{\"schemaVersion\":1,\"migratedIds\":[\"sync\"]}",

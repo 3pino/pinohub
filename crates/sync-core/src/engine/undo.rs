@@ -1,5 +1,5 @@
-//! "Undo" of a large change. What it has to do is written down first, and finished by the cycles
-//! which follow: until a path is done, nothing of it is sent or applied.
+//! What an "undo" has to do is written down first, and finished by the cycles which follow: until a
+//! path is done, nothing of it is sent or applied.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
@@ -14,7 +14,6 @@ use crate::db::{BaseEntry, DbError};
 use crate::plan::base_of;
 use crate::scan::{Found, Problem, ProblemKind};
 
-/// A file of this device as it was read.
 struct LocalFile {
     hash: String,
     size: u64,
@@ -35,9 +34,7 @@ impl LocalFile {
 }
 
 impl Engine {
-    /// "Undo": brings back what the large change shown with `token` would remove or replace. The
-    /// contents it replaces are kept in the server's history. It is written down before anything
-    /// is done, so that one which stops half way is finished by the next cycle.
+    /// The contents which it replaces are kept in the server's history.
     pub fn revert(&mut self, token: &str) -> Result<SyncReport, EngineError> {
         let pending = self.take_pending(token)?;
         if pending.change.direction == Direction::Share {
@@ -60,7 +57,7 @@ impl Engine {
         Ok(!self.db.undo::<Key>()?.is_empty())
     }
 
-    /// Carries out what is left of an "undo", and returns the paths which stay to be done.
+    /// Returns the paths which stay to be done.
     pub(super) fn finish_undo(
         &self,
         server: &ServerSide,
@@ -114,7 +111,6 @@ impl Engine {
                 }
                 db.remove_undo(&key.path)?;
             }
-            // and the folders which went with the files
             for (path, base) in &look.base {
                 let gone = match direction {
                     Direction::Outgoing => !look.scan.files.contains_key(path),
@@ -129,7 +125,7 @@ impl Engine {
         Ok(left)
     }
 
-    /// One changed file of an "undo". False: it stays to be done.
+    /// False: it stays to be done.
     fn undo_change(
         &self,
         path: &str,
@@ -355,7 +351,6 @@ impl Engine {
         self.receive(&wanted, &mut HashMap::new(), report)
     }
 
-    /// One operation of an "undo", which a person asked for.
     fn commit_one(&self, op: Op, report: &mut SyncReport) -> Result<OpResult, Stop> {
         let path = op.path().to_owned();
         let request = CommitRequest {
@@ -376,7 +371,7 @@ impl Engine {
         Ok(result)
     }
 
-    /// Uploads a file if the server does not have its content. False: not in this cycle.
+    /// False: not in this cycle.
     fn send_content(
         &self,
         path: &str,
@@ -387,7 +382,6 @@ impl Engine {
         Ok(self.upload([file].into_iter(), report)?.is_empty())
     }
 
-    /// The entry of a content which a path has or had.
     fn entry_with(
         &self,
         path: &str,
