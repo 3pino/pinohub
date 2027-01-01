@@ -277,6 +277,13 @@ jobs:
             ${{ runner.temp }}/kde-display/*.png
             ${{ runner.temp }}/kde-display/*.log
       # The runner is an administrator without the UAC question.
+      - name: Mouse and keyboard capture in a KWin without a screen (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          test="$(cargo test --locked --manifest-path app/src-tauri/Cargo.toml --test share_capture --no-run \
+            --message-format=json | jq -r 'select(.reason == "compiler-artifact" and .target.name == "share_capture") | .executable')"
+          scripts/share-capture/run.sh "$test" "$RUNNER_TEMP/share-capture"
+        timeout-minutes: 10
       - name: tun with and without the privilege (Linux)
         if: runner.os == 'Linux'
         run: scripts/test-tun-privilege.sh

@@ -6,6 +6,8 @@ mod data;
 mod device_name;
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
+#[cfg(any(windows, target_os = "linux"))]
+mod share;
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 mod clip_media;
 #[cfg(any(windows, target_os = "linux"))]
@@ -49,6 +51,11 @@ pub fn run() {
     // else of the app is started in it (display/linux/monitor.rs)
     #[cfg(target_os = "linux")]
     if let Some(code) = display::monitor_process() {
+        std::process::exit(code);
+    }
+    // The same for the mouse and keyboard's capture (share/capture)
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(code) = share::capture::process() {
         std::process::exit(code);
     }
 

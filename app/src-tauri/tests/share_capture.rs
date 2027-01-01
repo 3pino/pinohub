@@ -1,0 +1,212 @@
+//! The mouse and keyboard's capture (src/share/capture) in a KWin without a screen, with input made through
+//! `org_kde_kwin_fake_input`. Run it with scripts/share-capture/run.sh, never against the session in use.
+#![cfg(target_os = "linux")]
+
+use std::io::{BufRead, BufReader, Write};
+use std::process::{Child, ChildStdin, Command, Stdio};
+use std::sync::mpsc;
+use std::time::{Duration, Instant};
+
+use wayland_client::globals::{registry_queue_init, GlobalListContents};
+use wayland_client::protocol::wl_registry;
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle};
+use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
+
+const ESC: u32 = 1;
+const A: u32 = 30;
+const SHIFT: u32 = 42;
+const META: u32 = 125;
+const LEFT_BUTTON: u32 = 272;
+
+struct State;
+
+impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
+    fn event(
+        _: &mut Self,
+        _: &wl_registry::WlRegistry,
+        _: wl_registry::Event,
+        _: &GlobalListContents,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+    }
+}
+
+delegate_noop!(State: ignore OrgKdeKwinFakeInput);
+
+struct Input {
+    input: OrgKdeKwinFakeInput,
+    queue: EventQueue<State>,
+}
+
+impl Input {
+    fn new() -> Input {
+        let display = std::env::var("WAYLAND_DISPLAY").unwrap_or_default();
+        assert_eq!(
+            display, "wl-pinohub-share",
+            "only in the compositor which run.sh makes"
+        );
+        let connection = Connection::connect_to_env().unwrap();
+        let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
+        let input: OrgKdeKwinFakeInput = globals.bind(&queue.handle(), 4..=4, ()).unwrap();
+        input.authenticate("pinohub test".into(), "test".into());
+        queue.roundtrip(&mut State).unwrap();
+        Input { input, queue }
+    }
+
+    fn done(&mut self) {
+        self.queue.roundtrip(&mut State).unwrap();
+        std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// Into the screen, then over its right edge.
+    fn cross(&mut self) {
+        self.input.pointer_motion_absolute(960.0, 540.0);
+        self.done();
+        self.input.pointer_motion(2000.0, 0.0);
+        self.done();
+    }
+
+    fn key(&mut self, key: u32, state: u32) {
+        self.input.keyboard_key(key, state);
+        self.done();
+    }
+}
+
+struct Capture {
+    child: Child,
+    stdin: ChildStdin,
+    lines: mpsc::Receiver<String>,
+}
+
+impl Capture {
+    fn start() -> Capture {
+        let mut child = Command::new(env!("CARGO_BIN_EXE_pinohub-app"))
+            .arg("--share-capture")
+            .stdin(Stdio::piped())
+            .stdout(Stdio::piped())
+            .spawn()
+            .unwrap();
+        let stdin = child.stdin.take().unwrap();
+        let stdout = child.stdout.take().unwrap();
+        let (sender, lines) = mpsc::channel();
+        std::thread::spawn(move || {
+            for line in BufReader::new(stdout).lines().map_while(Result::ok) {
+                println!("< {line}");
+                if line != "alive" && sender.send(line).is_err() {
+                    break;
+                }
+            }
+        });
+        Capture {
+            child,
+            stdin,
+            lines,
+        }
+    }
+
+    fn command(&mut self, command: &str) {
+        println!("> {command}");
+        writeln!(self.stdin, "{command}").unwrap();
+        std::thread::sleep(Duration::from_millis(500));
+    }
+
+    /// The next line which starts so; motions on the way are passed over.
+    fn expect(&self, start: &str) -> String {
+        let end = Instant::now() + Duration::from_secs(5);
+        loop {
+            let line = self
+                .lines
+                .recv_timeout(end.saturating_duration_since(Instant::now()))
+                .unwrap_or_else(|_| panic!("no line {start:?}"));
+            if line.starts_with(start) {
+                return line;
+            }
+            assert!(line.starts_with("move "), "{line:?} before {start:?}");
+        }
+    }
+
+    fn nothing(&self) {
+        std::thread::sleep(Duration::from_secs(1));
+        while let Ok(line) = self.lines.try_recv() {
+            assert!(line.starts_with("move "), "{line:?}");
+        }
+    }
+}
+
+fn set_layout(index: u32) {
+    let status = Command::new("dbus-send")
+        .args([
+            "--session",
+            "--print-reply",
+            "--dest=org.kde.keyboard",
+            "/Layouts",
+            "org.kde.KeyboardLayouts.setLayout",
+            &format!("uint32:{index}"),
+        ])
+        .status()
+        .unwrap();
+    assert!(status.success());
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+#[test]
+#[ignore = "needs the KWin of scripts/share-capture/run.sh"]
+fn the_input_is_taken_at_the_edge_and_given_back() {
+    let mut input = Input::new();
+    let mut capture = Capture::start();
+    capture.expect("ready");
+
+    capture.command("sides right");
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout jis");
+
+    // What is typed and clicked goes out
+    input.input.button(LEFT_BUTTON, 1);
+    input.input.button(LEFT_BUTTON, 0);
+    input.done();
+    capture.expect("btn 272 1");
+    capture.expect("btn 272 0");
+    input.key(A, 1);
+    input.key(A, 0);
+    capture.expect("key 30 1");
+    capture.expect("key 30 0");
+
+    // Meta+Shift+Esc gives the input back
+    input.key(META, 1);
+    input.key(SHIFT, 1);
+    input.key(ESC, 1);
+    capture.expect("key 125 1");
+    capture.expect("key 42 1");
+    capture.expect("leave");
+    input.key(ESC, 0);
+    input.key(SHIFT, 0);
+    input.key(META, 0);
+    capture.nothing();
+
+    // The layout in use is told at each crossing
+    set_layout(1);
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout us");
+    capture.command("release");
+    input.input.pointer_motion_absolute(960.0, 540.0);
+    input.done();
+    input.key(A, 1);
+    input.key(A, 0);
+    capture.nothing();
+
+    // An edge which leads nowhere does nothing
+    capture.command("sides ");
+    input.cross();
+    capture.nothing();
+
+    // Without its stdin it ends
+    drop(capture.stdin);
+    let end = Instant::now() + Duration::from_secs(5);
+    while capture.child.try_wait().unwrap().is_none() {
+        assert!(Instant::now() < end, "the capture did not end");
+        std::thread::sleep(Duration::from_millis(100));
+    }
+}
