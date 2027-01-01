@@ -77,7 +77,7 @@ echo 'document.title' | 3pino-works dev pinohub eval -
 3pino-works dev offsave logs
 ```
 
-起動してからの警告とエラーを、新しいものから最大 200 件保持して表示します。Disnans はプラグインの `console.log` も表示します。パスワードやトークンらしい値は `[REDACTED]` になります。ログを保持しない版のアプリはエラーを返します。
+起動してからの警告とエラーを、新しいものから最大 200 件保持して表示します。Disnans はプラグインの `console.log` も表示します。URL の認証情報と秘密らしいパラメータ、`Bearer` のトークン、JWT は `[REDACTED]` になり、それ以外はそのまま表示します。ログを保持しない版のアプリはエラーを返します。
 
 ## 終了コード
 
