@@ -125,7 +125,7 @@ pub fn run() {
                 tunnel::notify_setup_needed(handle);
             });
             let link = server::ServerLink::start(app.handle(), &tunnel);
-            app.manage(share::start(app.handle(), tunnel.clone(), link.clone()));
+            app.manage(share::start(tunnel.clone(), link.clone()));
             app.manage(tunnel);
             server::clipsync::start(link.clone());
             sync::start(app.handle(), &link);

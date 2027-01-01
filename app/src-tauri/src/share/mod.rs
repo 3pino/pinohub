@@ -25,11 +25,9 @@ use std::collections::HashMap;
 use std::net::IpAddr;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
-use tauri::{AppHandle, Emitter, State};
+use tauri::State;
 use tokio::sync::{broadcast, mpsc};
 use wire::{Side, TargetState};
-
-pub const SHARE_EVENT: &str = "pinohub://share";
 
 /// A request which got no answer is sent again.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
@@ -71,7 +69,7 @@ pub enum TargetStatus {
     Screen,
 }
 
-#[derive(Debug, Clone, PartialEq, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Row {
     node: String,
     side: Side,
@@ -79,7 +77,7 @@ pub struct Row {
     state: TargetStatus,
 }
 
-#[derive(Debug, Clone, Default, PartialEq, Serialize)]
+#[derive(Debug, Clone, Default, Serialize)]
 pub struct Status {
     targets: Vec<Row>,
     /// Why the input cannot be captured, empty when it can.
@@ -99,7 +97,7 @@ pub struct Share {
     tunnel: Tunnel,
 }
 
-pub fn start(app: &AppHandle, tunnel: Tunnel, link: ServerLink) -> Share {
+pub fn start(tunnel: Tunnel, link: ServerLink) -> Share {
     let (commands, queued) = mpsc::unbounded_channel();
     let status = Arc::new(Mutex::new(Status::default()));
     let saved = store::share();
@@ -108,7 +106,6 @@ pub fn start(app: &AppHandle, tunnel: Tunnel, link: ServerLink) -> Share {
         .and_then(|list| serde_json::from_value(list.clone()).ok())
         .unwrap_or_default();
     let manager = Manager {
-        app: app.clone(),
         tunnel: tunnel.clone(),
         link,
         status: status.clone(),
@@ -164,8 +161,8 @@ struct Live {
     wait: Duration,
     /// When to connect next.
     due: Instant,
-    /// When to send the request next; none: it is shown there.
-    ask: Option<Instant>,
+    /// When to send the request next.
+    ask: Instant,
 }
 
 impl Default for Live {
@@ -177,7 +174,7 @@ impl Default for Live {
             state: None,
             wait: Duration::from_secs(1),
             due: Instant::now(),
-            ask: Some(Instant::now()),
+            ask: Instant::now(),
         }
     }
 }
@@ -186,7 +183,6 @@ type ConnEvent = (String, u64, target::Event);
 type Captured = (u64, capture::Event);
 
 struct Manager {
-    app: AppHandle,
     tunnel: Tunnel,
     link: ServerLink,
     status: Arc<Mutex<Status>>,
@@ -331,7 +327,7 @@ impl Manager {
             PeerEvent::Ready => {
                 // Nothing is stored on the way: ask again what is not answered
                 for live in self.live.values_mut() {
-                    live.ask = Some(Instant::now());
+                    live.ask = Instant::now();
                 }
                 self.soon();
             }
@@ -341,7 +337,7 @@ impl Manager {
                         // Perhaps another ID now: ask everyone again
                         target.device = None;
                         self.live.entry(target.node.clone()).or_default().ask =
-                            Some(Instant::now() + ASK_AGAIN);
+                            Instant::now() + ASK_AGAIN;
                     }
                 }
             }
@@ -368,10 +364,8 @@ impl Manager {
         // Answers count only for a request: a certificate once pinned is not replaced
         let waiting = target.cert.is_none() && !target.refused;
         match signal {
-            Signal::Pending { .. } if waiting => {
-                target.device = Some(from);
-                self.live.entry(node).or_default().ask = None;
-            }
+            // It goes on being asked: a target which restarted shows the question again
+            Signal::Pending { .. } if waiting => target.device = Some(from),
             Signal::Approved { cert, peer, .. } if waiting && BASE64.decode(&cert).is_ok() => {
                 target.device = Some(from);
                 target.cert = Some(cert);
@@ -494,11 +488,7 @@ impl Manager {
             .targets
             .iter()
             .filter(|t| t.cert.is_none() && !t.refused)
-            .filter(|t| {
-                self.live
-                    .get(&t.node)
-                    .is_none_or(|live| live.ask.is_some_and(|at| at <= now))
-            })
+            .filter(|t| self.live.get(&t.node).is_none_or(|live| live.ask <= now))
             .cloned()
             .collect();
         if due.is_empty() {
@@ -508,7 +498,7 @@ impl Manager {
             return;
         };
         for target in due {
-            self.live.entry(target.node.clone()).or_default().ask = Some(now + ASK_AGAIN);
+            self.live.entry(target.node.clone()).or_default().ask = now + ASK_AGAIN;
             let (tunnel, link) = (self.tunnel.clone(), self.link.clone());
             let cert = BASE64.encode(&me.cert);
             tauri::async_runtime::spawn(async move {
@@ -686,15 +676,8 @@ impl Manager {
                 .collect(),
             error: self.error.clone(),
         };
-        let changed = match self.status.lock() {
-            Ok(mut status) if *status != now => {
-                status.clone_from(&now);
-                true
-            }
-            _ => false,
-        };
-        if changed {
-            let _ = self.app.emit(SHARE_EVENT, now);
+        if let Ok(mut status) = self.status.lock() {
+            *status = now;
         }
     }
 }

@@ -29,6 +29,7 @@
   import AdGuardSettings from './AdGuardSettings.svelte';
   import AndroidDisplay from './AndroidDisplay.svelte';
   import Diagnostics from './Diagnostics.svelte';
+  import MouseShare from './MouseShare.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import { watchSubSlide } from '@3pino/ui-kit-web/slide.svelte';
   import ServerSettings from './ServerSettings.svelte';
@@ -185,6 +186,8 @@
         </Section>
       {/if}
 
+      <MouseShare />
+
       {#if syncMobile !== null}
         <Section title="Sync">
           <SettingRow name="モバイル通信でも同期">
@@ -263,6 +266,8 @@
         />
         <SettingRow name="サーバー" icon={Server} onclick={() => (ui.settingsSub = 'server')} />
       </Section>
+
+      <MouseShare />
 
       <Section title="PC の設定">
         <SettingRow name="ログイン時に起動" icon={Power}>

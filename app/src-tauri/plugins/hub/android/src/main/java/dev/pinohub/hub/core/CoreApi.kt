@@ -35,6 +35,7 @@ import dev.pinohub.hub.push.Clips
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.push.PushProtocol
 import dev.pinohub.hub.push.ShareRequest
+import dev.pinohub.hub.share.ShareHub
 import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.AdGuardBackup
 import dev.pinohub.hub.tunnel.Automation
@@ -97,6 +98,9 @@ object CoreApi {
         "server_test" -> serverTest()
         "clips_list" -> JSONObject().put("clips", Clips.list(ctx, a.optStringOrNull("before"))).put("login", PushClient.login)
         "clips_users" -> JSONObject().put("users", Clips.users(ctx))
+        "share_status" -> ShareHub.status(ctx)
+        "share_answer" -> JSONObject().also { ShareHub.answer(ctx, a.getString("cert"), a.getBoolean("allow")) }
+        "share_revoke" -> JSONObject().also { ShareHub.revoke(ctx, a.getString("cert")) }
         "clip_send_text" -> {
             val text = a.optString("text")
             if (text.isEmpty()) refuse("送るテキストがありません")

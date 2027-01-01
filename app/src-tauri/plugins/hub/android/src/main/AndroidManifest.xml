@@ -179,6 +179,10 @@
                 android:resource="@xml/pinohub_share_accessibility" />
         </service>
 
+        <!-- The buttons of sharing's notifications. -->
+        <receiver
+            android:name="dev.pinohub.hub.share.ShareReceiver"
+            android:exported="false" />
         <!-- The system reads the keyboard layouts from the metadata; nothing is received. -->
         <receiver
             android:name="dev.pinohub.hub.share.KeyboardLayouts"

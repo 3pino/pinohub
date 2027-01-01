@@ -40,6 +40,18 @@ class ShareSession(
     private val buttons = HashSet<String>()
     private var closed = false
 
+    /** The input is here. */
+    val active: Boolean
+        @Synchronized get() = side != null
+
+    /** Gives the input back, when this device cannot be controlled any more. */
+    @Synchronized
+    fun takeBack() {
+        if (side == null) return
+        leave()
+        reply("back")
+    }
+
     @Synchronized
     fun line(line: String) {
         if (closed) return
