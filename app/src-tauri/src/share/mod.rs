@@ -345,7 +345,7 @@ impl Manager {
                     }
                 }
             }
-            PeerEvent::Message { from, data, .. } => {
+            PeerEvent::Message { from, data } => {
                 if let Some(signal) = Signal::read(&data) {
                     self.signal(from, signal);
                 }

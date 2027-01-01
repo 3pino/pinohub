@@ -7,7 +7,7 @@
 //! server  -> {"type":"msg","seq":12,"app":"disnans","data":{...},"at":1765400000000}
 //! pinohub -> {"type":"ack","seq":12}
 //! pinohub -> {"type":"peer","to":"<id>","data":{...}}          (to another device of the user)
-//! server  -> {"type":"peer","from":"<id>","name":"Pixel","data":{...}}
+//! server  -> {"type":"peer","from":"<id>","name":"Pixel","data":{...}}  (`name` is not used)
 //! server  -> {"type":"peer_gone","to":"<id>"}
 //! ```
 
@@ -21,7 +21,7 @@ pub enum Incoming {
     /// `peer`: the server hands `peer` messages on.
     Ready { login: String, peer: bool },
     Msg { seq: i64, app: String, at: i64, data: Value },
-    Peer { from: String, name: String, data: Value },
+    Peer { from: String, data: Value },
     PeerGone { to: String },
     Error { message: String },
     Unknown,
@@ -147,7 +147,6 @@ pub fn parse(text: &str) -> Incoming {
         },
         Some("peer") if !str_of("from").is_empty() => Incoming::Peer {
             from: str_of("from"),
-            name: str_of("name"),
             data: v.get("data").cloned().unwrap_or_default(),
         },
         Some("peer_gone") => Incoming::PeerGone { to: str_of("to") },
@@ -332,7 +331,6 @@ mod tests {
             parse(r#"{"type":"peer","from":"abc","name":"Pixel","data":{"t":"x"}}"#),
             Incoming::Peer {
                 from: "abc".into(),
-                name: "Pixel".into(),
                 data: json!({"t": "x"})
             }
         );

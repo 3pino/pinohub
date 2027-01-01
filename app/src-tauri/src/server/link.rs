@@ -37,11 +37,7 @@ pub const CLIPS_EVENT: &str = "pinohub://clips";
 pub enum PeerEvent {
     /// A new connection to a server that hands `peer` on.
     Ready,
-    Message {
-        from: String,
-        name: String,
-        data: Value,
-    },
+    Message { from: String, data: Value },
     /// A message sent to `to` went nowhere: it is not connected.
     Gone { to: String },
 }
@@ -487,8 +483,8 @@ async fn session(
                             let _ = link.inner.peers.send(PeerEvent::Ready);
                         }
                     }
-                    Incoming::Peer { from, name, data } => {
-                        let _ = link.inner.peers.send(PeerEvent::Message { from, name, data });
+                    Incoming::Peer { from, data } => {
+                        let _ = link.inner.peers.send(PeerEvent::Message { from, data });
                     }
                     Incoming::PeerGone { to } => {
                         let _ = link.inner.peers.send(PeerEvent::Gone { to });

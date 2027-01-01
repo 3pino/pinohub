@@ -97,6 +97,9 @@ impl ServerCertVerifier for Pinned {
     }
 }
 
+/// ring, as the rest of Pinohub: aws-lc-rs would need a C build of its own. rustls calls it deprecated because it
+/// has no post-quantum key exchange; this connection runs inside the tailnet's WireGuard.
+#[allow(deprecated)]
 fn provider() -> Arc<CryptoProvider> {
     Arc::new(rustls::crypto::ring::default_provider())
 }
