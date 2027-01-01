@@ -1,8 +1,8 @@
 //! A clip's content for the screen (development/push.md): the text of a clip the history came without, and an
 //! address which reads an image (all of it, by its `<img>`) or a video and a PDF (a part at a time).
 //! The viewers read with `<img>`, `fetch` and `<video>`, and must be able to stop a download: Tauri's own protocols answer
-//! with the whole body, and WebKitGTK plays no video from them. So it is HTTP on 127.0.0.1, as Fixplor's relay of
-//! videos, on a PC and on Android alike.
+//! with the whole body, and WebKitGTK plays no video from them. So it is HTTP on 127.0.0.1, on a PC and on Android
+//! alike.
 //!
 //! Against other programs and pages:
 //! - On 127.0.0.1 only, and not before the first address.

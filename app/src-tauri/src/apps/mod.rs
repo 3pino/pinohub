@@ -46,7 +46,6 @@ use std::{
 use tauri::{ipc::Channel, AppHandle, Emitter, Manager};
 use tauri_plugin_update_restart::{client, Status, UpdateRestartExt};
 
-/// What is installed on this PC.
 pub struct Installed {
     pub version: String,
 }
@@ -397,7 +396,6 @@ fn wait_for_other_installs(ids: &[&str]) {
     }
 }
 
-/// This PC, for `running`.
 struct Pc {
     app: AppHandle,
     /// The screen that asked for the update; None when nothing is to be asked.
@@ -933,7 +931,6 @@ pub async fn install_apps(
     install(app, ids, confirmed, confirm).await
 }
 
-/// Downloads the latest version of the app, checks its signature and installs it.
 #[tauri::command]
 pub async fn install_app(
     app: AppHandle,
@@ -1018,7 +1015,6 @@ pub fn install_status() -> InstallStatusReply {
     }
 }
 
-/// Starts the app.
 #[tauri::command]
 pub async fn open_catalog_app(id: String) -> Value {
     let Some(entry) = catalog::by_id(&id) else {

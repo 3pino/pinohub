@@ -17,7 +17,7 @@ pub fn burst(x: i32, y: i32) {
     std::thread::spawn(move || paint(x, y, REPAINTS));
 }
 
-/// Paints there once (`settle::Flush`).
+/// Paints there once.
 pub fn once(x: i32, y: i32) {
     std::thread::spawn(move || paint(x, y, 1));
 }

@@ -26,7 +26,6 @@ const PIPE: &str = r"\\.\pipe\MTTVirtualDisplayPipe";
 /// The adapter's name in Windows (what the driver's INF calls the device).
 const ADAPTER: &str = "Virtual Display Driver";
 
-/// A mode of the virtual monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Mode {
     pub width: u32,
@@ -35,7 +34,6 @@ pub struct Mode {
 }
 
 impl Mode {
-    /// The same mode turned a quarter: wide when it was tall.
     pub fn turned(self) -> Mode {
         Mode {
             width: self.height,
@@ -82,7 +80,6 @@ fn tag_value(block: &str, tag: &str) -> Option<u32> {
     block[start..end].trim().parse().ok()
 }
 
-/// Whether the settings list the mode.
 pub fn xml_has_mode(xml: &str, mode: Mode) -> bool {
     let Some(start) = xml.find("<resolutions>") else {
         return false;

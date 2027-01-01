@@ -1,5 +1,4 @@
-//! The diagnostic report's part about the extra screen that is Linux's (`diagnose`): why it cannot be used here, or
-//! what it uses.
+//! The diagnostic report's part about the extra screen that is Linux's: why it cannot be used here, or what it uses.
 
 use super::video;
 use std::fmt::Write;

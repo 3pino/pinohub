@@ -6,7 +6,6 @@
 use super::clipboard;
 use serde_json::Value;
 
-/// A notification to show.
 #[derive(Debug, PartialEq)]
 pub struct Notice {
     pub title: String,
@@ -40,7 +39,6 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
     Some(of_clip(c, login))
 }
 
-/// The notification of a clip (also of a synced one which could not be put on the clipboard).
 pub fn of_clip(c: &Value, login: &str) -> Notice {
     let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
     let title = if !login.is_empty() && s("from") == login {

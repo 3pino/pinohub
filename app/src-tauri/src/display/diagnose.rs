@@ -1,5 +1,5 @@
-//! The diagnostic report's part about the extra screen (a PC's; `diag/pc.rs`): what is needed to see why a use failed
-//! or the PC froze, without a script on the PC.
+//! The diagnostic report's part about the extra screen (a PC's): what is needed to see why a use failed or the PC
+//! froze, without a script on the PC.
 //!
 //! - Linux: the desktop, the GPU, GStreamer's encoders, the pen's permission, adb's devices (`linux::report`)
 //! - the state: the use, the options, the driver, the display devices and the monitors, adb's devices

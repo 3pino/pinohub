@@ -595,7 +595,6 @@ mod platform {
             }
         }
 
-        /// What the pen did, for the log (nothing when there was none).
         fn summary(&self) {
             if let Some(line) = self.state.summary() {
                 crate::display::log::line(&line);
@@ -633,7 +632,6 @@ mod platform {
         }
     }
 
-    /// Where the top left corner of the desktop is (not 0,0 when a monitor is left of or above the main one).
     fn desktop_origin() -> (i32, i32) {
         // SAFETY: GetSystemMetrics takes no pointers
         unsafe {
@@ -773,7 +771,6 @@ mod platform {
             }
         }
 
-        /// The monitor is another size now (the device turned): the touches are put on it from now on.
         pub fn follow(&self, monitor: &Monitor) {
             if let Ok(mut now) = self.monitor.lock() {
                 *now = rect(monitor);

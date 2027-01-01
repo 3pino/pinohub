@@ -43,7 +43,6 @@ const QSV_DEVICE: [&str; 4] = [
     "hw",
 ];
 
-/// What is done to the picture before QSV takes it.
 const QSV_FILTER: &str = "setparams=range=tv,hwupload=extra_hw_frames=32";
 
 /// A filter that runs `source`, a graph of ffmpeg's own with its own devices, inside another graph. QSV's device is

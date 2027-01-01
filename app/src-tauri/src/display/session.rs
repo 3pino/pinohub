@@ -41,7 +41,6 @@ const STEADY: Duration = Duration::from_secs(30);
 /// How the use ended, when it did not fail: the device went away (the cable, or its screen was closed).
 pub struct DeviceLeft;
 
-/// What is undone at the end.
 struct Undo {
     reverse: Option<(Adb, String, u16)>,
     monitor: Option<Closer>,
@@ -90,7 +89,6 @@ impl Drop for Undo {
     }
 }
 
-/// Ends a task when it is dropped (the use is over, however it ended).
 struct AbortOnDrop(tokio::task::AbortHandle);
 
 impl Drop for AbortOnDrop {
@@ -132,7 +130,6 @@ impl Writer {
         }
     }
 
-    /// A write did not go in for [protocol::SILENCE].
     pub(super) fn stalled(&self) -> bool {
         self.1.load(Ordering::Relaxed)
     }
@@ -530,7 +527,6 @@ where
     let _stop_touches = AbortOnDrop(touches.abort_handle());
 
     progress(96);
-    // What the device was told of the pen
     let mut told_pen = input.takes_pen();
     writer
         .write_all(&protocol::config(

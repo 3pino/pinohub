@@ -56,7 +56,6 @@ pub fn set_update_badge(app: AppHandle, count: u32) {
     refresh_approval_badge(&app);
 }
 
-/// Sent by the sync whenever something of it changed.
 pub fn set_sync_attention(app: &AppHandle, count: u64) {
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     if SYNC_ATTENTION.swap(count, Ordering::SeqCst) == count {

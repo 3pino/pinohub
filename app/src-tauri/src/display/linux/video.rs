@@ -62,7 +62,6 @@ impl Encoder {
         matches!(self, Encoder::Va | Encoder::VaLowPower | Encoder::Nvidia)
     }
 
-    /// The conversion of the picture to what the encoder takes.
     fn conversion(self) -> &'static str {
         match self {
             Encoder::Va | Encoder::VaLowPower => VA,
@@ -253,7 +252,6 @@ fn lock(feed: &Mutex<Feed>) -> MutexGuard<'_, Feed> {
     feed.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// The pipeline of one capture, with the pictures it gives.
 pub struct Capture {
     pipeline: gst::Pipeline,
     pictures: mpsc::Receiver<Vec<u8>>,

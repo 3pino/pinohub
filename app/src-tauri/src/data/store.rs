@@ -55,8 +55,6 @@ fn lock() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-// ---------------------------------------------------------------------------------------------- the files
-
 /// A file that holds a JSON object; `None` when there is none, or it is empty. The error does not quote the content
 /// (it can hold the auth key).
 pub(super) fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, String> {
@@ -168,8 +166,6 @@ fn device(app: &AppPaths) -> Result<Map<String, Value>, String> {
     }
 }
 
-// ---------------------------------------------------------------------------------------------- settings.jsonc
-
 enum File {
     Values(Map<String, Value>),
     Missing,
@@ -197,7 +193,6 @@ fn is_address(url: &str) -> bool {
     url.is_empty() || (web && normalize_server(url).is_some())
 }
 
-/// Whether the value is one the key can have.
 fn valid(key: &str, value: &Value) -> bool {
     match key {
         SERVER => value.as_str().is_some_and(is_address),
@@ -349,7 +344,6 @@ fn tidy(url: &str) -> String {
     normalize_server(url).unwrap_or_else(|| url.to_owned())
 }
 
-/// The server's address as it is used.
 fn address(values: &Map<String, Value>) -> String {
     tidy(values.get(SERVER).and_then(Value::as_str).unwrap_or(""))
 }
@@ -378,14 +372,11 @@ pub(super) fn settings_changed_in(layout: &Layout) -> Option<String> {
     settings_problem_in(layout)
 }
 
-/// What the screen is told about settings.jsonc.
 pub(crate) fn settings_problem_in(layout: &Layout) -> Option<String> {
     let problem = settings(layout.unified()?).problem?;
     crate::diag::warn("data", &format!("settings.jsonc: {problem}"));
     Some(UNREADABLE.into())
 }
-
-// ---------------------------------------------------------------------------------------------- the auth key
 
 pub(super) fn auth_path(app: &AppPaths) -> PathBuf {
     app.secrets_dir().join(AUTH_FILE)
@@ -434,8 +425,6 @@ fn write_auth_key(app: &AppPaths, key: &str) -> Result<(), String> {
     }
     Ok(())
 }
-
-// ---------------------------------------------------------------------------------------------- from the old file
 
 pub(super) fn auth_from_old(old: &Map<String, Value>) -> Option<Vec<u8>> {
     let key = old.get(TUNNEL)?.get(AUTH_KEY)?.as_str()?;
@@ -493,8 +482,6 @@ pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
     values.insert("display".into(), json!({ "scale": scale }));
     template(&values).into_bytes()
 }
-
-// ---------------------------------------------------------------------------------------------- the values
 
 /// The settings, from whichever folder is in use.
 fn values(layout: &Layout) -> Map<String, Value> {
@@ -683,7 +670,6 @@ pub(crate) fn take_install_results_in(layout: &Layout) -> Vec<Value> {
     }
 }
 
-/// The state's value of `key`, removed.
 fn take_state_in(layout: &Layout, key: &str) -> Option<Value> {
     let _guard = lock();
     let Some(app) = layout.unified() else {
@@ -702,7 +688,6 @@ fn take_state_in(layout: &Layout, key: &str) -> Option<Value> {
     Some(found)
 }
 
-/// `device_id`, `started_version`, `autostart`.
 fn device_value(layout: &Layout, key: &str) -> Option<Value> {
     match layout.unified() {
         Some(app) => device(app).ok()?.remove(key),
@@ -785,8 +770,6 @@ pub(crate) fn tailnet_name_in(layout: &Layout) -> Option<String> {
 pub(crate) fn set_tailnet_name_in(layout: &Layout, name: &str) -> Result<(), String> {
     set_device_value(layout, "tailnet_name", json!(name))
 }
-
-// ---------------------------------------------------------------------------------------------- for this run
 
 fn current() -> Result<Layout, String> {
     super::layout().ok_or_else(|| NO_FOLDER.into())

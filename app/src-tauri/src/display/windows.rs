@@ -134,7 +134,6 @@ impl Host {
         }
     }
 
-    /// The picture of the monitor.
     pub(super) async fn capture(&mut self, mode: vdd::Mode, fps: u32) -> Result<Capture, String> {
         let index = self.monitor()?.output_index;
         let mut capture = start_capture(&self.ffmpeg, self.encoder, mode, fps, fps, index).await?;

@@ -153,7 +153,6 @@ impl ServerLink {
         self.inner.changes.subscribe()
     }
 
-    /// How the server is reached now.
     pub fn route(&self) -> Route {
         self.inner.route.borrow().clone()
     }

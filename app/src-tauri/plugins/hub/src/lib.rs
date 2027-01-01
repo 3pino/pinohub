@@ -1,4 +1,4 @@
-//! pinohub's resident service on Android (the tailnet node and the local proxy, from neptuel).
+//! pinohub's resident service on Android (the tailnet node and the local proxy).
 //! The commands are not handled in Rust: they go straight to the Kotlin plugin (`android/`). The app's Rust asks it
 //! only for the diagnostic log's parts ([`diag`]).
 

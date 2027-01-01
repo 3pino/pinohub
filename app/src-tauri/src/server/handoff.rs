@@ -265,7 +265,6 @@ mod imp {
     };
     use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-    /// The user's SID as text (`S-1-5-21-…`).
     fn user_sid() -> std::io::Result<String> {
         unsafe {
             let mut token: HANDLE = std::ptr::null_mut();

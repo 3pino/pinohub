@@ -57,7 +57,6 @@ const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
 const NO_ACCESS: &str = "権限が必要";
 const UNREADABLE: &str = "同期の設定を読み込めません";
-/// What is asked of 「アプリの設定」 which it does not have.
 const FIXED: &str = "アプリの設定は変更できません";
 
 /// Told after anything the view shows may have changed. Called from the engines' threads.
@@ -110,7 +109,6 @@ pub(crate) struct PhoneApps {
 
 struct Folder {
     id: String,
-    /// It is 「アプリの設定」.
     app_settings: bool,
     record: Mutex<Record>,
     remote: Arc<LinkRemote>,
@@ -244,7 +242,6 @@ pub(crate) struct Excluded {
     pub names: Vec<String>,
 }
 
-/// A sync folder of the server.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerFolder {
@@ -257,7 +254,6 @@ pub(crate) struct ServerFolder {
     pub devices: Vec<Device>,
 }
 
-/// What the server says of all sync folders.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ServerView {
@@ -538,7 +534,6 @@ fn overlaps(a: &str, b: &str) -> bool {
     a == b || names::is_under(&a, &b) || names::is_under(&b, &a)
 }
 
-/// The last part of a path of the share, which names the folder.
 fn folder_name(path: &str) -> &str {
     path.rsplit('/').next().unwrap_or_default()
 }
@@ -675,7 +670,6 @@ fn write_list(
     Ok(written)
 }
 
-/// Adds the files and folders the server has to the listing.
 fn server_files(remote: &dyn Remote, id: &str, listing: &mut Listing) -> Result<(), String> {
     let mut entries = BTreeMap::new();
     let mut query = ChangesQuery::default();
@@ -699,7 +693,6 @@ fn server_files(remote: &dyn Remote, id: &str, listing: &mut Listing) -> Result<
     Ok(())
 }
 
-/// Keeps what is downloaded up to a limit.
 struct Capped {
     bytes: Vec<u8>,
     limit: u64,
@@ -728,7 +721,6 @@ impl Write for Capped {
     }
 }
 
-/// The type a picture of this name is shown as.
 fn image_type(path: &str) -> Option<&'static str> {
     let extension = path.rsplit_once('.')?.1.to_ascii_lowercase();
     Some(match extension.as_str() {
@@ -924,7 +916,6 @@ impl Inner {
         }
     }
 
-    /// Opens the engine of a folder and puts it on its thread.
     fn launch(self: &Arc<Self>, folder: &Arc<Folder>) {
         let mut slot = lock(&folder.runner);
         if slot.is_some() || lock(&folder.record).removing {
@@ -1014,7 +1005,6 @@ impl Inner {
         })
     }
 
-    /// A cycle of a folder ended.
     fn reported(self: &Arc<Self>, id: &str, result: Result<SyncReport, EngineError>) {
         let Some(folder) = self.find(id) else {
             return;
@@ -1281,8 +1271,7 @@ impl SyncHost {
             .collect()
     }
 
-    /// [`Self::sync_now`], and waits until the cycles which it asked for have ended (Android: the system keeps the
-    /// device awake for that long; `3pino-works sync now` answers then).
+    /// [`Self::sync_now`], and waits until the cycles which it asked for have ended.
     pub fn sync_and_wait(&self, id: Option<&str>) {
         self.sync_now(id);
         for folder in self.inner.all() {
@@ -1721,7 +1710,6 @@ impl SyncHost {
         Ok(root)
     }
 
-    /// The server folder at `path`, if it is registered.
     fn server_folder(&self, remote: &LinkRemote, path: &str) -> Result<Option<FolderInfo>, String> {
         if names::check_path(path).is_err() {
             return Err("共有のフォルダ名に使えない文字があります".into());

@@ -184,7 +184,6 @@ impl Pc {
         self.host().view().folders.remove(0)
     }
 
-    /// Waits until `done` holds.
     fn until(&self, what: &str, done: impl Fn(&FolderView) -> bool) -> FolderView {
         let end = Instant::now() + Duration::from_secs(30);
         loop {
@@ -218,7 +217,6 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// The files of a folder of the server.
 /// The files of an entry, a page after another.
 fn all_files(pc: &Pc, id: &str, change: &str) -> Vec<ChangedFile> {
     let mut files = Vec::new();
