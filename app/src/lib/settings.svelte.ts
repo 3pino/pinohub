@@ -1,4 +1,3 @@
-// The stored settings of the hub, loaded once and saved as a whole.
 import { errorText } from './errors';
 import { hub } from './hub.svelte';
 import { isAndroid, native, type HubSettings } from './native';
@@ -26,7 +25,7 @@ class SettingsStore {
     }
   }
 
-  /** Android: takes in what changed in the shared copy of the settings file (`.3pino-works/pinohub/`). */
+  /** Android; the shared copy is in `.3pino-works/pinohub/`. */
   async takeFileChanges(): Promise<void> {
     if (!isAndroid) return;
     try {
@@ -44,7 +43,7 @@ class SettingsStore {
     }
   }
 
-  /** Saves `next`; a running service restarts with it. Returns whether it was saved. */
+  /** A running service restarts with it. Returns whether it was saved. */
   async save(next: HubSettings, opts: { quiet?: boolean } = {}): Promise<boolean> {
     this.saving = true;
     try {

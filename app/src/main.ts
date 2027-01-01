@@ -5,7 +5,6 @@ import App from './App.svelte';
 import { restoreScreenAfterUpdate } from './lib/restore';
 import { theme } from './lib/theme';
 
-// The page's errors and warnings go into the diagnostic log (設定 → アプリについて → 診断ログ)
 installDiagCapture();
 
 // The last theme's CSS is applied at once, before the first screen

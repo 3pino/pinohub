@@ -1,5 +1,3 @@
-<!-- One file of an entry of the history: what it was before and after, and putting it back to before (an added
-  one: deleting it). -->
 <script lang="ts">
   import History from '@lucide/svelte/icons/rotate-ccw-clock';
   import { onMount } from 'svelte';

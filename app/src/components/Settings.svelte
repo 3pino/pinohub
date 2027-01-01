@@ -83,7 +83,6 @@
     }
   }
 
-  // A PC: started at login, in the tray (tauri-plugin-autostart)
   let autostart = $state<boolean | null>(null);
   async function setAutostart(on: boolean) {
     try {
@@ -98,7 +97,6 @@
     if (settings.value) await settings.save({ ...settings.value, startOnBoot: on }, { quiet: true });
   }
 
-  // A sub-page closes with the back action.
   $effect(() => {
     if (!ui.settingsSub) return;
     return ui.pushLayer(() => (ui.settingsSub = null));
@@ -107,7 +105,7 @@
   const closeSub = () => (ui.settingsSub = null);
 
   const status = $derived(hub.status);
-  // Android 11 or later has Pinohub Sync; 「モバイル通信でも同期」 is its own (null: not read yet)
+  // Pinohub Sync needs Android 11 or later
   const hasSync = $derived(isAndroid && (status?.sdk ?? 0) >= 30);
   let syncMobile = $state<boolean | null>(null);
   $effect(() => {
@@ -121,12 +119,11 @@
       ui.toast(errorText(e), 'error');
     }
   }
-  // The list: what the setup asks for, and what the features in use need besides
   const androidSettings = $derived.by(() => {
     const base = (status?.sdk ?? 0) >= 30 ? [...ANDROID_SETTINGS, SETTINGS_FILE_ACCESS] : ANDROID_SETTINGS;
     return [...base, ...permissions.needed.filter((p) => !base.some((b) => b.id === p.id))];
   });
-  // Asked to show the missing permissions while this page is open already
+  // For a permission notice tapped while this page is open already
   let checks = $state<ReturnType<typeof SettingChecks>>();
   $effect(() => {
     if (!ui.permissionsRequested || !checks) return;
@@ -135,7 +132,6 @@
       void checks?.show();
     });
   });
-  // A PC: what is still to be allowed for the tailnet (said by its row, whose icon takes the error color)
   const approval = $derived.by(() => {
     const problem = pcTunProblem(hub.pcTunnel);
     return problem?.approve ? problem.name : undefined;

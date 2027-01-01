@@ -50,7 +50,6 @@ group('merge', () => {
     const b = clip({ id: '01B' });
     const c = clip({ id: '01C' });
     expect(merge([c, b], [b, a]).map((x) => x.id)).toEqual(['01C', '01B', '01A']);
-    // A refreshed copy replaces the old one
     expect(merge([b], [{ ...b, text: 'new' }])[0].text).toBe('new');
   });
 });

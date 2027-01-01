@@ -1,4 +1,3 @@
-<!-- One sync folder: what waits for the user, the devices which have it, its history and settings, and leaving it. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
@@ -40,9 +39,7 @@
   let { folder }: { folder: SyncFolder } = $props();
 
   const removing = $derived(folder.removing);
-  /** What runs now and is to be waited for. */
   const running = $derived(working(folder.state) || folder.state === 'removing' ? stateText(folder.state) : null);
-  /** What keeps the folder from being as it should be. */
   const trouble = $derived(
     stopped(folder.state) || folder.state === 'offline' || folder.state === 'no_server'
       ? stateText(folder.state, folder.appSettings)
@@ -66,7 +63,7 @@
 
   let busy = $state(false);
 
-  /** What is not synchronised; null: not counted. */
+  /** null: not counted. */
   let excluded = $state<Excluded | null>(null);
   const missing = $derived(excluded ? missingNames(excluded.names, hub.tailnetNames) : []);
   onMount(() => {

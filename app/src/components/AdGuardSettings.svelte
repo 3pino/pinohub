@@ -31,7 +31,6 @@
     if (settings.value) draft = { ...settings.value };
   });
 
-  // The settings file was changed outside the screen: the form takes the new values
   let revision = settings.revision;
   $effect(() => {
     if (settings.revision === revision) return;
@@ -39,8 +38,6 @@
     untrack(() => settings.value && (draft = { ...settings.value }));
   });
 
-
-  // AdGuard's settings export: checked here, and a fixed copy for AdGuard to import.
   let backup = $state<{ items: CheckItem[]; needsFix: boolean } | null>(null);
   let savedPath = $state<string | null>(null);
   let reading = $state(false);

@@ -16,9 +16,6 @@
   import { settings } from '../lib/settings.svelte';
   import { ui } from '../lib/ui.svelte';
 
-  // The address of 3pino Works Server: typed, or found on the tailnet (Android), with the state of the
-  // connection under it. Android saves it with the other settings (the service restarts); a PC with its own command
-  // (src-tauri/src/server).
   let { test = false }: { test?: boolean } = $props();
 
   let url = $state('');
@@ -43,7 +40,6 @@
   });
 
   const server = $derived(hub.server);
-  // Android: the settings file was changed outside the screen
   let revision = settings.revision;
   $effect(() => {
     if (settings.revision === revision) return;
@@ -60,7 +56,6 @@
   let savingPc = $state(false);
   const saving = $derived(isAndroid ? settings.saving : savingPc);
 
-  // Search only when asked: the core must run and the tailnet must be logged in.
   const searchBlock = $derived(
     !serviceRunning
       ? '先に Pinohub を起動してください'
@@ -109,7 +104,7 @@
     }
   }
 
-  /** Sets the address (found, or offered by an app and agreed to by the user). True when it was saved. */
+  /** True when it was saved. */
   export async function use(address: string): Promise<boolean> {
     url = address;
     const saved = await saveUrl(address);

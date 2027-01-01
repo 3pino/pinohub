@@ -1,5 +1,3 @@
-// The apps of the アプリ screen that are installed and updated (the 3pino Works apps and, on Android, the companion
-// apps): the list, the beta switch and the install under way.
 // Kept here, not in the screen, so that going to another tab and back shows the same list (not an
 // empty one, with the beta switch off until it is read again) and an install keeps its 「インストール中」.
 import {
@@ -27,10 +25,9 @@ import { ui } from './ui.svelte';
 import { CONFIRM_TITLE, INSTALL_WAIT_STEP_MS, saveScreen, workLines } from './updateWork';
 import { WORKS_APPS } from './worksApps';
 
-/** When the latest versions were last read by the watch (localStorage). */
 export const CATALOG_CHECKED_AT_KEY = 'pinohub.catalogCheckedAt';
 
-/** A toast for each thing left to the user, once however many apps need it; it stays longer, as it asks for an action. */
+/** Once per notice, however many apps need it; it stays longer, as it asks for an action. */
 function toastNotices(notices: InstallNotice[]): void {
   for (const notice of new Set(notices)) {
     ui.toast(INSTALL_NOTICE_TEXT[notice], 'info', undefined, 10_000);
@@ -39,19 +36,17 @@ function toastNotices(notices: InstallNotice[]): void {
 
 const noticesOf = (results: BatchInstallResult[]) => results.flatMap((r) => (r.ok && r.notice ? [r.notice] : []));
 
-/** Pinohub's own update went in and the app is ending for it (a PC says so): its row stays in progress. */
+/** The app is ending for its own update: its row stays in progress. */
 const closesApp = (r: BatchInstallResult, restarting?: boolean) => r.id === 'pinohub' && r.ok && (isAndroid || !!restarting);
 
-/** The row of an app that left something to the user. */
 const noticeResult = (notice: InstallNotice): AppUpdateResult => ({ ok: true, warn: true, text: INSTALL_NOTICE_TEXT[notice] });
 
-/** What stays on an app's row after an install; null: nothing (also when the user cancelled it). */
+/** null: nothing to show (also when the user cancelled). */
 function rowResult(r: BatchInstallResult): AppUpdateResult | null {
   if (r.ok) return r.notice ? noticeResult(r.notice) : null;
   return r.code === 'cancelled' ? null : { ok: false, text: installErrorText(r.code, r.message) };
 }
 
-/** The question before this one. */
 let question: Promise<unknown> = Promise.resolve();
 
 /**
@@ -64,14 +59,12 @@ function askInTurn(title: string, body: string): Promise<boolean> {
   return answer;
 }
 
-/** Asks before an update interrupts work. */
 const askInterrupt = (apps: AppWork[]) => askInTurn(CONFIRM_TITLE, workLines(apps).join('\n'));
 
-/** Android: asks before an app that cannot save is updated all the same. */
 const askUnsaved = (name: string) =>
   askInTurn('保存せずに更新しますか？', `${name} の入力中の内容を保存できません。更新すると、未送信の内容が失われることがあります。`);
 
-/** Asks about the work that updating the apps would interrupt, once for all of them; null when the user cancels. */
+/** Asks once for all of them; null when the user cancels. */
 async function confirmWork(ids: string[]): Promise<InstallOptions | null> {
   // Unknown: the install asks before it interrupts anything
   const work = await native.updateWork(ids).catch(() => []);
@@ -82,20 +75,16 @@ async function confirmWork(ids: string[]): Promise<InstallOptions | null> {
 class CatalogState {
   shizuku = $state<ShizukuStatus | null>(null);
   apps = $state<CatalogApp[]>([]);
-  /** Pre-releases count as the latest too. Null until read (the switch waits). */
+  /** null until read. */
   beta = $state<boolean | null>(null);
   checking = $state(false);
-  /** Active installs and their phase (`downloading`, `waiting`, `installing`), keyed by app id. */
+  /** By app id. */
   jobs = $state<Record<string, InstallPhase>>({});
-  /** Last failure or restart-required notice per app id, kept visible until the user checks again or retries. */
+  /** By app id; shown until the user checks again or retries. */
   results = $state<Record<string, AppUpdateResult>>({});
-  /** True while at least one app is being installed or updated. */
   installing = $derived(Object.keys(this.jobs).length > 0);
-  /** True while Pinohub itself is updating (installing it closes or restarts the app). */
   selfUpdating = $derived('pinohub' in this.jobs);
-  /** The latest versions have been read once (until then, no app counts as having an update). */
   checked = $state(false);
-  /** How many installed apps have a newer version (the Apps tab's badge, a PC's taskbar). */
   updates = $derived(this.apps.filter((a) => appAction(a) === 'update').length);
   /** Moves on when the beta switch changes: a read that began before it answers for the old choice, and is dropped. */
   private generation = 0;
@@ -121,9 +110,9 @@ class CatalogState {
   }
 
   /**
-   * Reads the list; with [checkLatest] also the latest versions (seconds of network). The switch and the installed
-   * versions are read first when they are not there yet, so the switch does not show off while the check runs.
-   * [quiet]: a check in the background, whose failure shows nothing.
+   * With [checkLatest] also the latest versions (seconds of network). The switch and the installed versions are read
+   * first when they are not there yet, so the switch does not show off while the check runs. [quiet]: a failure shows
+   * nothing.
    */
   async loadApps(checkLatest: boolean, opts: { quiet?: boolean } = {}): Promise<void> {
     if (!checkLatest) return this.read(false, opts.quiet);
@@ -167,7 +156,6 @@ class CatalogState {
     try {
       const { beta } = await native.catalog(false);
       if (beta === this.beta) return;
-      // A read that began before the change answers for the old choice
       this.generation++;
       this.beta = beta;
     } catch {
@@ -201,7 +189,6 @@ class CatalogState {
     }
   }
 
-  /** Asks the backend for each active install's current phase, and for the apps of a batch that have ended. */
   async pollStatus(): Promise<void> {
     if (this.polling || !this.installing) return;
     this.polling = true;
@@ -209,7 +196,6 @@ class CatalogState {
     try {
       const r = await native.installStatus();
       for (const [id, phase] of Object.entries(r.states)) {
-        // Ignore entries that already finished or were restarted after this poll began
         if (!(id in this.jobs) || (this.jobSeq[id] ?? 0) > seq) continue;
         if (this.jobs[id] !== phase) this.jobs[id] = phase;
       }
@@ -332,7 +318,7 @@ class CatalogState {
     this.results = {};
   }
 
-  /** Installs or updates; runs on while the screen is closed (the result comes as a toast). */
+  /** Goes on while the screen is closed; the result comes as a toast. */
   async install(app: CatalogApp): Promise<void> {
     if (app.id in this.jobs || this.asking.has(app.id)) return;
     const options = await this.confirmFor([app]);
@@ -359,9 +345,8 @@ class CatalogState {
   }
 
   /**
-   * Updates all given apps, skipping duplicates and apps already running.
-   * On desktop, delegates to `install_apps` so Linux `.deb` packages share one `pkexec dpkg -i` call.
-   * On Android, runs non-self apps concurrently (Shizuku queues only `pm install`) and runs Pinohub last.
+   * A PC: one `install_apps` call, so that Linux `.deb` packages share one `pkexec dpkg -i`. Android: the others side by
+   * side (Shizuku queues only `pm install`), Pinohub last.
    */
   async updateAll(targets: CatalogApp[]): Promise<void> {
     const seen = new Set<string>();
@@ -378,7 +363,7 @@ class CatalogState {
       const others = filtered.filter((a) => a.id !== 'pinohub');
       const self = filtered.find((a) => a.id === 'pinohub');
       if (self) {
-        // It goes last: until then its row says that it waits, as in a PC's batch
+        // It goes last: until then its row says that it waits
         delete this.results[self.id];
         this.jobs[self.id] = 'waiting';
         this.syncPolling();
@@ -393,7 +378,7 @@ class CatalogState {
         if (failed.length === 0) {
           selfResult = await this.runSingle(self, options, { quiet: true, refresh: false, results });
         } else {
-          // Only cancelled ones: as on a PC, Pinohub's own update is left out with them, and nothing is said
+          // Only cancelled ones: Pinohub's own update is left out with them, and nothing is said
           selfResult = failed.every((r) => !r.ok && r.code === 'cancelled')
             ? { id: self.id, ok: false, code: 'cancelled', message: '' }
             : {
@@ -453,10 +438,6 @@ class CatalogState {
 
 export const catalog = new CatalogState();
 
-/**
- * Reads the latest versions in the background: at the start, every 6 hours, and when the window comes back after an
- * hour. Returns the stop.
- */
 export function startCatalogWatch(now: () => number = Date.now): () => void {
   const run = (gapMs: number) => {
     const raw = getItem(CATALOG_CHECKED_AT_KEY);

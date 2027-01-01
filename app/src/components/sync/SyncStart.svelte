@@ -1,5 +1,3 @@
-<!-- Starting a sync folder on this device: a new one from a folder of this device, or (`target`) a folder of the server
-     downloaded here. The counts of what would be sent and received are shown first. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import Download from '@lucide/svelte/icons/download';
@@ -19,6 +17,7 @@
   import SyncDevices from './SyncDevices.svelte';
   import SyncFiles from './SyncFiles.svelte';
 
+  /** The server's folder to download; null: a new one from a folder of this device. */
   let { target = null }: { target?: ServerFolder | null } = $props();
 
   const setup = sync.setup;

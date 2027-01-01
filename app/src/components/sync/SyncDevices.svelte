@@ -1,5 +1,3 @@
-<!-- The devices which have a sync folder, as chips: each says whether it is the same as the server, sending or
-     receiving, or when it last was. -->
 <script lang="ts">
   import Check from '@lucide/svelte/icons/check';
   import Monitor from '@lucide/svelte/icons/monitor';
@@ -9,7 +7,6 @@
 
   let { devices, me, folder = null }: { devices: Device[]; me: string; folder?: SyncFolder | null } = $props();
 
-  // This device first, as its own state says it; the others as the server knows them
   const shown = $derived(
     [...devices].sort((a, b) => Number(b.id === me) - Number(a.id === me)).map((device) => {
       const mine = device.id === me && folder !== null;

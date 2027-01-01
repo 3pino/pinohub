@@ -1,6 +1,5 @@
-// What comes back after an update restarts Pinohub (tauri-plugin-update-restart): the screen that was shown. A PC's
-// window place and size are the plugin's. The screen changes only with the app in front, so what it shows as it goes to
-// the background is also what is saved if it cannot answer there.
+// The screen changes only with the app in front, so what it shows as it goes to the background is also what is saved if
+// it cannot answer there (tauri-plugin-update-restart).
 import { updateRestart } from '@3pino/app-kit-web/core/updateRestart';
 import { ui } from './ui.svelte';
 

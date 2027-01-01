@@ -1,33 +1,27 @@
-// Pinohub's own update: the work that an update would interrupt, as the confirmation before it says it, and what its
-// update button does around the plugin.
 import { isNewer } from '@3pino/app-kit-web/core/semver';
 import type { RestartPlugin, Updater } from '@3pino/app-kit-web/updater';
 import type { AppWork } from './native';
 
 export const CONFIRM_TITLE = '中断して更新しますか？';
 
-/** How often the installs of the apps screen are looked at while Pinohub's update waits for them. */
 export const INSTALL_WAIT_STEP_MS = 1000;
 
-/** One line for each app. */
 export const workLines = (apps: AppWork[]) => apps.map((a) => `${a.name}: ${a.work.join('・')}`);
 
-/** What Pinohub's update button needs to know of the rest of the device. */
 export interface Others {
   /**
    * The work of the other apps that goes over Pinohub's tailnet. Android: also Pinohub's own work in its service, as
    * `pinohub` (its screen's plugin does not know it).
    */
   work: () => Promise<AppWork[]>;
-  /** Whether the apps screen is installing something. */
   installing: () => Promise<boolean>;
   /** Linux: restarts Pinohub once that interrupts nothing but what `confirmed` names. */
   restartWhenClear: (confirmed: Record<string, string>) => Promise<void>;
-  /** Android: the screen has saved, and the install follows. `confirmed`: the mark of Pinohub's service's work. */
+  /** Android, after the screen saved. `confirmed`: the mark of the service's work. */
   prepared?: (confirmed?: string) => Promise<void>;
 }
 
-/** The lines of the question in Pinohub's own button: its own work by itself, the others' under their names. */
+/** Pinohub's own work goes without its name. */
 const buttonLines = (apps: AppWork[]) =>
   apps.flatMap((a) =>
     a.id === 'pinohub' ? a.work.map((label) => ({ id: a.id, label })) : workLines([a]).map((label) => ({ id: a.id, label })),
@@ -44,7 +38,6 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
   /** The mark of each app's work that was asked about. */
   let asked = new Map<string, string>();
 
-  /** The others' work that has not been asked about yet, as entries of a status. */
   async function fresh(): Promise<{ kind: string; label: string }[]> {
     const found = (await others.work().catch(() => [])).filter((a) => asked.get(a.id) !== a.mark);
     for (const a of found) asked.set(a.id, a.mark);
@@ -101,7 +94,6 @@ export function withOthersWork(plugin: RestartPlugin, others: Others): RestartPl
   };
 }
 
-/** Android: the screen saves what it shows before the apps screen's install replaces Pinohub. */
 export async function saveScreen(plugin: RestartPlugin): Promise<void> {
   const status = await plugin.status();
   if (!status) return;
@@ -112,8 +104,7 @@ export async function saveScreen(plugin: RestartPlugin): Promise<void> {
 
 /**
  * Linux: a new Pinohub may be installed and waiting for the running one to restart into it (`installed`: its version,
- * null when there is none). The update button then does not offer to download and install it again, but shows that the
- * update goes on.
+ * null when there is none). The button then shows that the update goes on instead of offering it again.
  */
 export function holdWhileWaiting(updater: Updater, installed: () => Promise<string | null>): void {
   const check = updater.check.bind(updater);

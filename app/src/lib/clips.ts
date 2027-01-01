@@ -1,5 +1,4 @@
-// The shared clipboard and files (クリップ): what the screen shows. The server is pino-works-server's
-// crates/pinohub.
+// The server is pino-works-server's crates/pinohub.
 
 /** A clip as the server returns it (`GET /pinohub/api/clips`). */
 export interface Clip {
@@ -7,7 +6,7 @@ export interface Clip {
   /** The sender's login name. */
   from: string;
   fromName: string;
-  /** The sending device (pinohub's device ID), when the sender's pinohub said. */
+  /** pinohub's device ID; null when the sender's pinohub did not say. */
   fromDevice: string | null;
   kind: 'text' | 'image' | 'file';
   mime: string;
@@ -17,7 +16,7 @@ export interface Clip {
   text?: string;
   /** When it was sent (ms). */
   at: number;
-  /** Who it went to (the sender included). */
+  /** Includes the sender. */
   to: string[];
 }
 
@@ -27,18 +26,15 @@ export interface Shared {
   files: { name: string; mime: string; size: number }[];
 }
 
-/** The shared files, in a line: the one file's name, or 「ファイル 3 個」. */
 export function sharedFiles(s: Shared): string {
   return s.files.length === 1 ? s.files[0].name : `ファイル ${s.files.length} 個`;
 }
 
-/** Another user of the server (a clip can go to them). */
 export interface ClipUser {
   login: string;
   name: string;
 }
 
-/** `1.2 MB` */
 export function formatSize(bytes: number): string {
   if (!Number.isFinite(bytes) || bytes < 0) return '';
   if (bytes < 1024) return `${bytes} B`;
@@ -52,7 +48,7 @@ export function formatSize(bytes: number): string {
   return `${v < 10 ? v.toFixed(1) : Math.round(v)} ${units[i]}`;
 }
 
-/** The other user a clip came from or went to (「Bob」「Bob・Carol」); empty between my own devices. */
+/** The other users; empty between my own devices. */
 export function partner(clip: Clip, me: string, users: ClipUser[]): string {
   if (clip.from !== me) return clip.fromName || clip.from;
   return clip.to
@@ -61,7 +57,6 @@ export function partner(clip: Clip, me: string, users: ClipUser[]): string {
     .join('・');
 }
 
-/** What a file is previewed as; undefined: its name only. */
 export function previewKind(clip: Clip): 'video' | 'pdf' | undefined {
   if (clip.kind !== 'file') return undefined;
   if (clip.mime === 'application/pdf' || /\.pdf$/i.test(clip.name)) return 'pdf';
@@ -69,7 +64,6 @@ export function previewKind(clip: Clip): 'video' | 'pdf' | undefined {
   return undefined;
 }
 
-/** Adds older clips (a "more" page) or a refreshed first page, without duplicates, newest first. */
 export function merge(current: Clip[], incoming: Clip[]): Clip[] {
   const byId = new Map(current.map((c) => [c.id, c]));
   for (const c of incoming) byId.set(c.id, c);
@@ -77,7 +71,6 @@ export function merge(current: Clip[], incoming: Clip[]): Clip[] {
   return [...byId.values()].sort((a, b) => (a.id < b.id ? 1 : a.id > b.id ? -1 : 0));
 }
 
-/** Turns one recipient on or off. */
 export function toggle(selected: string[], login: string): string[] {
   return selected.includes(login) ? selected.filter((l) => l !== login) : [...selected, login];
 }

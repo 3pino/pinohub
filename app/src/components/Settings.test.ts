@@ -6,7 +6,6 @@ import { hub } from '../lib/hub.svelte';
 import type { TunnelStatus } from '../lib/native';
 import type { Updater } from '@3pino/app-kit-web/updater';
 
-// The settings screen of a PC
 vi.mock('../lib/native', () => ({
   isAndroid: false,
   native: { autostartEnabled: vi.fn(async () => false), serverStatus: vi.fn(), tunnelStatus: vi.fn() },
@@ -60,7 +59,7 @@ const tailnet = (): HTMLElement => {
   return found;
 };
 const description = () => tailnet().querySelector('.setting-row-description')?.textContent ?? undefined;
-// The rows whose icon takes a state's color (design-system: .check-bad is the error color)
+// design-system: .check-bad is the error color
 const colored = () => [...document.querySelectorAll('.check-bad, .check-warn, .check-ok')];
 
 describe('the tailnet row of a PC’s settings', () => {

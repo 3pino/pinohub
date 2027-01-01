@@ -31,7 +31,6 @@
   const shizuku = $derived(catalog.shizuku);
   const apps = $derived(catalog.apps);
   const works = $derived(apps.filter((a) => !a.companion));
-  // The installed companion apps' versions and updates, shown in their rows under 依存関係
   const companionOf = (id: string) => apps.find((a) => a.companion && a.id === id);
   const checking = $derived(catalog.checking);
   const installing = $derived(catalog.installing);
@@ -83,7 +82,6 @@
     }
   }
 
-  // Asks only about work in progress (lib/catalog); Pinohub comes back after its own update
   const install = (app: CatalogApp) => catalog.install(app);
 
   async function openApp(app: CatalogApp) {
@@ -100,13 +98,12 @@
     if (updatable.length > 0) await catalog.updateAll(updatable);
   }
 
-  /** The 確認 button: the catalog's latest versions. */
   function checkAll() {
     catalog.clearResults();
     void catalog.loadApps(true);
   }
 
-  // AdGuard and AdGuard VPN need setting up after the install: the setup's step does both.
+  // They need setting up after the install, which the setup's step does too
   const setUpCompanion = (app: CompanionApp) => ui.openOnboarding(app.id);
 
   async function openCompanion(app: CompanionApp) {
@@ -117,7 +114,6 @@
     }
   }
 
-  // A PC needs no Shizuku.
   const ready = $derived(!isAndroid || shizuku?.state === 'ready');
   const actionLabel = { install: 'インストール', update: '更新', none: '' } as const;
 
@@ -138,7 +134,6 @@
   {/if}
 {/snippet}
 
-<!-- The update of an app: its button, or how far it is -->
 {#snippet update(app: CatalogApp)}
   {#if jobs[app.id]}
     <StatusLine busy>{PHASE_TEXT[jobs[app.id]]}</StatusLine>

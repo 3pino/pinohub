@@ -1,5 +1,3 @@
-// The resident service's live state, polled while the screen is visible. A PC has no service to show: only the
-// connection to the server.
 import { tailnetNames } from './devices';
 import { errorText } from './errors';
 import { isAndroid, native, type CompanionApp, type HubStatus, type ServerStatus, type TunnelStatus } from './native';
@@ -10,20 +8,19 @@ class HubState {
   status = $state<HubStatus | null>(null);
   apps = $state<CompanionApp[]>([]);
   error = $state<string | null>(null);
-  /** A PC: the connection to the server (Android has it in `status`). */
+  /** A PC; Android has it in `status`. */
   private pcServer = $state<ServerStatus | null>(null);
-  /** A PC: the tailnet core pinohub runs (Android has it in `status`). */
+  /** A PC; Android has it in `status`. */
   pcTunnel = $state<TunnelStatus | null>(null);
   private timer: ReturnType<typeof setTimeout> | null = null;
   private running = false;
   private inFlight = false;
 
-  /** The connection to 3pino Works Server; null until read. */
   get server(): ServerStatus | null {
     return isAndroid ? (this.status?.server ?? null) : this.pcServer;
   }
 
-  /** The names of the tailnet's devices; null while not connected. */
+  /** null while not connected. */
   get tailnetNames(): string[] | null {
     if (isAndroid) {
       const t = this.status?.tailscale;
@@ -33,7 +30,6 @@ class HubState {
     return t?.state === 'running' ? tailnetNames(t.selfDns, t.peers) : null;
   }
 
-  /** Starts polling; returns the stopper. Pauses while the page is hidden. */
   start(): () => void {
     this.running = true;
     const onVisible = () => {
@@ -49,7 +45,6 @@ class HubState {
     };
   }
 
-  /** Reads the status (and the companion apps) now, then schedules the next read. */
   async refresh(): Promise<void> {
     if (this.inFlight) return;
     this.inFlight = true;

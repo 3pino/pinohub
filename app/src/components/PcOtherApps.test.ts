@@ -35,7 +35,6 @@ const tunnel = (tun: TunnelStatus['tun'], state: TunnelStatus['state'], more: Pa
   ...more,
 });
 
-/** `always`: the first-run setup's step. Without it: the home screen and the settings. */
 function show(status: TunnelStatus | null, always = false): void {
   hub.pcTunnel = status;
   row = mount(PcOtherApps, { target: document.body, props: { always } });
@@ -51,7 +50,6 @@ const name = () => document.querySelector('.setting-row-name')?.textContent?.tri
 const description = () => document.querySelector('.setting-row-description')?.textContent?.trim();
 const approveButton = () => [...document.querySelectorAll('button')].find((b) => b.textContent?.trim() === '許可');
 
-// Working, being decided or connecting, or nothing for this row to say (the tailnet's own row says it)
 const QUIET: [string, TunnelStatus, string][] = [
   ['working', tunnel('on', 'running'), '接続可能'],
   ['not decided yet', tunnel('', 'starting'), '接続中'],
@@ -64,7 +62,6 @@ const QUIET: [string, TunnelStatus, string][] = [
   ['switched off', tunnel('off', 'off'), '停止中'],
 ];
 
-// Something is to be done, or the other applications cannot use the tailnet
 const SHOWN: [string, TunnelStatus, string, string | undefined, boolean][] = [
   ['the approval is needed', tunnel('setup', 'running'), '管理者権限が必要', '他のアプリケーションは tailnet に接続できません', true],
   ['the approval is needed for an update', tunnel('outdated', 'running'), '管理者権限が必要', 'tailnet の接続の更新', true],
@@ -142,7 +139,6 @@ const colored = () =>
   ['check-bad', 'check-warn', 'check-ok'].filter((c) => document.querySelector(`.setting-row.${c} > svg.setting-row-icon`));
 
 describe('PcOtherApps icon color', () => {
-  // The home screen and the settings, then the first-run setup
   describe.each([false, true])('always: %s', (always) => {
     it.each(SHOWN)('is the error color only while the rights can be given here: %s', (_, status, _name, _detail, button) => {
       show(status, always);

@@ -14,14 +14,11 @@
   import { showError } from '../lib/showError';
   import { ui } from '../lib/ui.svelte';
 
-  // The resident service: its state with start/stop, the problems under it, and the route.
   let { status }: { status: HubStatus } = $props();
 
   const running = $derived(status.state === 'running');
-  // Only the problems are listed (under the service state); when there are none, the state has a check mark.
   const problems = $derived(sortChecks(status.checks).filter((c) => c.level !== 'ok'));
   const level = $derived(serviceLevel(status));
-  // Starting, settling after a start, or stopping: the row's name says which, and its icon is the loader
   const changing = $derived(status.state === 'starting' || status.state === 'stopping' || (running && status.settling));
 
   let busy = $state(false);
@@ -58,7 +55,7 @@
     await runNative(c.action);
   }
 
-  /** A HubPlugin action; those that drive AdGuard need its Automation password. */
+  /** The actions which drive AdGuard need its Automation password. */
   async function runNative(action: string) {
     await run(async () => {
       const { ok } = await native.runAction(action);

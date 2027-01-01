@@ -13,7 +13,6 @@
   import { ui } from '../lib/ui.svelte';
   import PcOtherApps from './PcOtherApps.svelte';
 
-  // A PC: the tailnet connection pinohub makes itself (no Tailscale app is needed). Saving starts it again.
   let { onback }: { onback: () => void } = $props();
 
   let draft = $state<TunnelOptions | null>(null);
@@ -65,7 +64,7 @@
       const before = JSON.stringify(await native.tunnelOptions());
       await native.setTunnelOptions(draft);
       // Windows: the name, the key and the server are part of the administrator's setup, which is out of date now.
-      // Asked only when it was in use: a user who has not allowed it uses the button above.
+      // Asked only when it was in use, not of a user who has not allowed it.
       if (elevated && !isLinuxDesktop() && JSON.stringify(await native.tunnelOptions()) !== before) await native.tunnelSetup();
       ui.toast('保存しました');
     } catch (e) {

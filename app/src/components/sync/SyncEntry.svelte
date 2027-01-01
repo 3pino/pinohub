@@ -1,4 +1,3 @@
-<!-- One entry of the history: its files, taking it back, and putting the folder back to right after it. -->
 <script lang="ts">
   import ChevronRight from '@lucide/svelte/icons/chevron-right';
   import { onMount } from 'svelte';
@@ -46,7 +45,6 @@
         : { title: `${at} の時点の ${counted.reverted} 件を復元しますか？`, okLabel: '復元', done: '復元しました' },
     );
     busy = null;
-    // Back to the history, which has what was done
     const top = ui.syncPages.at(-1);
     if (done && top?.name === 'change' && top.change === change) ui.closeSyncPage();
   }

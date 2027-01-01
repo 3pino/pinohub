@@ -1,8 +1,3 @@
-<!--
-  A change which waits, as it would leave the folder empty or the server is in an earlier state: 「反映」 lets it
-  happen, 「元に戻す」 brings back what it would remove or replace, and takes off the share the files a change of the share
-  added.
--->
 <script lang="ts">
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import Button from '@3pino/ui-kit-web/Button.svelte';
@@ -15,13 +10,11 @@
 
   let { folder }: { folder: SyncFolder } = $props();
 
-  /** The button which was pressed and works. */
   let busy = $state<'apply' | 'revert' | null>(null);
 
-  /** Where the other side is: 「アプリの設定」 is in no folder of the share. */
+  // 「アプリの設定」 is in no folder of the share
   const side = $derived(folder.appSettings ? 'サーバー' : '共有');
 
-  /** What 「元に戻す」 replaces, said before it does. */
   const replaced = (source: Confirm['source']) =>
     ({
       this: 'このデバイスのファイルは前の内容になります。',
@@ -48,7 +41,7 @@
     await run('apply', () => native.syncApprove(folder.id, token));
   }
 
-  /** What is asked before 「元に戻す」 replaces or removes files. Bringing back deleted ones takes nothing away: not asked. */
+  /** Bringing back deleted files takes nothing away: not asked. */
   function question(confirm: Confirm) {
     const { changed, added } = confirm;
     if (changed === 0 && added === 0) return null;
@@ -104,7 +97,6 @@
     display: inline-flex;
     color: var(--warning);
   }
-  /* The buttons go below when the card is narrow */
   .info {
     flex: 1 1 14em;
     min-width: 0;
