@@ -35,7 +35,6 @@ object CrashReports {
 
     fun count(dir: File): Int = sorted(dir).size
 
-    /** The report's section, masked; null when there is none. */
     fun render(dir: File, mask: (String) -> String): String? {
         val total = count(dir)
         if (total == 0) return null
@@ -54,7 +53,7 @@ object CrashReports {
             ?.sortedWith(compareByDescending<File> { it.lastModified() }.thenByDescending { it.name })
             ?: emptyList()
 
-    /** `crashedAt` of the metadata (RFC 3339, UTC) in local time; the text as it is when it cannot be read. */
+    /** The metadata's `crashedAt` is RFC 3339 in UTC. */
     private fun crashedAt(metadata: File): String {
         val raw = runCatching {
             Regex("\"crashedAt\"\\s*:\\s*\"([^\"]+)\"").find(metadata.readText())?.groupValues?.get(1)

@@ -9,7 +9,7 @@ import android.content.Context
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 
-/** The periodic job of Pinohub Sync: what no push or watcher told of is found. Runs in the sync's process. */
+/** Finds what no push or watcher told of. Runs in the sync's process. */
 class SyncJob : JobService() {
     override fun onStartJob(params: JobParameters): Boolean {
         Hub.init(this)
@@ -26,7 +26,7 @@ class SyncJob : JobService() {
         /** The shortest period the system takes. */
         private const val PERIOD_MS = 15 * 60 * 1000L
 
-        /** The job runs while there is a sync folder. From either process. */
+        /** May be called from either process. */
         fun schedule(ctx: Context, wanted: Boolean) {
             runCatching {
                 val scheduler = ctx.getSystemService(JobScheduler::class.java) ?: return

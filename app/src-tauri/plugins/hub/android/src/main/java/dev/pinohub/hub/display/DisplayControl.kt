@@ -27,7 +27,6 @@ object DisplayControl {
 
     private val NONE = State(false, "off", 0, "")
 
-    /** The text shown when the line to the PC is not there. */
     const val NOT_JOINED = "PC と USB で接続していません"
 
     private val lock = Any()
@@ -38,10 +37,9 @@ object DisplayControl {
     @Volatile private var latest = NONE
     @Volatile private var openRequested = false
 
-    /** The PC's addresses on the tailnet, as it said them over the line. */
     @Volatile private var peer: List<String> = emptyList()
 
-    /** This device's addresses on the tailnet (none while the tailnet is not up). */
+    /** Empty while the tailnet is not up. */
     @Volatile var ownAddresses: () -> List<String> = {
         runCatching { Diagnostics.tailscale().let { if (it.running) it.selfIps else emptyList() } }.getOrDefault(emptyList())
     }
@@ -49,7 +47,7 @@ object DisplayControl {
     private const val MAX_ADDRESSES = 8
     private val ADDRESS = Regex("^(\\d{1,3}(\\.\\d{1,3}){3}|[0-9a-fA-F:.]*:[0-9a-fA-F:.]*)$")
 
-    /** `who ...` as the addresses; null for any other line. Only what looks like an address is taken. */
+    /** Only what looks like an address is taken. */
     fun parseWho(line: String): List<String>? {
         val words = line.trimEnd().split('\t')
         if (words.size < 2 || words[0] != "who") return null
@@ -58,10 +56,8 @@ object DisplayControl {
 
     fun whoLine(addresses: List<String>): String = "who\t${addresses.joinToString(",")}\n"
 
-    /** The PC's addresses on the tailnet while the line to it is there. */
     fun peerAddresses(): List<String> = if (link != null) peer else emptyList()
 
-    /** `state ...` as a [State] (connected); null for any other line. */
     fun parseState(line: String): State? {
         val words = line.split('\t')
         if (words.size < 3 || words[0] != "state") return null
@@ -74,7 +70,7 @@ object DisplayControl {
 
     const val CANCEL_LINE = "cancel\n"
 
-    /** The PC offered itself on [controlPort]: the line is made (false when it cannot be), and [lost] is called when it ends. */
+    /** False when the line cannot be made. [lost] is called when it ends. */
     fun offered(controlPort: Int, lost: () -> Unit): Boolean {
         synchronized(lock) {
             port = controlPort
@@ -88,7 +84,6 @@ object DisplayControl {
         }
     }
 
-    /** The user tapped the offer: the screen opens its dialog (once). */
     fun requestOpen() {
         openRequested = true
     }
@@ -101,7 +96,7 @@ object DisplayControl {
 
     fun state(): State = if (link != null) latest else NONE
 
-    /** Asks the PC to start. The error to show, or null when it was asked. */
+    /** Returns the error to show, or null when the PC was asked. */
     fun start(scale: Int, hz: Int): String? = send(startLine(scale, hz))
 
     fun cancel(): String? = send(CANCEL_LINE)
@@ -141,8 +136,8 @@ object DisplayControl {
     }
 
     /**
-     * Tells the PC this device's addresses. They are not known while the tailnet is not up: asked again until they
-     * are, and now and then after (they may change).
+     * The addresses are not known while the tailnet is not up: asked again until they are, and now and then after (they
+     * may change).
      */
     private fun announce(made: Link) {
         var told = emptyList<String>()
@@ -183,7 +178,6 @@ object DisplayControl {
                     parseWho(line)?.let { peer = it }
                 }
             } catch (_: IOException) {
-                // Ended, or silent for too long
             } finally {
                 ended(this)
             }

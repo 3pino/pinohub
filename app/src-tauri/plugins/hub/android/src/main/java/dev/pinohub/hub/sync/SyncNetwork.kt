@@ -8,10 +8,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 
-/**
- * The device's physical default network (never a VPN: a VPN says nothing sure of whether its traffic is metered):
- * whether it is metered, and that it changed.
- */
+/** Never a VPN: a VPN says nothing sure of whether its traffic is metered. */
 internal class SyncNetwork(private val connectivity: ConnectivityManager, private val onChange: () -> Unit) {
     @Volatile
     private var current: Pair<Network, Boolean>? = null

@@ -11,9 +11,8 @@ import java.util.zip.ZipFile
 import java.util.zip.ZipOutputStream
 
 /**
- * AdGuard's settings export (a zip of JSON files under `json/`, filters and userscripts). Other apps cannot
- * read AdGuard's settings, but the user can export them: pinohub reads the parts the chain needs
- * and writes a fixed copy for AdGuard to import. Seen with AdGuard 4.16 (Manifest `id` 88).
+ * AdGuard's settings export is a zip of JSON files under `json/`, filters and userscripts. Other apps cannot read
+ * AdGuard's settings, but the user can export them. Seen with AdGuard 4.16 (Manifest `id` 88).
  *
  * A missing file is "unknown". A `null` value is not: a fresh AdGuard exports `null` for what
  * was never changed (HTTPS filtering, for one), and [fix] writes those too.
@@ -40,8 +39,6 @@ object AdGuardBackup {
 
     class Analysis(val items: List<Checks.Item>, val needsFix: Boolean, val pin: String?)
 
-    // ---- reading and writing the zip ----
-    //
     // AdGuard stores some entries uncompressed with their sizes after the data (a "data
     // descriptor"). ZipInputStream cannot read past those (the JVM throws, Android just stops:
     // the rest of the zip went missing). ZipFile reads the central directory instead, so the
@@ -49,7 +46,6 @@ object AdGuardBackup {
 
     fun read(ctx: Context, uri: Uri): Map<String, JSONObject> = withCopy(ctx, uri) { readZip(it) }
 
-    /** Copies the zip at [src] to [out], with the entries in [replace] swapped for new text. */
     fun write(ctx: Context, src: Uri, out: OutputStream, replace: Map<String, String>) =
         withCopy(ctx, src) { writeZip(it, out, replace) }
 
@@ -97,8 +93,6 @@ object AdGuardBackup {
             }
         }
     }
-
-    // ---- what is set ----
 
     private fun JSONObject.value(key: String): Any? = if (has(key) && !isNull(key)) get(key) else null
 
@@ -181,7 +175,7 @@ object AdGuardBackup {
         s != null && s.optString("proxyHost") == "127.0.0.1" && s.optInt("proxyPort") == port &&
             s.optString("proxyMode") == "SOCKS5"
 
-    /** Whether one line of AdGuard's excluded ranges (`a.b.c.d/n`, comments `//`) touches 100.64.0.0/10. */
+    /** A line of AdGuard's excluded ranges is `a.b.c.d/n`, with `//` comments. */
     fun overlapsTailnet(line: String): Boolean {
         val t = line.trim()
         if (t.isEmpty() || t.startsWith("//")) return false
@@ -197,9 +191,6 @@ object AdGuardBackup {
         return start <= TAILNET_END && end >= TAILNET_START
     }
 
-    // ---- the fixed file ----
-
-    /** The entries to replace (name -> new JSON text) so that everything [analyze] checks is fine. */
     fun fix(json: Map<String, JSONObject>, pkg: String, port: Int): Map<String, String> {
         val out = mutableMapOf<String, String>()
 

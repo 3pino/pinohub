@@ -10,10 +10,8 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Installs and updates the catalog's apps with the shell's rights (Shizuku), as `adb install`
- * would. Steps: the latest release's tag, the APK of that tag into pinohub's own storage (which no
- * other app can write), Android's own reading of the file (package, version, signer), then
- * `pm install`. All calls block.
+ * The APK is downloaded into pinohub's own storage (which no other app can write), and Android's own reading of it
+ * (package, version, signer) is checked before `pm install`. All calls block.
  */
 object Installer {
     private const val TAG = "Installer"
@@ -62,7 +60,6 @@ object Installer {
         }
     }
 
-    /** The tags in `releases.atom` (pre-releases included). */
     private fun tagsInAtom(entry: Catalog.Entry): List<String> {
         val conn = URL("https://github.com/${entry.repo}/releases.atom").openConnection() as HttpURLConnection
         conn.connectTimeout = 10_000
@@ -96,11 +93,9 @@ object Installer {
         }
     }
 
-    /** What an install reports while it runs. */
     interface Progress {
         /** [total] is -1 when the server does not say. */
         fun downloading(downloaded: Long, total: Long) {}
-        /** Another install holds Shizuku; this one waits for its turn. */
         fun waiting() {}
         fun installing() {}
     }
@@ -111,10 +106,7 @@ object Installer {
         if (state != ShizukuShell.State.READY) throw Failure("shizuku_${state.code}", "Shizuku is $state")
     }
 
-    /**
-     * Downloads the APK of the release [latest] into the folder [subdir] and checks it. The caller installs it
-     * ([installFetched]) and deletes it. Downloads run concurrently with other apps'.
-     */
+    /** The caller installs the APK ([installFetched]) and deletes it. */
     fun fetch(ctx: Context, entry: Catalog.Entry, latest: Latest, progress: Progress, subdir: String): File {
         requireShizuku(ctx)
         return InstallJobs.withDir("apks/$subdir") {
@@ -136,9 +128,8 @@ object Installer {
     }
 
     /**
-     * Installs the [apk] that [fetch] got, checking its package, version and signer again right before. Only one
-     * `pm install` runs at a time ([InstallJobs]). [beforeInstall] runs when it is this file's turn and before
-     * [Progress.installing] is told; what it throws stops the install.
+     * The package, version and signer are checked again right before the install. [beforeInstall] runs when it is this
+     * file's turn and before [Progress.installing] is told; what it throws stops the install.
      */
     fun installFetched(
         ctx: Context,
@@ -169,10 +160,7 @@ object Installer {
         roots.filterNotNull().forEach { File(it, "apks").deleteRecursively() }
     }
 
-    /**
-     * Installs AdGuard or AdGuard VPN from its official APK: whatever the link serves, if the package and the signer
-     * are right. Returns the installed version. Their updates are [CompanionUpdates].
-     */
+    /** Installs whatever the official link serves, if the package and the signer are right. Returns its version. */
     fun installCompanion(ctx: Context, app: Companions.App): String {
         requireShizuku(ctx)
         val subdir = "apks/companion-${app.id}"
@@ -241,7 +229,6 @@ object Installer {
         }
     }
 
-    /** Checks package, version (when given) and signer; returns what Android reads in the APK. */
     fun verify(ctx: Context, pkg: String, certSha256: String, apk: File, version: String?): ApkCheck.Info {
         val info = ApkCheck.read(ctx, apk) ?: throw Failure("bad_package", "not an APK")
         if (info.pkg != pkg) throw Failure("bad_package", "package ${info.pkg}, expected $pkg")

@@ -65,7 +65,7 @@ object DefaultNetworkMonitor {
         }
     }
 
-    /** [onSwitch] runs (debounced) when the default interface changes, e.g. Wi-Fi to LTE. */
+    /** [onSwitch] is debounced. */
     @Synchronized
     fun start(onSwitch: () -> Unit) {
         this.onSwitch = onSwitch
@@ -133,7 +133,6 @@ object DefaultNetworkMonitor {
         }
     }
 
-    /** Only on a genuine switch (both names non-empty and different), not on every update. */
     private fun maybeResetOnSwitch(newIfName: String) {
         val prev = lastIfName
         if (prev.isNullOrEmpty() || prev == newIfName) return

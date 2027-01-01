@@ -32,7 +32,6 @@ import java.util.concurrent.Executors
 enum class CoreState { Stopped, Starting, Running, Stopping }
 
 /**
- * Foreground service that hosts the core: a local proxy on 127.0.0.1 and the tailnet node.
  * With AdGuard it holds no VPN slot and coexists with AdGuard (which is the VPN). Without
  * AdGuard it is the VPN itself (a VpnService: the core asks for the interface in [openTun]).
  * The system also starts it as the always-on VPN (onBind is VpnService's).
@@ -110,7 +109,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         super.onDestroy()
     }
 
-    // --- core lifecycle (runs on the worker thread) ---------------------------------------
+    // The core's lifecycle runs on the worker thread.
 
     private fun startCore(allowVpn: Boolean) {
         setState(CoreState.Starting, "")
@@ -163,7 +162,7 @@ class TunnelService : VpnService(), CommandServerHandler {
     }
 
     /**
-     * [stopCoreInner] with a time limit. If a call into the core never returns, the screen would
+     * If a call into the core never returns, the screen would
      * say "stopping" forever and the VPN interface would stay up with nothing behind it (the tailnet
      * and its DNS stop working). Then: log where it hangs, free the interface, and end the process
      * (the core cannot be started again in a process where it did not stop).
@@ -200,9 +199,7 @@ class TunnelService : VpnService(), CommandServerHandler {
         runCatching { TunnelPaths.of(filesDir).running.delete() }
     }
 
-    // --- the VPN interface (only without AdGuard) -------------------------------------------
-
-    /** Called by the core (a Go thread) for the tun inbound; returns the interface's fd. */
+    /** Called by the core on a Go thread. */
     private fun openTun(options: TunOptions): Int {
         if (prepare(this) != null) error("VPN permission missing")
         val builder = Builder()
@@ -248,8 +245,6 @@ class TunnelService : VpnService(), CommandServerHandler {
         while (hasNext()) f(next())
     }
 
-    // --- CommandServerHandler -------------------------------------------------------------
-
     override fun serviceStop() {
         worker.execute { stopCore(); stopSelf() }
     }
@@ -271,8 +266,6 @@ class TunnelService : VpnService(), CommandServerHandler {
     override fun writeDebugMessage(message: String?) {
         if (message != null) AppLog.i(TAG, "core debug: $message")
     }
-
-    // --- notification ---------------------------------------------------------------------
 
     private fun notificationText(): String =
         if (state == CoreState.Running) {
@@ -358,12 +351,11 @@ class TunnelService : VpnService(), CommandServerHandler {
         var runningAllowVpn: Boolean = true
             private set
 
-        /** Whether the running core currently holds the VPN interface (ownVpn && allowVpn). */
         @Volatile
         var runningVpn: Boolean = false
             private set
 
-        /** Whether starting with [o] needs the user's VPN consent first (an Intent to show), or null. */
+        /** The VPN consent to show before starting with [o], or null when none is needed. */
         fun vpnConsent(context: Context, o: TunnelOptions, allowVpn: Boolean = true): Intent? =
             if (o.ownVpn && allowVpn) prepare(context) else null
 
@@ -372,7 +364,6 @@ class TunnelService : VpnService(), CommandServerHandler {
         var runningSince: Long = 0
             private set
 
-        /** How long the core has been running (0 when it is not). */
         fun uptimeMs(): Long = if (state == CoreState.Running) SystemClock.elapsedRealtime() - runningSince else 0
 
         private fun setState(s: CoreState, error: String) {

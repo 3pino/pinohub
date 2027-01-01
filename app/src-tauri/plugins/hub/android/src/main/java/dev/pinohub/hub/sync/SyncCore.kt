@@ -19,9 +19,8 @@ import java.io.File
 import java.util.concurrent.Executors
 
 /**
- * Pinohub Sync as the core's process sees it (development/sync.md, 「Android の Pinohub」). The engine has a process of
- * its own, `:sync` ([SyncEngine]). The core keeps that process while there is a sync folder, tells it what happens,
- * passes it the screen's commands, and answers what it asks ([env], [keep]).
+ * The engine runs in the `:sync` process ([SyncEngine]; development/sync.md, 「Android の Pinohub」): the core keeps that
+ * process while there is a sync folder.
  */
 object SyncCore {
     private const val TAG = "Sync"
@@ -36,15 +35,13 @@ object SyncCore {
 
     private val telling = Executors.newSingleThreadExecutor { r -> Thread(r, "pinohub-sync-core").apply { isDaemon = true } }
 
-    /** Whether the sync's process is bound. */
     private var bound = false
 
     private var connection: ServiceConnection? = null
 
-    /** At the start of the core's process (and so after a reboot and an update): the folders synchronise again. */
     fun resume(ctx: Context) = wake(ctx)
 
-    /** Something happened after which the folders (or one, by its id) may differ. */
+    /** [folder]: only that one, by its id. */
     fun wake(ctx: Context, folder: String? = null) {
         val app = ctx.applicationContext
         if (Build.VERSION.SDK_INT < MIN_SDK) return
@@ -87,7 +84,7 @@ object SyncCore {
         if (!bound) AppLog.w(TAG, "the sync's process could not be bound", change = true)
     }
 
-    /** The screen's commands, and the settings which are Android's own. Throws [Refused] with what the screen says. */
+    /** Throws [Refused] with what the screen says. */
     fun call(ctx: Context, method: String, args: JSONObject): Any {
         val app = ctx.applicationContext
         if (Build.VERSION.SDK_INT < MIN_SDK) throw Refused("このバージョンの Android は未対応です")
@@ -107,7 +104,6 @@ object SyncCore {
         return try {
             tell(app, "call", JSONObject().put("method", method).put("args", args)).opt("value") ?: JSONObject.NULL
         } catch (e: IllegalStateException) {
-            // the sync's answer: what the screen is to say
             throw Refused(e.message ?: UNAVAILABLE)
         } catch (e: RemoteException) {
             // its process ended meanwhile (a card was taken out); it starts again
@@ -128,13 +124,12 @@ object SyncCore {
         else -> true
     }
 
-    /** For the diagnostic report: states and counts. */
     fun diagnose(ctx: Context): String? {
         if (Build.VERSION.SDK_INT < MIN_SDK || !hasFolders(ctx)) return null
         return runCatching { tell(ctx, "diagnose").optString("value") }.getOrNull()
     }
 
-    /** What the sync's process asks for: the way to the server and the settings, which only this process knows. */
+    /** What only the core's process knows: the route to the server and the settings. */
     fun env(ctx: Context): JSONObject {
         val settings = TunnelSettings(ctx)
         val (url, proxy, _) = DiagReport.route(ctx)

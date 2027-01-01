@@ -2,7 +2,7 @@ package dev.pinohub.hub.copy
 
 import java.security.MessageDigest
 
-/** The copy watcher's decisions that need no Android (tested in CopyRulesTest). */
+/** Needs no Android: tested on the JVM (CopyRulesTest). */
 object CopyRules {
     private const val DENIAL = "Denying clipboard access to "
 
@@ -25,7 +25,6 @@ object CopyRules {
         return next == null || next == ',' || next.isWhitespace()
     }
 
-    /** The `-T` of logcat for [epochMs]: lines from then on (`<seconds>.<milliseconds>`). */
     fun logcatSince(epochMs: Long): String = String.format(java.util.Locale.US, "%d.%03d", epochMs / 1000, epochMs % 1000)
 
     /**
@@ -41,24 +40,21 @@ object CopyRules {
      */
     fun logcatMark(uid: Int): String = "PinohubCopyWatch$uid:S"
 
-    /** Arguments for the long-running logcat stream watching clipboard denials since [since]. */
     fun logcatArgs(since: String, sdk: Int, mark: String): Array<String> =
         arrayOf("logcat", "-v", "brief", "-T", since, logcatFilter(sdk), mark, "*:S")
 
-    /** Whether a denial line happened right after Pinohub itself wrote to the clipboard (e.g. from another device). */
     fun isWithinOwnCopy(elapsedMs: Long, ownAtMs: Long?): Boolean =
         ownAtMs != null && elapsedMs - ownAtMs < OWN_COPY_MS
 
-    /** Fingerprint of a text clip (SHA-256 hex, without retaining raw clipboard text in memory). */
+    /** Hashed so that the clipboard's text is not retained in memory. */
     fun textSignature(text: String): String {
         val digest = MessageDigest.getInstance("SHA-256").digest(text.toByteArray(Charsets.UTF_8))
         return "text:" + digest.joinToString("") { "%02x".format(it) }
     }
 
-    /** Fingerprint of a content URI clip. */
     fun uriSignature(uri: String): String = "uri:$uri"
 
-    /** Fingerprint for a captured clip matching the send priority (non-blank text before URI). */
+    /** The same priority as sending: non-blank text before URI. */
     fun clipSignature(text: String?, uri: String?): String? = when {
         !text.isNullOrBlank() -> textSignature(text)
         !uri.isNullOrEmpty() -> uriSignature(uri)
@@ -71,10 +67,9 @@ object CopyRules {
      */
     fun isOwnAddress(uri: String?, pkg: String): Boolean = uri?.startsWith("content://$pkg.fileprovider/") == true
 
-    /** Whether a clip's address can be opened and sent as a file; others (`https:` etc.) are sent as text. */
+    /** Other addresses (`https:` etc.) are sent as text. */
     fun isFileAddress(scheme: String?): Boolean = scheme == "content" || scheme == "file" || scheme == "android.resource"
 
-    /** For the log: why [shouldSendClip] said no. */
     fun skipReason(signature: String?, isSensitive: Boolean): String = when {
         isSensitive -> "marked sensitive"
         signature == null -> "empty"
@@ -82,9 +77,8 @@ object CopyRules {
     }
 
     /**
-     * For the log: why a send failed. A file's error message can name the other app and its file, and
-     * `org.json`'s quotes the text it could not read (the sent clip in the server's answer), so only
-     * the error's class is kept for those.
+     * A file's error message can name the other app and its file, and `org.json`'s quotes the text it could not read
+     * (the sent clip in the server's answer), so only the error's class is logged for those.
      */
     fun failureReason(t: Throwable, isFile: Boolean, offline: Boolean): String = when {
         offline -> "not connected to the server"
@@ -93,7 +87,6 @@ object CopyRules {
         else -> "${t.javaClass.simpleName}: ${t.message}"
     }
 
-    /** Whether a captured clip should be sent automatically (skips sensitive, empty, duplicate, and echoed clips). */
     fun shouldSendClip(
         signature: String?,
         isSensitive: Boolean,

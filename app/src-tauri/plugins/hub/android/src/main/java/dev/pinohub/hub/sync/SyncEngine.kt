@@ -19,10 +19,8 @@ import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
 /**
- * Pinohub Sync's engine, in a process of its own, `:sync` (development/sync.md, 「Android の Pinohub」). It is the app's
- * Rust, loaded only while there is a sync folder or one is being added, and then told of everything after which the
- * folders may differ: a push and a new connection to the server (from the core's process, [SyncCore]), another network,
- * a card which was put in or is being taken out, and a job which the system runs now and then.
+ * The app's Rust, loaded in the `:sync` process only while there is a sync folder or one is being added
+ * (development/sync.md, 「Android の Pinohub」).
  *
  * Android ends a process which has a file open on a card that is taken out. The VPN, the connection to the server and
  * the notifications are in the core's process, which that leaves alone. What only the core knows (the route to the
@@ -48,7 +46,6 @@ internal object SyncEngine {
     @Volatile
     private var network: SyncNetwork? = null
 
-    /** The last answer of [gate] held the folders back. */
     @Volatile
     private var held = false
 
@@ -59,13 +56,9 @@ internal object SyncEngine {
     /** What the core was told last of keeping this process; null: nothing. */
     private var kept: Boolean? = null
 
-    /** [wakeNow] from a thread which must not wait. */
     fun wake(ctx: Context, done: () -> Unit = {}) = waking.execute { wakeNow(ctx, null, done) }
 
-    /**
-     * Something happened after which the folders (or one, by its id) may differ. [done] runs once the sync has ended;
-     * until then the device is kept awake. Returns once the sync is asked for. Blocks.
-     */
+    /** [done] runs once the sync has ended; until then the device is kept awake. Returns once it is asked for. Blocks. */
     fun wakeNow(ctx: Context, folder: String? = null, done: () -> Unit = {}) {
         val app = ctx.applicationContext
         if (Build.VERSION.SDK_INT < SyncCore.MIN_SDK) return done()
@@ -91,7 +84,7 @@ internal object SyncEngine {
         }
     }
 
-    /** The screen's commands, as the core passes them on. Throws [SyncCore.Refused] with what the screen says. Blocks. */
+    /** Throws [SyncCore.Refused] with what the screen says. Blocks. */
     fun call(ctx: Context, method: String, args: JSONObject): Any {
         val app = ctx.applicationContext
         if (!start(app)) throw SyncCore.Refused("同期を開始できません")
@@ -100,7 +93,6 @@ internal object SyncEngine {
         return ask(method, args)
     }
 
-    /** For the diagnostic report: states and counts. */
     fun diagnose(): String? = if (started) runCatching { ask("diagnose", JSONObject()) as? String }.getOrNull() else null
 
     private fun ask(method: String, args: JSONObject): Any {
@@ -114,7 +106,7 @@ internal object SyncEngine {
         ask("sync_names", JSONObject().put("device", env.getString("device")).put("tailnetName", env.get("tailnetName")))
     }
 
-    /** What the core knows now: `{ url, proxy, mobile, deviceId, device, tailnetName }`. */
+    /** `{ url, proxy, mobile, deviceId, device, tailnetName }` */
     fun env(ctx: Context): JSONObject =
         Core.ask(ctx, Core.authority(ctx), "sync_env").also { mobile = it.getBoolean("mobile") }
 

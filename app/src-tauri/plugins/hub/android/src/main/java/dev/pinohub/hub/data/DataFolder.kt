@@ -23,8 +23,6 @@ import java.security.MessageDigest
 import dev.threepino.sharedsettings.Item as SharedItem
 
 /**
- * Pinohub's files on Android: `files/3pino-works/pinohub/` (development/data.md, "Android").
- *
  * The files are the master copy of the settings. SharedPreferences keep a copy of each value, and the app reads that
  * copy: the service, the receivers, LinkProvider and the masking of the log read settings as soon as the process
  * starts. [sync] keeps the two the same: the files win, except for a value of the copy that changed since the last
@@ -51,7 +49,7 @@ class DataFolder(
     private val oldState = File(filesDir, "tunnel/tailscale")
     private val newState = File(secrets, TAILSCALE_STATE)
 
-    /** Moves what is not moved yet (never while the core runs: this is the process's start), then syncs. */
+    /** Never while the core runs: only at the process's start. */
     fun start() = synchronized(LOCK) {
         runCatching { separateSecrets() }
             .onFailure { warn("the secrets stay with the settings (${it.javaClass.simpleName})") }
@@ -76,7 +74,7 @@ class DataFolder(
         sync()
     }
 
-    /** Brings the files and the copy in SharedPreferences together. Does nothing before the move. */
+    /** Does nothing before the move. */
     fun sync() {
         synchronized(LOCK) {
             if (!moved(filesDir)) return
@@ -97,8 +95,6 @@ class DataFolder(
         }
     }
 
-    // ---- the secrets ----
-
     /**
      * The versions before kept the secrets with the settings, in a file the backup takes. They move to
      * [secretPrefs], also those that an older version run since wrote there again. An empty one does not replace a
@@ -118,8 +114,6 @@ class DataFolder(
         if (!into.commit()) throw IOException("cannot write the secrets")
         tunnel.edit().apply { keys.forEach { remove(it) } }.commit()
     }
-
-    // ---- the move ----
 
     private fun move() {
         makeDirs()
@@ -158,7 +152,6 @@ class DataFolder(
         }
     }
 
-    /** Writes [body] to [file]; a different file that is there is set aside first when [keepOld]. */
     private fun writeMoved(file: File, body: ByteArray, keepOld: Boolean) {
         if (keepOld && file.exists() && !file.readBytes().contentEquals(body)) setAside(file, "before-migration")
         write(file, body)
@@ -168,8 +161,6 @@ class DataFolder(
         val record = JSONObject().put(SCHEMA, SCHEMA_VERSION).put("migratedIds", JSONArray().put(SETTINGS_ID))
         write(File(local, RECORD), bytes(record))
     }
-
-    // ---- the node's state ----
 
     /**
      * Copies the old folder's node state into a folder of its own, then renames it into place: there is never half a
@@ -216,9 +207,7 @@ class DataFolder(
         return sha256(logins.joinToString("\n") { "$it=${json.optString(it)}" }.toByteArray())
     }
 
-    // ---- the sync ----
-
-    /** Item by item: see the class. A value the file cannot have stays in the file, and the copy stays in use. */
+    /** A value the file cannot have stays in the file, and the copy stays in use. */
     private fun merge() {
         makeDirs()
         // What apply() has not written yet goes to disk first: a later start must not read an older copy than the
@@ -268,8 +257,8 @@ class DataFolder(
     }
 
     /**
-     * A file's content: empty when there is none; null when it cannot be read (it is left as it is). One that is not
-     * JSON is made again from the copy: the settings and the device's file are kept aside, the secrets are not.
+     * Empty when there is no file; null when it cannot be read (it is left as it is). One that is not JSON is made again
+     * from the copy: the settings and the device's file are kept aside, the secrets are not.
      */
     private fun read(place: Place): JSONObject? {
         val file = file(place)
@@ -292,8 +281,6 @@ class DataFolder(
 
     private fun readState(): JSONObject =
         runCatching { JSONObject(stateFile().readText()) }.getOrDefault(JSONObject())
-
-    // ---- the files ----
 
     private fun file(place: Place): File = when (place) {
         Place.SETTINGS -> File(root, "settings.jsonc")
@@ -341,9 +328,6 @@ class DataFolder(
         warn("${file.name} is kept as ${aside.name}")
     }
 
-    // ---- the values ----
-
-    /** Where the item's copy is. */
     private fun prefs(item: Item): SharedPreferences = when {
         item.place == Place.SECRETS -> secretPrefs
         item.inCopyPrefs -> copy
@@ -359,7 +343,7 @@ class DataFolder(
         }
     }
 
-    /** The item's value in a file: null when it is not there, [Invalid] when it cannot be one. */
+    /** Null when it is not there, [Invalid] when it cannot be a value of the item. */
     private fun fileValue(json: JSONObject, item: Item): Any? {
         val holder = if (item.section == null) {
             json
@@ -402,7 +386,7 @@ class DataFolder(
 
     private object Invalid
 
-    /** One value: [path] is its place in [place]'s file (`section.name`), [key] its key in SharedPreferences. */
+    /** [path]: `section.name` in [place]'s file. [key]: in SharedPreferences. */
     private class Item(
         val place: Place,
         val path: String,
@@ -410,7 +394,6 @@ class DataFolder(
         val kind: Kind,
         /** Written at the move when SharedPreferences has none; null: the key is left out. */
         val default: Any?,
-        /** In the clipboard feature's preferences, not the tunnel's. */
         val inCopyPrefs: Boolean = false,
         val valid: (Any) -> Boolean = { true },
     ) {
@@ -422,7 +405,6 @@ class DataFolder(
         const val DIR = "3pino-works/pinohub"
         private const val TAILSCALE_STATE = "tailscale-state"
 
-        /** Tailscale's file in the state folder. */
         private const val STATE_FILE = "tailscaled.state"
         private const val RECORD = "migration-state.json"
         private const val SCHEMA = "schemaVersion"
@@ -439,7 +421,6 @@ class DataFolder(
         private const val TAG = "DataFolder"
         private val LOCK = Any()
 
-        /** Why the move failed in this process, for the report. */
         @Volatile
         private var failure: String? = null
 
@@ -482,7 +463,6 @@ class DataFolder(
 
         private fun isPort(port: Int) = port in 1..65535
 
-        /** [value] as the item's kind; null when it is not one. */
         private fun typed(kind: Kind, value: Any?): Any? = when (kind) {
             Kind.TEXT -> value as? String
             Kind.FLAG -> value as? Boolean
@@ -536,7 +516,6 @@ class DataFolder(
             return (0 until ids.length()).any { ids.optString(it) == SETTINGS_ID }
         }
 
-        /** One line for the diagnostic report. */
         fun describe(filesDir: File): String = when {
             moved(filesDir) -> "files/$DIR"
             else -> "old folder, files/tunnel" + (failure?.let { " (the move failed: $it)" } ?: "")

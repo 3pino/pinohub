@@ -43,19 +43,15 @@ import java.util.concurrent.LinkedBlockingQueue
 import java.util.concurrent.TimeUnit
 
 /**
- * The PC's extra screen (development/display.md). The PC starts it with `adb shell am start -n
- * dev.pinohub.app/dev.pinohub.hub.display.DisplayActivity --ei port <port>` and listens on that port; `adb reverse`
- * makes it reachable here. The screen shows the PC's picture and sends the touches back.
+ * The PC listens on the port given as the extra `port` (development/display.md), and `adb reverse` makes it reachable
+ * here.
  *
- * The way up it is held in is the user's setting ([DisplayOrientation], read when the screen opens). The PC is told
- * how it is held at the start and whenever it turns; the PC makes its monitor that shape and sends the picture again.
+ * The PC is told how the screen is held at the start and whenever it turns; the PC makes its monitor that shape and
+ * sends the picture again.
  *
  * Another app in front does not end the use: the picture stops (the PC takes and sends none, the decoder is let go)
  * and comes again when this screen is shown. Back, the screen's lock and the PC's end still end it, and the PC takes
  * the extra screen away with it. With a PC that cannot keep a hidden screen, leaving ends it too.
- *
- * A PC that measures its delay (「拡張画面の診断」) asks this screen for the times of the pictures and the touches, and
- * to try ways that could be faster; nothing of it is done otherwise.
  */
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
@@ -63,9 +59,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var spinner: ImageView
     private var port = 0
     private var session: Session? = null
-    /** The session as work that an update of pinohub interrupts. */
     private var work: AutoCloseable? = null
-    /** The note that the device's setting cuts the pen ([PenSetting]), and whether the user closed it. */
     private var penNote: View? = null
     private var penNoteClosed = false
 
@@ -135,7 +129,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         session?.turned(newConfig.orientation == Configuration.ORIENTATION_LANDSCAPE)
     }
 
-    /** Whether the screen is wider than it is tall: what is laid out, or what Android says before the first layout. */
     private fun landscape(): Boolean =
         if (root.width > 0 && root.height > 0) {
             root.width > root.height
@@ -151,16 +144,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** The names of this device's pens. */
     private fun penDevices(): List<String> = InputDevice.getDeviceIds().toList()
         .mapNotNull { InputDevice.getDevice(it) }
         .filter { it.supportsSource(InputDevice.SOURCE_STYLUS) }
         .map { it.name }
 
-    /**
-     * Shows the note while the device's setting cuts the pen here, over the picture, which goes on all the same. It is
-     * looked at again when this screen is in front again (the setting may be changed by then).
-     */
+    /** Looked at again when this screen is in front again: the setting may be changed by then. */
     private fun notePen() {
         val off = !penNoteClosed && PenSetting.read(this)?.penOff == true && penDevices().isNotEmpty()
         val shown = penNote
@@ -268,7 +257,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         leave("back")
     }
 
-    /** Ends the use and the task with it: the PC takes the extra screen away, and nothing of this screen stays behind. */
     private fun leave(why: String) {
         if (!isFinishing) AppLog.i(TAG, "leaving: $why", change = true)
         end(why)
@@ -284,11 +272,10 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private fun begin(holder: SurfaceHolder) {
         if (session != null || port <= 0) return
         session = Session(port, holder, this).also { it.start() }
-        // An update ends the use first, as the user's back does
         work = UpdateRestart.begin(WorkKind.DISPLAY) { leaveForUpdate() }
     }
 
-    /** [leave] from the thread of an update, which waits until it is done. */
+    /** Called from an update's thread, which waits until this is done. */
     private fun leaveForUpdate() {
         val left = CountDownLatch(1)
         runOnUiThread {
@@ -298,7 +285,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         left.await(5, TimeUnit.SECONDS)
     }
 
-    /** Ends the session; [why] goes to the log with it. */
     private fun end(why: String) {
         // Forget the session before closing it: its end must not finish this screen again
         val old = session
@@ -308,7 +294,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         work = null
     }
 
-    /** The spinner turns while the picture has not come (the first one, and the first of a new size). */
     private fun spin(on: Boolean) {
         if (!on) {
             spinner.clearAnimation()
@@ -328,7 +313,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         runOnUiThread { spin(waiting) }
     }
 
-    /** The picture keeps its shape: the view is as large as it can be inside the screen with the picture's aspect. */
     private fun fit(width: Int, height: Int) {
         pictureWidth = width
         pictureHeight = height
@@ -459,7 +443,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private fun canceled(event: MotionEvent): Boolean =
         Build.VERSION.SDK_INT >= 33 && event.flags and MotionEvent.FLAG_CANCELED != 0
 
-    /** What the pen at [i] of [event] says, now or in the sample [h] before. */
     private fun penSample(view: View, event: MotionEvent, i: Int, h: Int? = null) = DisplayProtocol.PenSample(
         x = DisplayProtocol.normalize(if (h == null) event.getX(i) else event.getHistoricalX(i, h), view.width),
         y = DisplayProtocol.normalize(if (h == null) event.getY(i) else event.getHistoricalY(i, h), view.height),
@@ -490,7 +473,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
     @Suppress("DEPRECATION")
     private fun screen(): Display? = if (Build.VERSION.SDK_INT >= 30) display else windowManager.defaultDisplay
 
-    /** The Hz of the use, which the PC says with the picture's size; 0: not said yet. */
+    /** 0: the PC has not said the Hz yet. */
     private var useHz = 0
 
     /**
@@ -513,7 +496,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** What a log needs to know of this device, for the PC's too. */
     private fun facts(): String {
         val screen = screen()
         val modes = screen?.supportedModes?.joinToString { "${it.physicalWidth}x${it.physicalHeight}@${it.refreshRate.toInt()}" }
@@ -548,7 +530,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
     }
 
-    /** One connection to the PC: reads its frames, decodes the picture, and writes the touches. */
     private class Session(
         private val port: Int,
         private val holder: SurfaceHolder,
@@ -566,7 +547,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         private var frameStep = 16_667L
         /** The number of the picture that comes next, among those after the last size. */
         private var number = 0
-        /** What the PC measures now (null: nothing). */
         @Volatile var tune: DisplayProtocol.Measure.Tune? = null
             private set
         private val records = PictureRecords { send(it) }
@@ -575,24 +555,20 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         var unbuffered = false
             private set
         private var strokes = 0
-        /** What the last decoder did, for the log. */
         private var decoded = "no picture"
         @Volatile var hidden = false
             private set
-        /** The PC keeps the use while the screen is hidden (it says so with the picture's size). */
+        /** The PC keeps the use while the screen is hidden. */
         @Volatile var keeps = false
             private set
-        /** The PC takes the pen as a pen (it says so with the picture's size). */
         @Volatile private var takesPen = false
         /** The pen is told as a pen: not while measured, where the times go with the touches. */
         val sendsPen get() = takesPen && tune?.measuring != true
         /** The gesture that goes on is told as pen and fingers (the screen's thread). */
         var penGesture = false
-        /** What of the pen and the fingers the PC has (the screen's thread). */
+        /** The screen's thread. */
         val pens = PenAndFingers { input(it) }
-        /** What came to the window and what the PC was told of it, for the logs. */
         private val trace = InputTrace()
-        /** The screen's Hz while the picture is shown, for the logs. */
         private val hz = HzTally()
         private val lookAtHz = object : Runnable {
             override fun run() {
@@ -614,13 +590,12 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             if (!closed) outgoing.offer(frame)
         }
 
-        /** A frame of the pen or of a finger. */
         fun input(frame: ByteArray) {
             trace.frame(frame)?.let { trace.told(it) }
             send(frame)
         }
 
-        /** An event came to the window (the screen's thread). */
+        /** The screen's thread. */
         fun came(event: MotionEvent) {
             val kind = when (event.actionMasked) {
                 MotionEvent.ACTION_DOWN, MotionEvent.ACTION_POINTER_DOWN -> "down"
@@ -642,7 +617,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
-        /** A line for the logs of both sides. */
         private fun note(line: String) {
             AppLog.i(TAG, line, change = true)
             // Never before the hello, which is the first thing the PC reads
@@ -650,8 +624,8 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
 
         /**
-         * A stroke starts: it is taken as it comes, without waiting for the screen's refresh. While the PC measures
-         * the two ways, only every other one.
+         * A stroke is taken as it comes, without waiting for the screen's refresh. While the PC measures the two ways,
+         * only every other one.
          */
         fun stroke(view: View, event: MotionEvent) {
             unbuffered = tune?.alternateUnbuffered != true || ++strokes % 2 == 1
@@ -701,7 +675,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             send(DisplayProtocol.info(facts))
         }
 
-        /** The screen turned: the PC is told when it is another way up than it knows. */
         fun turned(landscape: Boolean) {
             synchronized(tellLock) {
                 if (landscape == told) return
@@ -711,7 +684,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
             }
         }
 
-        /** Another app is in front: the decoder goes with the surface, and the PC is told to send no picture. */
         fun hide() {
             pens.reset()
             synchronized(decoderLock) {
@@ -838,7 +810,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
 
         private fun readLoop() {
-            // Why the session ended, for the log (when this screen closed it, closedWhy says why)
             var why = ""
             try {
                 val connection = try {
@@ -925,7 +896,6 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         /** A decoder here failed after it took the low-latency keys: the ones after it are made without them. */
         @Volatile private var keysFailed = false
 
-        /** How long a tap of the measurement is down. */
         private const val TAP_MS = 50L
 
         /** The first line of the screen's Hz comes after this many seconds of the picture; the next ones when it goes. */

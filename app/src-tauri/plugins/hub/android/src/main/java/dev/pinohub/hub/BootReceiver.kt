@@ -9,11 +9,7 @@ import dev.pinohub.hub.tunnel.TunnelService
 import dev.pinohub.hub.tunnel.TunnelSettings
 import kotlin.concurrent.thread
 
-/**
- * Brings the service back after a reboot (if "start at boot" is on) and after an update of
- * pinohub itself (if it was running before: the update kills the process). After an update
- * started from pinohub's screen, opens the screen again.
- */
+/** An update of pinohub kills its process, so what ran before is started again. */
 class BootReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         Hub.init(context)

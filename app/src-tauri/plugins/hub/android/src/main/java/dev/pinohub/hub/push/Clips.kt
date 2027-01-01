@@ -21,9 +21,8 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * The shared clipboard and files of the server's users (development/push.md): the screen's history, sending,
- * and the notification's copy and save. Everything goes through the server (pino-works-server,
- * crates/pinohub), over the same proxy as the push connection. All calls block.
+ * Everything goes through the server (pino-works-server, crates/pinohub), over the same proxy as the push connection.
+ * All calls block.
  */
 object Clips {
     /** What came to the clipboard last (the user's copies are numbered by copy/CopyWatch too). */
@@ -32,10 +31,8 @@ object Clips {
     /** The files in the cache which are being read from the server (by clip). */
     private val reading = mutableListOf<String>()
 
-    /** The history (sent and received), newest first. */
     fun list(ctx: Context, before: String?): JSONArray = JSONArray(getText(ctx, ClipRequests.listPath(before)))
 
-    /** The other users of the server (who a clip can go to). */
     fun users(ctx: Context): JSONArray = JSONArray(getText(ctx, "users"))
 
     fun get(ctx: Context, id: String): Clip =

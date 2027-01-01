@@ -5,10 +5,7 @@ import dev.pinohub.hub.tunnel.Diagnostics
 import java.net.URL
 import java.util.concurrent.Executors
 
-/**
- * What the apps are told of the tailnet (development/link.md): its state, and whether the server's device is
- * online. No device's name or address leaves pinohub.
- */
+/** No device's name or address leaves pinohub (development/link.md). */
 object Reach {
     /**
      * An app may ask on its main thread (a broadcast receiver), and waits for the whole answer: when the core takes
@@ -16,7 +13,6 @@ object Reach {
      */
     private const val ASK_TIMEOUT_MS = 200L
 
-    /** A question the core has not answered in this long is left behind. */
     private const val GIVE_UP_MS = 30_000L
 
     private val asker = BoundedAsk<Diagnostics.Tailscale>(
@@ -25,7 +21,6 @@ object Reach {
         Executors.newCachedThreadPool { r -> Thread(r, "pinohub-link-tailnet").apply { isDaemon = true } },
     ) { Diagnostics.tailscale() }
 
-    /** The core's answer; null when it gives none in time. */
     fun ask(): Diagnostics.Tailscale? = asker.ask()?.takeIf { it.error.isEmpty() }
 
     /**

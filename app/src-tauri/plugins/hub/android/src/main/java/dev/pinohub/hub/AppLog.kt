@@ -6,11 +6,7 @@ import dev.threepino.diag.NativeLog
 import java.util.concurrent.atomic.AtomicInteger
 
 /**
- * Pinohub's Kotlin log (service start/stop, errors, network switches), written by both processes to the diagnostic
- * log that tauri-kit's `NativeLog` keeps (`<filesDir>/3pino-works/pinohub/logs/native.log`; it locks the file, so
- * the two processes can write it). The core's lines are marked `[core]`, the screen's `[ui]`; uncaught exceptions go
- * to `crash.log` there. The core's own log is another file (TunnelPaths.log); the diagnostic report has both
- * (development/diagnostics.md).
+ * Both processes write to one file: tauri-kit's `NativeLog` locks it.
  *
  * `NativeLog` thins out a line it has just written. A line about a change of state (connected or lost, the network
  * switched, a copy sent or not, the VPN revoked) is written with `change = true`: it gets this process's next number,
@@ -23,7 +19,7 @@ import java.util.concurrent.atomic.AtomicInteger
 object AppLog {
     private const val APP_ID = "pinohub"
 
-    /** A line of the log holds 2000 characters: a longer message goes out in parts. */
+    /** A line of the log holds 2000 characters. */
     private const val CHUNK_CHARS = 1800
 
     /** Applied to a message before it is written; set in the core's process, where the secrets are. */
@@ -49,7 +45,6 @@ object AppLog {
         chunks(written(text(msg, t, withMessage), change)).forEachIndexed { i, part -> NativeLog.e(tag, part, t.takeIf { i == 0 }) }
     }
 
-    /** [msg] as it is written: masked, and numbered when it is about a change of state. */
     private fun written(msg: String, change: Boolean): String {
         val masked = mask(msg)
         return if (change) "$masked #${changes.incrementAndGet()}" else masked
@@ -60,7 +55,6 @@ object AppLog {
         return if (withMessage && !said.isNullOrEmpty()) "$msg ($said)" else msg
     }
 
-    /** [msg] as lines of at most [max] characters: its own lines joined by ` | ` while they fit. */
     internal fun chunks(msg: String, max: Int = CHUNK_CHARS): List<String> {
         val parts = mutableListOf<String>()
         val part = StringBuilder()

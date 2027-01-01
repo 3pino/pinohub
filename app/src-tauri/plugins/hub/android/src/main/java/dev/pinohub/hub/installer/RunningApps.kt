@@ -9,10 +9,7 @@ import java.util.concurrent.CountDownLatch
 import java.util.concurrent.TimeUnit
 import rikka.shizuku.Shizuku
 
-/**
- * The apps as they run: asking about their work (tauri-kit's `tauri-plugin-update-restart`) and opening them again after
- * an update. All calls block.
- */
+/** All calls block. */
 object RunningApps {
     private const val TAG = "RunningApps"
     private const val BINDER_WAIT_S = 8L
@@ -26,7 +23,7 @@ object RunningApps {
     fun prepare(ctx: Context, pkg: String, confirmed: String?): UpdateRestartClient.Answer =
         UpdateRestartClient.prepare(ctx, pkg, confirmed) { running(pkg) }
 
-    /** Whether [pkg] says its window is on screen; false when it cannot be told. */
+    /** False also when it cannot be told. */
     fun windowVisible(ctx: Context, pkg: String): Boolean =
         (status(ctx, pkg) as? UpdateRestartClient.Answer.Running)?.status?.windowVisible == true
 
@@ -47,7 +44,7 @@ object RunningApps {
         if (!r.ok || r.output.contains("Error")) AppLog.w(TAG, "could not open $pkg: ${r.output.take(300)}")
     }
 
-    /** Opens pinohub after its update. Shizuku's binder comes to a new process a moment after it starts. */
+    /** Shizuku's binder comes to a new process a moment after it starts. */
     fun openOwnScreen(ctx: Context) {
         val arrived = CountDownLatch(1)
         val listener = Shizuku.OnBinderReceivedListener { arrived.countDown() }
@@ -57,7 +54,6 @@ object RunningApps {
         if (came) open(ctx, ctx.packageName) else AppLog.w(TAG, "Shizuku did not come: pinohub is not opened again")
     }
 
-    /** Whether pinohub's screen (the `:ui` process) is what the user sees. */
     fun screenVisible(ctx: Context): Boolean =
         ctx.getSystemService(ActivityManager::class.java)?.runningAppProcesses.orEmpty().any {
             it.processName == "${ctx.packageName}:ui" &&

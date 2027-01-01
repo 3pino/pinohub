@@ -14,12 +14,6 @@ import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
 
 /**
- * The notification that asks whether this device is to be a PC's extra screen (development/display.md). The PC causes it:
- * when a device with USB debugging is joined to it, the PC makes the line to itself reachable here (`adb reverse`)
- * and sends [OfferReceiver] its port with `adb shell am broadcast`. Tapping it opens the screen's dialog
- * ([OfferActivity]). It goes away when the cable is taken out (the line to the PC ends: [DisplayControl]), when the
- * extra screen opens, and after a while.
- *
  * The PC also sends the port, without a notification, for a device that was joined before Pinohub began there:
  * the line is what the dialog needs.
  */
@@ -94,7 +88,6 @@ class OfferReceiver : BroadcastReceiver() {
     }
 }
 
-/** What the notification opens: Pinohub, with a note that its screen is to open the dialog. Nothing is shown here. */
 class OfferActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

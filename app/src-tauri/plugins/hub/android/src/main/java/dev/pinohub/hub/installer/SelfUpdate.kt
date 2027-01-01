@@ -5,10 +5,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 
-/**
- * What pinohub leaves for its next version: whether to open the screen again, and how the apps screen's installs ended.
- * Files of this device only (`local/`: not backed up). No Android API, so it is tested on the JVM.
- */
+/** Files of this device only (`local/`: not backed up). No Android API, so it is tested on the JVM. */
 object SelfUpdate {
     /** As long as the screen's state is restored (tauri-plugin-update-restart). */
     private const val REOPEN_WITHIN_MS = 10 * 60_000L
@@ -16,7 +13,7 @@ object SelfUpdate {
     private fun reopenFile(filesDir: File) = File(DataFolder.root(filesDir), "local/update-reopen.json")
     private fun resultsFile(filesDir: File) = File(DataFolder.root(filesDir), "local/update-results.json")
 
-    /** The screen is in front and [version] is about to be replaced. */
+    /** [version]: the one which is about to be replaced. */
     fun askReopen(filesDir: File, version: String, now: Long = System.currentTimeMillis()) {
         write(reopenFile(filesDir), JSONObject().put("version", version).put("at", now).toString())
     }
@@ -27,7 +24,7 @@ object SelfUpdate {
         return asked.optString("version") != version && now - asked.optLong("at") in 0..REOPEN_WITHIN_MS
     }
 
-    /** Before pinohub replaces itself: how the other apps' installs ended, and its own as [version] in. */
+    /** Pinohub's own result is added to [results] as [version], the one being installed. */
     fun keepResults(filesDir: File, results: JSONArray, version: String) {
         val all = JSONArray()
         for (i in 0 until results.length()) all.put(results.get(i))
@@ -47,7 +44,6 @@ object SelfUpdate {
         return out
     }
 
-    /** Pinohub was not replaced: nothing is left for a next version. */
     fun forget(filesDir: File) {
         reopenFile(filesDir).delete()
         resultsFile(filesDir).delete()

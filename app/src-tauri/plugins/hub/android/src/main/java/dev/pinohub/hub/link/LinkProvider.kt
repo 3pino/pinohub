@@ -17,11 +17,8 @@ import org.json.JSONObject
 import java.io.FileNotFoundException
 
 /**
- * `content://dev.pinohub.app.link/server`: the server's address, the login on it, the connection
- * state and the tailnet's, for the 3pino Works apps (development/link.md). Read only. Also takes an app's request to update
- * itself, an app's message for its part of the server, its word that its permissions changed, and its choice of theme
- * ([call]); [openFile] gives a theme's CSS. Anyone but an installed catalog app signed with the catalog's certificate
- * (or pinohub itself, for the address and the themes) gets a SecurityException.
+ * `content://dev.pinohub.app.link/server`, read only (development/link.md). Anyone but an installed catalog app signed
+ * with the catalog's certificate (or pinohub itself, for the address and the themes) gets a SecurityException.
  */
 class LinkProvider : ContentProvider() {
     private val matcher = UriMatcher(UriMatcher.NO_MATCH).apply {
@@ -45,11 +42,7 @@ class LinkProvider : ContentProvider() {
         return MatrixCursor(Link.SERVER_COLUMNS, 1).apply { addRow(Link.answer(ctx).row()) }
     }
 
-    /**
-     * An app asks pinohub to update it (`update_ready`, `update` or `update_download` and `update_install` with the
-     * tag, `update_status`). Only for the catalog's apps, each about itself. Null for a method this pinohub does not
-     * know.
-     */
+    /** Only for the catalog's apps, each about itself. Null for a method this pinohub does not know. */
     override fun call(method: String, arg: String?, extras: Bundle?): Bundle? {
         val ctx = context ?: return null
         val caller = callingPackage
@@ -75,7 +68,7 @@ class LinkProvider : ContentProvider() {
         }
     }
 
-    /** `up`: [arg] is a JSON object for the caller's part of the server, sent through pinohub's connection. */
+    /** `up`: [arg] is a JSON object for the caller's part of the server. */
     private fun up(app: String, arg: String?): Bundle {
         val why = when {
             arg == null || arg.length > MAX_UP_CHARS -> if (arg == null) "bad_json" else "too_large"
@@ -91,7 +84,7 @@ class LinkProvider : ContentProvider() {
         }
     }
 
-    /** `theme/<name>`: the CSS of a theme, read only. */
+    /** `theme/<name>` */
     override fun openFile(uri: Uri, mode: String): ParcelFileDescriptor {
         val ctx = context ?: throw FileNotFoundException()
         val caller = callingPackage

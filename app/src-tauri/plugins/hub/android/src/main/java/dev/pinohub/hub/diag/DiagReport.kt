@@ -35,12 +35,7 @@ import java.util.Date
 import java.util.Locale
 import kotlin.concurrent.thread
 
-/**
- * The core's part of the diagnostic report (development/diagnostics.md), in the core's process: the screen asks for
- * it through [dev.pinohub.hub.core.CoreProvider]. Everything it gives is masked ([DiagMask]); tauri-kit's report
- * masks it once more. Blocks: run off the main thread. The connection test and the external IP check are buttons of
- * their own; the report only has their last results.
- */
+/** Everything this gives must be masked ([DiagMask]). Blocks: run off the main thread. */
 object DiagReport {
     private const val THIS_RUN_BYTES = 48 * 1024
     private const val PREVIOUS_RUN_BYTES = 16 * 1024
@@ -76,7 +71,6 @@ object DiagReport {
 
     fun mask(context: Context, text: String): String = DiagMask.mask(text, secrets(context), controlUrls(context))
 
-    /** Versions, settings and the connection to the server. */
     fun context(context: Context): String {
         val settings = TunnelSettings(context)
         val o = TunnelService.runningOptions ?: settings.effectiveOptions
@@ -113,7 +107,6 @@ object DiagReport {
         return mask(context, sb.toString())
     }
 
-    /** Where the report is sent: the server, through the local proxy while the core runs (as the push connection goes). */
     fun route(context: Context): Triple<String, String?, String> {
         val s = TunnelSettings(context)
         val proxy = if (TunnelService.state == CoreState.Running) {
@@ -124,7 +117,6 @@ object DiagReport {
         return Triple(s.serverUrl, proxy, DeviceName.shown(context))
     }
 
-    /** One section of the report by its title; null when there is nothing to say. */
     fun section(context: Context, name: String): String? {
         val text = when (name) {
             "Pinohub Clip" -> CopyWatch.describe(context)
@@ -154,7 +146,6 @@ object DiagReport {
         return text?.let { mask(context, it) }
     }
 
-    /** The core's logs: this run, the one before, and the runs that ended unexpectedly. */
     fun logs(context: Context): List<LogPart> {
         val paths = TunnelPaths.of(context.filesDir)
         val secrets = secrets(context)
@@ -174,10 +165,7 @@ object DiagReport {
         return parts
     }
 
-    /**
-     * The end of [file], about [maxBytes], masked before it is cut (a secret cut in half would not be known). Null
-     * when there is nothing.
-     */
+    /** Masked before it is cut: a secret cut in half would not be known. */
     internal fun tail(file: File, maxBytes: Int, mask: (String) -> String): String? {
         if (!file.isFile || file.length() == 0L) return null
         return runCatching {
@@ -200,18 +188,12 @@ object DiagReport {
         }.getOrElse { "(read failed: ${it.javaClass.simpleName})" }.ifEmpty { null }
     }
 
-    /** The Go core's last words of earlier runs, for the report's crash section. */
     fun crash(context: Context): List<String> =
         CrashReports.render(TunnelPaths.of(context.filesDir).crashReports) { mask(context, it) }
             ?.let { listOf("core crash reports (the Go core's last words, newest first): $it") }
             ?: emptyList()
 
-    /**
-     * The connection test: what "no connection" breaks on each network (NetProbe), whether AdGuard VPN takes this
-     * device when it is used, and, while the core runs, a request through the Pinohub proxy. Takes some seconds. The
-     * whole result is kept for the report; returns what the screen shows, `{ ok, checked, failed }`
-     * ([NetProbe.summary]).
-     */
+    /** Takes some seconds. The result is kept for the report. Returns `{ ok, checked, failed }` ([NetProbe.summary]). */
     fun runConnectionTest(context: Context): JSONObject {
         val o = TunnelService.runningOptions ?: TunnelSettings(context).effectiveOptions
         var summary: NetProbe.Summary? = null
@@ -244,7 +226,6 @@ object DiagReport {
         keep(context, EXTERNAL_IP, "checked at ${now()}\nthrough pinohub: $viaProxy\nthis app's own network: $direct")
     }
 
-    /** The delete button: the core's logs, its crash reports and the kept test results. */
     fun clear(context: Context) {
         val paths = TunnelPaths.of(context.filesDir)
         paths.prevLog.delete()
@@ -265,7 +246,6 @@ object DiagReport {
 
     private fun now() = SimpleDateFormat("yyyy-MM-dd HH:mm:ss Z", Locale.US).format(Date())
 
-    /** The job that starts the service again when it should run and does not ([Recovery]). */
     private fun recoveryState(context: Context): String {
         val fmt = SimpleDateFormat("yyyy-MM-dd HH:mm", Locale.US)
         val store = Recovery.Prefs(context)
@@ -279,7 +259,6 @@ object DiagReport {
     private fun batteryOptimized(context: Context): Boolean =
         runCatching { !context.getSystemService(android.os.PowerManager::class.java).isIgnoringBatteryOptimizations(context.packageName) }.getOrDefault(false)
 
-    /** The connection to 3pino Works Server (the push client): address, state, why it failed. */
     private fun serverState(url: String): String {
         if (url.isEmpty()) return "no server set"
         val err = PushClient.error
@@ -288,7 +267,6 @@ object DiagReport {
             (if (err.isNotEmpty()) ", last error: $err" else "")
     }
 
-    /** The VPN networks this app can see (interface, routes) and whether its own traffic is in one. */
     private fun vpnNetworks(): String {
         val cm = Hub.connectivity
         val sb = StringBuilder()

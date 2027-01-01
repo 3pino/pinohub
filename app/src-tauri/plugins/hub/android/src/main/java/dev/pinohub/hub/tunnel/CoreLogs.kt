@@ -45,11 +45,10 @@ object CoreLogs {
         }
     }
 
-    /** An exit that happened after the log's last line and is of a kind that needs no more looking into. */
     private fun explains(exit: ExitReasons.Entry?, logModified: Long): Boolean =
         exit != null && exit.reason in EXPLAINED && exit.time >= logModified - CLOCK_SLACK_MS
 
-    /** The kept logs of runs that ended unexpectedly, newest first. */
+    /** Newest first. */
     fun lost(paths: TunnelPaths): List<File> =
         (1..KEEP).map { paths.lostLog(it) }.filter { it.length() > 0 }
 
@@ -60,7 +59,7 @@ object CoreLogs {
     fun previous(paths: TunnelPaths, old: TunnelPaths?): File =
         if (old == null || paths.prevLog.exists() || lost(paths).isNotEmpty()) paths.prevLog else old.log
 
-    /** Deletes the logs and crash reports of a folder that no core writes in (the one left behind). */
+    /** Only for a folder that no core writes in (the one left behind). */
     fun delete(paths: TunnelPaths) {
         paths.log.delete()
         paths.prevLog.delete()

@@ -21,8 +21,6 @@ import dev.pinohub.hub.push.PushClient
 import java.util.concurrent.Executors
 
 /**
- * Reads the clipboard automatically after a detected copy and sends it to the user's own devices (Pinohub Clip).
- *
  * Android 10+ lets only a focused window (or the default IME) read the clipboard. Instead of launching a transparent
  * Activity (which calls `onPause()` on the foreground app, creates a task, and can flash transitions/system bars),
  * this attaches a 1x1 `TYPE_APPLICATION_OVERLAY` window that draws nothing, with
@@ -58,18 +56,16 @@ object CopyReader {
     @Volatile private var lastSignature: String? = null
     @Volatile private var inFlightSignature: String? = null
 
-    /** Records a clip that Pinohub itself put on the clipboard, so it is never echoed back. */
+    /** A clip which Pinohub itself put on the clipboard is never echoed back. */
     fun markOwn(signature: String?) {
         if (signature != null) lastSignature = signature
     }
 
-    /** Clears remembered content signature when copy watching is turned off. */
     fun reset() {
         lastSignature = null
         inFlightSignature = null
     }
 
-    /** Captures the current clipboard (briefly taking window focus on Android 10+) and auto-sends if eligible. */
     fun captureAndSend(ctx: Context) {
         val app = ctx.applicationContext
         main.post {
@@ -143,7 +139,6 @@ object CopyReader {
         }
     }
 
-    /** Detaches any pending focus overlay immediately. */
     fun cancel() {
         if (Looper.myLooper() != main.looper) {
             main.post { cancel() }

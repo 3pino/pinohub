@@ -1,7 +1,7 @@
 package dev.pinohub.hub.copy
 
 /**
- * Serializes reader ownership. The caller holds the watcher lock and releases ownership after closing the reader.
+ * The caller holds the watcher lock and releases ownership after closing the reader.
  *
  * A reader that ended by itself is started again by a later [update], after a wait that doubles while readers keep
  * ending at once. Nothing here retries on its own: the caller calls [update] on rare events.
@@ -18,7 +18,6 @@ internal class CopyWatchGate {
     var accepting = false
         private set
 
-    /** How long the next start is held back after the last reader that ended by itself. */
     var waitMs = 0L
         private set
 
@@ -44,7 +43,7 @@ internal class CopyWatchGate {
         return Action.START
     }
 
-    /** The reader is closed. Returns true if a fresh start was requested while it was closing. No retry on EOF. */
+    /** Returns true if a fresh start was requested while the reader was closing. No retry on EOF. */
     fun closed(nowMs: Long): Boolean {
         // Still accepting: nothing asked it to stop, so it ended by itself (or could not start)
         if (accepting) {
@@ -58,7 +57,6 @@ internal class CopyWatchGate {
     }
 
     companion object {
-        /** A reader that lasted less than this counts as one that ended at once. */
         const val SHORT_RUN_MS = 60_000L
         const val MAX_WAIT_MS = 3_600_000L
     }

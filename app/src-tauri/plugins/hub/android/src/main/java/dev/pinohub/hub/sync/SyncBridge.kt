@@ -12,10 +12,8 @@ import dev.pinohub.hub.R
 
 /** What the Rust asks of Android. Called by name from its threads (src-tauri/src/sync/android.rs): must not throw. */
 internal class SyncBridge(private val context: Context) {
-    /** The server's address and the proxy to reach it through (the service's, while it runs). */
     fun route(): String = runCatching { SyncEngine.env(context).toString() }.getOrDefault("{}")
 
-    /** The apps of 「アプリの設定」 to synchronise, and those to be updated first ([SyncApps]). */
     fun apps(): String = runCatching { SyncApps.said { Companions.versionName(context, it) }.toString() }.getOrDefault("{}")
 
     /** 0: synchronise; 1: the access to all files is not granted; 2: wait (a metered network). */
@@ -24,7 +22,7 @@ internal class SyncBridge(private val context: Context) {
     /** Whether the storage of [path] is there and not being taken out. */
     fun mounted(path: String): Boolean = runCatching { SyncEngine.mounted(path) }.getOrDefault(false)
 
-    /** Something the screen shows changed; [folders]: how many sync folders there are. */
+    /** [folders]: how many sync folders there are. */
     fun changed(folders: Int) {
         runCatching { SyncEngine.folders(context, folders) }
     }
