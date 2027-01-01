@@ -1,5 +1,4 @@
-//! adb: the way to the device over USB. The PC starts the display screen with `am start` and reaches it with
-//! `adb reverse`. Pinohub uses its own copy of adb.
+//! Pinohub uses its own copy of adb.
 //!
 //! - Windows: on its own server port, so that the adb of an Android Studio (another version, on 5037) is neither
 //!   restarted nor stopped by it.
@@ -13,31 +12,28 @@ use std::sync::mpsc;
 use std::time::{Duration, Instant};
 use tauri_kit::session_end;
 
-/// adb's server port for Pinohub on Windows (the usual one is 5037).
 #[cfg(windows)]
 const SERVER_PORT: &str = "5038";
 
-/// What a command of adb may take. adb's server can stop answering (it did, after the USB connection of the device
-/// broke): a command that waits for it waits for ever, so every command has a limit.
+/// adb's server can stop answering (it did, after the USB connection of the device broke): a command that waits for it
+/// waits for ever, so every command has a limit.
 const LIMIT: Duration = Duration::from_secs(10);
 /// `devices` may start the server first.
 const LIMIT_DEVICES: Duration = Duration::from_secs(20);
 /// Taking a forward away is for the end: it must not hold it back.
 const LIMIT_CLEANUP: Duration = Duration::from_secs(4);
 
-/// What `run` says when the limit passed.
 pub const NOT_ANSWERING: &str = "adb が応答しません";
 
 pub const ACTIVITY: &str = "dev.pinohub.app/dev.pinohub.hub.display.DisplayActivity";
 
-/// What takes the PC's word that the device may be the extra screen (it posts the notification).
 pub const OFFER_RECEIVER: &str = "dev.pinohub.app/dev.pinohub.hub.display.OfferReceiver";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Screen {
     /// Its pixels, as it is held now: width and height are turned with the device.
     pub size: (u32, u32),
-    /// The fastest rate it shows; none when it does not say.
+    /// None when it does not say.
     pub hz: Option<u32>,
 }
 
@@ -86,13 +82,13 @@ impl Adb {
         }
     }
 
-    /// Runs adb; what it said (stdout, then stderr) when it succeeded.
+    /// Returns stdout, then stderr.
     pub fn run(&self, args: &[&str]) -> Result<String, String> {
         self.run_within(args, LIMIT)
     }
 
-    /// [run], with the time it may take. When it takes longer the command is ended, and so is adb's server (it does
-    /// not answer): the next command starts a new one.
+    /// Past `limit` the command is ended, and so is adb's server (it does not answer): the next command starts a new
+    /// one.
     pub fn run_within(&self, args: &[&str], limit: Duration) -> Result<String, String> {
         let mut command = self.command();
         command
@@ -131,14 +127,12 @@ impl Adb {
         }
     }
 
-    /// The devices on USB.
     pub fn devices(&self) -> Result<Vec<Device>, String> {
         self.run_within(&["devices", "-l"], LIMIT_DEVICES)
             .map(|said| parse_devices(&said))
     }
 
-    /// The device's screen. What `dumpsys display` does not say of its size, `wm size` does (the device's own way
-    /// up).
+    /// When `dumpsys display` does not say the size, `wm size` does (the device's own way up).
     pub fn screen(&self, serial: &str) -> Result<Screen, String> {
         let said = self
             .run(&["-s", serial, "shell", "dumpsys", "display"])
@@ -153,7 +147,7 @@ impl Adb {
             .ok_or_else(|| "デバイスの画面の大きさを取得できません".to_string())
     }
 
-    /// The fastest rate of the screen of the device that is ready; none when there is none or it does not say.
+    /// None: no device is ready, or it does not say.
     pub fn fastest_hz(&self) -> Option<u32> {
         let devices = self.devices().ok()?;
         let device = devices.into_iter().find(|d| d.state == "device")?;
@@ -161,7 +155,7 @@ impl Adb {
         parse_fastest_hz(&said.ok()?)
     }
 
-    /// Turns the device's screen on. It must be on to have the way up it is held in.
+    /// The screen must be on to have the way up it is held in.
     pub fn wake(&self, serial: &str) {
         let _ = self.run(&["-s", serial, "shell", "input", "keyevent", "KEYCODE_WAKEUP"]);
     }
@@ -178,8 +172,7 @@ impl Adb {
         let _ = self.run_within(&["-s", serial, "reverse", "--remove", &spec], LIMIT_CLEANUP);
     }
 
-    /// Offers the device the extra screen: [port] of this PC is reachable on the device (`adb reverse`), and Pinohub
-    /// there is told so (it keeps the line to this port, and posts a notification when [notify]).
+    /// `notify`: Pinohub on the device also posts a notification.
     pub fn offer(&self, serial: &str, port: u16, notify: bool) -> Result<(), String> {
         self.reverse(serial, port)?;
         let port = port.to_string();
@@ -205,7 +198,6 @@ impl Adb {
         Ok(())
     }
 
-    /// Wakes the device and opens the display screen, which connects to [port].
     pub fn start_screen(&self, serial: &str, port: u16) -> Result<(), String> {
         self.wake(serial);
         let port = port.to_string();
@@ -222,8 +214,8 @@ impl Adb {
         Ok(())
     }
 
-    /// Ends adb's server (Pinohub's own, on Windows). A server that does not answer `kill-server` is ended as a
-    /// process. On Linux the server is others' too, and stays.
+    /// A server that does not answer `kill-server` is ended as a process. On Linux the server is others' too, and
+    /// stays.
     pub fn kill_server(&self) {
         if cfg!(windows) && self.run_within(&["kill-server"], LIMIT_CLEANUP).is_err() {
             self.end_server_process();
@@ -237,8 +229,7 @@ impl Adb {
     }
 }
 
-/// What a pipe holds when it ends, sent once; read on a thread of its own so that a long output does not fill the pipe
-/// while the command is waited for.
+/// Read on a thread of its own so that a long output does not fill the pipe while the command is waited for.
 fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<String> {
     let (send, receive) = mpsc::channel();
     std::thread::spawn(move || {
@@ -251,7 +242,7 @@ fn drain<R: Read + Send + 'static>(pipe: Option<R>) -> mpsc::Receiver<String> {
     receive
 }
 
-/// Whether the paths name the same file (Windows does not tell the cases of letters apart).
+/// Windows does not tell the cases of letters apart.
 fn same_path(a: &str, b: &Path) -> bool {
     let clean = |text: &str| {
         text.trim_start_matches(r"\\?\")
@@ -320,8 +311,8 @@ fn is_virtual_or_network(serial: &str) -> bool {
     serial.contains(':') || serial.starts_with("emulator-") || serial.contains("._adb-tls-")
 }
 
-/// `adb devices -l`: a row for each device. Only the ones on USB. A row says `usb:` only sometimes (not when adb
-/// runs in a session without the USB path), so what is not on the network and not an emulator is on USB too.
+/// `adb devices -l`, only the devices on USB. A row says `usb:` only sometimes (not when adb runs in a session without
+/// the USB path), so what is not on the network and not an emulator is on USB too.
 pub fn parse_devices(said: &str) -> Vec<Device> {
     said.lines()
         .filter_map(|line| {
@@ -408,7 +399,6 @@ mod tests {
     fn what_a_command_says_is_what_run_gives() {
         let said = Adb::new(Path::new("cargo")).run(&["--version"]).unwrap();
         assert!(said.starts_with("cargo "), "{said}");
-        // A command that fails gives what it said as the error
         assert!(Adb::new(Path::new("cargo"))
             .run(&["no-such-command-of-cargo"])
             .is_err());
@@ -441,7 +431,6 @@ mod tests {
     fn reads_the_size_the_device_is_held_in() {
         let said = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, real 1904 x 3040, largest app 1904 x 3040, rotation 0}\n  mOverrideDisplayInfo=DisplayInfo{\"Built-in\", displayId 0, real 3040 x 1904, largest app 3040 x 3040, rotation 1}\n";
         assert_eq!(parse_held_size(said), Some((3040, 1904)));
-        // Without an override line the device's own way up
         let base_only = "  mBaseDisplayInfo=DisplayInfo{\"Built-in\", real 1080 x 2424, rotation 0}\n  mOverrideDisplayInfo=null\n";
         assert_eq!(parse_held_size(base_only), Some((1080, 2424)));
         assert_eq!(parse_held_size("error: closed"), None);

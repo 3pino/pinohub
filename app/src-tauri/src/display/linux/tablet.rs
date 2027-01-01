@@ -1,7 +1,3 @@
-//! The pen of the device as a pen of this PC: a pen tablet that is made here (`/dev/uinput`), which KWin takes like
-//! one that is plugged in, and which is put on the virtual monitor through KWin's D-Bus. The apps get the pressure,
-//! the tilt, the eraser and the side buttons.
-//!
 //! Making input devices needs the user's permission (`permit`): the administrator's password, once
 //! (`linux/permit-pen`). It lets every app of the logged-in user make keyboards, mice and pens (not read the ones
 //! there are).
@@ -31,7 +27,6 @@ const NEAR: i32 = 10;
 /// How long KWin may take to list the tablet.
 const LISTED: Duration = Duration::from_secs(3);
 
-/// Whether this user may make input devices.
 pub fn allowed() -> bool {
     let path = c"/dev/uinput";
     // SAFETY: a string that ends with 0
@@ -41,7 +36,7 @@ pub fn allowed() -> bool {
 /// Gives the logged-in user `/dev/uinput`, and loads its module at every start (the package puts it there).
 const PERMIT: &str = "/usr/lib/pinohub/permit-pen";
 
-/// Asks for the administrator's password and gives the user `/dev/uinput`. Blocks.
+/// Blocks.
 pub fn permit() -> Result<(), String> {
     super::elevated(PERMIT)?;
     // The permission is put on the device a moment after the rule
@@ -107,7 +102,7 @@ impl Tablet {
         Ok(Self { device, sysname })
     }
 
-    /// Puts the tablet on the monitor `output`. Blocks while KWin takes the device up.
+    /// Blocks while KWin takes the device up.
     pub fn put_on(&self, output: &str) -> Result<(), String> {
         let failed = |e: zbus::Error| format!("KDE の入力の設定を変えられません（{e}）");
         let bus = zbus::blocking::Connection::session().map_err(failed)?;
@@ -146,19 +141,16 @@ impl Tablet {
         self.device.emit(&[key(0)])
     }
 
-    /// Its name among the event devices.
     pub fn sysname(&self) -> &str {
         &self.sysname
     }
 
-    /// Tells the PC what the pen does.
     pub fn tell(&mut self, frame: &PenFrame) -> std::io::Result<()> {
         self.device.emit(&events(frame))
     }
 }
 
-/// Writes down what KWin says it has of the tablet `sysname`: whether it takes it for a pen, and where it puts it.
-/// Asked on a thread of its own, as this is called where nothing may wait.
+/// On a thread of its own: this is called where nothing may wait.
 pub fn log_kwin(sysname: &str) {
     let sysname = sysname.to_string();
     let _ = std::thread::Builder::new()
@@ -188,7 +180,7 @@ fn kwin_has(sysname: &str) -> zbus::Result<String> {
     ))
 }
 
-/// The name of the device's event node, which is there a moment after the device.
+/// The event node is there a moment after the device.
 fn event_name(device: &mut VirtualDevice) -> Result<String, String> {
     let until = Instant::now() + LISTED;
     loop {
@@ -221,7 +213,7 @@ fn pressure(frame: &PenFrame) -> i32 {
     }
 }
 
-/// The events of one frame of the pen (the end of the frame is put after them by `emit`).
+/// `emit` puts the end of the frame after these.
 fn events(frame: &PenFrame) -> Vec<InputEvent> {
     let abs =
         |code: AbsoluteAxisCode, value: i32| InputEvent::new(EventType::ABSOLUTE.0, code.0, value);

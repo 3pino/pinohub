@@ -40,7 +40,6 @@ pub const MEASURE: u8 = 25;
 pub const BULK: u8 = 26;
 pub const PEN: u8 = 27;
 
-/// The commands of `MEASURE`.
 const MEASURE_TUNE: u8 = 1;
 const MEASURE_TAP: u8 = 2;
 
@@ -54,10 +53,10 @@ pub mod tune {
     pub const ALTERNATE_UNBUFFERED: u8 = 8;
 }
 
-/// A flag of `CONFIG`. A device of before does not read the byte, and a PC of before does not send it: the device
+/// A device of before does not read the byte, and a PC of before does not send it: the device
 /// ends the use when it is hidden then, as it did.
 const KEEPS_HIDDEN: u8 = 1;
-/// A flag of `CONFIG`. A device of before does not look at it and a PC of before does not set it: the pen is a finger
+/// A device of before does not look at it and a PC of before does not set it: the pen is a finger
 /// then, as it was.
 const TAKES_PEN: u8 = 2;
 
@@ -98,7 +97,7 @@ pub fn sync(sent: u64) -> Vec<u8> {
     frame(SYNC, &sent.to_be_bytes())
 }
 
-/// How the device is to do from the next `CONFIG` on (`flags` of [tune]), and the number its records carry.
+/// `flags` of [`tune`], from the next `CONFIG` on; `generation` is the number the device's records carry.
 pub fn measure_tune(flags: u8, generation: u8) -> Vec<u8> {
     frame(MEASURE, &[MEASURE_TUNE, flags, generation])
 }
@@ -117,7 +116,6 @@ pub fn bulk(size: usize, last: bool) -> Vec<u8> {
     frame(BULK, &payload)
 }
 
-/// What the device says first: its version, and whether it is held wide.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Hello {
     pub version: u8,
@@ -136,17 +134,17 @@ pub fn parse_hello(payload: &[u8]) -> Option<Hello> {
     })
 }
 
-/// Whether the screen is held wide now.
+/// True: the screen is held wide.
 pub fn parse_orientation(payload: &[u8]) -> Option<bool> {
     Some(*payload.first()? == 1)
 }
 
-/// Whether the screen is in front on the device.
+/// True: the screen is in front on the device.
 pub fn parse_visibility(payload: &[u8]) -> Option<bool> {
     Some(*payload.first()? == 1)
 }
 
-/// The next frame from the device; `None` at the end of the stream.
+/// `None`: the end of the stream.
 pub async fn read_frame<R: AsyncRead + Unpin>(
     reader: &mut R,
 ) -> std::io::Result<Option<(u8, Vec<u8>)>> {
@@ -212,9 +210,7 @@ pub enum PenAction {
     Move,
     Up,
     Cancel,
-    /// Near the screen, not on it.
     Hover,
-    /// Out of the screen's reach.
     Leave,
 }
 
@@ -222,9 +218,7 @@ pub enum PenAction {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Pen {
     pub action: PenAction,
-    /// The other end of the pen (or what the device takes as that).
     pub eraser: bool,
-    /// The side buttons.
     pub barrel: bool,
     pub barrel2: bool,
     pub x: u16,
@@ -270,7 +264,6 @@ pub fn parse_pen(payload: &[u8]) -> Option<Pen> {
 #[derive(Default)]
 pub struct Pictures {
     buffer: Vec<u8>,
-    /// The header of the file has been passed.
     started: bool,
     /// The bytes of a NAL's length, once the stream has said its configuration (0: the pictures are Annex B).
     length_size: usize,
@@ -289,7 +282,7 @@ impl Pictures {
         Self::default()
     }
 
-    /// Takes the next bytes of the stream; the pictures that are complete now.
+    /// Returns the pictures that are complete now.
     pub fn push(&mut self, data: &[u8]) -> Vec<Vec<u8>> {
         self.buffer.extend_from_slice(data);
         self.stamps.clear();
@@ -374,7 +367,6 @@ mod tests {
         tag(9, &[0x17, 0, 0, 0, 0, 1, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0])
     }
 
-    /// A video tag of a picture with an access unit delimiter and one slice.
     fn picture(slice: u8) -> Vec<u8> {
         tag(
             9,
@@ -445,7 +437,7 @@ mod tests {
         assert_eq!(parse_hello(&[3, 1]), hello(3, true, false));
         assert_eq!(parse_hello(&[3, 0]), hello(3, false, false));
         assert_eq!(parse_hello(&[3, 0, 1]), hello(3, false, true));
-        // An older device says only its version: it is still known for what it is
+        // An older device says only its version
         assert_eq!(parse_hello(&[1]), hello(1, false, false));
         assert_eq!(parse_hello(&[]), None);
     }
@@ -520,7 +512,6 @@ mod tests {
             pictures.push(&stream),
             vec![expected(1), expected(2)]
         );
-        // The end of the stream is not a picture
         assert!(pictures.push(&tag(9, &[0x17, 2, 0, 0, 0])).is_empty());
     }
 

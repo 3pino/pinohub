@@ -1,6 +1,5 @@
-//! The server as a sync folder reaches it. The address and the route are read for each request, so that a change of
-//! the server or of the tailnet's proxy needs no restart of the engines. It also keeps what the screen needs and the
-//! engine's report does not say: the folder's settings, and whether the server has sync at all.
+//! The address and the route are read for each request, so that a change of the server or of the tailnet's proxy needs
+//! no restart of the engines.
 
 use std::io::{Read, Write};
 use std::sync::{Arc, Mutex, MutexGuard};
@@ -23,17 +22,15 @@ pub(crate) trait Server: Send + Sync + 'static {
     fn url(&self) -> String;
     /// A blocking client for the way the server is reached now; `Err`: it cannot be reached yet (why).
     fn client(&self) -> Result<Client, String>;
-    /// This device's Pinohub id.
     fn device_id(&self) -> String;
 }
 
-/// The HTTP client for the way the server is reached, made again when that changes. A blocking one: made, used and
-/// dropped outside an async runtime only.
+/// A blocking client: made, used and dropped outside an async runtime only.
 #[derive(Default)]
 pub(crate) struct Clients(Mutex<Option<(Option<String>, Client)>>);
 
 impl Clients {
-    /// `proxy`: the URL of the proxy to go through; None: direct.
+    /// `proxy`: None for direct.
     pub fn get(&self, proxy: Option<String>) -> Result<Client, String> {
         let mut cached = lock(&self.0);
         if let Some((made_for, client)) = &*cached {
@@ -57,7 +54,6 @@ impl Clients {
     }
 }
 
-/// What was last heard from the server.
 #[derive(Default)]
 pub(crate) struct Heard {
     pub folder: Option<FolderInfo>,
@@ -74,7 +70,6 @@ pub(crate) fn is_unsupported(e: &RemoteError) -> bool {
     matches!(e, RemoteError::Api { status: 404, code, .. } if code.is_empty())
 }
 
-/// What the screen says when a request fails.
 pub(crate) fn error_text(e: &RemoteError) -> String {
     match e {
         RemoteError::Offline(_) => "サーバーに接続できません".into(),
@@ -95,7 +90,7 @@ pub(crate) fn error_text(e: &RemoteError) -> String {
         RemoteError::Api { code: c, .. } if c == code::NAME_TAKEN => {
             "大文字と小文字のみ違う名前があります".into()
         }
-        // The status and the server's words are of how it works inside: they go to the log
+        // The status and the server's words are internal: they go to the log, not to the screen
         RemoteError::Api { status, code, .. } => {
             crate::diag::warn("sync", &format!("the server answered {status} {code}"));
             "サーバーのエラー".into()
@@ -106,7 +101,7 @@ pub(crate) fn error_text(e: &RemoteError) -> String {
 /// A cheap handle: one for each folder, so that what it hears is that folder's.
 pub(crate) struct LinkRemote {
     server: Arc<dyn Server>,
-    /// Of 「アプリの設定」, which has an API of its own.
+    /// 「アプリの設定」 has an API of its own.
     app_settings: bool,
     pub heard: Mutex<Heard>,
 }

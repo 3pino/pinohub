@@ -8,10 +8,9 @@ use std::process::{Command, Stdio};
 use std::time::{Duration, Instant};
 
 const DOCTOR: &str = "kscreen-doctor";
-/// How long it may take.
 const LIMIT: Duration = Duration::from_secs(10);
 
-/// Sets the monitor `output`, of `width` by `height`, to `hz`; the Hz it has then.
+/// Returns the Hz the monitor has then.
 pub(super) fn set(output: &str, width: u32, height: u32, hz: u32) -> u32 {
     let set = try_set(output, (width, height), hz);
     if let Err(why) = &set {
@@ -77,7 +76,6 @@ impl Seen {
     }
 }
 
-/// What `kscreen-doctor -j` says of `output`.
 fn parse(said: &str, output: &str) -> Option<Seen> {
     let said: Value = serde_json::from_str(said).ok()?;
     let found = said["outputs"]
@@ -102,7 +100,7 @@ fn read(output: &str) -> Result<Seen, String> {
     parse(&doctor(&["-j"])?, output).ok_or_else(|| format!("{DOCTOR} does not list {output}"))
 }
 
-/// Runs `kscreen-doctor`; what it said. Blocks.
+/// Blocks.
 fn doctor(args: &[&str]) -> Result<String, String> {
     let mut command = Command::new(DOCTOR);
     command

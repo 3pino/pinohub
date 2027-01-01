@@ -1,5 +1,3 @@
-//! Linux: an app is a deb, installed with `pkexec dpkg -i` (which asks for the password).
-//! The deb's package is named `Entry::product` (the id for most apps), and its desktop file names the program.
 //! A running app keeps the old program until it starts again (`running`).
 
 use super::{
@@ -18,7 +16,6 @@ use std::{
 use tauri_kit::session_end;
 use tokio::sync::watch;
 
-/// What this OS downloads for an app.
 pub const PACKAGE: Package = Package::Deb;
 
 fn deb_version(entry: &Entry) -> Option<String> {
@@ -35,7 +32,7 @@ pub fn installed(entry: &Entry) -> Option<Installed> {
     deb_version(entry).map(|version| Installed { version })
 }
 
-/// Signals `changes` whenever dpkg rewrites its record of the installed packages, while what is returned is kept.
+/// Signals `changes` while what is returned is kept.
 pub fn watch_installs(changes: watch::Sender<()>) -> Option<RecommendedWatcher> {
     let watcher = notify::recommended_watcher(move |event: notify::Result<notify::Event>| {
         // Changes only: dpkg-query, which the reading runs, opens the file too
@@ -57,7 +54,6 @@ pub fn watch_installs(changes: watch::Sender<()>) -> Option<RecommendedWatcher> 
         .ok()
 }
 
-/// The installed program of the app: what its desktop file runs.
 pub fn exe(entry: &Entry) -> Option<PathBuf> {
     installed(entry)?;
     let desktop = Path::new("/usr/share/applications").join(format!("{}.desktop", entry.product));
@@ -83,7 +79,7 @@ fn program_of(pid: u32) -> Option<(u64, u64)> {
     Some((meta.dev(), meta.ino()))
 }
 
-/// This user's processes of the program.
+/// Only this user's.
 pub fn processes(exe: &Path) -> Vec<Proc> {
     // SAFETY: takes nothing and cannot fail
     let me = unsafe { libc::getuid() };
@@ -107,7 +103,6 @@ pub fn processes(exe: &Path) -> Vec<Proc> {
         .collect()
 }
 
-/// How long an app may take to end after SIGTERM.
 const END_WAIT: Duration = Duration::from_secs(10);
 
 /// Ends (SIGTERM) those of the processes that still run the same program, and waits for them. True when at least one
@@ -199,7 +194,7 @@ pub fn after_install_command(entry: &Entry) -> Option<Command> {
     Some(command)
 }
 
-/// Starts the app (not waiting for it). `hidden`: in the tray, without the window.
+/// `hidden`: in the tray, without the window.
 pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
     let mut command = Command::new(exe(entry).ok_or("not installed")?);
     if hidden {

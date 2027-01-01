@@ -1,15 +1,11 @@
-//! What a touch on the device does on the PC. The picture is the whole monitor, so a position on it is a position
-//! on that monitor.
+//! The picture is the whole monitor, so a position on it is a position on that monitor.
 //!
-//! - `Fingers`: the touches as the touches of a touch screen (Windows `InjectTouchInput`): the apps get what a touch
-//!   screen gives them (scrolling with one finger, pinching, press and hold as a right click)
-//! - `Gestures`: the touches as the mouse, for a PC that cannot inject touch: one finger is the left mouse button (a
-//!   tap is a click, a slide is a drag), two fingers sliding up and down scroll
+//! `Gestures` is the mouse for a PC that cannot inject touch: one finger is the left button, two fingers scroll.
 
 use super::protocol::{Touch, TouchAction};
 use std::collections::BTreeMap;
 
-/// What the PC's mouse does. Positions are 0..=65535 over the monitor.
+/// Positions are 0..=65535 over the monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Mouse {
     MoveTo(u16, u16),
@@ -27,7 +23,6 @@ pub struct Gestures {
     /// Height of the monitor in pixels: a slide is turned into notches by it.
     height: f64,
     fingers: BTreeMap<u8, (u16, u16)>,
-    /// A finger is down as the left button.
     pressed: bool,
     /// Two fingers have been down since the last time all were up: the rest of the touch is a scroll.
     scrolling: bool,
@@ -46,7 +41,6 @@ impl Gestures {
         }
     }
 
-    /// The monitor turned: its height is another one now.
     pub fn set_height(&mut self, height_px: u32) {
         self.height = f64::from(height_px.max(1));
     }
@@ -134,7 +128,6 @@ impl Gestures {
     }
 }
 
-/// What a frame of touch input says of one finger.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     Down,
@@ -145,7 +138,7 @@ pub enum Phase {
     Cancel,
 }
 
-/// A finger in a frame. Positions are 0..=65535 over the monitor.
+/// Positions are 0..=65535 over the monitor.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Contact {
     pub id: u8,
@@ -177,7 +170,7 @@ impl Fingers {
             .collect()
     }
 
-    /// The frame for a touch of the device (none when it says nothing new).
+    /// Empty: the touch says nothing new.
     pub fn handle(&mut self, touch: Touch) -> Vec<Contact> {
         let id = touch.pointer;
         match touch.action {
@@ -260,7 +253,6 @@ mod tests {
             f.handle(touch(TouchAction::Down, 0, 100, 200)),
             vec![contact(0, Phase::Down, 100, 200)]
         );
-        // The lift is told at the last place the finger was told to be, wherever the device says it was
         assert_eq!(
             f.handle(touch(TouchAction::Up, 0, 150, 250)),
             vec![contact(0, Phase::Up, 100, 200)]
@@ -272,7 +264,6 @@ mod tests {
     fn every_finger_that_is_down_is_in_every_frame() {
         let mut f = Fingers::default();
         f.handle(touch(TouchAction::Down, 0, 10, 10));
-        // The second finger comes: the first is told as an update
         assert_eq!(
             f.handle(touch(TouchAction::Down, 1, 20, 20)),
             vec![
@@ -280,7 +271,6 @@ mod tests {
                 contact(1, Phase::Down, 20, 20)
             ]
         );
-        // Only the second moves: the first is in the frame all the same
         assert_eq!(
             f.handle(touch(TouchAction::Move, 1, 25, 30)),
             vec![
@@ -288,7 +278,6 @@ mod tests {
                 contact(1, Phase::Update, 25, 30)
             ]
         );
-        // The first goes up: the second is told as it is
         assert_eq!(
             f.handle(touch(TouchAction::Up, 0, 10, 10)),
             vec![
@@ -365,7 +354,6 @@ mod tests {
             g.handle(touch(TouchAction::Down, 1, 2000, 10000)),
             vec![Mouse::LeftUp]
         );
-        // Finger 1 slides alone: only the first finger is counted
         assert!(g
             .handle(touch(TouchAction::Move, 1, 2000, 20000))
             .is_empty());

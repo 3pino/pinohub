@@ -1,12 +1,11 @@
-//! Android's part of the diagnostic log. The settings, the server connection and the core's logs belong to the
-//! core's process: the hooks ask it through the hub plugin (Kotlin `tunnel/DiagReport.kt`), which masks what it gives.
+//! The settings, the server connection and the core's logs belong to the core's process: the hooks ask it through the
+//! hub plugin (Kotlin `tunnel/DiagReport.kt`), which masks what it gives.
 //! Its sections are added on the Kotlin side (`DiagBridge.kt`).
 
 use tauri::Wry;
 use tauri_plugin_diag::{DiagConfig, ExtraLog};
 use tauri_plugin_hub::diag as hub;
 
-/// Pinohub's notification channels, for the report's device state.
 const CHANNELS: [&str; 4] = [
     "pinohub-service",
     "pinohub-clips",

@@ -5,7 +5,7 @@ use std::process::Command;
 use std::time::Duration;
 use tauri_kit::session_end::{self, test};
 
-/// Run by the test below, in a process of its own: what is told of the session stays in the process.
+/// In a process of its own: what is told of the session stays in the process.
 #[test]
 #[ignore = "a child of the test below"]
 fn after_windows_asks() {

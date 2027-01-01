@@ -1,6 +1,4 @@
-//! Taking the measurement (`measure`, Windows) inside a use, in place of its own capture, when the user asks for
-//! it: the test screen on the virtual monitor (`canvas`), the captures of the settings that are compared, and what
-//! the device says back.
+//! Takes the measurement (`measure`) inside a use, in place of its own capture.
 
 use super::canvas::{Canvas, Command as Paint, Event};
 use super::encoder::Encoder;
@@ -23,11 +21,9 @@ use windows_sys::Win32::System::Threading::GetProcessTimes;
 
 const MOVES: i32 = 20;
 const TAPS: u32 = 20;
-/// Questions for the time while the screen moves, this far apart.
 const STREAM_QUESTIONS: u32 = 30;
 const QUESTION_EVERY: Duration = Duration::from_millis(200);
 const DRAW: Duration = Duration::from_secs(40);
-/// What is sent to see how fast the line is, in pieces.
 const BULK_PIECES: usize = 128;
 const BULK_PIECE: usize = 256 * 1024;
 
@@ -35,7 +31,6 @@ pub(super) struct Context<'a> {
     pub ffmpeg: &'a Path,
     pub encoder: Encoder,
     pub fps: u32,
-    /// The monitor's mode as the use has it (60 Hz, the way up the device is held).
     pub mode: vdd::Mode,
     pub writer: &'a Writer,
     pub input: &'a Input,
@@ -45,9 +40,7 @@ pub(super) struct Context<'a> {
     pub epoch: Instant,
     /// When the device was last heard, in milliseconds after `epoch`.
     pub heard: &'a AtomicU64,
-    /// The task that reads from the device.
     pub reading: AbortHandle,
-    /// The user stopped it.
     pub cancel: &'a AtomicBool,
 }
 
@@ -92,7 +85,6 @@ struct Measurement<'a> {
     interrupted: Option<Said>,
 }
 
-/// What came while waiting.
 enum Came {
     Time,
     Tick,
@@ -114,7 +106,6 @@ fn save(run: &Run) {
     }
 }
 
-/// The CPU time ffmpeg has used.
 fn cpu_time(capture: Option<&Capture>) -> Option<Duration> {
     let handle = capture?.child.raw_handle()?;
     let zero = FILETIME {
@@ -134,7 +125,6 @@ impl Measurement<'_> {
         self.cx.epoch.elapsed().as_micros() as u64
     }
 
-    /// The device went away: nothing more can be measured.
     fn gone(&self) -> bool {
         let quiet = (self.cx.epoch.elapsed().as_millis() as u64)
             .saturating_sub(self.cx.heard.load(Ordering::Relaxed));
@@ -152,7 +142,7 @@ impl Measurement<'_> {
         self.cx.writer.write_all(frame).await.is_ok()
     }
 
-    /// Waits for `time`, sending on the pictures that come and noting what is said and seen.
+    /// Sends on the pictures that come while it waits.
     async fn pump(&mut self, time: Duration) {
         let until = tokio::time::Instant::now() + time;
         let mut tick = tokio::time::interval(Duration::from_millis(200));
@@ -304,7 +294,7 @@ impl Measurement<'_> {
         self.interrupted = Some(saying);
     }
 
-    /// Questions for the time with nothing else going: the clocks, and the line when it is free.
+    /// With nothing else going, so that the line is free.
     async fn calibrate(&mut self) {
         self.phase = Phase::Settle;
         self.pongs.clear();
@@ -336,7 +326,6 @@ impl Measurement<'_> {
         }
     }
 
-    /// The test screen over the monitor.
     fn show(&mut self, monitor: &vdd::Monitor, title: &str, line: &str) -> Result<(), String> {
         self.canvas = None;
         let rect = (monitor.left, monitor.top, monitor.width, monitor.height);
@@ -352,7 +341,6 @@ impl Measurement<'_> {
         }
     }
 
-    /// The monitor and the device as `setting` says, the test screen, and the capture.
     async fn start(
         &mut self,
         setting: Setting,
@@ -402,7 +390,7 @@ impl Measurement<'_> {
         Ok(monitor)
     }
 
-    /// Ends the capture and takes what the device still has of its pictures.
+    /// Also takes what the device still has of the capture's pictures.
     async fn stop(&mut self) {
         self.phase = Phase::Settle;
         if let Some(mut capture) = self.capture.take() {
@@ -414,7 +402,6 @@ impl Measurement<'_> {
         self.pump(Duration::from_millis(400)).await;
     }
 
-    /// One setting: the pointer moved, the taps, and the screen that moves.
     async fn try_setting(&mut self, setting: Setting) -> Result<(), String> {
         let monitor = self
             .start(
@@ -471,7 +458,7 @@ impl Measurement<'_> {
         Ok(())
     }
 
-    /// The user draws: the touches of a person, taken both ways (at once, and with the screen's refresh) in turn.
+    /// Both ways of taking touches (at once, and with the screen's refresh) in turn.
     async fn draw(&mut self, setting: Setting) -> Result<(), String> {
         let setting = Setting {
             name: "draw",
@@ -537,7 +524,6 @@ impl Measurement<'_> {
         self.stop().await;
     }
 
-    /// The use as it was: the monitor in its mode, and the device doing as it does.
     async fn restore(&mut self, mode: vdd::Mode) {
         if let Some(mut capture) = self.capture.take() {
             let _ = capture.child.kill().await;
@@ -552,7 +538,7 @@ impl Measurement<'_> {
     }
 }
 
-/// Takes the measurement and leaves the use as it was.
+/// Leaves the use as it was.
 pub(super) async fn run(cx: Context<'_>) -> Taken {
     cx.open.store(false, Ordering::Relaxed);
     let header = vec![format!(

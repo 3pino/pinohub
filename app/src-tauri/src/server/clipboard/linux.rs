@@ -23,7 +23,6 @@ const STALL: Duration = Duration::from_secs(30);
 /// Before watching again after the display server was lost.
 const AGAIN: Duration = Duration::from_secs(5);
 
-/// The clipboard has a new owner which is being read.
 static READING: AtomicBool = AtomicBool::new(false);
 
 pub fn unread() -> bool {
@@ -77,7 +76,6 @@ fn wayland_watch(mut watcher: Watcher, seen: &mut impl FnMut(Copied, bool)) -> R
     Ok(())
 }
 
-/// Reads to the end of what an app sends.
 fn read_all(mut pipe: impl Read + AsRawFd) -> Result<Vec<u8>, String> {
     let mut out = Vec::new();
     let mut part = vec![0u8; 64 * 1024];
@@ -122,7 +120,7 @@ const PICTURES: [&str; 5] = [
 /// KDE's mark of a password (KeePassXC and others). GTK needs a `/` in a name, so some use the second.
 const SECRETS: [&str; 2] = ["x-kde-passwordManagerHint", "text/x-kde-passwordManagerHint"];
 
-/// What the clipboard holds, from the names of its formats; `read` gets one of them.
+/// `read` gets one of the formats.
 fn classify(
     formats: &[String],
     mut read: impl FnMut(&str) -> Result<Vec<u8>, String>,
@@ -240,7 +238,7 @@ impl X11 {
         Ok(reply)
     }
 
-    /// The clipboard's content as `target`; None: its owner does not give that.
+    /// None: the owner does not give that `target`.
     fn convert(&mut self, target: Atom) -> X11Result<Option<GetPropertyReply>> {
         self.conn.delete_property(self.window, self.property)?;
         self.conn.convert_selection(
@@ -309,7 +307,6 @@ impl X11 {
         .map_err(Into::into)
     }
 
-    /// Returns when the clipboard has a new owner.
     fn wait(&mut self) -> X11Result<()> {
         while !self.changed {
             if let Event::XfixesSelectionNotify(_) = self.conn.wait_for_event()? {

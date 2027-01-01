@@ -1,6 +1,4 @@
-//! A short record of what the display does, for when it does not do what it should:
-//! `~/.3pino-works/pinohub/app/logs/display.log` (development/data.md). When the file passes 200 KB it becomes
-//! `display.prev.log` (the one before is dropped).
+//! `~/.3pino-works/pinohub/app/logs/display.log` (development/data.md).
 
 use std::io::Write;
 use std::path::PathBuf;
@@ -14,7 +12,7 @@ pub fn path() -> Option<PathBuf> {
     crate::data::layout().map(|l| l.display_log())
 }
 
-/// Adds a line (and prints it to the standard error). Nothing here may fail the display.
+/// Nothing here may fail the display.
 pub fn line(text: &str) {
     eprintln!("display: {text}");
     let Some(path) = path() else { return };
@@ -34,7 +32,6 @@ pub fn line(text: &str) {
     }
 }
 
-/// The local time now: `2026-12-21 14:36:55.255` (another OS: seconds since 1970).
 #[cfg(windows)]
 pub fn stamp() -> String {
     use windows_sys::Win32::Foundation::SYSTEMTIME;

@@ -1,6 +1,5 @@
-//! What of the device's input reaches this PC, in lines of the log: the first of each kind with where it is, and the
-//! counts when the use ends. With the device's own lines (`device: input: …`) and those of what the OS is given, a
-//! pen that does nothing shows where it stops.
+//! With the device's own lines (`device: input: …`) and those of what the OS is given, the log shows where a pen that
+//! does nothing stops.
 
 use super::protocol::{Pen, Touch};
 
@@ -17,14 +16,14 @@ pub struct Received {
     unwritten: bool,
 }
 
-/// A place on the monitor (0..=65535 on each side) as a person reads it.
+/// `x` and `y` are 0..=65535 on each side of the monitor.
 fn at(x: u16, y: u16) -> String {
     let percent = |value: u16| u32::from(value) * 100 / 65535;
     format!("{}%,{}% of the monitor", percent(x), percent(y))
 }
 
 impl Received {
-    /// A sample of the pen came; the line when it is the first of its action.
+    /// A line only for the first sample of each action.
     pub fn pen(&mut self, pen: &Pen) -> Option<String> {
         let action = pen.action as usize;
         self.pen[action] += 1;
@@ -39,7 +38,7 @@ impl Received {
         })
     }
 
-    /// A finger came; the line when it is the first of its action.
+    /// A line only for the first touch of each action.
     pub fn touch(&mut self, touch: &Touch) -> Option<String> {
         let action = touch.action as usize;
         self.touch[action] += 1;
@@ -53,7 +52,7 @@ impl Received {
         })
     }
 
-    /// The counts, when something came that the ones written last do not have.
+    /// None: nothing came since the counts written last.
     pub fn counts(&mut self) -> Option<String> {
         if !std::mem::take(&mut self.unwritten) {
             return None;

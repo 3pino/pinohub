@@ -63,7 +63,7 @@ pub fn normalize_server(input: &str) -> Option<String> {
     })
 }
 
-/// `host`, `host:8100`, `[fd7a::1]:8100` -> the host (without brackets) and the port.
+/// The host is returned without brackets.
 fn split_host_port(authority: &str) -> Option<(&str, Option<u16>)> {
     if let Some(rest) = authority.strip_prefix('[') {
         let (host, after) = rest.split_once(']')?;
@@ -192,7 +192,7 @@ pub fn clip_path(id: &str, data: bool) -> Option<String> {
     ok.then(|| format!("clips/{id}{}", if data { "/data" } else { "" }))
 }
 
-/// `image` for pictures, else `file` (texts are sent as `text`).
+/// Texts are sent as `text`, not by this.
 pub fn kind_of(mime: &str) -> &'static str {
     if mime.to_ascii_lowercase().starts_with("image/") {
         "image"
@@ -201,7 +201,7 @@ pub fn kind_of(mime: &str) -> &'static str {
     }
 }
 
-/// The MIME type of a file to send, by its extension (a PC has no other way to tell).
+/// By the extension: a PC has no other way to tell.
 pub fn mime_of(name: &str) -> &'static str {
     let ext = name
         .rsplit_once('.')

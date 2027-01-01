@@ -1,5 +1,5 @@
-//! Start at login (the OS's entry is made by tauri-plugin-autostart). The user's choice is kept in the config file
-//! too: when the first start of a new version finds the OS's entry gone, it is made again.
+//! The user's choice of starting at login is kept in the settings too: an update can lose the OS's entry, which is then
+//! made again at the first start of the new version.
 
 use crate::data::store;
 use tauri::AppHandle;

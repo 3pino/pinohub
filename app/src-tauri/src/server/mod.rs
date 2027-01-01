@@ -1,14 +1,9 @@
-//! The link to 3pino Works Server on a PC (Linux and Windows): one WebSocket while pinohub runs (the
-//! window closed included: pinohub stays in the tray), and the server's HTTP API for the clips. The
-//! Android side is the Kotlin plugin (push/); the screen calls the same commands on both
-//! (`server_test`, `clips_list`, `clip_send_text`, ...), plus `server_status` and `set_server` here.
+//! The link to 3pino Works Server on a PC (Android: the Kotlin plugin, push/; the screen calls the same commands on
+//! both).
 //!
 //! The PC reaches the server through pinohub's own tailnet core (`tunnel/`: a local proxy, so no Tailscale is
 //! needed on the PC). The core switched off or missing, it is the OS's network, and so the OS's Tailscale (the
 //! connection waits while the core carries the traffic but is not up yet, `link.rs`).
-//! Messages for pinohub itself (clips, the test) become notifications. Messages for the other apps go
-//! to them when they run, through a local socket or pipe (`handoff.rs`); they send theirs (`up`) back
-//! the same way. They are also told there how the server and the tailnet are (`reach.rs`).
 
 mod clipboard;
 mod clips;
@@ -28,7 +23,6 @@ use serde::Serialize;
 use serde_json::{json, Value};
 use tauri::{AppHandle, State};
 
-/// The state of the connection, as the screen reads it (native.ts `ServerStatus`).
 #[derive(Debug, Clone, Default, Serialize)]
 pub struct ServerStatus {
     /// Empty: no server set.
@@ -37,7 +31,6 @@ pub struct ServerStatus {
     pub state: &'static str,
     /// The user's login name on the server, once connected.
     pub login: String,
-    /// Why the last try failed.
     pub error: String,
 }
 
@@ -56,13 +49,12 @@ pub fn set_server(link: State<'_, ServerLink>, url: String) -> Result<Value, Str
     Ok(json!({ "url": url }))
 }
 
-/// Asks the server for a test message; it comes back as a notification.
+/// The test message comes back as a notification.
 #[tauri::command]
 pub async fn server_test(link: State<'_, ServerLink>) -> Result<(), String> {
     link.post_empty("test").await
 }
 
-/// Whether pinohub starts (in the tray) when the user logs in.
 #[tauri::command]
 pub fn autostart_enabled(app: AppHandle) -> bool {
     use tauri_plugin_autostart::ManagerExt;

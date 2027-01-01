@@ -1,5 +1,4 @@
-//! The first-run setup on a PC (Android keeps its own flag in the Kotlin plugin). It is over once it was
-//! finished, or when the server was set before this version had a setup (`data/store.rs`).
+//! PC only: Android keeps its own flag in the Kotlin plugin.
 
 use crate::data::store;
 

@@ -1,4 +1,3 @@
-//! The files of a sync folder as a tree, to choose what is not synchronised: this device's and the server's together.
 //! A list is in gitignore syntax, with conditions on the device before some lines
 //! ([`pinohub_sync_core::protocol::exclude::conditions`]). Files are chosen for all devices or under one condition:
 //! choosing a file or a folder adds the line which is exactly it, and choosing it back takes that line away or, where
@@ -27,19 +26,17 @@ pub(crate) fn this() -> Condition {
     }
 }
 
-/// The folder's list and this device's own lines as the screen has them: one list.
 pub(crate) fn joined(all: &[String], here: &[String]) -> Vec<String> {
     let mut list = all.to_vec();
     conditions::put_block(&mut list, &this(), here);
     list
 }
 
-/// The other way round: the folder's list and this device's own lines.
+/// Returns the folder's list and this device's own lines.
 pub(crate) fn parted(list: &[String]) -> (Vec<String>, Vec<String>) {
     conditions::split_off(list, &this())
 }
 
-/// Under which condition files are being chosen.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Selection {
     /// 「すべて」: the lines without a condition.
@@ -48,7 +45,7 @@ pub(crate) enum Selection {
 }
 
 impl Selection {
-    /// `""` or a condition as it is written ([`THIS`] among them).
+    /// `""`: all devices. Otherwise a condition as it is written ([`THIS`] among them).
     pub fn parse(text: &str) -> Option<Self> {
         match text {
             "" => Some(Self::All),
@@ -57,7 +54,6 @@ impl Selection {
     }
 }
 
-/// A file or folder of a level of the tree.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Row {
@@ -75,7 +71,6 @@ pub(crate) struct Row {
     pub tags: Vec<String>,
 }
 
-/// The rows right under a folder (`""`: the top).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Level {
@@ -83,17 +78,14 @@ pub(crate) struct Level {
     pub rows: Vec<Row>,
 }
 
-/// The list to show the tree with, as the screen has it.
 pub(crate) struct Lists<'a> {
     pub list: &'a [String],
 }
 
-/// The lines of one condition, as a matcher of nothing else.
 fn matcher<S: AsRef<str>>(patterns: &[S]) -> Result<Excludes, ExcludeError> {
     Excludes::new::<&str>(&[])?.and_here(patterns)
 }
 
-/// The key of a condition among the matchers and the tags.
 fn key_of(condition: &Condition) -> String {
     if condition.same(&this()) {
         THIS.to_owned()
@@ -103,7 +95,6 @@ fn key_of(condition: &Condition) -> String {
 }
 
 impl Lists<'_> {
-    /// What the lines without a condition leave out, and the lines of each condition by its key.
     fn matchers(&self) -> Result<(Excludes, Vec<(String, Excludes)>), ExcludeError> {
         let mut groups: Vec<(Condition, Vec<String>)> = Vec::new();
         for Rule {
@@ -126,8 +117,7 @@ impl Lists<'_> {
     }
 }
 
-/// `list` with the path turned round (`excluded` now) among the lines of `condition` (None: those
-/// for all devices).
+/// `excluded`: what the path is to be. `condition` None: the lines for all devices.
 pub(crate) fn turn(
     list: &[String],
     condition: Option<&Condition>,
@@ -188,7 +178,7 @@ pub(crate) fn other_conditions(list: &[String]) -> Vec<String> {
         .collect()
 }
 
-/// The device names which the conditions of a list name, each once.
+/// Each once.
 pub(crate) fn device_names(list: &[String]) -> Vec<String> {
     let mut found: Vec<String> = Vec::new();
     for condition in conditions::conditions(list) {
@@ -201,7 +191,6 @@ pub(crate) fn device_names(list: &[String]) -> Vec<String> {
     found
 }
 
-/// The line of a list which is exactly this path.
 pub(crate) fn line(path: &str, dir: bool) -> String {
     let mut line = String::from("/");
     for c in path.chars() {
@@ -220,7 +209,7 @@ pub(crate) fn line(path: &str, dir: bool) -> String {
     line
 }
 
-/// Every file and folder of both sides, by relative path.
+/// Of both sides (this device's and the server's), by relative path.
 #[derive(Debug, Default)]
 pub(crate) struct Listing {
     /// None: a folder.
@@ -228,7 +217,7 @@ pub(crate) struct Listing {
 }
 
 impl Listing {
-    /// A file or folder of either side; what was there already is kept.
+    /// What was there already is kept.
     pub fn insert(&mut self, path: &str, size: Option<u64>) {
         for dir in names::ancestors(path) {
             self.entries.entry(dir.to_owned()).or_insert(None);
@@ -236,7 +225,7 @@ impl Listing {
         self.entries.entry(path.to_owned()).or_insert(size);
     }
 
-    /// Adds what a folder of this device holds. Links and what cannot be read are left out.
+    /// Links and what cannot be read are left out.
     pub fn walk(&mut self, root: &Path) {
         let mut open = vec![(root.to_path_buf(), None::<String>)];
         while let Some((at, dir)) = open.pop() {
@@ -266,7 +255,7 @@ impl Listing {
         }
     }
 
-    /// The files which `excludes` leaves out, and those it keeps: how many of each, and their bytes.
+    /// Returns (count, bytes) of what `excludes` leaves out, and of what it keeps.
     pub fn count(&self, excludes: &Excludes) -> ((u64, u64), (u64, u64)) {
         let (mut out, mut kept) = ((0, 0), (0, 0));
         for (path, size) in &self.entries {
@@ -283,7 +272,7 @@ impl Listing {
         (out, kept)
     }
 
-    /// The rows right under `dir`, the folders first.
+    /// Folders first. `dir` `""`: the top.
     pub fn level(
         &self,
         dir: &str,
@@ -354,7 +343,6 @@ impl Listing {
         })
     }
 
-    /// The bytes and the number of the files in a folder.
     fn inside(&self, dir: &str) -> (u64, u64) {
         let prefix = format!("{dir}/");
         self.entries

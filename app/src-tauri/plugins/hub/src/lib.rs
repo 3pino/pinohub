@@ -1,4 +1,3 @@
-//! pinohub's resident service on Android (the tailnet node and the local proxy).
 //! The commands are not handled in Rust: they go straight to the Kotlin plugin (`android/`). The app's Rust asks it
 //! only for the diagnostic log's parts ([`diag`]).
 
@@ -7,7 +6,7 @@ use tauri::{
     Runtime,
 };
 
-/// The core's part of the diagnostic log (Kotlin `tunnel/DiagReport.kt`). The calls block: not on the main thread.
+/// The calls block: not on the main thread.
 #[cfg(target_os = "android")]
 pub mod diag {
     use serde::{de::DeserializeOwned, Deserialize};
@@ -15,7 +14,6 @@ pub mod diag {
 
     pub(crate) struct Handle<R: Runtime>(pub(crate) PluginHandle<R>);
 
-    /// Where the report is sent.
     #[derive(Deserialize)]
     #[serde(rename_all = "camelCase")]
     pub struct Route {

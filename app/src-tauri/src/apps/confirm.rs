@@ -1,5 +1,5 @@
-//! Work that started while an update went on: the screen that asked for the update is asked once more (the confirmation
-//! of `lib/catalog.svelte.ts`), and answers with `answer_update_confirm`.
+//! Work that started while an update went on is asked about once more; the screen answers with
+//! `answer_update_confirm`.
 
 use super::running::AppWork;
 use serde::Serialize;
@@ -27,14 +27,12 @@ fn waiting() -> std::sync::MutexGuard<'static, BTreeMap<u64, mpsc::Sender<bool>>
     WAITING.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// The screen's answer.
 pub fn answer(request: u64, ok: bool) {
     if let Some(answer) = waiting().remove(&request) {
         let _ = answer.send(ok);
     }
 }
 
-/// Sends a question with `send` and waits for the answer while `asking` says that the one asked is still there.
 /// No answer is a no.
 fn wait(
     send: impl FnOnce(u64) -> bool,
@@ -63,7 +61,6 @@ fn wait(
     ok
 }
 
-/// The screen that asked for an update.
 pub struct Asker {
     pub channel: Channel<ConfirmRequest>,
     pub app: AppHandle,
@@ -110,7 +107,6 @@ mod tests {
 
     #[test]
     fn no_answer_is_a_no() {
-        // The question could not be sent, the window was closed, or nobody answered in time
         assert!(!wait(|_| false, || true, LONG, SOON));
         assert!(!wait(|_| true, || false, LONG, SOON));
         assert!(!wait(|_| true, || true, SOON, SOON));

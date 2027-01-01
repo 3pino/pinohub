@@ -1,6 +1,4 @@
-//! This device's sync folders (`<data>/local/sync/folders.json`) and each one's state database
-//! (`state/<id>.db`), which is the engine's. 「アプリの設定」 is in its own file (`app-settings.json`): a version of
-//! before it neither reads it nor writes it away.
+//! 「アプリの設定」 is in its own file (`app-settings.json`): a version of before it neither reads it nor writes it away.
 
 use std::fs;
 use std::io;
@@ -12,11 +10,10 @@ use tauri_kit::app_paths;
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Record {
-    /// The server's id of the sync folder.
+    /// The server's id.
     pub id: String,
     /// Relative to `public/`.
     pub path: String,
-    /// The folder on this device.
     pub root: PathBuf,
     /// The server's address when it was added.
     pub server: String,
@@ -29,7 +26,6 @@ pub(crate) struct Record {
     #[serde(default)]
     pub reverting: bool,
     pub added_ms: i64,
-    /// When a cycle last came through.
     #[serde(default)]
     pub last_synced_ms: Option<i64>,
     /// What this device leaves out besides the folder's list (gitignore syntax).
@@ -64,8 +60,8 @@ impl Store {
         self.dir.join("app-settings.json")
     }
 
-    /// The record of 「アプリの設定」; None: it is not started. As [`Self::load`] for a file which cannot be read; a
-    /// broken one is kept aside, and 「開始」 makes it again.
+    /// None: not started. As [`Self::load`] for a file which cannot be read; a broken one is kept aside, and 「開始」
+    /// makes it again.
     pub fn load_app_settings(&self) -> Result<Option<Record>, io::ErrorKind> {
         let bytes = match fs::read(self.app_settings_file()) {
             Ok(bytes) => bytes,
@@ -163,7 +159,7 @@ impl Store {
         Ok(())
     }
 
-    /// The marker of a folder, when it is that of the sync folder `id` (`.pino-sync/folder.json`).
+    /// True: `root` has the marker (`.pino-sync/folder.json`) of the sync folder `id`.
     pub fn marker_is(root: &std::path::Path, id: &str) -> bool {
         fs::read(root.join(".pino-sync").join("folder.json"))
             .ok()

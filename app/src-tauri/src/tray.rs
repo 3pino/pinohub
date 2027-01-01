@@ -1,16 +1,5 @@
-//! pinohub stays in the tray on a PC: closing the window destroys it (and its WebView), and the
-//! connection to the server goes on. The tray's menu makes the window again or quits. Started at login
-//! (`--hidden`), only the tray icon appears and no window is made.
-//!
 //! Without a tray (Linux without libayatana-appindicator), closing the window quits as usual: there
 //! would be no way back to a closed window.
-//!
-//! The 3pino Works apps' updates (the screen counts them, `set_update_badge`) mark the tray icon with a dot and,
-//! on Windows, the taskbar button. On Linux, the taskbar and dock icons show the number (tauri-kit's
-//! `launcher_badge`; the plugin takes it away when pinohub exits). The count stays here while the window is closed.
-//!
-//! While Pinohub Sync wants the user (a conflict, a change to confirm, a folder which stopped), the tray icon's dot
-//! takes a warning color, also with the window closed.
 
 use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use tauri::{App, AppHandle, Manager, WebviewWindowBuilder};
@@ -19,7 +8,7 @@ use tauri_plugin_update_restart::{RestoredWindow, UpdateRestartExt};
 
 const LABEL: &str = "main";
 
-/// The argument of the login item: start without the window.
+/// The login item's argument: start without the window.
 pub const HIDDEN_ARG: &str = "--hidden";
 
 /// The .desktop files the Linux package installs, both of which can stand for pinohub on the taskbar: Tauri's
@@ -32,18 +21,15 @@ static TRAY: AtomicBool = AtomicBool::new(false);
 /// How many windows have been made: tells the window there is now from an earlier one.
 static WINDOWS: AtomicU32 = AtomicU32::new(0);
 
-/// How many 3pino Works apps have an update (the last count the screen sent).
 static UPDATES: AtomicU32 = AtomicU32::new(0);
 
-/// How many things of Pinohub Sync want the user.
 static SYNC_ATTENTION: AtomicU32 = AtomicU32::new(0);
 
 const TOOLTIP: &str = "Pinohub";
 const TOOLTIP_UPDATES: &str = "Pinohub: 更新があります";
 const TOOLTIP_SYNC: &str = "Pinohub: 同期の確認が必要です";
 
-/// The screen's count of the apps with an update: the tray icon and the taskbar button show a mark while it is not 0,
-/// and Linux's taskbar shows the number.
+/// The count stays here while the window is closed.
 #[tauri::command]
 pub fn set_update_badge(app: AppHandle, count: u32) {
     // Nothing on Windows. Sent every time, unlike the marks below: a taskbar may have lost the number
@@ -89,7 +75,7 @@ fn refresh_tray(app: &AppHandle) {
     });
 }
 
-/// The dot and the words of the tray icon: the sync first, then the apps' updates.
+/// The sync comes before the apps' updates.
 fn tray_mark(sync: u32, updates: u32) -> (Option<[u8; 4]>, &'static str) {
     if sync > 0 {
         (Some(WARNING), TOOLTIP_SYNC)
@@ -100,13 +86,11 @@ fn tray_mark(sync: u32, updates: u32) -> (Option<[u8; 4]>, &'static str) {
     }
 }
 
-/// The accent of Pinohub (design-system's `--accent` at hue 170), the color of the screen's badge.
+/// design-system's `--accent` at Pinohub's hue, 170.
 const ACCENT: [u8; 4] = [0, 118, 102, 255];
 
-/// Amber: what the sync asks the user to look at.
 const WARNING: [u8; 4] = [217, 119, 6, 255];
 
-/// The icon with a dot at its upper right, ringed in white.
 fn with_dot(icon: &tauri::image::Image<'_>, color: [u8; 4]) -> tauri::image::Image<'static> {
     let (w, h) = (icon.width(), icon.height());
     let mut rgba = icon.rgba().to_vec();
@@ -149,8 +133,7 @@ pub fn setup(app: &App) {
     }
 }
 
-/// The tray icon. Left click opens the window; the menu has 開く and 終了. Linux (appindicator) does
-/// not tell clicks on the icon: a click opens the menu.
+/// Linux (appindicator) does not tell clicks on the icon: a click opens the menu.
 fn build(app: &App) -> tauri::Result<()> {
     use tauri::menu::{MenuBuilder, MenuItemBuilder};
     use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
@@ -240,7 +223,6 @@ fn approval_badge() -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, 16, 16)
 }
 
-/// The taskbar's mark for the apps' updates (the accent) or the sync (amber): a dot, ringed in white.
 #[cfg(windows)]
 fn dot_badge(color: [u8; 4]) -> tauri::image::Image<'static> {
     let mut rgba = Vec::with_capacity(16 * 16 * 4);
@@ -259,12 +241,12 @@ fn dot_badge(color: [u8; 4]) -> tauri::image::Image<'static> {
     tauri::image::Image::new_owned(rgba, 16, 16)
 }
 
-/// Whether the tray icon is there (then the last window closing does not end the app).
+/// True: the last window closing does not end the app.
 pub fn present() -> bool {
     TRAY.load(Ordering::SeqCst)
 }
 
-/// The window at start. An update that restarts pinohub brings back what was there: the window, or only the tray icon.
+/// An update that restarts pinohub brings back what was there: the window, or only the tray icon.
 /// Else it is not made when started at login with a tray, except at the first start of a new version: an update by hand
 /// or from a version without that restarts pinohub with the arguments it had (`--hidden`, when it was started at
 /// login), and without a window there is no sign that the update finished.
@@ -293,14 +275,14 @@ fn window_at_start(
     }
 }
 
-/// The window there is now; None while it is closed.
+/// None while the window is closed.
 pub fn window_id(app: &AppHandle) -> Option<u32> {
     app.get_webview_window(LABEL)
         .map(|_| WINDOWS.load(Ordering::SeqCst))
 }
 
-/// Brings the window to the front. Closing the window destroys it with its WebView (a hidden WebView
-/// keeps hundreds of MB while pinohub only keeps the link to the server), so it is made again here.
+/// Closing the window destroys it with its WebView (a hidden WebView keeps hundreds of MB while pinohub only keeps
+/// the link to the server), so it is made again here.
 pub fn open_window(app: &AppHandle) {
     if app.get_webview_window(LABEL).is_some() {
         show_main_window(app);
@@ -359,9 +341,7 @@ mod tests {
             assert!(!window_at_start(Some(&main(false)), true, hidden, first));
             assert!(!window_at_start(Some(&[]), true, hidden, first));
         }
-        // Without a tray there is a window at any rate
         assert!(window_at_start(Some(&[]), false, true, false));
-        // Not after an update: hidden at login, unless the version is new
         assert!(window_at_start(None, true, false, false));
         assert!(!window_at_start(None, true, true, false));
         assert!(window_at_start(None, true, true, true));

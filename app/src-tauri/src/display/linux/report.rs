@@ -1,9 +1,6 @@
-//! The diagnostic report's part about the extra screen that is Linux's: why it cannot be used here, or what it uses.
-
 use super::video;
 use std::fmt::Write;
 
-/// The elements of GStreamer that a use can take.
 const ELEMENTS: [&str; 9] = [
     "pipewiresrc",
     "appsrc",
@@ -64,7 +61,7 @@ pub(in crate::display) fn report(out: &mut String) {
     );
 }
 
-/// The GPUs that `root` lists, as sysfs does: the card's name, its driver and its PCI ID.
+/// `root`: laid out like `/sys/class/drm`.
 fn gpus(root: &std::path::Path) -> Vec<String> {
     let Ok(entries) = std::fs::read_dir(root) else {
         return Vec::new();

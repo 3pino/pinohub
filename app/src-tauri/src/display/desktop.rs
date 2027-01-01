@@ -1,9 +1,6 @@
-//! The desktop's watch (Windows): while an extra screen is used, and for a minute after its end, the desktop is asked
-//! for a pixel twice a second, and `display.log` says when it does not answer.
-//!
-//! What it found once: the end of a use disabled the virtual monitor's device while the monitor was on the desktop,
-//! and Windows' compositor (DWM) stopped for good. Every window froze, `GetPixel` on the screen did not return, and
-//! new processes still started. The log then says `the desktop does not answer`, after which step of the end.
+//! The desktop's watch (Windows). The end of a use once disabled the virtual monitor's device while the monitor was
+//! on the desktop, and Windows' compositor (DWM) stopped for good: every window froze, `GetPixel` on the screen did not
+//! return, and new processes still started.
 //!
 //! Two threads: one asks (and may hang in the call), the other looks at the clock and writes the log. A thread that
 //! hangs in the call stays until the desktop answers again (the graphics reset, `Win` + `Ctrl` + `Shift` + `B`).
@@ -11,7 +8,6 @@
 use std::sync::Mutex;
 use std::time::{Duration, Instant};
 
-/// How long after the last use (and its end) the desktop is still watched.
 const AFTER: Duration = Duration::from_secs(60);
 /// A call that has not returned after this long: the desktop does not answer.
 const STUCK: Duration = Duration::from_secs(3);
@@ -22,14 +18,11 @@ const AGAIN: Duration = Duration::from_secs(30);
 const ASK_EVERY: Duration = Duration::from_millis(500);
 const LOOK_EVERY: Duration = Duration::from_millis(250);
 
-/// What the asking thread saw last.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Seen {
     /// The driver's adapter is there (its device is enabled).
     pub adapter: bool,
-    /// Its monitor is on the desktop.
     pub on_desktop: bool,
-    /// The monitors on the desktop.
     pub monitors: i32,
 }
 
@@ -51,14 +44,12 @@ impl Seen {
 struct State {
     /// The uses (and ends of uses) going on now.
     holders: usize,
-    /// Watched until then after the last one.
     until: Option<Instant>,
     /// Which watch runs (0: none). A new one starts when the old one is over.
     run: u64,
     /// The call the asking thread is in, and since when.
     asking: Option<(&'static str, Instant)>,
     seen: Option<Seen>,
-    /// What the last step of a use was (`display.log` says it with the desktop's state).
     last_step: &'static str,
 }
 
@@ -86,7 +77,6 @@ impl Drop for Hold {
     }
 }
 
-/// Watches the desktop until the hold and [AFTER] are over.
 pub fn hold() -> Hold {
     let start = {
         let mut s = state();
@@ -105,7 +95,7 @@ pub fn hold() -> Hold {
     Hold(())
 }
 
-/// Says what the end of a use is doing now: when the desktop stops answering, the log says after which step.
+/// When the desktop stops answering, the log says after which step of a use's end.
 pub fn step(what: &'static str) {
     state().last_step = what;
 }
@@ -115,7 +105,7 @@ fn next_run() -> u64 {
     RUNS.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
 }
 
-/// Whether the watch `run` is to go on (ends it when it is over).
+/// Also ends the watch when it is over.
 fn going(run: u64) -> bool {
     let mut s = state();
     if s.run != run {
@@ -128,7 +118,6 @@ fn going(run: u64) -> bool {
     !over
 }
 
-/// What the log says about a call that has not returned for `waited`, or that returned after it.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Verdict {
     Fine,
@@ -138,7 +127,7 @@ pub enum Verdict {
     StillStuck,
 }
 
-/// What to say about the call in progress: `said` is when it was last said that it does not answer.
+/// `said`: how long ago it was last said that the desktop does not answer.
 pub fn verdict(waited: Duration, said: Option<Duration>) -> Verdict {
     if waited < STUCK {
         return Verdict::Fine;
@@ -169,7 +158,7 @@ fn begin(run: u64) {
         .name("pinohub-desktop-look".into())
         .spawn(move || {
             let mut shown: Option<Seen> = None;
-            // When it was said that the desktop does not answer, and what it was in then
+            // When it was said, the call then, and when that began
             let mut said: Option<(Instant, &'static str, Instant)> = None;
             loop {
                 let (asking, seen, step, current) = {
@@ -221,7 +210,6 @@ fn begin(run: u64) {
         });
 }
 
-/// One call to the desktop, with the asking thread's state around it (and a word when it was slow).
 #[cfg(windows)]
 fn ask<T>(call: &'static str, work: impl FnOnce() -> T) -> T {
     let start = Instant::now();

@@ -1,6 +1,4 @@
-//! The measurement of the extra screen's delay, which the user starts as 「拡張画面の診断」 (development/display.md):
-//! what the device says back, its clock against this PC's, the statistics and the report. `measure_run` (Windows)
-//! takes it.
+//! See development/display.md.
 //!
 //! Times of this PC are microseconds after the start of the use (`*_us`); times of the device are its own
 //! monotonic clock in nanoseconds (`*_ns`). A time that includes only the device's clock needs no correction.
@@ -15,7 +13,6 @@ fn u64_at(bytes: &[u8], at: usize) -> Option<u64> {
     Some(u64::from_be_bytes(bytes.get(at..at + 8)?.try_into().ok()?))
 }
 
-/// One question for the time and its answer.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Exchange {
     pub sent_us: u64,
@@ -48,7 +45,6 @@ impl Exchange {
     }
 }
 
-/// What a run of exchanges says about the two clocks.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Calibration {
     pub at_us: u64,
@@ -69,7 +65,7 @@ pub fn calibrate(exchanges: &[Exchange]) -> Option<Calibration> {
     })
 }
 
-/// The clocks of the two ends, from a calibration at the start and one at the end (they drift).
+/// From a calibration at the start and one at the end: the clocks drift.
 #[derive(Debug, Clone, Default)]
 pub struct Clock {
     pub calibrations: Vec<Calibration>,
@@ -87,7 +83,6 @@ impl Clock {
         }
     }
 
-    /// A time of the device as a time of this PC (microseconds).
     pub fn pc_us(&self, device_ns: u64) -> f64 {
         let device_us = device_ns as f64 / 1000.0;
         let offset = self.offset_at(device_us - self.offset_at(0.0));
@@ -95,18 +90,14 @@ impl Clock {
     }
 }
 
-/// What the device says of one picture.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
 pub struct DeviceFrame {
     /// Its number among the pictures after the last `CONFIG`.
     pub seq: u32,
-    /// The whole of it had come.
     pub recv_ns: u64,
-    /// The decoder had taken it.
     pub queued_ns: u64,
-    /// The decoder gave it back.
     pub output_ns: u64,
-    /// The screen showed it, as the device says it (0: not said).
+    /// 0: not said.
     pub rendered_ns: u64,
     /// The pictures that were in the decoder when it gave this one back.
     pub held: u8,
@@ -132,7 +123,6 @@ pub enum DeviceReport {
         generation: u8,
         frames: Vec<DeviceFrame>,
     },
-    /// The bytes of `BULK` that came, and when the first and the last of them did.
     Bulk {
         bytes: u64,
         first_ns: u64,
@@ -176,7 +166,7 @@ pub fn parse_report(payload: &[u8]) -> Option<DeviceReport> {
 /// What the device puts after the position of a `TOUCH` while it is measured.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct TouchTimes {
-    /// When the screen read the touch (Android's time of the event).
+    /// Android's time of the event.
     pub event_ns: u64,
     /// When Pinohub got it, which is when it sends it.
     pub handled_ns: u64,
@@ -236,22 +226,18 @@ fn median(values: &[f64]) -> Option<f64> {
     stats(values).map(|s| s.median)
 }
 
-/// What a picture was taken for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Phase {
     /// The start of a setting, and what is between the parts.
     Settle,
     /// The pointer moved over the monitor: the picture needs no painting by Windows.
     Cursor,
-    /// A tap of the device, painted by the test screen.
     Tap,
     /// The test screen moves all the time.
     Stream,
-    /// The user draws.
     Draw,
 }
 
-/// A picture that went to the device.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Frame {
     pub seq: u32,
@@ -264,17 +250,16 @@ pub struct Frame {
     pub written_us: u64,
 }
 
-/// A tap that the device made for the measurement.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Tap {
     pub sent_ns: u64,
     pub recv_us: u64,
 }
 
-/// A time of the test screen that is this far after what it came of belongs to it.
+/// A time of the test screen which is at most this long after its cause belongs to it.
 const SOON_US: u64 = 150_000;
 
-/// The first of `times` (in order) from `after` on, when it is soon after.
+/// `times` is in order.
 fn soon(times: &[u64], after: u64) -> Option<u64> {
     times
         .iter()
@@ -283,7 +268,6 @@ fn soon(times: &[u64], after: u64) -> Option<u64> {
         .filter(|t| t - after < SOON_US)
 }
 
-/// Whether a picture can be decoded on its own (it holds an IDR slice).
 pub fn is_key(access_unit: &[u8]) -> bool {
     access_unit
         .windows(4)
@@ -291,17 +275,15 @@ pub fn is_key(access_unit: &[u8]) -> bool {
         .is_some_and(|w| w[3] & 0x1f == 5)
 }
 
-/// A way of capturing and showing that is tried.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Setting {
     pub name: &'static str,
     pub capture_fps: u32,
     pub hz: u32,
-    /// The flags of `MEASURE` (`protocol::tune`).
+    /// `protocol::tune`.
     pub flags: u8,
 }
 
-/// What came of one setting.
 #[derive(Debug, Clone)]
 pub struct Variant {
     pub setting: Setting,
@@ -404,7 +386,6 @@ impl Variant {
             .collect()
     }
 
-    /// The pictures of `phase` in one line each: the way to the device and on it, and what piles up.
     pub fn stream_lines(&self, phase: Phase, clock: &Clock) -> String {
         let frames: Vec<&Frame> = self.frames.iter().filter(|f| f.phase == phase).collect();
         let mut out = String::new();
@@ -524,7 +505,6 @@ impl Variant {
         out
     }
 
-    /// A few rows of what the numbers come from.
     fn raw(&self, out: &mut String) {
         for t in &self.taps {
             let _ = writeln!(out, "tap,{},{},{}", self.setting.name, t.sent_ns, t.recv_us);
@@ -556,7 +536,6 @@ impl Variant {
     }
 }
 
-/// A touch of the user while drawing.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DrawTouch {
     pub times: TouchTimes,
@@ -565,13 +544,11 @@ pub struct DrawTouch {
     pub action: u8,
 }
 
-/// The whole of one measurement.
 #[derive(Debug, Default)]
 pub struct Run {
     /// Facts about the PC and the device, one a line.
     pub header: Vec<String>,
     pub clock: Clock,
-    /// Round trips before any picture streams.
     pub idle_rtt_us: Vec<f64>,
     /// Bytes to the device, and the milliseconds they took.
     pub bulk: Option<(u64, f64)>,
@@ -582,7 +559,7 @@ pub struct Run {
 }
 
 impl Run {
-    /// A tap of the use as it is was followed to the device's decoder: what the measurement is for.
+    /// True: a tap was followed to the device's decoder, which is what the measurement is for.
     pub fn measured(&self) -> bool {
         self.variants.iter().any(|v| {
             v.setting.name == "now" && v.tap_times(&self.clock).iter().any(|t| t.decode.is_some())
@@ -684,7 +661,7 @@ impl Run {
         out
     }
 
-    /// The report: rows of the numbers first, the summary last (the diagnostic report takes the end of a file).
+    /// The summary is last: the diagnostic report takes the end of a file.
     pub fn report(&self, when: &str) -> String {
         let mut out = format!("diagnosis of the extra screen's delay, {when}\n");
         for v in self.variants.iter().chain(&self.draw) {
@@ -705,7 +682,6 @@ impl Run {
         out
     }
 
-    /// The lines for `display.log`: each setting's total and its parts.
     pub fn short(&self) -> Vec<String> {
         self.variants
             .iter()
