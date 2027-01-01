@@ -1,0 +1,7 @@
+3pino Works: guides for AI agents. Read the one for the task.
+
+  3pino-works theme guide   themes: colors, fonts and spacing of the apps
+  kakiume-dict guide        Kakiume, the Japanese input method: settings, key bindings, the candidate window
+  disnans plugin guide      plugins of Disnans, the chat
+
+A running app can be looked at with `3pino-works dev <app> screenshot`, `dom` and `eval` (`3pino-works dev --help`).

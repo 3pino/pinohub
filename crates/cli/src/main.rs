@@ -2,6 +2,7 @@ mod args;
 mod dev;
 mod output;
 mod sync;
+mod theme;
 #[cfg(any(windows, test))]
 mod user_path;
 
@@ -51,6 +52,14 @@ async fn main() -> ExitCode {
             )
             .await,
         ),
+        Command::Theme(args) => ExitCode::from(
+            theme::run(args, &mut io::stdout().lock(), &mut io::stderr().lock()).await,
+        ),
+        Command::Guide => {
+            // A reader which stops early (`| head`) is no failure
+            let _ = io::Write::write_all(&mut io::stdout(), include_str!("guide.txt").as_bytes());
+            ExitCode::SUCCESS
+        }
         Command::Sync(args) => {
             // A question is asked only where it can be read and answered
             let interactive = io::stdin().is_terminal() && io::stderr().is_terminal();

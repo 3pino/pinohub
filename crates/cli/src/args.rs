@@ -8,10 +8,12 @@ use dev_ipc::{
 use std::path::PathBuf;
 
 use crate::sync::args::SyncArgs;
+use crate::theme::args::ThemeArgs;
 
 /// Command line client of Pinohub.
 #[derive(Debug, Parser)]
 #[command(name = "3pino-works", version, about, arg_required_else_help = true)]
+#[command(after_help = "For AI agents: `3pino-works guide` lists the guides.")]
 pub struct Cli {
     #[command(subcommand)]
     pub command: Command,
@@ -23,6 +25,10 @@ pub enum Command {
     Dev(DevArgs),
     /// Work with the folders of Pinohub Sync.
     Sync(SyncArgs),
+    /// Choose and check the themes of the apps.
+    Theme(ThemeArgs),
+    /// List the guides for AI agents.
+    Guide,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
@@ -248,7 +254,7 @@ mod tests {
         let args = ["3pino-works", "dev"].iter().chain(args);
         Cli::try_parse_from(args).map(|cli| match cli.command {
             Command::Dev(dev) => dev,
-            Command::Sync(sync) => panic!("not dev: {sync:?}"),
+            other => panic!("not dev: {other:?}"),
         })
     }
 
