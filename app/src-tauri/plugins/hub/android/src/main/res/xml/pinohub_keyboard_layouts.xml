@@ -1,0 +1,15 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The layouts of the virtual keyboards, for devices whose own keyboard app has none: Android picks them from the
+     HID country code (15: Japanese, 33: US). The US one names Japanese too, for a device set to Japanese. -->
+<keyboard-layouts xmlns:android="http://schemas.android.com/apk/res/android">
+    <keyboard-layout
+        android:name="pinohub_jis"
+        android:label="@string/pinohub_layout_jis"
+        android:keyboardLayout="@raw/pinohub_keyboard_jis"
+        android:keyboardLocale="ja-Latn,ja" />
+    <keyboard-layout
+        android:name="pinohub_us"
+        android:label="@string/pinohub_layout_us"
+        android:keyboardLayout="@raw/pinohub_keyboard_us"
+        android:keyboardLocale="en-Latn-US,ja-JP" />
+</keyboard-layouts>
