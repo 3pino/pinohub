@@ -64,7 +64,7 @@ dependencies = [
 [[package]]
 name = "app-paths"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?rev=344b77307ecc559bddecea1c659e045cd717f3ab#344b77307ecc559bddecea1c659e045cd717f3ab"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.5#d3f007b9b2a1425d596d43718466d8dc4e27fc17"
 dependencies = [
  "serde",
  "serde_json",
@@ -652,7 +652,7 @@ dependencies = [
 [[package]]
 name = "theme-store"
 version = "0.1.0"
-source = "git+https://github.com/3pino/tauri-kit?rev=344b77307ecc559bddecea1c659e045cd717f3ab#344b77307ecc559bddecea1c659e045cd717f3ab"
+source = "git+https://github.com/3pino/tauri-kit?tag=v0.25.5#d3f007b9b2a1425d596d43718466d8dc4e27fc17"
 dependencies = [
  "app-paths",
  "serde",
