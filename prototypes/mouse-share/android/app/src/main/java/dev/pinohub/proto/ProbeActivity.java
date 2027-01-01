@@ -89,7 +89,7 @@ public final class ProbeActivity extends Activity implements InputManager.InputD
                         intent.getBooleanExtra("visible", false),
                         intent.getIntExtra("type", WindowManager.LayoutParams.TYPE_APPLICATION_OVERLAY));
             } else {
-                Strips.hide(getApplicationContext());
+                Strips.hide();
             }
         }
     }

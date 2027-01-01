@@ -15,17 +15,17 @@ import java.util.ArrayList;
 import java.util.List;
 
 /**
- * A thin window on each edge of the screen, which logs the mouse pointer reaching it. The type is an overlay
- * (2038, under the status bar) or a system type, which needs INTERNAL_SYSTEM_WINDOW (2015 is above the bars).
+ * A thin window on each edge of the screen, which logs the mouse pointer reaching it. The type is an application
+ * overlay (under the system bars) or, from {@link ProbeService}, an accessibility overlay (above them).
  */
 final class Strips {
     private static final List<View> shown = new ArrayList<>();
 
-    static void show(Context app, int width, boolean visible, int type) {
-        hide(app);
+    static void show(Context owner, int width, boolean visible, int type) {
+        hide();
         try {
-            Display display = app.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-            Context context = app.createWindowContext(display, type, null);
+            Display display = owner.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
+            Context context = owner.createWindowContext(display, type, null);
             WindowManager windows = context.getSystemService(WindowManager.class);
             add(context, windows, type, "left", Gravity.LEFT, width, LayoutParams.MATCH_PARENT, visible);
             add(context, windows, type, "right", Gravity.RIGHT, width, LayoutParams.MATCH_PARENT, visible);
@@ -37,7 +37,7 @@ final class Strips {
         }
     }
 
-    static void hide(Context app) {
+    static void hide() {
         for (View view : shown) {
             view.getContext().getSystemService(WindowManager.class).removeViewImmediate(view);
         }
