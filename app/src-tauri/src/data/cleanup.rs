@@ -106,8 +106,8 @@ fn items(roots: &Roots, window: &Path, app: &AppPaths) -> Vec<Item> {
         // On Windows these two are one folder, and the one the app is installed in
         Item::empty_folder(local_data, local_data),
         Item::empty_folder(cache, cache),
+        // The folder stays: the window-state plugin makes it again at every end of the app
         Item::file(window, window.join(".window-state.json"), true),
-        Item::empty_folder(window, window),
     ]);
     items
 }

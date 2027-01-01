@@ -784,9 +784,12 @@ fn the_old_places_are_removed_by_the_start_after_the_move() {
 
     let layout = pc.launch();
     assert_eq!(left(&pc), Vec::<String>::new());
-    for folder in ["config", "cache", "local-data", "identifier"] {
+    for folder in ["config", "cache", "local-data"] {
         assert!(!pc.dir.join(folder).exists(), "{folder}");
     }
+    // The window-state plugin makes it again at every end of the app: removing it would be done, and logged,
+    // at every start
+    assert!(pc.dir.join("identifier").is_dir());
     assert_eq!(store::server_url_in(&layout), "http://s:8100");
     assert_eq!(
         store::section_in(&layout, "tunnel").unwrap()["authKey"],
