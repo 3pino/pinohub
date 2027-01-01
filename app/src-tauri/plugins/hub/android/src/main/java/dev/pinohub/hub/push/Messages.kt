@@ -145,7 +145,7 @@ object Messages {
     private fun manager(ctx: Context) = ctx.getSystemService(NotificationManager::class.java)
 }
 
-/** A clip as the server describes it (crates/pinohub/src/clips.rs). */
+/** A clip as the server describes it (pino-works-server, crates/pinohub/src/clips.rs). */
 data class Clip(
     val id: String,
     val from: String,

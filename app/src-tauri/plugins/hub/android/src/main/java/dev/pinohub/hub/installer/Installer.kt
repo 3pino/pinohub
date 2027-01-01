@@ -96,7 +96,7 @@ object Installer {
         }
     }
 
-    /** What an install reports while it runs (the apps that asked for their own update show it). */
+    /** What an install reports while it runs. */
     interface Progress {
         /** [total] is -1 when the server does not say. */
         fun downloading(downloaded: Long, total: Long) {}

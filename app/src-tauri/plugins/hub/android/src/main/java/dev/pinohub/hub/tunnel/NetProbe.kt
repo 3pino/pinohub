@@ -269,7 +269,7 @@ object NetProbe {
         }
     }
 
-    /** Runs the tests on every path at once; twelve seconds at most. */
+    /** Runs the tests on every path at once. */
     fun run(specs: List<PathSpec>): List<PathResult> {
         if (specs.isEmpty()) return emptyList()
         val pool = Executors.newCachedThreadPool { r -> Thread(r, "pinohub-netprobe").apply { isDaemon = true } }

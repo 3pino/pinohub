@@ -17,7 +17,7 @@ object Companions {
     const val ADGUARD = "com.adguard.android"
     const val ADGUARD_VPN = "com.adguard.vpn"
 
-    /** Not needed any more (pinohub is the tailnet node); a check warns when it is installed. */
+    /** Not needed beside pinohub, which is the tailnet node; a check warns when it is installed. */
     const val TAILSCALE = "com.tailscale.ipn"
 
     /**

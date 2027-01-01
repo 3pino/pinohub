@@ -86,7 +86,7 @@ android {
     buildFeatures {
         buildConfig = true
     }
-    // libbox's Go library is loaded from the extracted lib dir (as in LxBox and neptuel).
+    // libbox's Go library is loaded from the extracted lib dir (as in LxBox).
     packaging {
         jniLibs.useLegacyPackaging = true
     }

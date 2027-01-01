@@ -9,8 +9,7 @@ import dev.pinohub.hub.AppLog
 /**
  * The safety net under `START_STICKY`: a periodic job that starts the service again when the user
  * wants it running (`wantRunning`) and it is not. The system does not always bring a service back
- * after the process ended (an EXIT_SELF at 06:00 left pinohub stopped for hours until the app was
- * opened), and nothing else wakes the process up again.
+ * after the process ended (an EXIT_SELF, for one), and nothing else wakes the process up again.
  *
  * The job runs in the core's process ([RecoveryJob]); a job that finds the core running only
  * notes the time. Starting the service from the background is allowed for an app the user has

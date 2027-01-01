@@ -30,7 +30,7 @@ import kotlin.math.sin
  *                              it ended; the end that hears nothing for a few seconds ends it.
  *   device -> PC  INFO         (UTF-8) facts about this device, for the PC's log
  *
- * The measurement that a beta takes (a PC asks for it only of a device whose HELLO says it can):
+ * The measurement of the delay (a PC asks for it only of a device whose HELLO says it can):
  *
  *   PC -> device  SYNC         [sent: u64] a question for the time, answered by PONG [sent, got: u64, answered: u64]
  *                              (this device's System.nanoTime)

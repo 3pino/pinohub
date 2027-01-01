@@ -72,7 +72,7 @@ class DataFolderTest {
         assertTrue(file.setLastModified(System.currentTimeMillis() + minutes * 60_000L))
     }
 
-    /** The settings and the node's state as a version before this one keeps them. */
+    /** The settings and the node's state as a version from before the unified folder keeps them. */
     private fun oldInstall() {
         tunnel.values.putAll(
             mapOf(
@@ -177,8 +177,8 @@ class DataFolderTest {
         assertEquals(oldLogin, newState.readText())
         assertEquals("cert", File(newState.parentFile, "certs/a.crt").readText())
         assertFalse(File(newState.parentFile, "tailscaled.log1.txt").exists())
-        // The old folder and the copy stay as they were (the flag now said outright), but the secrets have a file of
-        // their own
+        // The old folder and the copy stay as they were, but the secrets have a file of their own and the `onboarded`
+        // flag is now written
         assertEquals(oldLogin, oldState.readText())
         assertTrue(File(oldState.parentFile, "tailscaled.log1.txt").exists())
         assertEquals(before - secretKeys + ("onboarded" to true), HashMap(tunnel.values))

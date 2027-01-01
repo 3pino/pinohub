@@ -54,8 +54,8 @@ import java.util.concurrent.TimeUnit
  * and comes again when this screen is shown. Back, the screen's lock and the PC's end still end it, and the PC takes
  * the extra screen away with it. With a PC that cannot keep a hidden screen, leaving ends it too.
  *
- * A PC that measures its delay (a beta, once) asks this screen for the times of the pictures and the touches, and to
- * try ways that could be faster; nothing of it is done otherwise.
+ * A PC that measures its delay (「拡張画面の診断」) asks this screen for the times of the pictures and the touches, and
+ * to try ways that could be faster; nothing of it is done otherwise.
  */
 class DisplayActivity : Activity(), SurfaceHolder.Callback {
     private lateinit var root: FrameLayout
@@ -93,7 +93,7 @@ class DisplayActivity : Activity(), SurfaceHolder.Callback {
         }
         root = FrameLayout(this).apply { setBackgroundColor(Color.BLACK) }
         // The screen turned: the picture it has keeps its shape in the new size until the PC's own arrives
-        // What the screen is shows how it is held, whether or not Android said so in a configuration change
+        // The laid out size tells how it is held, whether or not Android said so in a configuration change
         root.addOnLayoutChangeListener { _, left, top, right, bottom, oldLeft, oldTop, oldRight, oldBottom ->
             if (right - left != oldRight - oldLeft || bottom - top != oldBottom - oldTop) {
                 applyFit()

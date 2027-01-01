@@ -17,7 +17,7 @@ object DisplayRefresh {
             compareBy<Int> { abs(rates[it].roundToInt() - wanted) }.thenByDescending { rates[it] },
         ) ?: -1
 
-    /** Which of [rates] is the fastest (the PC's measurement compares it). -1: there are none. */
+    /** Which of [rates] is the fastest. -1: there are none. */
     fun fastest(rates: List<Float>): Int = rates.indices.maxByOrNull { rates[it] } ?: -1
 
     /** Whether one of [rates] is [wanted] or faster. */

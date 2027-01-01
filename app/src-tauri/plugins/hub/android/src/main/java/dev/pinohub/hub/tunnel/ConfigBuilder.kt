@@ -75,8 +75,8 @@ class TunnelPaths private constructor(
  * pinohub: tailnet names by the tailnet, the rest by DNS over HTTPS through AdGuard VPN.
  * AdGuard VPN's SOCKS5 loses many UDP replies, and each lost one costs AdGuard 5 s.
  *
- * Rule order matters; the first one is what makes services that peers connect to (KDE Connect,
- * pinohub's own link later) reachable.
+ * Rule order matters; the first one is what makes services that peers connect to (KDE Connect)
+ * reachable.
  */
 object ConfigBuilder {
     const val TAG_IN = "in"
