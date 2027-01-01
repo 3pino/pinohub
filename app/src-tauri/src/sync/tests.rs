@@ -1551,6 +1551,14 @@ fn a_save_from_a_screen_of_before_another_takes_no_line_of_this_device_away() {
         "このデバイスの指定が変わりました"
     );
     assert_eq!(here_of(&pc, &id), ["/one/"]);
+
+    // lines of `this:` which something else wrote into the folder's list do not make the screen's look stale
+    write_shared_list(&server, &id, &["this:", "  /hand/"]);
+    let shown = pc.host().excludes(Some(&id), None).unwrap().list;
+    let mut next = shown.clone();
+    next.push("  /two/".into());
+    pc.host().set_excludes(&id, &next, &shown).unwrap();
+    assert_eq!(here_of(&pc, &id), ["/one/", "/two/"]);
 }
 
 #[test]

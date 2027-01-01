@@ -557,12 +557,14 @@ impl Unsettled {
     /// Whether the save is in the server's list `now`: as it writes it, or with what it changes and more besides,
     /// which another device wrote after it.
     fn written(&self, now: &[String]) -> bool {
-        let mut added = self.all.iter().filter(|line| !self.base.contains(line));
-        let mut removed = self.base.iter().filter(|line| !self.all.contains(line));
+        let added: Vec<_> = self.all.iter().filter(|line| !self.base.contains(line)).collect();
+        let removed: Vec<_> = self.base.iter().filter(|line| !self.all.contains(line)).collect();
         now == self.all
+            // a save which only moves lines about has nothing to be known by
             || (now != self.base
-                && added.all(|line| now.contains(line))
-                && !removed.any(|line| now.contains(line)))
+                && (!added.is_empty() || !removed.is_empty())
+                && added.iter().all(|line| now.contains(line))
+                && !removed.iter().any(|line| now.contains(line)))
     }
 
     /// This device's lines which go with `now`. Of a list which tells neither, those of both: they leave out more.
@@ -1313,6 +1315,13 @@ impl SyncHost {
             if id.is_none_or(|id| id == folder.id) {
                 // a runner takes this up after the cycle which was asked for
                 let _ = self.ask(&folder, |_| ());
+                // Here too: Android may stop the process once this returns
+                if lock(&folder.record).unsettled.is_some() {
+                    let _excluding = lock(&folder.excluding);
+                    if let Err(e) = self.settle(&folder) {
+                        crate::diag::info("sync", &format!("a save stays unconfirmed: {e}"));
+                    }
+                }
             }
         }
     }
@@ -2123,6 +2132,9 @@ impl SyncHost {
             || patterns(&FolderSettings::default()),
             |i| patterns(&i.settings),
         );
+        // Lines of `this:` written into the folder's list are no device's: shown as this one's, they would make
+        // every save from the screen look stale
+        all = tree::parted(&all).0;
         if let Some(chosen) = chosen {
             all = chosen.all.unwrap_or(all);
             here = chosen.here;
@@ -2756,6 +2768,11 @@ mod tests {
         let both = list(&["/own/", "/moved/"]);
         assert_eq!(save.lines(&list(&["/a/", "/moved/", "/other/"])), both);
         assert_eq!(save.lines(&list(&["/a/"])), both);
+        let reordered = Unsettled {
+            all: list(&["/moved/", "/a/"]),
+            ..save
+        };
+        assert_eq!(reordered.lines(&list(&["/b/"])), both);
     }
 
     #[test]
