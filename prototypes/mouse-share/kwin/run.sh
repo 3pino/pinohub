@@ -3,6 +3,7 @@
 # system bus, no network, no /dev/uinput, and a D-Bus that can start nothing).
 #
 #   prototypes/mouse-share/kwin/run.sh <path of mouse-share-proto> <directory for the logs>
+#   SCENARIOS=lock.sh ... tries the screen lock instead
 set -e
 [ $# -eq 2 ] || {
   echo "usage: $0 <path of mouse-share-proto> <log directory>" >&2
@@ -35,4 +36,4 @@ bwrap --dev-bind / / --unshare-pid --proc /proc --unshare-net --die-with-parent 
   env -i PATH=/usr/bin:/bin HOME="$state/home" LANG=C.UTF-8 \
   XDG_RUNTIME_DIR="$state/run" XDG_CONFIG_HOME="$state/config" XDG_DATA_HOME="$state/data" \
   XDG_CACHE_HOME="$state/cache" XDG_CONFIG_DIRS="$state/xdg" XDG_CURRENT_DESKTOP=KDE KDE_SESSION_VERSION=6 XDG_SESSION_TYPE=wayland NO_AT_BRIDGE=1 \
-  dbus-run-session --config-file="$repo/scripts/kde-display/dbus.conf" -- sh "$base/inner.sh" "$state" "$bin"
+  dbus-run-session --config-file="$repo/scripts/kde-display/dbus.conf" -- sh "$base/${SCENARIOS:-inner.sh}" "$state" "$bin"
