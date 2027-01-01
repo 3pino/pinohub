@@ -41,6 +41,7 @@
   let error = $state<string | null>(null);
   let asked = 0;
 
+  const unconfirmed = $derived(sync.view?.folders.find((f) => f.id === id)?.unconfirmed ?? false);
   const rows = $derived(tree ? treeRows(tree.levels, open) : []);
   const missing = $derived(tree ? missingNames(tree.names, hub.tailnetNames) : []);
   const options = $derived.by(() => {
@@ -148,6 +149,13 @@
   }
 
   onMount(() => void load());
+
+  // Once a save which was not confirmed is looked up, this device's lines may be others than are shown
+  let waiting = false;
+  $effect(() => {
+    if (waiting && !unconfirmed) void load();
+    waiting = unconfirmed;
+  });
 </script>
 
 <Page title="対象外" onback={() => ui.closeSyncPage()}>
@@ -173,6 +181,9 @@
   {/if}
   {#if lists && lists.outdated.length > 0}
     <p class="warn-text selectable">更新前のデバイス: {lists.outdated.join(', ')}（条件の保存で同期停止）</p>
+  {/if}
+  {#if unconfirmed}
+    <p class="warn-text selectable">保存を確認できていません</p>
   {/if}
   {#if error}
     <p class="error-text selectable">{error}</p>

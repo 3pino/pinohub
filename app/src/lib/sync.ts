@@ -58,6 +58,8 @@ export interface SyncFolder {
   lastSyncedMs: number | null;
   /** Local changes are synchronised at the interval only. */
   watchFailed: boolean;
+  /** A save of what is left out is not known to be written yet. */
+  unconfirmed: boolean;
   /** 「アプリの設定」, which has no folder of the share and stays. */
   appSettings?: boolean;
   /** Of it: the apps whose settings are not synchronised here as their version is an older one. */

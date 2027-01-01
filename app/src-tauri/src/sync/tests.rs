@@ -23,11 +23,13 @@ use super::host::{
 };
 use super::pc::private_dirs;
 use super::remote::{lock, Server};
+use super::tree;
 use super::view::{FolderView, State};
 use super::Picked;
 
 /// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
-/// go on. Then the PC's id, and what runs before each request, on the thread which makes it.
+/// go on. Then the PC's id, and what runs before each request, on the thread which makes it: after an error of it
+/// the request is not sent.
 struct Address(
     Mutex<String>,
     Mutex<()>,
@@ -36,7 +38,7 @@ struct Address(
     Mutex<Option<BeforeRequest>>,
 );
 
-type BeforeRequest = Arc<dyn Fn() + Send + Sync>;
+type BeforeRequest = Arc<dyn Fn() -> Result<(), String> + Send + Sync>;
 
 impl Server for Address {
     fn url(&self) -> String {
@@ -46,7 +48,7 @@ impl Server for Address {
         self.2.fetch_add(1, Ordering::SeqCst);
         let before = lock(&self.4).clone();
         if let Some(before) = before {
-            before();
+            before()?;
         }
         drop(lock(&self.1));
         Client::builder()
@@ -1209,12 +1211,27 @@ fn saving(
     base: Vec<String>,
     before: impl Fn(usize) + Send + Sync + 'static,
 ) -> thread::JoinHandle<Result<(), String>> {
+    failing(pc, id, list, base, move |request| {
+        before(request);
+        Ok(())
+    })
+}
+
+/// [`saving`], with no request sent for which `before` has an error.
+fn failing(
+    pc: &Pc,
+    id: &str,
+    list: Vec<String>,
+    base: Vec<String>,
+    before: impl Fn(usize) -> Result<(), String> + Send + Sync + 'static,
+) -> thread::JoinHandle<Result<(), String>> {
     const NAME: &str = "saving";
     let requests = AtomicUsize::new(0);
     *lock(&pc.address.4) = Some(Arc::new(move || {
-        if thread::current().name() == Some(NAME) {
-            before(requests.fetch_add(1, Ordering::SeqCst));
+        if thread::current().name() != Some(NAME) {
+            return Ok(());
         }
+        before(requests.fetch_add(1, Ordering::SeqCst))
     }));
     let (host, id) = (pc.host().clone(), id.to_owned());
     thread::Builder::new()
@@ -1359,6 +1376,181 @@ fn two_saves_at_once_keep_the_lines_of_the_one_which_went_through() {
     let through = if first.is_ok() { "  /one/" } else { "  /two/" };
     let list = pc.host().excludes(Some(&id), None).unwrap().list;
     assert_eq!(&list[list.len() - 2..], ["this:", through]);
+}
+
+/// A folder whose list for all devices leaves `video/` out, with a file there, and `/own/` for this device: the list
+/// as the screen has it, and the one which moves `/video/` to this device in the place of `/own/`.
+fn about_to_move_a_line(pc: &Pc) -> (String, Vec<String>, Vec<String>) {
+    let root = pc.root("work");
+    fs::write(root.join("a.md"), "a").unwrap();
+    let id = pc.add(&root, "work");
+    let defaults = pc.host().excludes(Some(&id), None).unwrap().list;
+    let list = |all: &[&str], here: &str| {
+        let mut list = defaults.clone();
+        list.extend(lines(all));
+        list.extend(lines(&["this:", here]));
+        list
+    };
+    let shown = list(&["/video/"], "  /own/");
+    pc.host().set_excludes(&id, &shown, &defaults).unwrap();
+    fs::create_dir_all(root.join("video")).unwrap();
+    fs::write(root.join("video").join("a.mp4"), "v").unwrap();
+    (id, shown, list(&[], "  /video/"))
+}
+
+/// What the server does with `list` before its answer is lost: it writes it, or not.
+fn at_the_server(
+    server: &Arc<dyn TestServer>,
+    id: &str,
+    list: &[String],
+    written: bool,
+) -> impl Fn() + Send + Sync + 'static {
+    let (server, id, all) = (server.clone(), id.to_owned(), tree::parted(list).0);
+    move || {
+        if written {
+            let all: Vec<&str> = all.iter().map(String::as_str).collect();
+            write_shared_list(&server, &id, &all);
+        }
+    }
+}
+
+/// This device's own lines, as the screen has them.
+fn here_of(pc: &Pc, id: &str) -> Vec<String> {
+    tree::parted(&pc.host().excludes(Some(id), None).unwrap().list).1
+}
+
+fn assert_video_not_sent(pc: &Pc, server: &Arc<dyn TestServer>, id: &str) {
+    pc.host().sync_and_wait(Some(id));
+    let sent = on_server(server, id);
+    assert!(
+        sent.iter().all(|(path, _)| path != "video/a.mp4"),
+        "{sent:?}"
+    );
+}
+
+/// The server may have written a list although its answer does not arrive. Taking this device's lines back then
+/// leaves a line which moved to them in neither list, and what it names is sent.
+#[test]
+fn a_save_whose_answer_is_lost_goes_by_the_list_which_the_server_has() {
+    for written in [true, false] {
+        let server = Arc::new(HttpMemoryServer::new());
+        let tested: Arc<dyn TestServer> = server.clone();
+        let pc = Pc::new("NucBox", &tested.url());
+        let (id, shown, moved) = about_to_move_a_line(&pc);
+        let write = at_the_server(&tested, &id, &moved, written);
+        let saved = failing(&pc, &id, moved, shown, move |request| {
+            if request != 1 {
+                return Ok(());
+            }
+            write();
+            Err("lost".into())
+        });
+
+        let expected = match written {
+            true => Ok(()),
+            false => Err("サーバーに接続できません".to_owned()),
+        };
+        assert_eq!(saved.join().unwrap(), expected);
+        let here = if written { "/video/" } else { "/own/" };
+        assert_eq!(here_of(&pc, &id), [here]);
+        assert_video_not_sent(&pc, &tested, &id);
+    }
+}
+
+#[test]
+fn a_save_which_cannot_be_looked_up_leaves_out_both_until_it_can() {
+    for written in [true, false] {
+        let server = Arc::new(HttpMemoryServer::new());
+        let tested: Arc<dyn TestServer> = server.clone();
+        let pc = Pc::new("NucBox", &tested.url());
+        let (id, shown, moved) = about_to_move_a_line(&pc);
+        let write = at_the_server(&tested, &id, &moved, written);
+        let address = pc.address.clone();
+        let saved = failing(&pc, &id, moved, shown, move |request| {
+            if request != 1 {
+                return Ok(());
+            }
+            // the server is not reached from here on
+            lock(&address.0).clear();
+            write();
+            Err("lost".into())
+        });
+
+        assert_eq!(
+            saved.join().unwrap().unwrap_err(),
+            "サーバーに接続できないため、保存できたか確認できません"
+        );
+        assert_eq!(here_of(&pc, &id), ["/own/", "/video/"]);
+        assert!(pc.folder().unconfirmed);
+        let both = pc.host().excludes(Some(&id), None).unwrap().list;
+        assert_eq!(
+            pc.host().set_excludes(&id, &both, &both).unwrap_err(),
+            "サーバーに接続できないため、前の保存を確認できません"
+        );
+
+        *lock(&pc.address.0) = tested.url();
+        if written {
+            // looked up after a cycle
+            pc.host().sync_now(None);
+            eventually("confirmed", || !pc.folder().unconfirmed);
+        }
+        // and, without one, once the screen is opened
+        let here = if written { "/video/" } else { "/own/" };
+        eventually("the lines", || here_of(&pc, &id) == [here]);
+        assert!(!pc.folder().unconfirmed);
+        assert_video_not_sent(&pc, &tested, &id);
+    }
+}
+
+#[test]
+fn a_save_which_was_not_looked_up_is_after_a_restart() {
+    let server = Arc::new(HttpMemoryServer::new());
+    let tested: Arc<dyn TestServer> = server.clone();
+    let mut pc = Pc::new("NucBox", &tested.url());
+    let (id, shown, moved) = about_to_move_a_line(&pc);
+    let write = at_the_server(&tested, &id, &moved, true);
+    let address = pc.address.clone();
+    let saved = failing(&pc, &id, moved, shown, move |request| {
+        if request != 1 {
+            return Ok(());
+        }
+        lock(&address.0).clear();
+        write();
+        Err("lost".into())
+    });
+    assert!(saved.join().unwrap().is_err());
+
+    pc.end();
+    *lock(&pc.address.0) = tested.url();
+    pc.start();
+    eventually("confirmed", || !pc.folder().unconfirmed);
+    eventually("the lines", || here_of(&pc, &id) == ["/video/"]);
+    assert_video_not_sent(&pc, &tested, &id);
+}
+
+#[test]
+fn a_save_from_a_screen_of_before_another_takes_no_line_of_this_device_away() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::write(root.join("a.md"), "a").unwrap();
+    let id = pc.add(&root, "work");
+    let shown = pc.host().excludes(Some(&id), None).unwrap().list;
+    let with = |here: &str| {
+        let mut list = shown.clone();
+        list.extend(lines(&["this:", here]));
+        list
+    };
+    pc.host()
+        .set_excludes(&id, &with("  /one/"), &shown)
+        .unwrap();
+    assert_eq!(
+        pc.host()
+            .set_excludes(&id, &with("  /two/"), &shown)
+            .unwrap_err(),
+        "このデバイスの指定が変わりました"
+    );
+    assert_eq!(here_of(&pc, &id), ["/one/"]);
 }
 
 #[test]
