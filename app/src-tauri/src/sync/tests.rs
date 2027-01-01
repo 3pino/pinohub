@@ -1272,6 +1272,44 @@ fn a_save_which_does_not_go_through_loses_no_cycle() {
     });
 }
 
+/// A save waits for the running cycle of its folder, which can take hours: the other folders do not wait with it.
+#[test]
+fn a_save_of_one_folder_does_not_hold_up_another() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let add = |name: &str| {
+        let root = pc.root(name);
+        fs::write(root.join("a.md"), "a").unwrap();
+        pc.add(&root, name)
+    };
+    let (one, two) = (add("one"), add("two"));
+    let shown = pc.host().excludes(Some(&one), None).unwrap().list;
+
+    let gate = Arc::new(Mutex::new(()));
+    let closed = lock(&gate);
+    let writing = Arc::new(AtomicBool::new(false));
+    let (held, reached) = (gate.clone(), writing.clone());
+    let next = with_lines(&shown, "*.old", "/old/");
+    let first = saving(&pc, &one, next, shown, move |request| {
+        if request == 1 {
+            reached.store(true, Ordering::SeqCst);
+            drop(lock(&held));
+        }
+    });
+    eventually("writing", || writing.load(Ordering::SeqCst));
+
+    let shown = pc.host().excludes(Some(&two), None).unwrap().list;
+    let mut next = shown.clone();
+    next.extend(lines(&["this:", "  /own/"]));
+    let (host, id) = (pc.host().clone(), two.clone());
+    let second = thread::spawn(move || host.set_excludes(&id, &next, &shown));
+    eventually("saved", || second.is_finished());
+    second.join().unwrap().unwrap();
+
+    drop(closed);
+    first.join().unwrap().unwrap();
+}
+
 #[test]
 fn two_saves_at_once_keep_the_lines_of_the_one_which_went_through() {
     let server = HttpMemoryServer::start();

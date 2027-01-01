@@ -113,6 +113,9 @@ struct Folder {
     interrupt: Mutex<Interrupt>,
     /// Its cycles were asked to end, until [`SyncHost::resume`].
     quiesced: AtomicBool,
+    /// Saving what is left out, one at a time: each save goes back to the lines which it found when it fails. Not
+    /// one for all folders: a save waits for its folder's running cycle, which a large file keeps for hours.
+    excluding: Mutex<()>,
 }
 
 #[derive(Clone, PartialEq, Eq)]
@@ -128,8 +131,6 @@ struct Inner {
     folders: Mutex<Vec<Arc<Folder>>>,
     /// Adding, one at a time.
     editing: Mutex<()>,
-    /// Saving what is left out, one at a time: each save goes back to the lines which it found when it fails.
-    excluding: Mutex<()>,
     /// Folders which the add dialog registered on the server and has not added: (id, path).
     registered: Mutex<Vec<(String, String)>>,
     /// The list of folders is there and could not be read: nothing is added and it is not written over.
@@ -848,6 +849,7 @@ impl Inner {
             runner: Mutex::new(None),
             interrupt: Mutex::default(),
             quiesced: AtomicBool::new(false),
+            excluding: Mutex::default(),
         })
     }
 
@@ -1160,7 +1162,6 @@ impl SyncHost {
             store,
             folders: Mutex::default(),
             editing: Mutex::default(),
-            excluding: Mutex::default(),
             registered: Mutex::default(),
             unreadable: AtomicBool::new(false),
             saving: Mutex::default(),
@@ -2140,7 +2141,7 @@ impl SyncHost {
         let (all, here) = tree::parted(list);
         let (base, _) = tree::parted(base);
         excludes_of(&all, &here, &lock(&self.inner.names))?;
-        let _excluding = lock(&self.inner.excluding);
+        let _excluding = lock(&folder.excluding);
         let before = lock(&folder.record).ignore.clone();
         if all != base {
             let info = folder
