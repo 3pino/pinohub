@@ -1,5 +1,3 @@
-//! One sync folder of one device.
-//!
 //! A cycle: check the folder and its marker, receive the server's changes, let names which differ
 //! by case only follow the server's, finish an "undo" which was asked for, read the local folder,
 //! compare the three states, stop if the folder would be emptied, send, then change local files,
@@ -46,17 +44,13 @@ use crate::{Observer, Step};
 
 #[derive(Debug, Clone)]
 pub struct EngineConfig {
-    /// The server's id of the sync folder.
     pub folder_id: String,
-    /// The local folder.
     pub root: PathBuf,
-    /// The state database, outside the folder.
+    /// Outside the folder.
     pub state_db: PathBuf,
-    /// This device's name, for the history and the names of copies.
     pub device: String,
     /// Its name on the tailnet (the MagicDNS short name); None: not known yet.
     pub tailnet_name: Option<String>,
-    /// Its system, for the conditions of the folder's list.
     pub platform: Platform,
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
@@ -65,10 +59,8 @@ pub struct EngineConfig {
     /// The storage keeps the execute permission. Android's does not (the shared storage shows none, a card all of
     /// them): a file keeps the value it has on the server there.
     pub permissions: bool,
-    /// How long removed files stay in `.pino-sync/trash`.
     pub trash_keep: Duration,
-    /// What this device leaves out besides the folder's list for all devices (gitignore
-    /// syntax). See [`Engine::set_ignore_here`].
+    /// Gitignore syntax, besides the folder's list for all devices. See [`Engine::set_ignore_here`].
     pub ignore_here: Vec<String>,
     /// Asked before the folder is read, before each change and while a content is sent or received: what holds the
     /// cycles back now.
@@ -82,23 +74,21 @@ pub struct EngineConfig {
     /// The folder is the apps' common folder, synchronised as 「アプリの設定」: only what
     /// [`pinohub_sync_protocol::app_settings`] lists, of the apps which are ready for it here.
     pub app_settings: bool,
-    /// Of it: which apps are ready here. The host of a phone says them.
+    /// Used with `app_settings` only.
     pub apps: Apps,
 }
 
-/// Why the host holds a folder's cycles back.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Hold {
     /// The system does not let the app see every file (Android without its access to all files):
     /// what is hidden must not be taken as deleted.
     NoAccess,
-    /// The host waits (a phone on a metered network).
     Waiting,
     /// The storage of the folder is not there, or is being taken out: nothing of it is opened.
     Absent,
 }
 
-/// The host's answer to whether a cycle may run. The default: always.
+/// The default holds nothing back.
 #[derive(Clone, Default)]
 pub struct Gate(Option<Arc<dyn Fn() -> Option<Hold> + Send + Sync>>);
 
@@ -122,7 +112,6 @@ impl fmt::Debug for Gate {
 /// neither is a file of the folder.
 const MEDIA_STORE_EXCLUDES: &[&str] = &[".pending-*", ".trashed-*"];
 
-/// What this device leaves out besides the folder's list.
 fn left_out_here(config: &EngineConfig) -> Vec<&str> {
     let platform = if config.media_store {
         MEDIA_STORE_EXCLUDES
@@ -136,8 +125,7 @@ fn left_out_here(config: &EngineConfig) -> Vec<&str> {
         .collect()
 }
 
-/// What the folder leaves out on all devices, and what it does on this one. `list`: the folder's
-/// list where it is about to be written; None: as the folder has it.
+/// `list`: the folder's list where it is about to be written; None: as the folder has it.
 fn exclusions(
     config: &EngineConfig,
     folder: &FolderInfo,
@@ -189,30 +177,23 @@ impl EngineConfig {
     }
 }
 
-/// Whose content is taken where the two sides differ when a device is added to a sync folder.
 /// What it replaces is kept in the server's history.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum JoinChoice {
-    /// The shared content.
     Download,
-    /// This device's content.
     Upload,
 }
 
-/// Which way a waiting change goes.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub enum Direction {
-    /// This device's files changed; "apply" sends it.
     Outgoing,
-    /// The server's files changed; "apply" changes this device.
     Incoming,
     /// The server saw it on the share and waits itself.
     Share,
 }
 
-/// Asks a running cycle to end at the next file boundary, from another thread: to pause, to
-/// remove the folder or to end the app. While it is asked for, every cycle ends there.
+/// A running cycle ends at the next file boundary. While it is asked for, every cycle ends there.
 #[derive(Debug, Clone, Default)]
 pub struct Interrupt(Arc<AtomicUsize>);
 
@@ -240,7 +221,6 @@ impl Interrupt {
     }
 }
 
-/// One path of a change which waits for a person.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct AffectedPath {
     pub path: String,
@@ -274,7 +254,6 @@ pub enum Status {
     UpToDate,
     /// Changes are left for the next cycle.
     Syncing,
-    /// The cycle ended early as asked for ([`Interrupt`]); the next one goes on.
     Interrupted,
     Paused,
     NeedsConfirm(MassChange),
@@ -282,7 +261,6 @@ pub enum Status {
     Offline(String),
     /// The local folder or its marker is not there. Nothing is taken as deleted.
     FolderMissing,
-    /// The sync folder is not there on the server.
     RemoteFolderMissing,
     /// Not enough space, here or on the server.
     DiskFull,
@@ -315,7 +293,6 @@ pub struct SyncReport {
 }
 
 impl SyncReport {
-    /// Whether the cycle changed anything, here or on the server.
     pub fn changed(&self) -> bool {
         self.uploaded
             + self.downloaded
@@ -369,7 +346,6 @@ impl From<RemoteError> for EngineError {
     }
 }
 
-/// Why a cycle ends early.
 enum Stop {
     Status(Status),
     Error(EngineError),
@@ -408,7 +384,6 @@ impl From<DbError> for Stop {
     }
 }
 
-/// A file to receive.
 struct Wanted {
     path: String,
     entry: Entry,
@@ -442,28 +417,23 @@ impl<W: Write> Write for Recording<W> {
     }
 }
 
-/// The server's side of a cycle.
 struct ServerSide {
     folder: FolderInfo,
     excludes: Excludes,
-    /// The entries which can be used here.
     entries: BTreeMap<String, Entry>,
     /// The paths whose entries cannot be used: nothing is done with them.
     unusable: BTreeSet<String>,
     left_out: LeftOut,
 }
 
-/// The server's usable entries, the paths of those which cannot be used, and what is left out.
 type ServerView = (BTreeMap<String, Entry>, BTreeSet<String>, LeftOut);
 
-/// What the server has and this device leaves out.
 #[derive(Default)]
 struct LeftOut {
     /// The live paths: a folder which holds one is not deleted on the server from here.
     paths: BTreeSet<String>,
     /// The files which only this device leaves out: the sync folder is not empty with them.
     files: u64,
-    /// The live files among `paths`.
     live_files: Vec<String>,
 }
 
@@ -475,7 +445,6 @@ struct Look {
     unbased: BTreeSet<String>,
 }
 
-/// Whether a path, or a folder above it, is in a set.
 fn within(path: &str, set: &BTreeSet<String>) -> bool {
     set.contains(path) || names::ancestors(path).any(|dir| set.contains(dir))
 }
@@ -512,7 +481,7 @@ fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
 }
 
 impl Engine {
-    /// Starts synchronising a folder: writes its marker. Fails on the folder of another sync.
+    /// Writes the folder's marker. Fails on the folder of another sync.
     pub fn add(mut config: EngineConfig, remote: Arc<dyn Remote>) -> Result<Self, EngineError> {
         absolute(&mut config)?;
         if !config.root.is_dir() {
@@ -528,7 +497,7 @@ impl Engine {
         Self::open(config, remote)
     }
 
-    /// Continues a folder which was added before. A missing folder is reported by each cycle.
+    /// A missing folder is reported by each cycle, not here.
     pub fn open(mut config: EngineConfig, remote: Arc<dyn Remote>) -> Result<Self, EngineError> {
         absolute(&mut config)?;
         let db = Db::open(&config.state_db, &config.folder_id)?;
@@ -542,7 +511,6 @@ impl Engine {
         })
     }
 
-    /// To end a cycle of this engine early, from another thread.
     pub fn interrupt_handle(&self) -> Interrupt {
         self.interrupt.clone()
     }
@@ -569,9 +537,8 @@ impl Engine {
         Ok(self.db.meta("paused")?.is_some())
     }
 
-    /// Chooses whose content is taken where the two sides differ, before the first cycle of a
-    /// folder which was just added. Without a choice the shared content stays, and this device's
-    /// is kept as a conflict (under "latest", in the history).
+    /// To be called before the first cycle. Without a choice the shared content stays, and this
+    /// device's is kept as a conflict (under "latest", in the history).
     pub fn set_join_choice(&mut self, choice: JoinChoice) -> Result<(), EngineError> {
         if self.db.meta("joined")?.is_none() {
             self.db.set_meta_json("join_choice", &choice)?;
@@ -579,9 +546,8 @@ impl Engine {
         Ok(())
     }
 
-    /// What this device leaves out besides the folder's list for all devices. Leaving out is not
-    /// deleting: what is left out stays here and on the server, and nothing is remembered of it,
-    /// so that taking it back in deletes nothing either.
+    /// Leaving out is not deleting: what is left out stays here and on the server, and nothing is
+    /// remembered of it, so that taking it back in deletes nothing either.
     pub fn set_ignore_here(&mut self, lines: Vec<String>) -> Result<(), EngineError> {
         Excludes::new::<&str>(&[])
             .and_then(|list| list.and_here(&lines))
@@ -590,25 +556,21 @@ impl Engine {
         Ok(())
     }
 
-    /// The device goes by another name now ([`EngineConfig::device`] and [`EngineConfig::tailnet_name`]).
     pub fn set_device_names(&mut self, device: String, tailnet_name: Option<String>) {
         self.config.device = device;
         self.config.tailnet_name = tailnet_name;
     }
 
-    /// The change which waits for a person, if any.
     pub fn pending_confirmation(&self) -> Result<Option<MassChange>, EngineError> {
         Ok(self.db.meta_json::<Pending>("pending")?.map(|p| p.change))
     }
 
-    /// Whether an "undo" which was asked for is not finished: the cycles which follow carry it
-    /// out.
     pub fn undo_waits(&self) -> Result<bool, EngineError> {
         Ok(self.undo_left()?)
     }
 
-    /// The paths of the change shown with `token`, sorted. Empty for a change on the share
-    /// ([`Direction::Share`]), of which the server tells only the numbers.
+    /// Sorted. Empty for a change on the share ([`Direction::Share`]), of which the server tells
+    /// only the numbers.
     pub fn pending_paths(&self, token: &str) -> Result<Vec<AffectedPath>, EngineError> {
         let mut paths: Vec<AffectedPath> = self
             .take_pending(token)?
@@ -623,7 +585,7 @@ impl Engine {
         Ok(paths)
     }
 
-    /// "Apply": the change shown with `token` may happen. Call [`Engine::sync_once`] next.
+    /// Call [`Engine::sync_once`] next.
     pub fn approve(&mut self, token: &str) -> Result<(), EngineError> {
         let pending = self.take_pending(token)?;
         if pending.change.direction == Direction::Share {
@@ -654,7 +616,7 @@ impl Engine {
         Ok(self.db.meta_json("approved")?.unwrap_or_default())
     }
 
-    /// One cycle. What keeps it from running is in the report's status.
+    /// What keeps the cycle from running is in the report's status.
     pub fn sync_once(&mut self) -> Result<SyncReport, EngineError> {
         let mut report = SyncReport::default();
         match self.cycle(&mut report) {
@@ -663,7 +625,6 @@ impl Engine {
             Err(Stop::Status(status)) => report.status = status,
             Err(Stop::Error(e)) => return Err(e),
         }
-        // not to a server which cannot be asked, or is not to be
         if !matches!(
             report.status,
             Status::Offline(_)
@@ -696,7 +657,7 @@ impl Engine {
             .resolve(&self.config.folder_id, conflict, &request)?)
     }
 
-    /// Stops synchronising the folder. Its files stay, here and on the server.
+    /// The folder's files stay, here and on the server.
     pub fn remove(self) -> Result<(), EngineError> {
         if self.config.gate.held() != Some(Hold::Absent)
             && marker::check(&self.config.root, &self.config.folder_id) == MarkerState::Ok
@@ -731,13 +692,11 @@ impl Engine {
         }
     }
 
-    /// Asked while a content is sent or received: whether the cycles may go on.
     fn not_held(&self) -> impl Fn() -> bool + Send + 'static {
         let gate = self.config.gate.clone();
         move || gate.held().is_none()
     }
 
-    /// Asked while a large file is read on this device: whether its storage is still there.
     fn present(&self) -> impl Fn() -> bool + Send + 'static {
         let gate = self.config.removable.then(|| self.config.gate.clone());
         move || {
@@ -752,7 +711,7 @@ impl Engine {
         }
     }
 
-    /// Where one file is done and the next is not started.
+    /// To be called where one file is done and the next is not started.
     fn check_interrupt(&self) -> Result<(), Stop> {
         if self.interrupt.is_requested() {
             Err(Stop::Status(Status::Interrupted))
@@ -761,8 +720,6 @@ impl Engine {
         }
     }
 
-    /// That the folder may be read and changed now: the host lets it, and it is the folder which
-    /// was added.
     fn check_folder(&self) -> Result<(), Stop> {
         match self.config.gate.held() {
             // the same as a folder which is not found: it is where the storage was
@@ -862,8 +819,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Tells the server how this device's folder stands, for the other devices to see. One which
-    /// does not hear it, or is older and has no place for it, changes nothing.
+    /// A server which does not hear it, or is older and has no place for it, changes nothing.
     fn tell_server(&self, syncing: bool, paused: bool) {
         let applied = self.db.meta_json::<u64>("applied");
         let report = DeviceReport {
@@ -876,7 +832,6 @@ impl Engine {
         let _ = self.remote.report_device(&self.config.folder_id, &report);
     }
 
-    /// Receives the server's changes and returns its side of the comparison.
     fn receive_server(&mut self, problems: &mut Vec<Problem>) -> Result<ServerSide, Stop> {
         let folder = self.pull()?;
         match &folder.status {
@@ -912,7 +867,6 @@ impl Engine {
         })
     }
 
-    /// Receives the server's changes.
     fn pull(&mut self) -> Result<FolderInfo, Stop> {
         let mut restarted = false;
         loop {
@@ -948,8 +902,7 @@ impl Engine {
         }
     }
 
-    /// The server's entries which can be used here, the paths of those which cannot, and what is
-    /// left out. `all`: what the folder leaves out on all devices; `excludes`: with this one's.
+    /// `all`: what the folder leaves out on all devices; `excludes`: with this one's.
     fn server_view(
         &self,
         all: &Excludes,
@@ -1122,7 +1075,6 @@ impl Engine {
         self.db.set_base(path, &base)
     }
 
-    /// Reads the local folder and compares.
     fn look(&self, server: &ServerSide) -> Result<Look, Stop> {
         let mut base = self.db.base_all()?;
         let live = server.entries.iter().filter(|(_, e)| e.is_live());
@@ -1147,7 +1099,6 @@ impl Engine {
             app_settings::check_files(&self.config.root, &mut scan);
         }
         self.db.save_cache(&cache, &scan.cache)?;
-        // A folder which was kept and is gone since is not kept any more.
         let mut kept = self.db.kept()?;
         for path in kept.clone() {
             if !scan.files.contains_key(&path) && !scan.is_unknown(&path) {
@@ -1193,7 +1144,6 @@ impl Engine {
         self.change_local(&look, &server.excludes, wanted, report)
     }
 
-    /// Uploads the new contents and commits this device's changes.
     fn send(
         &mut self,
         look: &Look,
@@ -1385,7 +1335,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Records the result of one operation.
     fn sent(
         &self,
         op: &Op,
@@ -1507,7 +1456,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Uploads what the server does not have. Returns the contents which could not be sent.
+    /// Returns the contents which could not be sent.
     fn upload<'a>(
         &self,
         files: impl Iterator<Item = (&'a str, &'a str, u64)>,
@@ -1684,7 +1633,6 @@ impl Engine {
         Ok(())
     }
 
-    /// Whether it is a large file of its own ([`pinohub_sync_protocol::app_settings::is_bulk`]).
     fn is_large(&self, path: &str) -> bool {
         self.config.app_settings && pinohub_sync_protocol::app_settings::is_bulk(path)
     }
@@ -1708,7 +1656,7 @@ impl Engine {
         Ok(())
     }
 
-    /// Receives one file into a temporary file and moves it into place. False: it was not.
+    /// False: the file was not moved into place.
     fn receive(
         &self,
         wanted: &Wanted,
@@ -1826,27 +1774,23 @@ impl Engine {
     }
 }
 
-/// What adding a folder would do, to show before it starts.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct Preview {
     pub local_files: u64,
     pub local_bytes: u64,
     pub remote_files: u64,
     pub remote_bytes: u64,
-    /// Local files and folders which will not be synchronised.
     pub unsyncable: Vec<Problem>,
-    /// Paths with different contents on both sides.
     pub different: u64,
-    /// Those paths, sorted.
+    /// Sorted.
     pub different_paths: Vec<String>,
-    /// Files which only this device has, and files which only the share has.
     pub local_only: u64,
     pub remote_only: u64,
     pub local_only_bytes: u64,
     pub remote_only_bytes: u64,
 }
 
-/// Reads both sides of a folder which is not added yet; changes nothing.
+/// Changes nothing.
 pub fn preview(config: &EngineConfig, remote: &dyn Remote) -> Result<Preview, EngineError> {
     preview_listed(config, remote, None)
 }
@@ -1939,7 +1883,6 @@ pub fn preview_listed(
     Ok(preview)
 }
 
-/// Why a folder cannot be added.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AddError {
     NotAFolder,
@@ -1963,7 +1906,7 @@ impl fmt::Display for AddError {
 
 impl std::error::Error for AddError {}
 
-/// Whether a folder can be added beside the `synced` ones: sync folders are not nested.
+/// Sync folders are not nested.
 pub fn check_new_root(root: &Path, synced: &[PathBuf]) -> Result<(), AddError> {
     let real = fs::canonicalize(root).map_err(|_| AddError::NotAFolder)?;
     if !real.is_dir() {

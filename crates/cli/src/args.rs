@@ -399,7 +399,6 @@ mod tests {
         assert_eq!(missing_app.kind(), ErrorKind::MissingRequiredArgument);
     }
 
-    /// The long help of a command and of all below it.
     fn helps(command: &mut clap::Command, into: &mut Vec<String>) {
         into.push(command.render_long_help().to_string());
         for sub in command.get_subcommands_mut() {

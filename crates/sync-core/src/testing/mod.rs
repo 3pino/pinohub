@@ -1,6 +1,5 @@
-//! The scenario tests of the engine, and what they run against. They run here against
-//! [`HttpMemoryServer`]; the real server runs the same ones by implementing [`TestServer`] and
-//! using [`crate::sync_scenarios!`].
+//! The scenarios run here against [`HttpMemoryServer`]; the real server runs the same ones by
+//! implementing [`TestServer`] and using [`crate::sync_scenarios!`].
 
 mod http_server;
 mod memory;
@@ -38,9 +37,7 @@ pub fn as_on_windows() -> impl Drop {
 use crate::remote::{JournalPart, Remote, RemoteResult};
 use crate::{Apps, Engine, EngineConfig, Gate, HttpRemote, Status, Step, SyncReport};
 
-/// A server the scenarios run against.
 pub trait TestServer: Send + Sync {
-    /// The server as a device reaches it.
     fn remote(&self, device: &str) -> Arc<dyn Remote>;
     /// The address of its HTTP API, for a scenario which needs another process.
     fn url(&self) -> String;
@@ -59,11 +56,9 @@ pub trait TestServer: Send + Sync {
     /// A copy of the database, to put back with [`TestServer::restore`].
     fn snapshot(&self) -> Box<dyn Any>;
     fn restore(&self, snapshot: Box<dyn Any>);
-    /// Takes the shared storage away, or brings it back.
     fn set_storage(&self, available: bool);
 }
 
-/// One sync folder on a server, and the devices which synchronise it.
 pub struct Rig {
     pub server: Arc<dyn TestServer>,
     pub folder: String,
@@ -93,19 +88,16 @@ impl Rig {
         }
     }
 
-    /// A folder for the test's own use.
     pub fn scratch(&self, name: &str) -> PathBuf {
         let path = self.dir.path().join(name);
         fs::create_dir_all(&path).expect("scratch folder");
         path
     }
 
-    /// A device with an empty folder, added to the sync folder.
     pub fn device(&self, name: &str) -> Device {
         self.add_device(name, false)
     }
 
-    /// A device whose folder is the apps' common folder, synchronised as 「アプリの設定」.
     pub fn app_settings_device(&self, name: &str) -> Device {
         self.add_device(name, true)
     }
@@ -145,7 +137,6 @@ impl Rig {
         entries_of(self.remote().as_ref(), &self.folder)
     }
 
-    /// The files of the share.
     pub fn share(&self) -> BTreeMap<String, String> {
         let remote = self.remote();
         self.entries()
@@ -166,7 +157,6 @@ impl Rig {
         self.remote().conflicts(&self.folder).expect("conflicts")
     }
 
-    /// Whether a content is current, in a conflict or in the history of the server.
     pub fn server_has(&self, content: &str) -> bool {
         contents_of(self.remote().as_ref(), &self.folder)
             .contains(&hash::hash_bytes(content.as_bytes()))
@@ -192,7 +182,6 @@ fn entries_of(remote: &dyn Remote, folder: &str) -> BTreeMap<String, Entry> {
     }
 }
 
-/// The hashes of everything the server still has: every version and every conflict.
 fn contents_of(remote: &dyn Remote, folder: &str) -> BTreeSet<String> {
     let mut all = BTreeSet::new();
     for path in entries_of(remote, folder).keys() {
@@ -208,7 +197,6 @@ fn contents_of(remote: &dyn Remote, folder: &str) -> BTreeSet<String> {
     all
 }
 
-/// A device: its folder, its state and its engine.
 pub struct Device {
     pub name: String,
     pub root: PathBuf,
@@ -229,7 +217,6 @@ pub struct Device {
     engine: Option<Engine>,
 }
 
-/// Every file below a folder which is synchronised, with its content, and every folder.
 pub fn tree(root: &Path) -> (BTreeMap<String, String>, BTreeSet<String>) {
     fn walk(
         dir: &Path,
@@ -280,7 +267,6 @@ impl Device {
         config
     }
 
-    /// An Android phone from now on: `ready` are the apps its host says are ready, asked at each cycle.
     pub fn on_a_phone(&mut self, ready: &Arc<Mutex<Vec<&'static str>>>) {
         let ready = ready.clone();
         self.apps = Apps::phone(move || {
@@ -300,7 +286,6 @@ impl Device {
         self.reopen();
     }
 
-    /// What this device leaves out besides the folder's list.
     pub fn leave_out(&mut self, lines: &[&str]) {
         let lines: Vec<String> = lines.iter().map(|l| (*l).to_owned()).collect();
         self.ignore_here.clone_from(&lines);
@@ -340,7 +325,6 @@ impl Device {
         self.engine().sync_once().expect("sync")
     }
 
-    /// Synchronises and expects to be done.
     pub fn sync_ok(&mut self) -> SyncReport {
         let report = self.sync();
         assert_eq!(
@@ -444,7 +428,6 @@ pub fn converge(rig: &Rig, devices: &mut [&mut Device]) {
     panic!("the devices do not settle: {last:#?}");
 }
 
-/// A server with something wrong in between, for the scenarios.
 pub struct Wrapped {
     pub inner: Arc<dyn Remote>,
     pub uploads: AtomicUsize,
@@ -459,7 +442,6 @@ pub struct Wrapped {
     pub extra_entries: Vec<Entry>,
     /// The server cannot apply what is sent for these paths.
     pub failing: Vec<(String, Failure)>,
-    /// The server is not reached at all.
     pub offline: bool,
     /// Authors name no device id, as of a server before it recorded one (v0.3.18).
     pub strip_ids: bool,

@@ -1,5 +1,4 @@
-//! What an entry of the history did, from the states of its paths before and after, and what taking
-//! it back does. The server and the test server decide alike with this.
+//! The server and the test server decide alike with this.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -17,9 +16,7 @@ pub const APPEND_SYNC_MS: i64 = 5 * 60 * 1000;
 /// The same for what is read from the share.
 pub const APPEND_SHARE_MS: i64 = 60 * 1000;
 
-/// Whether a change of `kind` is added to the newest entry of the folder, of `last` kind, last
-/// added to `age_ms` ago. `same_device`: both are one device's. An entry which was taken back is
-/// never added to.
+/// `same_device`: both are one device's. An entry which was taken back is never added to.
 pub fn appends(
     kind: ChangeKind,
     last: ChangeKind,
@@ -60,7 +57,6 @@ impl Item {
         }
     }
 
-    /// A later change of the same entry of the history.
     pub fn then(&mut self, became: Entry) {
         if self.became.kind == EntryKind::File {
             self.passed = self.became.content.take();
@@ -72,7 +68,6 @@ impl Item {
 /// One thing to do when entries are taken back, in the order of [`plan`].
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Step {
-    /// Take away the file which is there (`current`).
     RemoveFile(Entry),
     /// Take away the folder which is there, if nothing is left in it.
     RemoveDir(Entry),
@@ -107,7 +102,6 @@ fn is_dir(entry: Option<&Entry>) -> bool {
     live(entry).is_some_and(|e| e.kind == EntryKind::Dir)
 }
 
-/// Whether two states of a path hold the same.
 fn same(a: Option<&Entry>, b: Option<&Entry>) -> bool {
     let data = |e: &Entry| {
         (
@@ -225,7 +219,6 @@ pub fn files(items: &[Item]) -> Vec<ChangedFile> {
     found.into_values().collect()
 }
 
-/// What the list of the history says about an entry.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Summary {
     pub counts: ChangeCounts,
@@ -253,8 +246,6 @@ pub fn summary(items: &[Item]) -> Summary {
     }
 }
 
-/// What taking entries back does.
-///
 /// `items`: those of the entry; for [`RevertMode::Point`], for each path the item of the first
 /// entry after it which has the path. `only`: the path of [`RevertMode::File`]. `current`: the live
 /// entries of the folder now, at least of the items' paths. `excludes`: the folder's list; a path
@@ -282,9 +273,7 @@ pub fn plan(
     let items = items.as_slice();
     let by_path: BTreeMap<&str, &Item> = items.iter().map(|i| (i.path.as_str(), i)).collect();
     let was = |path: &str| by_path.get(path).and_then(|i| i.was.as_ref());
-    // it is not yet as it was
     let differs = |path: &str| !same(current.get(path), was(path));
-    // nothing changed it since the entry
     let untouched = |path: &str| {
         by_path
             .get(path)
@@ -310,7 +299,6 @@ pub fn plan(
                     plan.skipped += 1;
                 }
             }
-            // the folders which came or went with those files
             wanted.extend(
                 items
                     .iter()
@@ -572,7 +560,6 @@ mod tests {
 
         let one = plan(RevertMode::File, Some("a"), &items, &now);
         assert_eq!((one.reverted, one.steps.len()), (1, 1));
-        // nothing to do
         let none = plan(RevertMode::File, Some("c"), &items, &now);
         assert_eq!((none.reverted, none.steps.len()), (0, 0));
     }
@@ -585,20 +572,17 @@ mod tests {
             item("new", None, Some("2")),
         ];
         let now = current(&[("added", "1"), ("new", "2")]);
-        // a move which goes back takes nothing away
         let undo = plan(RevertMode::Undo, None, &items, &now);
         assert_eq!((undo.reverted, undo.removed, undo.later), (2, 1, 0));
         let one = plan(RevertMode::File, Some("new"), &items, &now);
         assert_eq!((one.reverted, one.removed, one.later), (1, 0, 0));
 
-        // written since: what was written goes
         let now = current(&[("added", "since"), ("new", "since")]);
         let one = plan(RevertMode::File, Some("added"), &items, &now);
         assert_eq!((one.reverted, one.removed, one.later), (1, 1, 1));
         let one = plan(RevertMode::File, Some("new"), &items, &now);
         assert_eq!((one.reverted, one.removed, one.later), (1, 1, 1));
 
-        // overwritten, not taken away
         let items = [item("a", Some("1"), Some("2"))];
         let one = plan(RevertMode::File, Some("a"), &items, &current(&[("a", "3")]));
         assert_eq!((one.reverted, one.removed, one.later), (1, 0, 1));

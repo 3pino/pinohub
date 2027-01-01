@@ -1,7 +1,5 @@
-//! Windows: the install folder on the user's PATH (`HKCU\Environment`, value `Path`).
-//!
-//! Only the NSIS installer hooks call this, as `<cli> __path add|remove` (not documented, not in
-//! `--help`). NSIS strings are limited to 1,024 characters, so NSIS cannot edit a real PATH.
+//! NSIS strings are limited to 1,024 characters, so NSIS cannot edit a real PATH: the installer
+//! hooks call this as `<cli> __path add|remove` (not documented, not in `--help`).
 //!
 //! - The value is handled as UTF-16 code units and only split at `;`, so other entries, their
 //!   order, `%VARIABLES%` and the value type stay as they are.
@@ -20,7 +18,6 @@ const REG_EXPAND_SZ: u32 = 2;
 const MAX_UNITS: usize = 32_767;
 const SEPARATOR: u16 = b';' as u16;
 
-/// A registry value as stored.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct RawValue {
     pub kind: u32,
@@ -69,10 +66,8 @@ pub trait Store {
 #[derive(Debug)]
 pub enum Error {
     Io(io::Error),
-    /// The value is not something this code can safely rewrite.
     Unexpected,
     TooLong,
-    /// PATH changed between reading and writing.
     Changed,
 }
 
@@ -215,7 +210,6 @@ mod win {
         }
     }
 
-    /// A missing key or value is not an error.
     fn missing_ok(code: u32) -> io::Result<()> {
         if code == ERROR_FILE_NOT_FOUND {
             Ok(())
@@ -369,7 +363,7 @@ mod win {
         }
     }
 
-    /// Tells running programs (Explorer) that the environment changed. Waits 5 seconds at most.
+    /// Tells running programs (Explorer) that the environment changed.
     fn broadcast() {
         let (done, wait) = mpsc::channel();
         std::thread::spawn(move || {
@@ -391,7 +385,6 @@ mod win {
         let _ = wait.recv_timeout(Duration::from_secs(5));
     }
 
-    /// `__path add` adds the folder of this executable; `__path remove` takes it off again.
     pub fn run(action: Option<&OsString>) -> ExitCode {
         let mut registry = Registry {
             environment: "Environment".into(),
@@ -539,7 +532,6 @@ mod tests {
         }
     }
 
-    /// A PATH of exactly `len` characters.
     fn long(len: usize) -> String {
         r"C:\tools\bin;".chars().cycle().take(len).collect()
     }
@@ -713,7 +705,6 @@ mod tests {
         assert!(add(&mut store, &units(DIR)).is_err());
         assert_eq!((store.path, store.mark), (Some(original.clone()), None));
 
-        // The mark cannot be written: the entry is taken off again.
         for before in [Some(original.clone()), None] {
             let mut store = with(before.clone());
             store.fail_set_mark = true;

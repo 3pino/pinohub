@@ -15,7 +15,6 @@ use ignore::gitignore::{Gitignore, GitignoreBuilder};
 
 use crate::{app_settings, path, FolderSettings};
 
-/// The syntax of the conditions, for those who read and edit a list.
 pub use ::conditions;
 pub use ::conditions::{Device, Platform};
 
@@ -40,7 +39,6 @@ pub const DEFAULT_EXCLUDES: &[&str] = &[
     "**/.obsidian/workspace-mobile.json",
 ];
 
-/// A line of a folder's list which is not a usable pattern.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct ExcludeError(pub String);
 
@@ -52,7 +50,6 @@ impl fmt::Display for ExcludeError {
 
 impl std::error::Error for ExcludeError {}
 
-/// The list of a sync folder for all devices, as it is shown and edited.
 pub fn patterns(settings: &FolderSettings) -> Vec<String> {
     match &settings.ignore {
         Some(list) => list.clone(),
@@ -65,14 +62,12 @@ pub fn patterns(settings: &FolderSettings) -> Vec<String> {
     }
 }
 
-/// Whether a sync folder's list has lines which hold on some devices only.
 pub fn has_conditions(settings: &FolderSettings) -> bool {
     conditions::has_conditions(&patterns(settings))
 }
 
-/// The fixed exclusions and a list, and what one device leaves out besides: by the list's lines
-/// with a condition, and by its own. They are separate, so that no `!` pattern of one brings back
-/// what another excludes. A default pattern is matched without case, as Windows does.
+/// The list, the lines with a condition and the device's own lines are matched separately, so that no `!` pattern of
+/// one brings back what another excludes. A default pattern is matched without case, as Windows does.
 #[derive(Debug, Clone)]
 pub struct Excludes {
     fixed: Gitignore,
@@ -103,8 +98,7 @@ fn build<S: AsRef<str>>(
 }
 
 impl Excludes {
-    /// The fixed exclusions and the lines of `list` which are for all devices. The lines with a
-    /// condition are checked too, so that no device is given a list it cannot read.
+    /// The lines with a condition are checked too, so that no device is given a list it cannot read.
     pub fn new<S: AsRef<str>>(list: &[S]) -> Result<Self, ExcludeError> {
         let (mut all, mut some) = (Vec::new(), Vec::new());
         for rule in conditions::rules(list) {
@@ -146,18 +140,16 @@ impl Excludes {
         Ok(self)
     }
 
-    /// With what one device leaves out too.
     pub fn and_here<S: AsRef<str>>(mut self, lines: &[S]) -> Result<Self, ExcludeError> {
         self.here = Some(build(lines, is_default)?);
         Ok(self)
     }
 
-    /// What a sync folder excludes on all devices.
     pub fn of(settings: &FolderSettings) -> Result<Self, ExcludeError> {
         Self::new(&patterns(settings))
     }
 
-    /// Whether a relative path is excluded, by itself or by a folder above it.
+    /// What is below an excluded folder is excluded too.
     pub fn is_excluded(&self, path: &str, is_dir: bool) -> bool {
         path::ancestors(path).any(|dir| self.matches(dir, true)) || self.matches(path, is_dir)
     }
@@ -260,7 +252,6 @@ mod tests {
         assert!(!excluded(&e, "keep.tmp"));
         assert!(excluded(&e, "Secret/a.md"));
         assert!(!excluded(&e, "secret/a.md"));
-        // removed from the list
         assert!(!excluded(&e, ".git/config"));
         assert!(!excluded(&e, "ignored"));
         assert!(excluded(&e, ".pino-sync/folder.json"));
@@ -340,7 +331,6 @@ mod tests {
         assert!(excluded(&e, "a/b.mp4"));
         assert!(excluded(&e, "videos/a.md"));
         assert!(!excluded(&e, "a/videos/a.md"));
-        // a device brings back nothing of what the folder excludes
         assert!(excluded(&e, "x.tmp"));
         assert!(!excluded(&e, "a.md"));
     }

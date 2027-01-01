@@ -10,7 +10,6 @@
 /// The folder of `public/` it is, in the user's own storage on the server.
 pub const PATH: &str = "apps";
 
-/// The apps of the list, and `shared`.
 pub const APPS: [&str; 6] = [
     "fixplor", "offsave", "disnans", "widfull", "kakiume", "shared",
 ];
@@ -31,12 +30,10 @@ const SETTINGS: [&str; 6] = [
 ];
 /// The themes: each is one CSS file here.
 const THEMES: &str = "shared/themes";
-/// The texts which are written and not sent, one file each.
 const DRAFTS: &str = "disnans/drafts";
 /// Kakiume's tables and words which are the user's, and its dictionaries: whole folders.
 const KAKIUME_TREES: [&str; 2] = ["kakiume/user", KAKIUME_DICTIONARIES];
 const KAKIUME_DICTIONARIES: &str = "kakiume/app/dictionaries";
-/// The folders which hold the above.
 const FOLDERS: [&str; 11] = [
     "fixplor",
     "offsave",
@@ -55,7 +52,6 @@ const FOLDERS: [&str; 11] = [
 /// versions and conflicts: a device sends the lines it added, and takes the ones it lacks ([`crate::lines`]).
 pub const JOURNALS: [&str; 2] = ["kakiume/app/learning.tsv", "kakiume/app/mode_learning.tsv"];
 
-/// Whether a path is the settings file of an app.
 pub fn is_settings(path: &str) -> bool {
     SETTINGS.contains(&path)
 }
@@ -89,7 +85,6 @@ pub fn is_bulk(path: &str) -> bool {
     under(path, KAKIUME_DICTIONARIES).is_some()
 }
 
-/// The rest of a path below a folder.
 fn under<'a>(path: &'a str, folder: &str) -> Option<&'a str> {
     path.strip_prefix(folder)?.strip_prefix('/')
 }
@@ -100,7 +95,6 @@ pub fn stays(path: &str) -> bool {
     is_settings(path) || FOLDERS.contains(&path)
 }
 
-/// Whether a relative path is synchronised. `dir`: it is a folder.
 pub fn allowed(path: &str, dir: bool) -> bool {
     // the deletion of a folder does not say that it was one, so these are allowed either way
     FOLDERS.contains(&path)
@@ -241,7 +235,6 @@ mod tests {
         ] {
             assert!(excludes.is_excluded(path, true), "{path}");
         }
-        // a folder at the place of a file is not one
         assert!(excludes.is_excluded("fixplor/settings.jsonc", true));
     }
 
@@ -293,7 +286,6 @@ mod tests {
         ] {
             assert!(excludes.is_excluded(path, false), "{path}");
         }
-        // deleting a theme reaches the other devices, deleting the choice does not
         assert!(!stays("shared/themes/さくら.css"));
         assert!(stays("shared/settings.jsonc"));
         assert!(Excludes::app_settings(&["shared"]).is_excluded("shared/settings.jsonc", false));

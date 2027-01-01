@@ -1,5 +1,3 @@
-//! The commands against a stand-in for the running Pinohub, which keeps what it was asked.
-
 use std::sync::{Arc, Mutex};
 
 use clap::Parser;
@@ -178,7 +176,6 @@ impl Test {
         )
     }
 
-    /// What was asked since the last call, without the listings.
     fn taken(&self) -> Vec<Request> {
         let mut asked = self.asked.lock().unwrap();
         asked
@@ -233,7 +230,6 @@ async fn lists_the_folders_of_this_and_other_devices() {
     let (code, out, err) = test.run(&["show", "photos"], None).await;
     assert_eq!(code, 0, "{err}");
     assert!(out.contains("Files: 3 files, 2.0 KB"), "{out}");
-    // this device's first
     assert!(
         out.find("cucum (this device): up to date") < out.find("kaz: 3 pending"),
         "{out}"
@@ -493,7 +489,6 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
     std::fs::create_dir(&root).unwrap();
     let root = root.to_str().unwrap();
 
-    // Nobody can answer: shown, and nothing is done
     let (code, out, err) = test.run(&["add", root], None).await;
     assert_eq!(code, 1, "{err}");
     assert!(err.contains("Add --yes to run it"), "{err}");
@@ -537,7 +532,6 @@ async fn adding_shows_the_counts_and_waits_for_a_yes() {
         ));
     }
 
-    // Which side's content is taken is not guessed
     let (code, out, err) = test
         .run(&["add", root, "--share", "public/differs", "--yes"], None)
         .await;
@@ -582,7 +576,6 @@ async fn now_answers_when_nothing_is_left_over() {
     assert!(out.starts_with("docs: up to date"), "{out}");
     assert!(matches!(test.taken().as_slice(), [Request::Now { .. }]));
 
-    // A change which waits for a person is not synchronised
     let (code, out, _) = test.run(&["now"], None).await;
     assert_eq!(code, 1, "{out}");
 }
@@ -646,7 +639,6 @@ async fn what_the_screen_asks_about_is_asked() {
         ]
     ));
 
-    // One file which the entry added is deleted by taking it back
     let (code, out, err) = test
         .run(&["undo", "notes", "c1", "sub/new.md"], Some("y\n"))
         .await;
@@ -661,7 +653,6 @@ async fn what_the_screen_asks_about_is_asked() {
             if path == "sub/new.md"
     ));
 
-    // An error of the app is shown as it is
     let (code, _, err) = test.run(&["problems", "notes"], None).await;
     assert_eq!(code, 1);
     assert_eq!(err, "error: cannot connect to the server\n");

@@ -1,5 +1,5 @@
-//! Wire types and shared rules of Pinohub Sync, used by the server (pino-works-server) and by the
-//! devices (`pinohub-sync-core`). The API is described in `development/sync.md`.
+//! Shared by the server (pino-works-server) and the devices (`pinohub-sync-core`). The API is
+//! described in `development/sync.md`.
 
 pub mod api;
 pub mod app_settings;

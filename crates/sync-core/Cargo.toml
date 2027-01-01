@@ -9,9 +9,8 @@ publish = false
 
 [features]
 default = ["http"]
-# The client of the server's HTTP API
 http = ["dep:reqwest"]
-# An in-memory server and the scenario tests, which also run against the real server
+# "http": the scenario tests also run against the real server
 test-support = ["http", "dep:tempfile"]
 
 [dependencies]
@@ -20,7 +19,7 @@ app-paths = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.4" }
 jiff = "0.2"
 notify = "8.2"
 pinohub-sync-protocol = { path = "../sync-protocol" }
-# The app adds a TLS feature of reqwest for an https server
+# No TLS here: a user of this crate which talks to an https server adds the feature
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "json"], optional = true }
 # 0.32 uses the libsqlite3-sys of sqlx 0.8 (pino-works-server); only one can be in a build
 rusqlite = { version = "0.32", features = ["bundled"] }

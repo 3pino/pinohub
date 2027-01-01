@@ -1,6 +1,3 @@
-//! Random operations by two devices and over the share, with cycles which stop half way or during
-//! which files change, restarts and lost state.
-//!
 //! After every cycle: content which the device had when the cycle began is still a current file, a
 //! version or a conflict. Whenever the engine takes content away from a path, the server has it.
 //! When the operations end, both devices and the share become the same.
@@ -69,7 +66,6 @@ enum Change {
     Delete(&'static str),
     Rename(&'static str, &'static str),
     Mkdir(&'static str),
-    /// Everything at once.
     Clear,
 }
 
@@ -86,7 +82,6 @@ fn random_change(random: &mut Random) -> Change {
     }
 }
 
-/// Mostly different contents, sometimes empty or one which other files have too.
 fn content(number: u64) -> String {
     match number % 12 {
         0 => String::new(),
@@ -107,7 +102,6 @@ fn no_file_above(root: &Path, path: &str) -> bool {
     names::ancestors(path).all(|dir| !join_rel(root, dir).is_file())
 }
 
-/// What a person or a program does to a device's folder.
 fn apply(root: &Path, change: Change) {
     match change {
         Change::Write(path, number) => {
@@ -152,7 +146,6 @@ fn apply(root: &Path, change: Change) {
     }
 }
 
-/// The files of a folder and the hashes of their contents.
 fn files(root: &Path) -> BTreeMap<String, String> {
     tree(root)
         .0
@@ -181,21 +174,17 @@ impl World {
         self.roots.iter().flat_map(|root| held(root)).collect()
     }
 
-    /// Whether the server has a content which was last seen at `path`.
     fn server_has(&self, path: &str, content: &str) -> bool {
         let versions = self.remote.versions(&self.folder, path).expect("versions");
         versions
             .iter()
             .any(|v| v.content.as_ref().is_some_and(|c| c.hash == content))
-            // in a conflict, or under another path
             || self.on_server().contains(content)
     }
 }
 
-/// The end of a cycle which is stopped on purpose.
 struct Interrupted;
 
-/// What happens at one of a cycle's steps.
 #[derive(Debug, Clone, Copy)]
 enum Disturbance {
     None,

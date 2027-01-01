@@ -166,7 +166,6 @@ fn route(
     }
 }
 
-/// `GET` or `POST /folders/{id}/journal`.
 fn journal(
     remote: &impl Remote,
     method: &str,

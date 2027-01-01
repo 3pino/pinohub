@@ -1,5 +1,3 @@
-//! The device side of Pinohub Sync: keeps one local folder the same as a folder of the server.
-//!
 //! Each cycle ([`Engine::sync_once`]) compares three states of every path: what both sides last had
 //! in common, this device's files, and the server's. It never removes content which it has not
 //! verified to be on the server or kept on the device, and stops when in doubt. The design is in
@@ -37,7 +35,7 @@ pub use remote::{JournalPart, Remote, RemoteError};
 pub use runner::{Runner, Triggers};
 pub use scan::{Problem, ProblemKind};
 
-/// A point the engine passes. Tests use it to change files or to stop the process there.
+/// Tests use it to change files or to stop the process there.
 #[doc(hidden)]
 #[derive(Debug, Clone, Copy)]
 pub enum Step<'a> {

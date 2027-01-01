@@ -27,7 +27,7 @@ pub(crate) enum Action {
     Forget {
         path: String,
     },
-    /// Send a file. `base`: the server's version it replaces.
+    /// `base`: the server's version it replaces.
     Put {
         path: String,
         base: Option<String>,
@@ -44,7 +44,7 @@ pub(crate) enum Action {
         path: String,
         entry: Entry,
     },
-    /// Receive a file. `expected`: the content it replaces.
+    /// `expected`: the content it replaces.
     Download {
         path: String,
         entry: Entry,
@@ -124,7 +124,7 @@ fn same_as_base(here: Here<'_>, base: Option<&BaseEntry>) -> bool {
     }
 }
 
-/// The record for a path on which both sides agree. The engine sets `synced_ms`.
+/// The engine sets `synced_ms`.
 pub(crate) fn base_of(entry: &Entry) -> BaseEntry {
     let content = entry.content.as_ref();
     BaseEntry {
@@ -136,7 +136,6 @@ pub(crate) fn base_of(entry: &Entry) -> BaseEntry {
     }
 }
 
-/// The paths below a folder, of a map sorted by path.
 fn below<'a, V>(
     map: &'a BTreeMap<String, V>,
     dir: &'a str,
@@ -145,8 +144,6 @@ fn below<'a, V>(
         .take_while(move |(path, _)| names::is_under(path, dir))
 }
 
-/// Whether the server has, at a path or below it, a file or folder which is not the one both sides
-/// had.
 pub(crate) fn changed_at_or_below(
     path: &str,
     base: &BTreeMap<String, BaseEntry>,
@@ -188,8 +185,6 @@ impl<'a> Sides<'a> {
         }
     }
 
-    /// Whether everything in a local folder is unchanged and deleted on the server, so that the
-    /// folder can give way to a file.
     fn can_give_way(&self, dir: &str) -> bool {
         let unknown = |set: &BTreeSet<String>| set.iter().any(|p| names::is_under(p, dir));
         !unknown(&self.scan.unknown)
@@ -200,7 +195,6 @@ impl<'a> Sides<'a> {
             })
     }
 
-    /// Whether the server has something in a folder which this device leaves out.
     fn holds_left_out(&self, dir: &str) -> bool {
         self.left_out
             .range(format!("{dir}/")..)
@@ -208,7 +202,6 @@ impl<'a> Sides<'a> {
             .is_some_and(|path| names::is_under(path, dir))
     }
 
-    /// Whether this device is deleting everything the server has in a folder.
     fn deleting_all(&self, dir: &str) -> bool {
         !self.holds_left_out(dir)
             && below(self.remote, dir)
@@ -330,7 +323,6 @@ impl<'a> Sides<'a> {
                 }),
                 (Here::Absent, None) => {}
                 (Here::Dir, Some(e)) => {
-                    // a file became a folder
                     out.push(Action::DeleteRemote {
                         path: path_owned(),
                         base: e.version.clone(),
@@ -379,7 +371,6 @@ impl<'a> Sides<'a> {
         }
     }
 
-    /// The server has a file where this device has a folder.
     fn folder_to_file(
         &self,
         path: &str,
@@ -508,7 +499,6 @@ mod tests {
 
     use super::*;
 
-    /// One side of one path in the table below.
     #[derive(Debug, Clone, Copy)]
     enum Side {
         None,
@@ -644,12 +634,10 @@ mod tests {
             // the server does not list it, but has no deletion record either
             (File("a"), File("a"), None,      "",   &["put(new)"]),
             (File("a"), None,      None,      "",   &["forget"]),
-            // folders
             (Dir,       Dir,       Deleted,   "v2", &["rmdir"]),
             (Dir,       None,      Dir,       "v1", &["remote delete"]),
             (None,      Dir,       None,      "",   &["remote mkdir"]),
             (None,      None,      Dir,       "v2", &["mkdir"]),
-            // a file and a folder of one name
             (File("a"), File("a"), Dir,       "v2", &["delete", "mkdir"]),
             (File("a"), Dir,       File("a"), "v1", &["remote delete", "remote mkdir"]),
             (Dir,       Dir,       File("a"), "v2", &["rmdir", "get(new)"]),

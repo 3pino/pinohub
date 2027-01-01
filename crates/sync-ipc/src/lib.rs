@@ -1,6 +1,5 @@
-//! What `3pino-works sync` asks the running Pinohub, and how: the CLI only shows and asks, and everything is done by
-//! the sync of the app, as for its screen. One connection of a local endpoint, which only the same user can open
-//! (`dev_ipc::local`), carries one request line and one response line (JSON).
+//! One connection of a local endpoint, which only the same user can open (`dev_ipc::local`), carries one request line
+//! and one response line (JSON).
 
 use std::future::Future;
 use std::io;
@@ -22,31 +21,26 @@ const APP_ID: &str = "pinohub";
 const CHANNEL: &str = "sync";
 /// The longest line of either side: all files of a large folder are listed in one.
 const MAX_LINE: usize = 64 * 1024 * 1024;
-/// How long the app waits for the request after a connection.
 const REQUEST_WAIT: Duration = Duration::from_secs(10);
 /// Windows: also when Pinohub was started as administrator, the commands of the same user reach it.
 const OPTIONS: Options = Options {
     across_elevation: true,
 };
 
-/// Whose content is taken where this device's and the other side's differ.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Differ {
-    /// The share's (the server's).
     Download,
-    /// This device's.
     Upload,
 }
 
-/// One side of a changed file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Content {
     pub hash: String,
     pub size: u64,
 }
 
-/// A change of the list of what a folder leaves out, written as on the screen (`this:`, `android:` among them).
+/// Lines as in the folder's list, with `this:`, `android:` and other conditions.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub enum ExcludeEdit {
@@ -56,19 +50,15 @@ pub enum ExcludeEdit {
     Remove {
         lines: Vec<String>,
     },
-    /// The whole list.
     Set {
         lines: Vec<String>,
     },
-    /// The list a folder starts with.
     Reset,
 }
 
-/// A call of the sync, by the folder's id where there is one.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(tag = "op", rename_all = "snake_case")]
 pub enum Request {
-    /// This device's folders, and with `server` what the server says of all of them.
     List {
         server: bool,
     },
@@ -76,7 +66,7 @@ pub enum Request {
     DefaultFolder {
         name: String,
     },
-    /// What adding `root` as the folder `path` of the share would do. `exclude`: lines added to the list.
+    /// Changes nothing. `exclude`: lines added to the list.
     Check {
         root: String,
         path: String,
@@ -108,17 +98,14 @@ pub enum Request {
         id: String,
         policy: ConflictPolicy,
     },
-    /// The files of the change which waits.
     Affected {
         id: String,
         token: String,
     },
-    /// 「反映」.
     Approve {
         id: String,
         token: String,
     },
-    /// 「元に戻す」.
     Revert {
         id: String,
         token: String,
@@ -159,7 +146,6 @@ pub enum Request {
         id: String,
         before: Option<String>,
     },
-    /// The files of an entry of the history.
     Change {
         id: String,
         change: String,
@@ -171,7 +157,7 @@ pub enum Request {
         before: Option<Content>,
         after: Option<Content>,
     },
-    /// Takes back what an entry changed; `preview`: only counts it.
+    /// `preview`: only counts.
     TakeBack {
         id: String,
         change: String,
@@ -179,7 +165,7 @@ pub enum Request {
         path: Option<String>,
         preview: bool,
     },
-    /// The files by when they last changed, to reach the versions of each.
+    /// The last changed first.
     Files {
         id: String,
     },
@@ -204,12 +190,11 @@ pub enum Response {
     Error(String),
 }
 
-/// Where the running Pinohub listens.
 pub fn endpoint() -> Result<Endpoint, DevError> {
     local::endpoint(APP_ID, CHANNEL)
 }
 
-/// Listens at `endpoint` (call it inside a tokio runtime) and answers each request with `answer`.
+/// Call inside a tokio runtime.
 pub fn serve<F, Fut>(endpoint: Endpoint, answer: F) -> Result<Server, DevError>
 where
     F: Fn(Request) -> Fut + Send + Sync + 'static,
@@ -234,16 +219,14 @@ where
     })
 }
 
-/// Why a request was not answered.
 #[derive(Debug)]
 pub enum CallError {
-    /// Nothing listens: Pinohub is not running.
     NotRunning,
     /// It could not be reached, or gave no answer.
     NoAnswer(io::Error),
 }
 
-/// Sends one request and waits for its answer, however long the app works on it.
+/// Waits for the answer however long the app works on the request.
 pub async fn call(endpoint: &Endpoint, request: &Request) -> Result<Response, CallError> {
     let mut stream = local::connect(endpoint, OPTIONS).await.map_err(|e| {
         if local::is_not_running(&e) {

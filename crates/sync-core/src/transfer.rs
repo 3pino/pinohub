@@ -1,5 +1,5 @@
-//! The file's side of a transfer. The server can take long, and meanwhile the host may hold the folder back (a
-//! metered network) or its storage may be taken out (Android's cards).
+//! The server can take long, and meanwhile the host may hold the folder back (a metered network) or its storage may
+//! be taken out (Android's cards).
 
 use std::fs::File;
 use std::io::{self, Read, Seek, SeekFrom, Write};
@@ -122,7 +122,6 @@ impl Write for Parts {
     }
 }
 
-/// Where a file which is received is written: the file itself, or one on a removable storage in parts.
 pub(crate) enum Sink {
     Held(File),
     Parts(Parts),

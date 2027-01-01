@@ -1,5 +1,5 @@
-//! The device's state of one sync folder (SQLite, outside the folder). Losing it is safe: without
-//! a record of what both sides had in common, the next cycle keeps everything of both.
+//! Losing this database is safe: without a record of what both sides had in common, the next cycle
+//! keeps everything of both.
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::fs;
@@ -26,7 +26,6 @@ pub(crate) struct BaseEntry {
     pub synced_ms: i64,
 }
 
-/// The hash of a file as it was read.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) struct Cached {
     pub stat: Stat,
@@ -113,8 +112,7 @@ fn to_json<T: Serialize>(value: &T) -> Result<String> {
 }
 
 impl Db {
-    /// Opens the state of a sync folder. A damaged database, or one of another folder, is started
-    /// again from nothing.
+    /// A damaged database, or one of another folder, is started again from nothing.
     pub fn open(path: &Path, folder_id: &str) -> Result<Self> {
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).map_err(|e| DbError(e.to_string()))?;
@@ -151,7 +149,6 @@ impl Db {
         Ok(db)
     }
 
-    /// Runs `work` as one transaction.
     pub fn batch<T>(&self, work: impl FnOnce(&Self) -> Result<T>) -> Result<T> {
         let tx = self.conn.unchecked_transaction()?;
         let value = work(self)?;
@@ -220,7 +217,6 @@ impl Db {
         Ok(())
     }
 
-    /// The records of a path and of everything below it.
     pub fn remove_base_tree(&self, path: &str) -> Result<()> {
         // '0' is the character after '/'
         self.conn.execute(
@@ -230,7 +226,6 @@ impl Db {
         Ok(())
     }
 
-    /// The server's entries as far as they have been received.
     pub fn remote_all(&self) -> Result<BTreeMap<String, Entry>> {
         self.entries("remote")
     }
@@ -253,7 +248,6 @@ impl Db {
         Ok(())
     }
 
-    /// Records a page of the change list.
     pub fn apply_changes(&self, changes: &[Entry], cursor: u64) -> Result<()> {
         self.batch(|db| {
             for entry in changes {
@@ -320,7 +314,6 @@ impl Db {
         })
     }
 
-    /// Forgets the cached hash of a path, so that it is read again.
     pub fn forget_cached(&self, path: &str) -> Result<()> {
         self.conn
             .execute("DELETE FROM cache WHERE path = ?1", [path])?;
@@ -375,8 +368,7 @@ impl Db {
         Ok(())
     }
 
-    /// The files which were left out and are not compared since, by path: what both sides had when
-    /// each was left out, or None where they never had agreed.
+    /// The value: what both sides had when the file was left out; None where they never had agreed.
     pub fn excluded(&self) -> Result<BTreeMap<String, Option<BaseEntry>>> {
         self.entries("excluded")
     }
@@ -389,7 +381,7 @@ impl Db {
         Ok(())
     }
 
-    /// For a path without a record: what was had of it stays.
+    /// A path which is listed already keeps its record of what both sides had.
     pub fn add_excluded(&self, path: &str) -> Result<()> {
         self.conn.execute(
             "INSERT OR IGNORE INTO excluded (path, entry) VALUES (?1, 'null')",
@@ -456,7 +448,6 @@ impl Db {
         Ok(())
     }
 
-    /// Forgets everything which was in common with the server.
     pub fn reset_sync_state(&self) -> Result<()> {
         self.batch(|db| {
             db.conn.execute_batch(FORGET)?;

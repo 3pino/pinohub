@@ -1,7 +1,6 @@
-//! `3pino-works sync …`: asks the running Pinohub (crates/sync-ipc) and shows its answers. Everything is done by the
-//! app, as for its screen. What the screen asks about, and what starts a synchronisation, is shown first and done
-//! after `y`; where nobody can answer, only with `--yes`. Where a value is missing or names nothing, what can be given
-//! is shown, so that the next command can be told without the screen.
+//! Everything is done by the running app. What needs agreement is shown first and done after `y`; where nobody can
+//! answer, only with `--yes`. Where a value is missing or names nothing, what can be given is shown, so that the next
+//! command can be written without the app's screen.
 
 pub mod args;
 mod model;
@@ -34,9 +33,8 @@ use self::model::{
 use self::text::{plural, shown};
 use crate::output;
 
-/// The names of the app settings as a `<FOLDER>`; the second is the one the screen shows.
+/// The second is the name which the screen shows.
 const APP_SETTINGS: [&str; 2] = ["app-settings", "アプリの設定"];
-/// The states of a folder which was not synchronised when `now` ends.
 const NOT_SYNCED: [&str; 10] = [
     "confirm",
     "offline",
@@ -49,19 +47,14 @@ const NOT_SYNCED: [&str; 10] = [
     "unsupported",
     "failed",
 ];
-/// The states of the app settings from which they are started again.
 const LOST: [&str; 3] = ["local_missing", "remote_missing", "server_changed"];
-/// The states of a folder of which something is still to be done.
 const WORKING: [&str; 2] = ["syncing", "reverting"];
-/// How often `now` looks whether that is done.
 const LOOK_AGAIN: Duration = Duration::from_millis(500);
 
 #[derive(Debug)]
 enum Error {
     NotRunning,
-    /// Said by the app, or found here: what was asked was not done.
     Failed(String),
-    /// Something which the command needs is missing.
     Usage(String),
     /// Not done, and why was said already.
     Incomplete,
@@ -92,7 +85,6 @@ impl Error {
         }
     }
 
-    /// With a line on where the value which was given can be read from.
     fn with_hint(self, hint: &str) -> Self {
         match self {
             Self::Failed(message) => Self::Failed(format!("{message}\n{hint}")),
@@ -161,14 +153,12 @@ async fn run_at(
 struct Session<'a> {
     endpoint: &'a Endpoint,
     json: bool,
-    /// A person can be asked.
     interactive: bool,
     input: &'a mut dyn BufRead,
     out: &'a mut dyn Write,
     err: &'a mut dyn Write,
 }
 
-/// A command which takes a folder of this device, for what is said when its name is missing or wrong.
 struct Needs {
     /// What stands before the folder in an example, and what after it.
     command: &'static str,
@@ -191,7 +181,6 @@ impl Needs {
     }
 }
 
-/// A value as it is typed in a command line.
 fn word(value: &str) -> String {
     let value = shown(value);
     let plain = |c: char| c.is_alphanumeric() || "._-/~:@+=,".contains(c);
@@ -204,8 +193,7 @@ fn word(value: &str) -> String {
     }
 }
 
-/// What to type for each of `folders` (name, place of the share): the name, or the place where the name would not
-/// tell it.
+/// `folders`: (name, path of the share).
 fn typed(folders: &[(&str, &str)]) -> Vec<String> {
     let of = |(name, path): &(&str, &str)| {
         let one = folders.iter().filter(|other| other.0 == *name).count() == 1;
@@ -218,7 +206,6 @@ fn typed(folders: &[(&str, &str)]) -> Vec<String> {
     folders.iter().map(of).collect()
 }
 
-/// What is wrong, what can be typed with a word about each, and a command to type.
 fn guide(said: &str, title: &str, choices: &[(String, String)], example: &str) -> String {
     let mut lines = vec![said.to_owned(), title.to_owned()];
     lines.extend(choices.iter().map(|(word, note)| {
@@ -232,7 +219,6 @@ fn guide(said: &str, title: &str, choices: &[(String, String)], example: &str) -
     lines.join("\n")
 }
 
-/// The folders of this device which a command takes, with how each stands.
 fn folders_here(view: &View, app_settings: bool) -> Vec<(String, String)> {
     let state = |f: &Folder| text::state(&f.state, f.app_settings).to_owned();
     let mut choices = Vec::new();
@@ -253,7 +239,6 @@ fn folders_here(view: &View, app_settings: bool) -> Vec<(String, String)> {
     choices
 }
 
-/// [`guide`] for a command which takes a folder of this device.
 fn choose_here(said: &str, view: &View, needs: &Needs) -> String {
     let choices = folders_here(view, needs.app_settings);
     match choices.first() {
@@ -270,7 +255,6 @@ fn choose_here(said: &str, view: &View, needs: &Needs) -> String {
     }
 }
 
-/// The folders which `download` takes.
 fn folders_elsewhere(listed: &Listed) -> Vec<(String, String)> {
     let folders: Vec<&ServerFolder> = others(listed).collect();
     let names: Vec<(&str, &str)> = folders
@@ -281,7 +265,6 @@ fn folders_elsewhere(listed: &Listed) -> Vec<(String, String)> {
     typed(&names).into_iter().zip(notes).collect()
 }
 
-/// Every folder which `show` takes.
 fn all_folders(listed: &Listed) -> Vec<(String, String)> {
     let here: Vec<&Folder> = listed
         .view
@@ -304,13 +287,11 @@ fn all_folders(listed: &Listed) -> Vec<(String, String)> {
     choices
 }
 
-/// A path of the share as it is written here, with or without `public/`.
 fn share_path(name: &str) -> &str {
     let name = name.trim_end_matches('/');
     name.strip_prefix("public/").unwrap_or(name)
 }
 
-/// The folder which `name` names among `folders`: by its path of the share, or by its name while one only has it.
 fn pick<'a, T>(
     folders: impl Iterator<Item = &'a T>,
     name: &str,
@@ -346,7 +327,6 @@ fn local<'a>(view: &'a View, name: &str) -> Result<Option<&'a Folder>, Error> {
     pick(shared, name, |f| (&f.name, &f.path))
 }
 
-/// The folders of the server which this device does not have.
 fn others(listed: &Listed) -> impl Iterator<Item = &ServerFolder> {
     let folders = listed.server.iter().flat_map(|server| &server.folders);
     folders.filter(|remote| {
@@ -355,7 +335,7 @@ fn others(listed: &Listed) -> impl Iterator<Item = &ServerFolder> {
     })
 }
 
-/// A folder of this device as the user wrote it: absolute, and without `..`, which would be kept in its path.
+/// `std::path::absolute` keeps `..`, which would stay in the folder's path.
 fn folder_path(path: &Path) -> Result<PathBuf, Error> {
     let mut path = std::path::absolute(path)?;
     if path.components().any(|c| c == Component::ParentDir) {
@@ -521,7 +501,6 @@ impl Session<'_> {
     }
 
     fn say(&mut self, line: impl AsRef<str>) -> Result<(), Error> {
-        // What is shown for a person is not part of the JSON
         if !self.json {
             writeln!(self.out, "{}", line.as_ref())?;
         }
@@ -559,7 +538,6 @@ impl Session<'_> {
         parsed(&self.call(request).await?)
     }
 
-    /// The folders; with `server`, also what the server says of all of them.
     async fn listed(&mut self, server: bool) -> Result<(Value, Listed), Error> {
         let value = self.call(Request::List { server }).await?;
         let listed: Listed = parsed(&value)?;
@@ -569,7 +547,6 @@ impl Session<'_> {
         Ok((value, listed))
     }
 
-    /// The folder of this device which was named.
     async fn folder(&mut self, name: Option<&str>, needs: &Needs) -> Result<Folder, Error> {
         let (_, listed) = self.listed(false).await?;
         let Some(name) = name else {
@@ -595,7 +572,7 @@ impl Session<'_> {
         }
     }
 
-    /// Whether what was shown is to be done. `question` is asked before `[y/N]`; empty when the lines shown ask.
+    /// `question` is asked before `[y/N]`; empty when the lines shown ask.
     fn agreed(&mut self, question: &str, yes: bool) -> Result<bool, Error> {
         if yes {
             return Ok(true);
@@ -616,7 +593,6 @@ impl Session<'_> {
         Ok(false)
     }
 
-    /// [`Self::agreed`], and otherwise ends with what was shown as the JSON.
     fn ask(&mut self, question: &str, yes: bool, mut preview: Value) -> Result<(), Error> {
         if self.agreed(question, yes)? {
             return Ok(());
@@ -626,7 +602,6 @@ impl Session<'_> {
         Err(Error::Incomplete)
     }
 
-    /// What the server answered about its folders, when it did not give them.
     fn say_server(&mut self, listed: &Listed) -> Result<(), Error> {
         let state = listed.server.as_ref().map(|s| s.state.as_str());
         match state.and_then(text::server_state) {
@@ -642,7 +617,6 @@ impl Session<'_> {
         self.print(&all)?;
         self.say_server(&listed)?;
         let server = listed.server.as_ref();
-        // The app settings first, as on the screen
         match listed.view.folders.iter().find(|f| f.app_settings) {
             Some(folder) => self.say_all(text::folder(folder))?,
             None if server.is_some_and(|s| s.app_settings.is_some()) => {
@@ -687,7 +661,6 @@ impl Session<'_> {
         self.print(&described)
     }
 
-    /// Every folder, in the order of the list.
     async fn show_all(&mut self, value: &Value, listed: &Listed) -> Result<(), Error> {
         self.say_server(listed)?;
         let mut all = Vec::new();
@@ -717,7 +690,6 @@ impl Session<'_> {
         self.print(&json!({ "folders": all }))
     }
 
-    /// Says how a folder of this device stands, and returns it as JSON.
     async fn show_here(
         &mut self,
         value: &Value,
@@ -734,7 +706,6 @@ impl Session<'_> {
         let excluded = if folder.app_settings {
             None
         } else {
-            // Not counted while the server is away, as on the screen
             let request = Request::Excluded {
                 id: folder.id.clone(),
             };
@@ -781,7 +752,6 @@ impl Session<'_> {
         Ok(json!({ "folder": null, "server": raw }))
     }
 
-    /// A folder which this device does not have.
     fn show_elsewhere(
         &mut self,
         value: &Value,
@@ -827,7 +797,6 @@ impl Session<'_> {
                 shown(&root.to_string_lossy())
             ));
         }
-        // A new folder is named on the share as it is here
         let path = match &args.share {
             Some(share) => share_path(share).to_owned(),
             None => match root.file_name() {
@@ -887,7 +856,6 @@ impl Session<'_> {
             .await
     }
 
-    /// Shows what adding the folder would do, and does it.
     async fn start(
         &mut self,
         root: String,
@@ -1110,7 +1078,7 @@ impl Session<'_> {
                 self.done(&format!("On conflict: {}", text::policy(Some(named))))
             }
             None => {
-                // The server is asked: the setting is the folder's on the server
+                // The policy is the folder's on the server
                 let (_, listed) = self.listed(true).await?;
                 let folder = listed.view.folders.iter().find(|f| f.id == id);
                 let policy = folder.and_then(|f| f.policy.as_deref());
@@ -1184,7 +1152,7 @@ impl Session<'_> {
                 self.done("Applying")
             }
             Some(ConfirmAction::Undo) => {
-                // As on the screen: bringing back deleted files only takes nothing away, and is not asked
+                // Bringing back deleted files takes nothing away, so it is not asked
                 if waiting.changed > 0 || waiting.added > 0 {
                     let side = if folder.app_settings {
                         "server"
@@ -1227,7 +1195,6 @@ impl Session<'_> {
         self.get(Request::Conflicts { id: id.to_owned() }).await
     }
 
-    /// The conflicts of a folder which `file` names: by the file, or by the conflict's id.
     async fn conflicts_of(
         &mut self,
         id: &str,
@@ -1279,7 +1246,6 @@ impl Session<'_> {
         self.print(&Value::Array(details))
     }
 
-    /// Says what both sides of each conflict hold, and returns them as JSON.
     async fn say_conflicts(
         &mut self,
         id: &str,
@@ -1385,7 +1351,6 @@ impl Session<'_> {
         };
         let detail: ConflictDetail = self.get(request).await?;
         let current = detail.current.as_ref();
-        // The names of the screen's buttons
         let device = |side: &ConflictSide| text::who(&side.who);
         let same = current.is_some_and(|current| device(current) == device(&detail.kept));
         let named = |side: &ConflictSide, otherwise: &str| {
@@ -1487,7 +1452,6 @@ impl Session<'_> {
         }
     }
 
-    /// The newest changes, for a command which was given none.
     async fn choose_entry(&mut self, id: &str, name: &str, command: &str) -> Result<Error, Error> {
         let request = Request::History {
             id: id.to_owned(),
@@ -1510,7 +1474,6 @@ impl Session<'_> {
         Ok(Error::Usage(message))
     }
 
-    /// An entry of the history with all its files.
     async fn entry_files(
         &mut self,
         id: &str,
@@ -1570,7 +1533,6 @@ impl Session<'_> {
         }))
     }
 
-    /// `command`: the `history` command of the folder, as typed.
     async fn difference(
         &mut self,
         folder: &Folder,
@@ -1596,7 +1558,6 @@ impl Session<'_> {
         let mut value = self.call(request).await?;
         let compare: Compare = parsed(&value)?;
         if matches!(compare, Compare::Image {}) {
-            // Not the images themselves
             value = json!({ "kind": "image" });
         }
         self.print(&json!({ "file": file, "compare": value }))?;
@@ -1617,7 +1578,6 @@ impl Session<'_> {
         }
     }
 
-    /// Counts what taking back would do, asks with `question`, and does it.
     #[allow(clippy::too_many_arguments)]
     async fn take_back(
         &mut self,
@@ -1746,7 +1706,6 @@ impl Session<'_> {
             .await
     }
 
-    /// The files of a folder, for a command which was given none.
     async fn choose_file(&mut self, id: &str, command: &str) -> Result<Error, Error> {
         let files: Vec<ListedFile> = self.get(Request::Files { id: id.to_owned() }).await?;
         let choices: Vec<_> = files.iter().map(file_line).collect();
@@ -1847,7 +1806,6 @@ impl Session<'_> {
         let example = format!("3pino-works sync {command} {}", word(path));
         let choose = |said: &str, versions: &[Version]| {
             let choices: Vec<_> = versions.iter().map(version_line).collect();
-            // one which would change something
             let other = versions.iter().find(|v| !v.current && v.size.is_some());
             let other = other.or_else(|| versions.first());
             let other = other.map_or_else(String::new, |v| word(&v.version));
@@ -1856,7 +1814,7 @@ impl Session<'_> {
         let Some(version) = version else {
             return usage(choose("give a version by its ID", &page.versions));
         };
-        // The current file as it is now; none: it is deleted
+        // None: the file is deleted now
         let current = page
             .versions
             .iter()
@@ -1986,7 +1944,6 @@ impl Session<'_> {
         Ok(())
     }
 
-    /// The lines of a list in a file, or of the input for `-`.
     fn lines_of(&mut self, file: &str) -> Result<Vec<String>, Error> {
         let text = if file == "-" {
             let mut text = String::new();
@@ -1999,13 +1956,11 @@ impl Session<'_> {
     }
 }
 
-/// `verb` and what was given after it, as typed.
 fn words(verb: &str, given: &[String]) -> String {
     let given = given.iter().map(|value| format!(" {}", word(value)));
     std::iter::once(verb.to_owned()).chain(given).collect()
 }
 
-/// What is asked before taking back, and what is said of it.
 struct Question {
     /// With the number of files.
     title: Box<dyn Fn(u64) -> String>,
@@ -2015,7 +1970,6 @@ struct Question {
     deletes: bool,
 }
 
-/// The file of an entry at `path`; otherwise the error lists those it has, for `command`.
 fn file_of(files: Vec<ChangedFile>, path: &str, command: &str) -> Result<ChangedFile, Error> {
     let (found, others): (Vec<_>, Vec<_>) = files
         .into_iter()
