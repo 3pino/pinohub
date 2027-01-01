@@ -46,7 +46,8 @@ final class ShellStrips {
         run(() -> {
             hideNow();
             Display display = shell.getSystemService(DisplayManager.class).getDisplay(Display.DEFAULT_DISPLAY);
-            Context context = shell.createWindowContext(display, type, null);
+            // not createWindowContext: that needs a process the activity manager knows ("Unknown pid")
+            Context context = shell.createDisplayContext(display);
             WindowManager windows = context.getSystemService(WindowManager.class);
             add(context, windows, type, "left", Gravity.LEFT, width, LayoutParams.MATCH_PARENT, visible);
             add(context, windows, type, "right", Gravity.RIGHT, width, LayoutParams.MATCH_PARENT, visible);
