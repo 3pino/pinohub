@@ -29,7 +29,8 @@ use tauri_kit::{
     BuilderExt,
 };
 
-/// How long after an update was about to replace Pinohub what it had stopped goes on again, when Pinohub still runs.
+/// When Pinohub still runs this long after an update was about to replace it, what was stopped for the update goes
+/// on again.
 #[cfg(any(windows, target_os = "linux"))]
 pub(crate) const UPDATE_GRACE: std::time::Duration = std::time::Duration::from_secs(90);
 

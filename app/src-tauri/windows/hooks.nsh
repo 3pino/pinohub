@@ -1,22 +1,7 @@
-; NSIS hooks (Tauri's `installerHooks`).
-;
-; 1. Pre-install: if `3pino-works.exe` (CLI) is running during an install/update, rename it on the
-;    same volume so extracting the new binary succeeds, then copy it back so cancelling the
-;    installer keeps `3pino-works.exe` in place. Remove the renamed copy without `/REBOOTOK` so
-;    manual updates do not prompt for a reboot; any locked copy is cleaned up next time.
-; 2. Post-install / pre-uninstall (real uninstall only): `3pino-works.exe __path add|remove` puts
-;    `$INSTDIR` on the user's PATH and takes it off (crates/cli/src/user_path.rs). NSIS strings
-;    are too short to edit PATH. A failure never fails the installation.
-; 3. Pre-uninstall (real uninstall only, `$UpdateMode <> 1`): remove the elevated tailnet core
-;    scheduled tasks and `%ProgramData%\Pinohub\core` after UAC approval.
-; 4. Post-install / pre-uninstall: delete `pinohub.exe`, the CLI's name in v0.3.16-beta.2 and
-;    beta.3. A running copy is renamed to `.old` and deleted by a later run.
-; 5. Pre-install: end the app and then the core run from `$INSTDIR`, which could not be
-;    overwritten while it runs.
-;
-; `$$` is a literal `$` for NSIS; the PowerShell script is one line, single quotes only.
+; `$$` is a literal `$` for NSIS.
 
-; nsExec runs the console program without a window.
+; NSIS strings are too short to edit PATH, so the CLI does it (crates/cli/src/user_path.rs). A failure never fails
+; the installation. nsExec runs the console program without a window.
 !macro PINOHUB_PATH Action Failed
   nsExec::Exec /TIMEOUT=30000 '"$INSTDIR\3pino-works.exe" __path ${Action}'
   Pop $0
@@ -26,8 +11,8 @@
   ClearErrors
 !macroend
 
-; Moves a CLI file out of the way (a running image can be renamed, not overwritten or
-; deleted). $R0 is the new name; the error flag is set when it could not be moved.
+; A running image can be renamed, not overwritten or deleted. $R0 is the new name; the error flag is set when the
+; file could not be moved.
 !macro PINOHUB_MOVE_ASIDE File
   StrCpy $R0 "${File}.old"
   ClearErrors
@@ -40,6 +25,7 @@
   ${EndIf}
 !macroend
 
+; pinohub.exe was the CLI's name in v0.3.16-beta.2 and beta.3.
 !macro PINOHUB_REMOVE_OLD_CLI
   Delete "$INSTDIR\pinohub.exe.old"
   Delete "$INSTDIR\pinohub.exe.old.*"
@@ -69,7 +55,6 @@
 
 !macro NSIS_HOOK_PREINSTALL
   !insertmacro PINOHUB_END_CORE
-  ; Clean up stale renamed CLI files from prior updates when no longer locked.
   Delete "$INSTDIR\3pino-works.exe.old"
   Delete "$INSTDIR\3pino-works.exe.old.*"
   ${If} ${FileExists} "$INSTDIR\3pino-works.exe"

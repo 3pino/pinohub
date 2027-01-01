@@ -8,9 +8,8 @@
 //! - `pinohub-core.exe`: a copy of the core. The task runs this, not the one in the user's own folders, so a program
 //!   of the user cannot swap what runs with the privilege.
 //! - `config.json`, `setup.json`: the core's config (the ports and the secret are fixed in it) and what it was made
-//!   from. The user cannot change them either; a changed option (the node's name, the auth key, ...) or a new core
-//!   needs the approval again (`fingerprint`). After an update the core set up before goes on until the user approves
-//!   (`choose`).
+//!   from. The user cannot change them either, so a changed option (the node's name, the auth key, ...) or a new
+//!   core needs the approval again (`fingerprint`, `choose`).
 //! - `state\`: the node's state (the node's key): administrators only.
 //! - `run-core.cmd`: what the task `Pinohub Core` runs, with `cmd.exe /d` (without it `cmd.exe` first runs the
 //!   `AutoRun` command of the user's own registry, with the task's privilege). It starts the core and keeps what the core says on stderr in
@@ -26,7 +25,6 @@
 //! The scripts here are text for PowerShell, made on every OS so that they are tested everywhere; only running them
 //! is Windows.
 
-// Only Windows runs them
 #![cfg_attr(not(windows), allow(dead_code))]
 
 use super::Options;
@@ -44,7 +42,6 @@ const SETUP_VERSION: u32 = 6;
 /// when an older elevated core must not run any more (a security fix).
 const OLDEST_USABLE_SETUP: u32 = 5;
 
-/// What the user is told when the UAC question was answered with no.
 pub const DECLINED: &str = "管理者権限が得られませんでした";
 
 /// PowerShell, for the scripts that run elevated: a folder that only administrators and the system change, whoever
@@ -77,8 +74,8 @@ pub(crate) const PROTECT_FOLDER: &str = r"function Set-ProtectedFolder($path, $r
 }
 ";
 
-/// What the task `Pinohub Core` runs (a batch file, ASCII only, CRLF). The folder is the one the file is in, without
-/// its last backslash (a path that ends in one would take the closing quote of an argument with it).
+/// A batch file: ASCII only, CRLF. The folder is the one the file is in, without its last backslash (a path that
+/// ends in one would take the closing quote of an argument with it).
 const RUN_CORE_CMD: &str = concat!(
     "@echo off\r\n",
     "setlocal\r\n",
@@ -91,8 +88,8 @@ const RUN_CORE_CMD: &str = concat!(
     "exit /b %errorlevel%\r\n",
 );
 
-/// What `Pinohub Core Stop` runs (PowerShell, ASCII only): the core that `run-core.cmd` started, then the task.
-/// The core is found by its path, so another `pinohub-core` (the user's own, without a tun device) is left alone.
+/// ASCII only. The core is found by its path, so another `pinohub-core` (the user's own, without a tun device) is
+/// left alone.
 const STOP_CORE_SCRIPT: &str = r#"$ErrorActionPreference = 'SilentlyContinue'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $exe = Join-Path $dir 'pinohub-core.exe'
@@ -101,7 +98,7 @@ Stop-ScheduledTask -TaskName 'Pinohub Core'
 exit 0
 "#;
 
-/// What `Pinohub Core Dns` runs (PowerShell, ASCII only). The first row from the running core is this device.
+/// ASCII only. The first row from the running core is this device.
 const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $setup = Get-Content -LiteralPath (Join-Path $dir 'setup.json') -Raw | ConvertFrom-Json
@@ -130,7 +127,6 @@ for ($i = 0; $i -lt 10; $i++) {
 exit 1
 "#;
 
-/// The folder the approval sets up.
 #[derive(Debug, Clone)]
 pub struct Layout {
     pub dir: PathBuf,
@@ -138,7 +134,6 @@ pub struct Layout {
     pub setup: PathBuf,
     pub state: PathBuf,
     pub log: PathBuf,
-    /// What the core said on stderr in this run (`run-core.cmd` keeps it).
     pub stderr: PathBuf,
 }
 
@@ -162,7 +157,6 @@ impl Layout {
     }
 }
 
-/// What `setup.json` holds: what the elevated core was set up with.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Installed {
@@ -177,8 +171,7 @@ pub fn installed(layout: &Layout) -> Option<Installed> {
     serde_json::from_str(&text).ok()
 }
 
-/// Whether the setup in place is one this user may not read: another user's approval made it (the folder is readable
-/// by that user and the administrators only).
+/// Unreadable means another user's approval made it: the folder is readable by that user and the administrators only.
 pub fn of_another_user(layout: &Layout) -> bool {
     matches!(std::fs::File::open(&layout.setup), Err(e) if e.kind() == std::io::ErrorKind::PermissionDenied)
 }
@@ -202,7 +195,7 @@ fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
-/// What the setup depends on. When it differs from the installed one, the approval is needed again.
+/// Everything the setup depends on: a difference from the installed one asks for the approval again.
 pub fn fingerprint(core_hash: &str, o: &Options, node: &str) -> String {
     fingerprint_of(SETUP_VERSION, core_hash, o, node)
 }
@@ -215,25 +208,22 @@ fn fingerprint_of(version: u32, core_hash: &str, o: &Options, node: &str) -> Str
     hex(&Sha256::digest(text.as_bytes()))
 }
 
-/// What to do with the administrator's setup.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Choice {
-    /// The user is not an administrator: approving cannot help. The proxy only.
+    /// Approving cannot help: the proxy only.
     NotAdministrator,
     /// The proxy only until the user approves.
     Approval,
-    /// The setup is the one for this app and these options.
     Current(Installed),
     /// Only the app's core (or the setup's version) is newer: the elevated core set up before goes on until the user
     /// approves.
     Outdated(Installed),
-    /// The elevated core of this very setup ends at once: approving again would not help. The proxy only.
+    /// The elevated core of this very setup ends at once, so approving again would not help: the proxy only.
     Failed,
-    /// Another user of this PC set it up (only one can). The proxy only.
+    /// Only one user of the PC can set it up, and another did: the proxy only.
     OtherUser,
 }
 
-/// What `choose` looks at.
 pub struct Facts<'a> {
     pub administrator: bool,
     pub installed: Option<Installed>,
@@ -243,13 +233,11 @@ pub struct Facts<'a> {
     pub elevated_core: Option<&'a str>,
     pub options: &'a Options,
     pub node: &'a str,
-    /// The setup in place is another user's (`of_another_user`).
     pub other_user: bool,
-    /// A port of the setup cannot be listened on.
     pub ports_taken: bool,
     /// The elevated core ended at once.
     pub failed: bool,
-    /// The task is not there, or not for this user to see.
+    /// Also when this user may not see the task.
     pub task_missing: bool,
 }
 
@@ -286,17 +274,16 @@ pub fn choose(f: Facts) -> Choice {
     }
 }
 
-/// Whether `whoami /groups /fo csv /nh` lists the local Administrators (listed, as "deny only", while not elevated).
+/// `whoami /groups` lists the local Administrators while not elevated too, as "deny only".
 pub fn lists_administrators(groups: &str) -> bool {
     groups.contains("\"S-1-5-32-544\"")
 }
 
-/// A PowerShell string in single quotes.
 fn quote(s: &str) -> String {
     format!("'{}'", s.replace('\'', "''"))
 }
 
-/// Who the tasks are for: `whoami /user /fo csv /nh` gives `"DOMAIN\name","S-1-5-21-…"`.
+/// `whoami /user /fo csv /nh` gives `"DOMAIN\name","S-1-5-21-…"`.
 pub fn parse_whoami(text: &str) -> Option<(String, String)> {
     let line = text.lines().find(|l| l.contains("S-1-"))?;
     let mut parts = line.trim().split("\",\"");
@@ -305,13 +292,11 @@ pub fn parse_whoami(text: &str) -> Option<(String, String)> {
     (!name.is_empty() && sid.starts_with("S-1-")).then_some((name, sid))
 }
 
-/// What the elevated script needs.
 pub struct Setup<'a> {
     pub layout: &'a Layout,
     /// `DOMAIN\name` and the SID of the user the approval is for.
     pub user: &'a str,
     pub sid: &'a str,
-    /// The core in the app's own folder.
     pub source: &'a Path,
     /// Its hash, as the setup was made for it: the copy is refused when the file changed since.
     pub source_hash: &'a str,
@@ -406,7 +391,6 @@ function New-ProtectedFolder($path, $reader) {{
     )
 }
 
-/// The script that sets everything up (runs elevated).
 pub fn install_script(s: &Setup) -> String {
     let mut out = script_head(s.layout);
     out.push_str(&format!(
@@ -511,7 +495,7 @@ exit $code
     out
 }
 
-/// Stops the OS's Tailscale (it is not disabled: it starts again at the next boot).
+/// Not disabled: the OS's Tailscale starts again at the next boot.
 pub fn stop_os_tailscale_script() -> String {
     String::from(
         r"$ErrorActionPreference = 'Stop'
@@ -528,7 +512,7 @@ exit 0
     )
 }
 
-/// A script as UTF-16 base64: what `powershell -EncodedCommand` reads.
+/// `powershell -EncodedCommand` reads base64 of UTF-16.
 pub fn encode_command(script: &str) -> String {
     let bytes: Vec<u8> = script
         .encode_utf16()
@@ -537,7 +521,7 @@ pub fn encode_command(script: &str) -> String {
     b64(&bytes)
 }
 
-/// The script that runs `inner` elevated (UAC asks the user once) and returns its exit code; 2 when the user said no.
+/// The script returned runs `inner` elevated and exits with its exit code, or with 2 when the user said no to UAC.
 /// The inner script goes as one argument of the elevated PowerShell (not a file the user's programs could change).
 /// One line and no double quote, so that it can be an argument of `powershell -Command` as it is (a command line
 /// takes 32767 characters, and `-EncodedCommand`'s UTF-16 would use up half of them).
@@ -582,7 +566,6 @@ mod run {
     use std::process::Output;
     use tauri_kit::session_end;
 
-    /// Runs a PowerShell script (no window); the output when it ran.
     pub fn powershell(script: &str) -> std::io::Result<Output> {
         session_end::output(
             std::process::Command::new("powershell.exe")
@@ -599,7 +582,7 @@ mod run {
         )
     }
 
-    /// The same, for a script that is a line without double quotes (as it is, `-Command`).
+    /// Only for one line without double quotes: it goes as it is to `-Command`.
     pub fn powershell_line(script: &str) -> std::io::Result<Output> {
         session_end::output(
             std::process::Command::new("powershell.exe")
@@ -633,7 +616,7 @@ mod run {
     }
 }
 
-/// Runs `inner` elevated. The error is what to tell the user.
+/// The error is what to tell the user.
 #[cfg(windows)]
 pub fn run_elevated(inner: &str) -> Result<(), String> {
     let out = run::powershell_line(&launcher(inner))
@@ -666,8 +649,8 @@ pub fn identity() -> Result<(String, String), String> {
         .ok_or_else(|| "利用者を確認できません".to_owned())
 }
 
-/// Whether the user is an administrator of this PC (the tasks run with the user's own highest privilege, so another
-/// administrator's password does not help). Taken as one when it cannot be told.
+/// The tasks run with the user's own highest privilege, so another administrator's password does not help. The user
+/// is taken as one when it cannot be told.
 #[cfg(windows)]
 pub fn administrator() -> bool {
     static IS: std::sync::OnceLock<bool> = std::sync::OnceLock::new();
@@ -679,7 +662,7 @@ pub fn administrator() -> bool {
     })
 }
 
-/// Whether the service of that name is running (`sc query` needs no privilege).
+/// `sc query` needs no privilege.
 #[cfg(windows)]
 pub fn service_running(name: &str) -> bool {
     let mut cmd = std::process::Command::new("sc.exe");
@@ -707,7 +690,6 @@ pub fn start() -> Result<(), String> {
     }
 }
 
-/// Asks the dns task to set the DNS suffix of the tun device (it runs in the background and ends by itself).
 #[cfg(windows)]
 pub fn set_dns_suffix() {
     let _ = run::powershell(&dns_script());
@@ -728,7 +710,7 @@ pub fn stop() {
     }
 }
 
-/// The task's state: `Running`, `Ready`, `Missing`, ...
+/// `Running`, `Ready`, `Missing`, ...
 #[cfg(windows)]
 pub fn state() -> String {
     run::powershell(&state_script())
@@ -797,7 +779,6 @@ mod tests {
             ..Options::default()
         };
         assert_ne!(base, fingerprint("aa", &keyed, "n"));
-        // A choice that does not reach the core's config does not need the approval again
         let idle = Options {
             enabled: false,
             ..Options::default()
@@ -805,8 +786,7 @@ mod tests {
         assert_eq!(base, fingerprint("aa", &idle, "n"));
     }
 
-    /// The states of a Windows PC (development/tunnel.md, "PC"). The OS's Tailscale is looked at before this
-    /// (`the_core_waits_while_the_os_tailscale_runs`).
+    /// The states in development/tunnel.md, "PC". The OS's Tailscale is looked at before `choose`.
     #[test]
     fn what_runs_for_each_state_of_a_windows_pc() {
         let o = Options::default();
@@ -833,25 +813,20 @@ mod tests {
             failed: false,
             task_missing: false,
         };
-        // First run, declined (nothing changes), and an update from "off" without an approval
         assert_eq!(choose(facts(None, "old")), Choice::Approval);
-        // Approved, and an update from "on" with the same core
         assert_eq!(
             choose(facts(Some(was.clone()), "old")),
             Choice::Current(was.clone())
         );
-        // A newer core: the old one goes on until the approval (declined: still the old one)
         assert_eq!(
             choose(facts(Some(was.clone()), "new")),
             Choice::Outdated(was.clone())
         );
-        // The setup of the version before (the same core too) goes on until the approval
         let before = setup(SETUP_VERSION - 1);
         assert_eq!(
             choose(facts(Some(before.clone()), "old")),
             Choice::Outdated(before)
         );
-        // A setup too old to keep, an elevated copy that is not the approved file, and changed options
         let older = setup(OLDEST_USABLE_SETUP - 1);
         assert_eq!(choose(facts(Some(older), "new")), Choice::Approval);
         let swapped = Facts {
@@ -879,13 +854,11 @@ mod tests {
             ..facts(Some(was.clone()), "old")
         };
         assert_eq!(choose(taken), Choice::Approval);
-        // Another user set it up: nothing here can be read, and there is nothing to approve
         let other = Facts {
             other_user: true,
             ..facts(None, "old")
         };
         assert_eq!(choose(other), Choice::OtherUser);
-        // The task is gone and the core did not start: the approval makes it again
         for app_core in ["old", "new"] {
             let gone = Facts {
                 failed: true,
@@ -894,7 +867,6 @@ mod tests {
             };
             assert_eq!(choose(gone), Choice::Approval);
         }
-        // Not an administrator, set up before or not
         for installed in [None, Some(was.clone())] {
             let user = Facts {
                 administrator: false,
@@ -902,7 +874,6 @@ mod tests {
             };
             assert_eq!(choose(user), Choice::NotAdministrator);
         }
-        // The core ends at once: an old one asks for the approval, the current one does not ask again
         let old_fails = Facts {
             failed: true,
             ..facts(Some(was.clone()), "new")
@@ -955,7 +926,6 @@ mod tests {
     #[test]
     fn the_uninstaller_removes_what_the_approval_set_up() {
         let hooks = include_str!("../../windows/hooks.nsh");
-        // Every task, by the names the setup registers, and the folder; not at an update
         assert!(hooks.contains("foreach ($$s in @('',' Stop',' Dns'))"));
         assert!(hooks.contains("$$n='Pinohub Core'+$$s"));
         assert_eq!(
@@ -982,19 +952,16 @@ mod tests {
         });
         assert!(script.contains(r"'PC\o''neil'"));
         assert!(script.contains("S-1-5-21-1-2-3-1001"));
-        // The user may read the folder, never write it; only administrators and the system own the state
         assert!(script.contains("'ReadAndExecute'"));
         assert!(script.contains("New-ProtectedFolder $state $null"));
         assert!(script.contains("[IO.FileAttributes]::ReparsePoint"));
         assert!(script.contains("S-1-3-4"));
-        // The parent's permissions are replaced whoever made it, before anything goes under it
         assert!(script.contains("Set-ProtectedFolder $parent @("));
         assert!(script.contains("[IO.Directory]::SetAccessControl($path, $acl)"));
         assert!(
             script.find("Set-ProtectedFolder $parent").unwrap()
                 < script.find("New-ProtectedFolder $dir").unwrap()
         );
-        // The new core is checked beside the old one, before the old setup is touched; a failure after that goes back
         assert!(script.contains("$sourceHash = 'ab'"));
         assert!(script.contains("$global:ErrorActionPreference = 'Stop'"));
         let order = [
@@ -1038,7 +1005,7 @@ mod tests {
         assert!(script.contains("Register-ScheduledTask -TaskName $dnsName"));
         assert!(script.contains("@($name, $stopName, $dnsName)"));
         assert!(dns_script().contains("Pinohub Core Dns"));
-        // Only what the core lists, and a name that looks like a DNS name; nothing comes in from outside
+        // The task runs with the privilege: nothing may come in from outside
         assert!(DNS_SCRIPT.is_ascii());
         assert!(DNS_SCRIPT.contains("peer list"));
         assert!(DNS_SCRIPT.contains("Set-DnsClient -InterfaceAlias 'pinohub'"));
@@ -1049,11 +1016,9 @@ mod tests {
     fn the_core_task_runs_a_file_that_keeps_stderr() {
         let l = layout();
         let script = script_for_a_user(&l);
-        // cmd.exe by its full path, without the user's AutoRun
         assert!(script.contains("Join-Path $system32 'cmd.exe'"));
         assert!(script.contains("'/d /e:on /v:off /s /c \"\"' + $runCmd + '\"\"'"));
         assert!(!script.contains("$env:SystemRoot"));
-        // The file is written before the task that runs it is registered, and the task runs it, not the core
         assert!(script.contains(&b64(RUN_CORE_CMD.as_bytes())));
         assert!(!script.contains("-Execute $runCmd"));
         assert!(
@@ -1063,27 +1028,24 @@ mod tests {
                     .unwrap()
         );
         assert!(!script.contains("-Execute $exe"));
-        // It starts the core with what the task used to, and keeps stderr where `Layout` says
         assert!(RUN_CORE_CMD.is_ascii());
         assert!(RUN_CORE_CMD.lines().all(|line| !line.is_empty()));
         assert!(RUN_CORE_CMD.contains("\r\n") && !RUN_CORE_CMD.replace("\r\n", "").contains('\n'));
         assert!(RUN_CORE_CMD.contains(r#""%DIR%\pinohub-core.exe" run -c "%DIR%\config.json" -D "%DIR%" 2>"%DIR%\core.stderr.log""#));
         assert_eq!(l.stderr.file_name().unwrap(), "core.stderr.log");
         assert_eq!(l.log.file_name().unwrap(), "core.log");
-        // The last run's logs are set aside before the new run writes
         assert!(RUN_CORE_CMD.find("core.prev.log").unwrap() < RUN_CORE_CMD.find("run -c").unwrap());
         assert!(
             RUN_CORE_CMD.find("core.stderr.prev.log").unwrap()
                 < RUN_CORE_CMD.find("run -c").unwrap()
         );
-        // The exit code of the core is the task's
         assert!(RUN_CORE_CMD.trim_end().ends_with("exit /b %errorlevel%"));
     }
 
     #[test]
     fn the_stop_task_ends_the_core_and_not_only_the_batch_file() {
         let script = script_for_a_user(&layout());
-        // `schtasks /End` ends run-core.cmd and leaves the core it started: not what the stop task runs any more
+        // `schtasks /End` would end run-core.cmd only and leave the core it started
         assert!(script.contains(&b64(STOP_CORE_SCRIPT.as_bytes())));
         assert!(script.contains("'stop-core.ps1'"));
         assert!(!script.contains("schtasks.exe"));
@@ -1095,7 +1057,6 @@ mod tests {
                     .find("Register-ScheduledTask -TaskName $stopName")
                     .unwrap()
         );
-        // The core is ended first (by its own path), then the task; nothing comes in from outside
         assert!(STOP_CORE_SCRIPT.is_ascii());
         assert!(STOP_CORE_SCRIPT.contains("$_.Path -eq $exe"));
         assert!(STOP_CORE_SCRIPT.contains(&format!("Stop-ScheduledTask -TaskName '{TASK}'")));
@@ -1130,9 +1091,7 @@ mod tests {
         let outer = launcher(inner);
         assert!(outer.contains("-Verb RunAs"));
         assert!(outer.contains(&b64(inner.as_bytes())));
-        // One line, no double quote: it is an argument of `-Command` as it is
         assert!(!outer.contains('"') && !outer.contains('\n'));
-        // `-EncodedCommand` is UTF-16LE base64
         let enc = encode_command("a");
         assert_eq!(enc, "YQA=");
     }
