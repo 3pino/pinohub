@@ -126,6 +126,13 @@ async fn themes_are_listed_and_turned_on_and_off() {
     let (code, _, err) = test.run(&["off", "nothing"]).await;
     assert_eq!(code, 1);
     assert!(err.contains("there is no theme"), "{err}");
+
+    let (code, out, _) = test.run(&["follow", "kakiume"]).await;
+    assert_eq!((code, out.as_str()), (0, "kakiume follows all apps\nkakiume: a\n"));
+    let (_, out, _) = test.run(&["follow", "kakiume"]).await;
+    assert!(out.starts_with("kakiume already follows all apps\n"), "{out}");
+    let (_, out, _) = test.run(&["list"]).await;
+    assert!(out.starts_with("all apps: a\nnot on: b\n"), "{out}");
 }
 
 #[tokio::test]

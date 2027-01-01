@@ -14,21 +14,26 @@ Steps
          --accent: light-dark(oklch(0.45 0.11 300), oklch(0.74 0.13 300));
          --radius-sm: 2px;
        }
-     Give colors for both schemes with light-dark(light, dark). `:root[data-app="disnans"]` narrows a rule to one
-     app. Other CSS rules work too, but the apps' class names may change with a new version.
+     Give colors for both schemes with light-dark(light, dark). light-dark() is for colors only: a number such as
+     --chroma takes one value. `:root[data-app="disnans"]` narrows a rule to one app. Other CSS rules work too, but
+     the apps' class names may change with a new version.
   2. Turn it on: `3pino-works theme on <name>` (all apps) or `3pino-works theme on <name> --app <app>`.
   3. Check it in a running app: `3pino-works theme check <name> <app>`. It tells the variables the app does not use,
      and the values which are not a color, a length or a number.
   4. Look at it: `3pino-works dev <app> screenshot theme.png`, then open the picture.
      `3pino-works dev <app> mobile on` shows the phone layout (`mobile off` goes back).
      The other color scheme: `3pino-works dev <app> eval "document.documentElement.dataset.theme = 'dark'"`
-     (or 'light'). Read the value first, and put it back afterwards.
+     (or 'light'). Read the value first, and put it back afterwards; when there was none, remove it with
+     "delete document.documentElement.dataset.theme".
 
 <app> is pinohub, disnans, fixplor, offsave or kakiume (the Kakiume tool). It has to be running.
 
 The user's other themes
   `theme list` shows which themes are on, in the order they apply (a later one wins). Do not change the user's
   themes or choices. `theme off <name> [--app <app>]` turns yours off again.
+  `theme on <name> --app <app>` gives the app a list of its own, which changes for all apps no longer reach. If it
+  said so, also run `theme follow <app>` when you take your theme off. Do not run it for an app which had its own
+  list before.
 
 What a screen is made of
   3pino-works dev <app> dom body --max-depth 3
@@ -37,6 +42,9 @@ What a screen is made of
     .flatMap((r) => r.cssText.match(/--[\w-]+/g) ?? []))].join(' ')"
 
 The candidate window of Kakiume is not a web page: `kakiume-dict guide` tells how to see it.
+
+An app can have other values than the ones below (--hue for one). To read the app's own:
+  3pino-works dev <app> eval "getComputedStyle(document.documentElement).getPropertyValue('--hue')"
 
 The variables of design-system, which all apps use:
 

@@ -82,6 +82,7 @@ async fn run_at(
         Action::List => list(shared, stdout),
         Action::On(choice) => choose(shared, choice, true, stdout),
         Action::Off(choice) => choose(shared, choice, false, stdout),
+        Action::Follow { app } => follow(shared, *app, stdout),
         Action::Check { name, app } => check(shared, name, *app, find, stdout).await,
     };
     match result {
@@ -228,7 +229,8 @@ fn choose(
     if before.own.is_none() && after.own.is_some() {
         writeln!(
             stdout,
-            "note: {who} has themes of its own now; changes for all apps no longer reach it"
+            "note: {who} has themes of its own now; changes for all apps no longer reach it \
+             (`3pino-works theme follow {who}` undoes this)"
         )?;
     }
     if let Some(at) = list.iter().position(|theme| theme == name) {
@@ -253,6 +255,22 @@ fn choose(
             }
         }
     }
+    Ok(0)
+}
+
+fn follow(shared: &Path, app: DevApp, stdout: &mut impl Write) -> Result<u8, Error> {
+    let app = app.id();
+    let store = Store::new(shared.to_owned(), app);
+    let already = read(&store)?.own.is_none();
+    if !already {
+        store.change(&Change::Same { same: true }).map_err(|_| {
+            Error::Failed(format!("cannot save {}", store.settings_path().display()))
+        })?;
+    }
+    let after = read(&store)?;
+    let word = if already { "already follows" } else { "follows" };
+    writeln!(stdout, "{app} {word} all apps")?;
+    writeln!(stdout, "{app}: {}", names(&after.all, &after.missing))?;
     Ok(0)
 }
 

@@ -18,6 +18,11 @@ pub enum Action {
     On(Choice),
     /// Turn a theme off, for all apps or for one.
     Off(Choice),
+    /// Let an app which has themes of its own follow the ones for all apps again.
+    Follow {
+        #[arg(value_enum)]
+        app: DevApp,
+    },
     /// Find unknown variables and broken values, with the CSS engine of a running app.
     Check {
         /// The theme: its file name without .css.
