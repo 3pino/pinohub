@@ -5,6 +5,7 @@
   import Film from '@lucide/svelte/icons/film';
   import Icon from '@3pino/ui-kit-web/Icon.svelte';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Loader from '@3pino/ui-kit-web/Loader.svelte';
   import PdfThumb from '@3pino/viewer-kit-web/viewers/PdfThumb.svelte';
   import VideoThumb from '@3pino/viewer-kit-web/viewers/VideoThumb.svelte';
@@ -87,7 +88,7 @@
           />
         {/if}
         {#if !drawn}<Loader />{/if}
-        {#if clip.name}<span class="name" title={clip.name} aria-hidden="true">{clip.name}</span>{/if}
+        {#if clip.name}<span class="name" {@attach tooltip(clip.name, { truncatedOnly: true })} aria-hidden="true">{clip.name}</span>{/if}
       </button>
     {:else if media}
       <button type="button" class="picture box" aria-label={clip.name || (media.kind === 'pdf' ? 'PDF' : '動画')} onclick={onopen}>
@@ -97,7 +98,7 @@
           <!-- remote: only the start of the video is read -->
           <VideoThumb url={media.url} key={clip.id} size={clip.size} remote fallback={videoIcon} />
         {/if}
-        {#if clip.name}<span class="name" title={clip.name}>{clip.name}</span>{/if}
+        {#if clip.name}<span class="name" {@attach tooltip(clip.name, { truncatedOnly: true })}>{clip.name}</span>{/if}
       </button>
     {:else}
       <div class="file">

@@ -4,6 +4,7 @@
   import MonitorSmartphone from '@lucide/svelte/icons/monitor-smartphone';
   import Pencil from '@lucide/svelte/icons/pencil';
   import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
+  import { tooltip } from '@3pino/ui-kit-web/tooltip';
   import Menu from '@3pino/ui-kit-web/Menu.svelte';
   import MenuItem from '@3pino/ui-kit-web/MenuItem.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
@@ -73,7 +74,7 @@
         {#each devices as d (key(d))}
           <tr class:muted={!d.online}>
             <td class="name" class:self={d.self}><span>{d.name || d.ip}</span></td>
-            <td class="mono address"><span title={d.ip || undefined}>{d.ip}</span></td>
+            <td class="mono address"><span {@attach tooltip(d.ip, { truncatedOnly: true })}>{d.ip}</span></td>
             <td class="path muted">{d.path}</td>
             <td class="screen">
               {#if screenSupported && screenPartner(d, isAndroid, onCable)}
