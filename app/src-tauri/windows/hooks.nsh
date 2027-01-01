@@ -11,6 +11,8 @@
 ;    scheduled tasks and `%ProgramData%\Pinohub\core` after UAC approval.
 ; 4. Post-install / pre-uninstall: delete `pinohub.exe`, the CLI's name in v0.3.16-beta.2 and
 ;    beta.3. A running copy is renamed to `.old` and deleted by a later run.
+; 5. Pre-install: end the app and then the core run from `$INSTDIR`, which could not be
+;    overwritten while it runs.
 ;
 ; `$$` is a literal `$` for NSIS; the PowerShell script is one line, single quotes only.
 
@@ -48,7 +50,25 @@
   ClearErrors
 !macroend
 
+; An app that quits for its update may leave its core running, and one that still runs starts the core again: the app
+; is ended first (the template does that only after this hook). The core is chosen by the path of its program, not its
+; name: the administrator's core is a copy in ProgramData, which the installer neither ends nor overwrites.
+; The path goes through the environment, so that it needs no quoting. `-InputFormat None`: PowerShell would otherwise
+; wait on the input nsExec leaves open. Win32_Process, because the installer and what it starts are 32-bit, and
+; `Get-Process` does not tell them the path of a 64-bit program. (The Restart Manager, which ends the app, waits 30
+; seconds for a program without a window.)
+!macro PINOHUB_END_CORE
+  ${If} ${FileExists} "$INSTDIR\pinohub-core.exe"
+    !insertmacro CheckIfAppIsRunning "$INSTDIR\${MAINBINARYNAME}.exe" "${PRODUCTNAME}"
+    System::Call 'kernel32::SetEnvironmentVariableW(w "PINOHUB_CORE_EXE", w "$INSTDIR\pinohub-core.exe")'
+    nsExec::Exec /TIMEOUT=30000 `"$SYSDIR\WindowsPowerShell\v1.0\powershell.exe" -NoProfile -NonInteractive -InputFormat None -Command "Get-CimInstance Win32_Process | Where-Object { $$_.ExecutablePath -eq $$env:PINOHUB_CORE_EXE } | ForEach-Object { Stop-Process -Id $$_.ProcessId -Force; Wait-Process -Id $$_.ProcessId -Timeout 10 }"`
+    Pop $0
+    ClearErrors
+  ${EndIf}
+!macroend
+
 !macro NSIS_HOOK_PREINSTALL
+  !insertmacro PINOHUB_END_CORE
   ; Clean up stale renamed CLI files from prior updates when no longer locked.
   Delete "$INSTDIR\3pino-works.exe.old"
   Delete "$INSTDIR\3pino-works.exe.old.*"

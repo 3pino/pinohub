@@ -716,15 +716,14 @@ pub fn set_dns_suffix() {
 /// Stops the task before a different session can use the same routes and DNS.
 #[cfg(windows)]
 pub fn stop() {
-    if state() != "Running" {
-        return;
-    }
+    // One script, the state included: each PowerShell takes seconds to start, and an update waits only so long
     let script = format!(
-        "{}; for ($i = 0; $i -lt 25; $i++) {{ if ((Get-ScheduledTask -TaskName {}).State -ne 'Running') {{ exit 0 }}; Start-Sleep -Milliseconds 200 }}; exit 1",
-        stop_script(),
-        quote(TASK)
+        "if ((Get-ScheduledTask -TaskName {task} -ErrorAction SilentlyContinue).State -ne 'Running') {{ exit 0 }}; {stop}; for ($i = 0; $i -lt 25; $i++) {{ if ((Get-ScheduledTask -TaskName {task}).State -ne 'Running') {{ exit 0 }}; Start-Sleep -Milliseconds 200 }}; exit 1",
+        task = quote(TASK),
+        stop = stop_script(),
     );
-    if !run::powershell(&script).is_ok_and(|out| out.status.success()) {
+    // No PowerShell can be run while the Windows session ends: nothing to say then
+    if run::powershell(&script).is_ok_and(|out| !out.status.success()) {
         crate::diag::warn("tunnel", "the elevated tailnet task did not stop");
     }
 }

@@ -23,12 +23,10 @@ use super::{cli, Picked, Place};
 use crate::device_name;
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
+use crate::UPDATE_GRACE;
 
 /// Something of the sync changed: `sync_status` is to be read again.
 pub(crate) const EVENT: &str = "pinohub://sync";
-/// How long after the screen was told that an update is about to replace Pinohub the sync goes on again, when
-/// Pinohub did not end.
-const UPDATE_GRACE: Duration = Duration::from_secs(90);
 
 struct LinkServer {
     link: ServerLink,

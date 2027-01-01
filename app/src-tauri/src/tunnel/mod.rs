@@ -188,6 +188,9 @@ struct Inner {
     pid: Mutex<Option<u32>>,
     /// The core runs as the elevated task (Windows), not as a child.
     elevated: AtomicBool,
+    /// An update is about to replace the core's program: until then the core is not started. Pinohub that still runs
+    /// then was not replaced.
+    held: watch::Sender<Option<Instant>>,
     /// Why the tun device could not be made (the core ended at once with it): not tried again until `TUN_RETRY`
     /// has passed, the options change or the administrator rights are given.
     tun_failed: Mutex<Option<TunFailure>>,
@@ -239,6 +242,7 @@ impl Tunnel {
                 changes: watch::channel(()).0,
                 pid: Mutex::new(None),
                 elevated: AtomicBool::new(false),
+                held: watch::channel(None).0,
                 tun_failed: Mutex::new(None),
                 tun_retrying: AtomicBool::new(false),
             }),
@@ -330,12 +334,24 @@ impl Tunnel {
 
     /// Ends the core now (pinohub is exiting; the child would not outlive it for long, but not on its own).
     pub fn stop_now(&self) {
+        self.end_core(self.take_core());
+    }
+
+    /// The running core, for the one caller that ends it: whether it is the elevated task, and its child process.
+    fn take_core(&self) -> (bool, Option<u32>) {
         forget_dns_suffix();
-        if self.inner.elevated.swap(false, Ordering::Relaxed) {
-            #[cfg(windows)]
+        let elevated = self.inner.elevated.swap(false, Ordering::Relaxed);
+        let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
+        (elevated, pid)
+    }
+
+    fn end_core(&self, (elevated, pid): (bool, Option<u32>)) {
+        #[cfg(windows)]
+        if elevated {
             elevated::stop();
         }
-        let pid = self.inner.pid.lock().ok().and_then(|mut p| p.take());
+        #[cfg(not(windows))]
+        let _ = elevated;
         if let Some(pid) = pid {
             kill_process(pid);
             // While the Windows session ends nothing ends it here (Windows does): the next start looks again
@@ -345,6 +361,17 @@ impl Tunnel {
                 }
             }
         }
+    }
+
+    /// Ends the core for an update that is about to replace its program. It starts again only when Pinohub still runs
+    /// after `grace`: the update did not end it.
+    pub fn stop_for_update(&self, grace: Duration) {
+        // Taken before `held` wakes the loop, which then finds nothing to end: this call returns only once the core
+        // has ended, and the installer is started after it
+        let core = self.take_core();
+        // Before the core ends: the loop would start it again
+        self.inner.held.send_replace(Some(Instant::now() + grace));
+        self.end_core(core);
     }
 
     fn set_status(&self, change: impl FnOnce(&mut TunnelStatus)) {
@@ -894,8 +921,10 @@ async fn run(
     let mut backoff = MIN_BACKOFF;
     // Runs with the tun device that ended at once, one after another
     let mut quick_ends = 0;
+    let mut held = tunnel.inner.held.subscribe();
     loop {
         crate::session_goes_on().await;
+        update_given_up(&mut held).await;
         let o = options.borrow_and_update().clone();
         let node = o.node_name();
         let core = match (o.enabled, core_path()) {
@@ -990,6 +1019,9 @@ async fn run(
         // selecting so that a settings change or a Tailscale conflict can always stop that task again.
         let why = match start_session(&tunnel, &plan).await {
             Ok(()) => tokio::select! {
+                // In this order: a core that an update ends is not one that stopped by itself
+                biased;
+                _ = update_asked(&mut held) => None,
                 why = session(&tunnel, &core, &o, &plan, &tun) => Some(why),
                 _ = os_tailscale_changes(false) => None,
                 _ = options.changed() => None,
@@ -1099,6 +1131,28 @@ const TUN_RETRY: Duration = if cfg!(all(test, target_os = "linux")) {
 } else {
     Duration::from_secs(600)
 };
+
+/// Returns once an update holds the core down.
+async fn update_asked(held: &mut watch::Receiver<Option<Instant>>) {
+    // Fails only without the sender, which the loop's tunnel holds
+    let _ = held
+        .wait_for(|until| until.is_some_and(|at| at > Instant::now()))
+        .await;
+}
+
+/// Returns once no update holds the core down: at once unless one was asked for.
+async fn update_given_up(held: &mut watch::Receiver<Option<Instant>>) {
+    loop {
+        let until = *held.borrow_and_update();
+        let Some(at) = until.filter(|at| *at > Instant::now()) else {
+            return;
+        };
+        tokio::select! {
+            _ = tokio::time::sleep_until(at.into()) => {}
+            _ = held.changed() => {}
+        }
+    }
+}
 
 /// Returns when the tun device that was given up is to be tried again (never when there is none).
 async fn tun_retry_due(tunnel: &Tunnel) {
@@ -2075,6 +2129,59 @@ mod tests {
         assert_eq!(tunnel.status().state, "off");
         assert!(!tunnel.options().enabled);
         assert!(!pid_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An update that is about to replace the core's program ends the core, and the loop does not start it again. When
+    /// Pinohub is still running after the wait, the update did not come: the core runs again.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_core_stays_down_for_an_update() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = ENV.lock().await;
+        let dir = temp("update-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        // Named as the core is, and with no `exec`: only a process of that name is ended
+        let core = dir.join("pinohub-core");
+        std::fs::write(
+            &core,
+            "#!/bin/sh\ncase \"$1\" in\n run) echo >> \"$0.starts\"; while :; do sleep 0.2; done;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PINOHUB_CORE", &core);
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let starts = || {
+            std::fs::read_to_string(dir.join("pinohub-core.starts"))
+                .map_or(0, |said| said.lines().count())
+        };
+        let started = |times: usize| async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while starts() < times {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the core did not start {times} times"));
+        };
+
+        let tunnel = Tunnel::start(|| {});
+        started(1).await;
+        tunnel.stop_for_update(Duration::from_secs(6));
+        assert!(tunnel.inner.pid.lock().unwrap().is_none());
+        // Longer than the loop waits before it starts a core that ended again
+        tokio::time::sleep(MIN_BACKOFF * 2).await;
+        assert_eq!(starts(), 1, "the core started during the update");
+        // The update did not come
+        started(2).await;
+        // (Switched off, so that this tunnel's loop goes idle and does not touch the next test's folders)
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

@@ -194,6 +194,7 @@ Pinohub（Rust。トレイに常駐する間のみ）               app/src-taur
 - **tun のアドレス**: デバイス自身は `198.19.0.1/30`（IPv6 は `fdfe:dcba:9876::1/126`）。Android の `172.19` は Docker と重なるので、PC では使いません。tun に入れるのは `100.64.0.0/10` と `fd7a:115c:a1e0::/48` のみで、インターネットの通信は OS のままです。`core/desktop-sample-tun.json` も、CI が `sing-box check` に通します。
 - **tailnet に登録する名前**: 既定は `pinohub-<PC のホスト名>`（`default_hostname`）。同じ PC で OS の Tailscale にも登録しても、別のデバイスとして出ます。
 - **配布と更新**: `.deb` と NSIS のインストーラーのみ（`release.yml` の `bundles: deb nsis`）。Linux の自己更新は、tauri-plugin-updater が `latest.json` の `linux-x86_64-deb` を見つけ、`pkexec dpkg -i` で入れ直します（beta.2 から beta.4 へ、アプリから更新でき、自動で再起動することを実機で確認）。
+- **Windows の更新とコア**: 入れ先の `pinohub-core.exe` は、動いていると上書きできない。(1) アプリは、更新の準備（`tauri-plugin-update-restart` の interrupt）でコアを終わらせ、起動し直さない（`stop_for_update`）。90 秒たっても Pinohub が動いていれば、更新は行われなかったので、起動し直す。(2) インストーラーは、書き込みの前にアプリを終わらせ、次に入れ先のコアを終わらせる（NSIS のフック）。(1) の無い版からの更新は (2) で対応する。プロセスは実行ファイルのパスで選ぶので、`%ProgramData%` の管理者用のコアは対象外で、管理者権限の確認も出ない。
 - **設定のスクリプト**: `%ProgramData%\Pinohub` は、先に誰が作っていても、所有者と権限を置き換える（利用者は読むのみ。追加ディスプレイの設定も同じ）。新しいコアは別の名前でコピーし、アプリが許可を求めたときのハッシュと比べてから置き換える。置き換えの途中で失敗したら、前のコア・`config.json`・`setup.json` に戻す。
 - **アンインストール**: NSIS のフック（`app/src-tauri/windows/hooks.nsh`）が、アンインストールのとき（更新の `/UPDATE` では動かない）、UAC の承認を得て、タスクと `%ProgramData%\Pinohub` を消します。
 - **強制終了のあと**: Windows の管理者権限のコアは残りますが、tailnet を保つのみで害は無いので、残してよいことにしています。止めるのは、アンインストールか、`Pinohub Core Stop`。
