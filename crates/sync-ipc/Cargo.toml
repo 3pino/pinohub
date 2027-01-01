@@ -7,7 +7,7 @@ license = "GPL-3.0-only"
 publish = false
 
 [dependencies]
-dev-ipc = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+dev-ipc = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 pinohub-sync-protocol = { path = "../sync-protocol" }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"

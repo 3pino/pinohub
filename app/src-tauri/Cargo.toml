@@ -26,15 +26,15 @@ tauri-plugin-opener = "2"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 
-tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-diag = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 
-tauri-plugin-theme = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-theme = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 
 [target.'cfg(any(windows, target_os = "linux"))'.dependencies]
-tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
-tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-dev = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 pinohub-sync-core = { path = "../../crates/sync-core" }
 pinohub-sync-ipc = { path = "../../crates/sync-ipc" }
 # 登録は tauri-kit の with_updater。権限が見つかるのは直接の依存だけなので、ここにも置く
@@ -66,7 +66,7 @@ tempfile = "3"
 arboard = { version = "3", features = ["wayland-data-control"] }
 
 [target.'cfg(windows)'.dev-dependencies]
-tauri-kit = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1", features = ["session-end-test"] }
+tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5", features = ["session-end-test"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
 libc = "0.2"
@@ -103,10 +103,10 @@ pinohub-sync-core = { path = "../../crates/sync-core" }
 reqwest = { version = "0.12", default-features = false, features = ["blocking", "rustls-tls", "stream", "socks"] }
 base64 = "0.22"
 jni = "0.21"
-tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
-tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-apk-updater = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
+tauri-plugin-update-restart = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 # hub の core のプロセスが直接呼ぶので、プラグインとしては登録しない
-tauri-plugin-shared-settings = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-shared-settings = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 # hub の core のプロセスから使う（Shizuku の binder はそこに来る）ので、プラグインとしては登録しない。
 # Android のライブラリを入れるために、直接の依存に置く
-tauri-plugin-shizuku = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+tauri-plugin-shizuku = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }

@@ -17,7 +17,7 @@ path = "src/main.rs"
 [dependencies]
 base64 = "0.22"
 clap = { version = "4", features = ["derive"] }
-dev-ipc = { git = "https://github.com/3pino/tauri-kit", rev = "eb7700565317bc7c50996d5a5f2c6245d6863fb1" }
+dev-ipc = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5" }
 jiff = "0.2"
 pinohub-sync-ipc = { path = "../sync-ipc" }
 serde = { version = "1", features = ["derive"] }
