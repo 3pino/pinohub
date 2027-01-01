@@ -1,6 +1,6 @@
 # 保存するファイル
 
-最終更新: v0.3.22
+最終更新: v0.3.27
 
 Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri/src/data/`、Android は `app/src-tauri/plugins/hub/android/src/main/java/dev/pinohub/hub/data/`（`DataFolder`）。
 
