@@ -24,12 +24,10 @@ use super::{cli, Picked, Place};
 use crate::device_name;
 use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
+use crate::UPDATE_GRACE;
 
 /// The event the screen hears when something of the sync changed: it reads `sync_status` again.
 pub(crate) const EVENT: &str = "pinohub://sync";
-/// How long after the screen was told that an update is about to replace Pinohub the sync goes on again, when
-/// Pinohub did not end.
-const UPDATE_GRACE: Duration = Duration::from_secs(90);
 
 /// The server as the sync reaches it: the saved address, through the tailnet core's proxy while that carries the
 /// traffic.

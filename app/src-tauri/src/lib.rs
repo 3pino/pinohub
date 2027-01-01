@@ -29,6 +29,10 @@ use tauri_kit::{
     BuilderExt,
 };
 
+/// How long after an update was about to replace Pinohub what it had stopped goes on again, when Pinohub still runs.
+#[cfg(any(windows, target_os = "linux"))]
+pub(crate) const UPDATE_GRACE: std::time::Duration = std::time::Duration::from_secs(90);
+
 /// Waits while the Windows session ends (sign-out, shutdown): no process is started then. Returns when the sign-out
 /// was cancelled, or at once when nothing ends.
 #[cfg(any(windows, target_os = "linux"))]
@@ -137,7 +141,7 @@ pub fn run() {
                         display.stop_now();
                     }
                     if let Some(tunnel) = app.try_state::<tunnel::Tunnel>() {
-                        tunnel.stop_now();
+                        tunnel.stop_for_update(UPDATE_GRACE);
                     }
                     Ok(())
                 });

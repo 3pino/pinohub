@@ -188,6 +188,9 @@ struct Inner {
     pid: Mutex<Option<u32>>,
     /// The core runs as the elevated task (Windows), not as a child.
     elevated: AtomicBool,
+    /// An update is about to replace the core's program: until then the core is not started. Pinohub that still runs
+    /// then was not replaced.
+    held: watch::Sender<Option<Instant>>,
     /// Why the tun device could not be made (the core ended at once with it): not tried again until `TUN_RETRY`
     /// has passed, the options change or the administrator rights are given.
     tun_failed: Mutex<Option<TunFailure>>,
@@ -239,6 +242,7 @@ impl Tunnel {
                 changes: watch::channel(()).0,
                 pid: Mutex::new(None),
                 elevated: AtomicBool::new(false),
+                held: watch::channel(None).0,
                 tun_failed: Mutex::new(None),
                 tun_retrying: AtomicBool::new(false),
             }),
@@ -347,7 +351,11 @@ impl Tunnel {
         }
     }
 
-    pub fn stop_for_update(&self, _grace: Duration) {
+    /// Ends the core for an update that is about to replace its program. It starts again only when Pinohub still runs
+    /// after `grace`: the update did not end it.
+    pub fn stop_for_update(&self, grace: Duration) {
+        // Before the core ends: the loop would start it again
+        self.inner.held.send_replace(Some(Instant::now() + grace));
         self.stop_now();
     }
 
@@ -898,8 +906,10 @@ async fn run(
     let mut backoff = MIN_BACKOFF;
     // Runs with the tun device that ended at once, one after another
     let mut quick_ends = 0;
+    let mut held = tunnel.inner.held.subscribe();
     loop {
         crate::session_goes_on().await;
+        update_given_up(&mut held).await;
         let o = options.borrow_and_update().clone();
         let node = o.node_name();
         let core = match (o.enabled, core_path()) {
@@ -994,6 +1004,9 @@ async fn run(
         // selecting so that a settings change or a Tailscale conflict can always stop that task again.
         let why = match start_session(&tunnel, &plan).await {
             Ok(()) => tokio::select! {
+                // In this order: a core that an update ends is not one that stopped by itself
+                biased;
+                _ = update_asked(&mut held) => None,
                 why = session(&tunnel, &core, &o, &plan, &tun) => Some(why),
                 _ = os_tailscale_changes(false) => None,
                 _ = options.changed() => None,
@@ -1103,6 +1116,28 @@ const TUN_RETRY: Duration = if cfg!(all(test, target_os = "linux")) {
 } else {
     Duration::from_secs(600)
 };
+
+/// Returns once an update holds the core down.
+async fn update_asked(held: &mut watch::Receiver<Option<Instant>>) {
+    // Fails only without the sender, which the loop's tunnel holds
+    let _ = held
+        .wait_for(|until| until.is_some_and(|at| at > Instant::now()))
+        .await;
+}
+
+/// Returns once no update holds the core down: at once unless one was asked for.
+async fn update_given_up(held: &mut watch::Receiver<Option<Instant>>) {
+    loop {
+        let until = *held.borrow_and_update();
+        let Some(at) = until.filter(|at| *at > Instant::now()) else {
+            return;
+        };
+        tokio::select! {
+            _ = tokio::time::sleep_until(at.into()) => {}
+            _ = held.changed() => {}
+        }
+    }
+}
 
 /// Returns when the tun device that was given up is to be tried again (never when there is none).
 async fn tun_retry_due(tunnel: &Tunnel) {
