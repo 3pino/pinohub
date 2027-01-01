@@ -155,11 +155,39 @@ sleep 0.5
 
 echo "== 10. the other layout"
 dbus-send --session --print-reply=literal --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.setLayout uint32:1
+dbus-send --session --print-reply=literal --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.getLayout
+dbus-send --session --print-reply=literal --dest=org.kde.keyboard /Layouts org.kde.KeyboardLayouts.getLayoutsList
+sleep 1
 d "$inside"
 d "$right"
+sleep 1
+echo "   crossed:"
+show
+d 'k 30 1' 'k 30 0'
+echo "   after a key:"
 show
 echo release >&4
 sleep 0.5
+kill "$pid"
+
+echo "== 11. over a fullscreen window"
+GDK_BACKEND=wayland /usr/bin/python3 "$(dirname "$0")/window.py" >"$state/window.log" 2>&1 &
+await 'grep -q ready "$state/window.log"'
+sleep 2
+d "$inside" 'b 272 1' 'b 272 0' 'k 30 1' 'k 30 0'
+echo "   the window got before crossing: $(grep -v ready "$state/window.log" | tr '\n' ' ')"
+start c8 right
+d "$right"
+show
+before=$(wc -l <"$state/window.log")
+d 'k 31 1' 'k 31 0' 'b 272 1' 'b 272 0'
+show
+echo "   the window got while captured: $(tail -n +$((before + 1)) "$state/window.log" | tr '\n' ' ')"
+echo release >&4
+sleep 0.5
+before=$(wc -l <"$state/window.log")
+d "$inside" 'b 272 1' 'b 272 0' 'k 32 1' 'k 32 0'
+echo "   the window got after release: $(tail -n +$((before + 1)) "$state/window.log" | tr '\n' ' ')"
 kill "$pid"
 
 echo q >&3
