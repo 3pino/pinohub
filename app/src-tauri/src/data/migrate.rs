@@ -1,8 +1,8 @@
 //! See development/data.md.
 //!
 //! `config.json` is split into new files, made first in a folder among the secrets. `app_paths::migrate` then places
-//! them together with the tailnet's state, and records it once all are in place: either all are in use, or none. The old
-//! files are not changed.
+//! them together with the tailnet's state, and records it once all are in place: either all are in use, or none. The move
+//! leaves the old files as they are; a later start removes them (`cleanup.rs`).
 
 use super::{store, Layout, Roots};
 use serde_json::{Map, Value};
@@ -11,17 +11,18 @@ use tauri_kit::app_paths::{
     self,
     fs::FileLock,
     migrate::{ActiveSide, ItemOutcome, MigrateItem},
-    AppPaths,
+    old, AppPaths,
 };
 
 /// Recorded in `local/migration-state.json` once everything is placed. Never change it.
-const SETTINGS_ID: &str = "settings";
+pub(super) const SETTINGS_ID: &str = "settings";
 const STAGING: &str = ".moving-";
 
-pub(super) fn run(roots: Roots) -> Layout {
+/// Also returns whether nothing of the old folders is left to take over.
+pub(super) fn run(roots: Roots) -> (Layout, bool) {
     let app = match unified(&roots) {
         Ok(app) => app,
-        Err(why) => return Layout::in_old(roots, why),
+        Err(why) => return (Layout::in_old(roots, why), false),
     };
     let moved = match app_paths::migrate::active_side(&app, SETTINGS_ID) {
         Ok(ActiveSide::New) => Ok(()),
@@ -38,17 +39,17 @@ pub(super) fn run(roots: Roots) -> Layout {
     };
     match moved {
         Ok(()) => {
-            take_over_tailnet(&roots, &app);
+            let taken_over = old::retired(&app) || take_over_tailnet(&roots, &app);
             let layout = Layout::in_unified(roots, app);
             store::at_start(&layout);
-            layout
+            (layout, taken_over)
         }
         Err(why) => {
             crate::diag::warn(
                 "data",
                 &format!("the old folders stay in use for this run: {why}"),
             );
-            Layout::in_old(roots, why)
+            (Layout::in_old(roots, why), false)
         }
     }
 }
@@ -106,29 +107,35 @@ fn move_in(roots: &Roots, app: &AppPaths) -> Result<(), String> {
     placed
 }
 
-/// An older version run after the move keeps the node's state in the old folder. When it changed it (it signed in
-/// again, say), that state is the newer one and is taken over. Before the core starts.
-fn take_over_tailnet(roots: &Roots, app: &AppPaths) {
+/// An older version run after the move keeps the node's state in the old folder. When it signed in there again, that
+/// state is the newer one and is taken over; one without a sign-in (as on Android) replaces nothing. Before the core
+/// starts. False: it could not be.
+fn take_over_tailnet(roots: &Roots, app: &AppPaths) -> bool {
     let tunnel = roots.config.join("tunnel");
     let old = tunnel.join("tailscale");
-    let Some(now) = tailnet_digest(&old) else {
-        return;
+    let bytes = match std::fs::read(old.join(store::TAILNET)) {
+        Ok(bytes) => bytes,
+        Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
     };
+    let now = store::digest(&bytes);
+    let signed_in = serde_json::from_slice(&bytes).is_ok_and(|state| store::holds_sign_in(&state));
     match store::seen(app, store::TAILNET) {
-        Some(before) if before == now => return,
+        Some(before) if before == now => return true,
+        Some(_) if !signed_in => return true,
         Some(_) => {
             if let Err(e) = copy_state(&tunnel, app) {
                 crate::diag::warn(
                     "data",
                     &format!("the old tailnet state is not taken over ({e})"),
                 );
-                return;
+                return false;
             }
         }
         // What was there before is not known: the state in use stays
         None => {}
     }
     store::set_seen(app, store::TAILNET, now);
+    true
 }
 
 fn tailnet_digest(dir: &Path) -> Option<String> {
