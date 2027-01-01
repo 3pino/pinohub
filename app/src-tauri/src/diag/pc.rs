@@ -1,6 +1,4 @@
-//! A PC's part of the diagnostic log: the app, the tailnet and the server as the screen has them (`context`), the
-//! extra screen (`display/diagnose.rs`), and the ends of the logs of the core, of the extra screen and of the virtual
-//! driver. When the move of the old folders failed, the logs are read where they are (`data::layout`).
+//! When the move of the old folders failed, the logs are read where they are (`data::layout`).
 
 use super::masked;
 use crate::display::{self, Display};
@@ -12,12 +10,11 @@ use tauri_plugin_diag::{diag_log, DiagConfig, ExtraLog, ReportSection};
 const OVERLAP_BYTES: usize = 4 * 1024;
 const DISPLAY_LOG_BYTES: usize = 48 * 1024;
 const EARLIER_DISPLAY_LOG_BYTES: usize = 16 * 1024;
-/// The extra screen's measurement: its summary is at the end.
+/// The summary of the measurement is at the end.
 const DISPLAY_MEASURE_BYTES: usize = 32 * 1024;
 #[cfg(windows)]
 const DRIVER_LOG_BYTES: usize = 16 * 1024;
 
-/// A log file the report takes the end of.
 struct Source {
     title: &'static str,
     path: PathBuf,
@@ -43,7 +40,6 @@ pub fn hooks(config: DiagConfig<Wry>) -> DiagConfig<Wry> {
         .clear_extra(|_| clear(&sources()))
 }
 
-/// The OS's name and version, short.
 pub fn os_version() -> String {
     #[cfg(windows)]
     {
@@ -58,7 +54,6 @@ pub fn os_version() -> String {
     os()
 }
 
-/// The OS's name and version, in one line.
 fn os() -> String {
     #[cfg(windows)]
     {
@@ -110,7 +105,7 @@ fn context(app: &AppHandle) -> String {
     )
 }
 
-/// A state as the screen has it, without the sign-in link: whoever opens it takes this device into their tailnet.
+/// Without the sign-in link: whoever opens it takes this device into their tailnet.
 fn state_text(state: Option<serde_json::Result<serde_json::Value>>) -> String {
     let mut state = match state {
         None => return "not started".into(),
@@ -125,7 +120,7 @@ fn state_text(state: Option<serde_json::Result<serde_json::Value>>) -> String {
     serde_json::to_string_pretty(&state).unwrap_or_else(|e| format!("failed: {e}"))
 }
 
-/// Pinohub Sync's folders: states and counts, without their names.
+/// Without the folders' names.
 fn sync(app: &AppHandle) -> ReportSection {
     ReportSection {
         title: "sync".into(),
@@ -133,7 +128,7 @@ fn sync(app: &AppHandle) -> ReportSection {
     }
 }
 
-/// The extra screen's state and Windows' word about the graphics. Blocks (some seconds; at most about a minute).
+/// Blocks (some seconds; at most about a minute).
 fn extra_screen(app: &AppHandle) -> ReportSection {
     let mut body = String::new();
     match app.try_state::<Display>() {
@@ -172,7 +167,7 @@ fn sources() -> Vec<Source> {
     sources
 }
 
-/// One log as the report takes it: masked, and cut to its size by the plugin.
+/// The plugin cuts it to `bytes`.
 fn inline(title: &str, text: &str, bytes: usize, mask: &dyn Fn(&str) -> String) -> ExtraLog {
     ExtraLog::Inline {
         title: title.into(),
@@ -181,7 +176,7 @@ fn inline(title: &str, text: &str, bytes: usize, mask: &dyn Fn(&str) -> String) 
     }
 }
 
-/// The end of a log, with a little more than its share, from a whole line (empty when there is no file).
+/// From a whole line; empty when there is no file.
 fn tail(source: &Source) -> String {
     match diag_log::store::read_file_tail(&source.path, source.bytes + OVERLAP_BYTES) {
         // A file emptied under a program that writes it on starts with NULs
@@ -190,7 +185,6 @@ fn tail(source: &Source) -> String {
     }
 }
 
-/// The ends of the logs; one that is not there or empty is left out.
 fn extra_logs(sources: &[Source], mask: &dyn Fn(&str) -> String) -> Vec<ExtraLog> {
     #[cfg_attr(not(windows), allow(unused_mut))]
     let mut logs: Vec<ExtraLog> = sources
@@ -212,8 +206,8 @@ fn extra_logs(sources: &[Source], mask: &dyn Fn(&str) -> String) -> Vec<ExtraLog
     logs
 }
 
-/// The delete button: the earlier runs' files are removed, the ones in use emptied. What only an administrator can
-/// write (the elevated core's, the virtual driver's) stays.
+/// Earlier runs' files are removed, the ones in use emptied. What only an administrator can write (the elevated
+/// core's, the virtual driver's) stays.
 fn clear(sources: &[Source]) {
     for source in sources {
         if is_earlier(&source.path) {
@@ -239,7 +233,6 @@ mod tests {
     use crate::diag::mask::mask;
     use tauri_plugin_diag::{ReportInput, ReportMeta};
 
-    /// What the hooks mask with, for a run that has used `secrets`.
     fn hiding(secrets: &[String]) -> impl Fn(&str) -> String + '_ {
         move |text| mask(text, secrets, &[])
     }
@@ -263,7 +256,6 @@ mod tests {
     fn no_secret_of_the_core_reaches_the_report() {
         let dir = temp("secrets");
         let path = dir.join("core.log");
-        // An auth key of another control server (no known format), the API's secret, keys and links
         std::fs::write(
             &path,
             "INFO start with 7f3a9c0d11e2b4aa5566 and api 9d8e7f6a5b4c3d2e\n\

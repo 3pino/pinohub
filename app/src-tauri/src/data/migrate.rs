@@ -1,4 +1,4 @@
-//! The one-time copy of the old folders' data into the unified folder (development/data.md).
+//! See development/data.md.
 //!
 //! `config.json` is split into new files, made first in a folder among the secrets. `app_paths::migrate` then places
 //! them together with the tailnet's state, and records it once all are in place: either all are in use, or none. The old
@@ -16,10 +16,8 @@ use tauri_kit::app_paths::{
 
 /// Recorded in `local/migration-state.json` once everything is placed. Never change it.
 const SETTINGS_ID: &str = "settings";
-/// The start of the name of the folder, among the secrets, where the files wait to be placed.
 const STAGING: &str = ".moving-";
 
-/// Moves when that was not done, and says which folders to use.
 pub(super) fn run(roots: Roots) -> Layout {
     let app = match unified(&roots) {
         Ok(app) => app,
@@ -55,7 +53,7 @@ pub(super) fn run(roots: Roots) -> Layout {
     }
 }
 
-/// The folders in use as they are (nothing is written).
+/// Writes nothing.
 pub(super) fn look(roots: Roots) -> Layout {
     let app = match unified(&roots) {
         Ok(app) => app,
@@ -133,7 +131,6 @@ fn take_over_tailnet(roots: &Roots, app: &AppPaths) {
     store::set_seen(app, store::TAILNET, now);
 }
 
-/// The digest of the node's state file in `dir`; `None` when there is none.
 fn tailnet_digest(dir: &Path) -> Option<String> {
     let bytes = std::fs::read(dir.join("tailscaled.state")).ok()?;
     Some(store::digest(&bytes))
@@ -178,15 +175,15 @@ fn remove_staging(secrets: &Path) {
     }
 }
 
-/// Makes the files to place, in the order they are placed. The settings come last: the other apps read the unified
-/// settings as soon as they are there.
+/// In the order they are placed. The settings come last: the other apps read the unified settings as soon as they are
+/// there.
 fn stage(
     old: Option<&Map<String, Value>>,
     tailscale: &Path,
     app: &AppPaths,
     staging: &Path,
 ) -> Result<Vec<MigrateItem>, String> {
-    // The file to copy from. Without a body it is not made: nothing is placed, and a file there already stays.
+    // Without a body the file is not made: nothing is placed, and a file there already stays.
     let made = |name: &str, body: Option<Vec<u8>>| -> Result<PathBuf, String> {
         let path = staging.join(name);
         if let Some(body) = body {
@@ -237,8 +234,7 @@ fn stage(
     Ok(items)
 }
 
-/// The files of the old tailnet state, relative to it, those in its folders included. Its logs are left out: they are
-/// made again.
+/// Relative to `dir`. The logs are left out: they are made again.
 fn files_under(dir: &Path) -> Result<Vec<PathBuf>, String> {
     reachable(dir)?;
     let mut found = Vec::new();

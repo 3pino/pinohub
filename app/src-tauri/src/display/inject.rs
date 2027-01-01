@@ -1,13 +1,8 @@
-//! The touches of the device, as the input of the PC (Windows). The program of a higher privilege (an
-//! administrator's window) does not take either way: Windows keeps input from a lower one out.
+//! A program of a higher privilege (an administrator's window) takes no injected input: Windows keeps input from a
+//! lower one out.
 //!
-//! - touch (`InjectTouchInput`): the PC gets them as the touches of a touch screen
-//! - pen (`InjectSyntheticPointerInput`, beside the touch): the device's pen as a pen, with its pressure and tilt. A
-//!   contact that Windows refuses as a pen goes on as a finger
-//! - the mouse (`SendInput`): when the touch cannot be injected, the touches are the mouse (`touch::Gestures`)
-//!
-//! The two ways of Windows count a position from different corners: touch injection takes the pixel of the desktop
-//! (negative left of or above the main monitor), pen injection counts from the desktop's top left corner. A pen
+//! Touch injection and pen injection count a position from different corners: touch injection takes the pixel of the
+//! desktop (negative left of or above the main monitor), pen injection counts from the desktop's top left corner. A pen
 //! given the desktop's pixel goes nowhere when a monitor is left of or above the main one (Windows says it is done).
 
 /// Where a place on the monitor (0..=65535 on each side) is on the desktop in pixels, as touch injection wants it.
@@ -104,12 +99,11 @@ mod platform {
         TOUCH_MASK_ORIENTATION,
     };
 
-    /// A test makes Windows refuse the pen.
     #[cfg(test)]
     pub static REFUSE_PEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
-    /// The touches of the device, injected the way a touch screen's are, or (when Windows does not take that) as
-    /// the mouse. The monitor turns with the device while the touches go on.
+    /// The touches are the mouse when Windows does not take the injection. The monitor turns with the device while the
+    /// touches go on.
     pub struct Input {
         how: How,
     }
@@ -157,7 +151,7 @@ mod platform {
             }
         }
 
-        /// Whether the pen is a pen on this PC (else the device is to send it as a finger).
+        /// False: the device is to send the pen as a finger.
         pub fn takes_pen(&self) -> bool {
             matches!(&self.how, How::Touch(screen) if screen.takes_pen)
         }
@@ -169,7 +163,7 @@ mod platform {
             }
         }
 
-        /// How long the pen's samples waited since the last call, for the log.
+        /// Since the last call.
         pub fn pen_delay(&self) -> PenDelay {
             match &self.how {
                 How::Touch(screen) => screen
@@ -182,7 +176,6 @@ mod platform {
             }
         }
 
-        /// The monitor is another size now (the device turned): the touches are put on it from now on.
         pub fn follow(&self, monitor: &Monitor) {
             match &self.how {
                 How::Touch(screen) => screen.send(Message::Follow(rect(monitor))),
@@ -210,14 +203,13 @@ mod platform {
         }
     }
 
-    /// How often a finger that is down is told again (Windows ends one that is silent for about a second).
+    /// Windows ends a finger that is silent for about a second.
     const KEEP_ALIVE: Duration = Duration::from_millis(100);
     /// Windows gives a window the finger that came down only with a frame after it, and not with one that follows
     /// within 6 ms (measured; 8 ms is enough). So the finger is told again this long after it came down, or a
     /// finger that does not move would not be there until the next `KEEP_ALIVE` or its lifting. Twice, for a wait
     /// that ends early.
     const AFTER_DOWN: [Duration; 2] = [Duration::from_millis(10), Duration::from_millis(20)];
-    /// How many fingers Windows is asked to take at once.
     const MAX_CONTACTS: u32 = 10;
     /// Tries for a frame that came less than 0.1 ms after the one before (Windows says it is not ready), 1 ms apart.
     const NOT_READY_TRIES: u32 = 20;
@@ -236,7 +228,7 @@ mod platform {
         Release,
     }
 
-    /// Windows' touch and pen injection, on a thread of its own: the fingers and the pen are kept alive from there,
+    /// On a thread of its own: the fingers and the pen are kept alive from there,
     /// what is set up for injection (the thread's DPI, the injection itself) is in one place, and what the device
     /// says stays in order (a finger it cancels is gone before the pen comes down). Ends when this is dropped.
     struct TouchScreen {
@@ -245,7 +237,6 @@ mod platform {
         queued: Arc<Queued>,
     }
 
-    /// The pen's samples on their way to the thread, for the log (`delay`).
     #[derive(Default)]
     struct Queued {
         /// Sent and not yet given to Windows.
@@ -318,7 +309,6 @@ mod platform {
         let mut failures = 0u32;
         // When the fingers are to be told again because one came down
         let mut again: Vec<Instant> = Vec::new();
-        // When the fingers and the pen are to be told again because they are silent
         let mut fingers_due = Instant::now() + KEEP_ALIVE;
         let mut pen_due = fingers_due;
         loop {
@@ -482,7 +472,6 @@ mod platform {
         }
     }
 
-    /// The pen of the injection thread: what the device says of it, and Windows' device for it.
     #[derive(Default)]
     struct Stylus {
         functions: Option<PenFunctions>,
@@ -491,7 +480,6 @@ mod platform {
         /// Windows refused the pen: it is a finger until its next contact, which tries the pen again.
         refused: bool,
         refusals: u32,
-        /// Contacts that went on as a finger.
         as_finger: u32,
         /// A contact was taken by Windows as a pen's.
         contacted: bool,
@@ -519,7 +507,7 @@ mod platform {
             }
         }
 
-        /// The frames to Windows, in order. A contact that Windows refuses goes on as a finger.
+        /// A contact that Windows refuses goes on as a finger: those touches are returned.
         fn tell(&mut self, frames: &[PenFrame], monitor: (i32, i32, i32, i32)) -> Vec<Touch> {
             let mut touches = Vec::new();
             for frame in frames {
@@ -578,7 +566,6 @@ mod platform {
             }
         }
 
-        /// Writes down the program a contact is on, when it is another one than before.
         fn note_program(&mut self, frame: &PenFrame, monitor: (i32, i32, i32, i32)) {
             if self.programs_logged >= PROGRAMS_LOGGED {
                 return;
@@ -608,7 +595,7 @@ mod platform {
         }
     }
 
-    /// The file name of the program whose window is at (`x`, `y`) of the desktop.
+    /// The file name only.
     fn program_at(x: i32, y: i32) -> Option<String> {
         // SAFETY: the calls take values and the out pointers given; the handle is closed; the buffer is as large as it
         // is said to be
@@ -733,7 +720,7 @@ mod platform {
         }
     }
 
-    /// One frame: every finger that is down. The error is Windows' own.
+    /// A frame has every finger that is down. The error is Windows' error code.
     fn inject(frame: &[Contact], monitor: (i32, i32, i32, i32)) -> Result<(), u32> {
         if frame.is_empty() {
             return Ok(());
@@ -841,15 +828,12 @@ mod tests {
         assert_eq!(monitor_pixel(0, 0, monitor), (1920, 0));
         assert_eq!(monitor_pixel(65535, 65535, monitor), (2719, 1279));
         assert_eq!(monitor_pixel(32768, 32768, monitor), (2320, 640));
-        // On the left of the main one the origin is negative
         assert_eq!(monitor_pixel(65535, 0, (-800, 0, 800, 1280)), (-1, 0));
-        // A monitor of no size is its first pixel
         assert_eq!(monitor_pixel(65535, 65535, (5, 6, 0, 0)), (5, 6));
     }
 
     #[test]
     fn the_pen_counts_from_the_top_left_corner_of_the_desktop() {
-        // The extra monitor right of the main one: the desktop starts at 0,0, as the pixels do
         assert_eq!(pen_pixel(0, 0, (1920, 0, 800, 1280), (0, 0)), (1920, 0));
         // Left of it: the desktop starts at the extra monitor's own corner
         assert_eq!(pen_pixel(0, 0, (-800, 0, 800, 1280), (-800, 0)), (0, 0));

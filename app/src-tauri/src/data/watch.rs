@@ -7,13 +7,12 @@ use std::sync::Mutex;
 use tauri::{AppHandle, Emitter, Manager};
 use tauri_kit::config_watch::{ConfigWatcher, DEFAULT_DEBOUNCE};
 
-/// The event the screen hears after settings.jsonc changed. Its payload is what is wrong with the file, or null.
+/// The payload is what is wrong with the file, or null.
 const SETTINGS_EVENT: &str = "pinohub://settings";
 
 /// Keeps the watch for as long as pinohub runs.
 struct Watch(#[allow(dead_code)] Mutex<ConfigWatcher>);
 
-/// Starts watching, with the unified folder.
 pub(crate) fn start(app: &AppHandle, layout: &Layout) {
     let Some(paths) = layout.unified() else {
         return;
@@ -35,7 +34,7 @@ pub(crate) fn start(app: &AppHandle, layout: &Layout) {
     }
 }
 
-/// Gives the parts that keep a value the file's ones. Also after pinohub's own writes: nothing changes then.
+/// Also runs after pinohub's own writes: nothing changes then.
 fn apply(app: &AppHandle, layout: &Layout) {
     let problem = store::settings_changed_in(layout);
     if let Some(tunnel) = app.try_state::<Tunnel>() {
@@ -47,7 +46,6 @@ fn apply(app: &AppHandle, layout: &Layout) {
     let _ = app.emit(SETTINGS_EVENT, problem);
 }
 
-/// What is wrong with settings.jsonc, for the screen.
 #[tauri::command]
 pub fn settings_error() -> Option<String> {
     store::settings_problem_in(&super::layout()?)

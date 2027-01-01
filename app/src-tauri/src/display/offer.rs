@@ -1,14 +1,6 @@
-//! Asking whether a device that was just joined is to be the extra screen. When a device with USB debugging is
-//! joined to this PC (it has an ADB interface: [`super::usb`]):
-//!
-//! - this PC shows a toast ([`super::toast`]; a notification on Linux); a click opens the dialog
-//!   ([`super::request_dialog`])
-//! - the device gets a notification: this PC makes its control port ([`super::control`]) reachable on the device with
-//!   `adb reverse` and tells Pinohub there with `adb shell am broadcast`; Pinohub posts the notification, and the
-//!   dialog of the device asks this PC over that port
-//!
-//! A device that was joined before Pinohub began here gets the port too, without a notification (and without the
-//! toast): the dialog of the device needs the line.
+//! When a device with USB debugging is joined (it has an ADB interface: [`super::usb`]), this PC and the device each
+//! show a notification. A device that was joined before Pinohub began here gets the control port
+//! ([`super::control`]) too, without a notification: the dialog of the device needs the line.
 //!
 //! The toast goes when the cable is taken out, or when a use starts. The device's notification goes with the line
 //! to this PC (the device sees it end).
@@ -23,13 +15,11 @@ use super::{tools, usb, Display};
 use std::time::{Duration, Instant};
 use tauri::{AppHandle, Manager};
 
-/// How often the interfaces are looked at.
 const LOOK: Duration = Duration::from_millis(1500);
 
 /// How long the device may take to be ready (adb sees it a moment after the OS does; it may ask to allow this PC).
 const DEVICE_READY: Duration = Duration::from_secs(25);
 
-/// Watches for devices joined and taken out.
 pub fn watch(app: AppHandle, control_port: Option<u16>) {
     let _ = std::thread::Builder::new()
         .name("pinohub-usb-watch".into())
@@ -70,7 +60,7 @@ fn gone() {
     answered();
 }
 
-/// The question is answered (or there is nothing to ask of): what asked goes.
+/// Also when there is nothing to ask of.
 pub fn answered() {
     question::hide();
 }
@@ -86,7 +76,7 @@ fn tell_in_background(control_port: Option<u16>, notify: bool, take_adb: bool) {
         });
 }
 
-/// Makes the control port reachable on the device and tells Pinohub there. Blocks.
+/// Blocks.
 fn tell_device(port: u16, notify: bool, take_adb: bool) -> Result<(), String> {
     let exe = if take_adb {
         tauri::async_runtime::block_on(tools::ensure_adb(|_| {}))?

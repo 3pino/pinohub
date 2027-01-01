@@ -1,5 +1,4 @@
-//! The picture of the virtual monitor, as H.264 on ffmpeg's standard output: ffmpeg's `ddagrab` (Desktop
-//! Duplication) takes the picture on the GPU, and the encoder is the GPU's own when there is one (development/display.md).
+//! See development/display.md.
 //!
 //! Only a picture that changed is taken and sent (`dup_frames=0`, `-fps_mode passthrough`): a screen that does not
 //! move costs the PC nothing. No more are taken than the screen can show (`cap`). The cost of one picture is the copy from the GPU to the CPU and the change of its
@@ -75,7 +74,7 @@ pub struct Settings {
     pub output_index: usize,
     pub width: u32,
     pub height: u32,
-    /// Pictures per second, at most (the user's choice).
+    /// At most.
     pub fps: u32,
     /// How often ffmpeg looks for a new picture; `fps` except in the measurement.
     pub capture_fps: u32,
@@ -101,7 +100,6 @@ fn cap(settings: &Settings) -> String {
     )
 }
 
-/// The arguments of ffmpeg that capture the monitor and encode it to stdout.
 pub fn capture_args(encoder: Encoder, settings: &Settings) -> Vec<String> {
     // The encoder gives each picture its share of the bitrate at the rate it is told, which is the rate of looking:
     // where pictures come less often than that, each gets as much more
@@ -245,7 +243,6 @@ fn qsv_options() -> Vec<String> {
     ])
 }
 
-/// The arguments that try to encode a few pictures with [encoder]: whether this PC has it.
 pub fn probe_args(encoder: Encoder) -> Vec<String> {
     let mut args = strings(&["-hide_banner", "-loglevel", "error", "-nostdin"]);
     let picture = "color=c=black:s=640x360:r=30";
@@ -293,12 +290,11 @@ fn strings(items: &[&str]) -> Vec<String> {
 /// driver was reset).
 const PROBE_LIMIT: Duration = Duration::from_secs(20);
 
-/// A probe did not end within [PROBE_LIMIT].
 #[derive(Debug, PartialEq, Eq)]
 pub struct NotAnswering;
 
-/// The first encoder of [ORDER] that this PC's ffmpeg can run. A probe that does not end is not a no: the graphics
-/// do not answer, and what comes after it (the monitor, the capture) would wait for them as well.
+/// A probe that does not end is not a no: the graphics do not answer, and what comes after it (the monitor, the
+/// capture) would wait for them as well.
 pub fn pick(ffmpeg: &Path) -> Result<Encoder, NotAnswering> {
     for encoder in ORDER {
         if encoder == Encoder::X264 {
@@ -345,7 +341,7 @@ fn works(ffmpeg: &Path, encoder: Encoder) -> Probe {
     }
 }
 
-/// Whether the child ended well; none when it is still going after `limit`.
+/// None: it is still going after `limit`.
 fn finished_within(child: &mut Child, limit: Duration) -> Option<bool> {
     let start = Instant::now();
     loop {
@@ -366,7 +362,6 @@ mod tests {
     use super::*;
     use std::process::Command;
 
-    /// A command that ends at once, and one that goes on for seconds.
     fn quick() -> Command {
         #[cfg(windows)]
         let mut command = Command::new("cmd");
@@ -443,7 +438,6 @@ mod tests {
         assert_eq!(bitrate(120, 60), "81920k");
         // The pictures come twice as often too: the number is the same
         assert_eq!(bitrate(120, 120), "40960k");
-        // A rate below the monitor's (the user chose 30) stays as it is
         assert_eq!(bitrate(30, 60), "40960k");
     }
 
@@ -492,7 +486,6 @@ mod tests {
             gpu[filter + 1],
             r"movie=filename=ddagrab=output_idx=2\\:framerate=60\\:draw_mouse=true\\:dup_frames=0\,select=\\\'isnan(prev_selected_t)+gte(t-prev_selected_t\,0.01250)\\\'\,hwdownload\,format=bgra:f=lavfi,setparams=range=tv,hwupload=extra_hw_frames=32[picture]"
         );
-        // The same from the picture to the encoder as with the capture as the input
         let input = capture_args(Encoder::QsvInput, &settings());
         assert_eq!(
             gpu[at(&gpu, "-c:v").unwrap()..],
@@ -504,17 +497,14 @@ mod tests {
     fn qsv_changes_the_colors_on_the_gpu_when_it_can() {
         let at = |args: &[String], what: &str| args.iter().position(|a| a == what);
         let gpu = capture_args(Encoder::QsvInput, &settings());
-        // The device and the graph with `hwupload` are before the codec, and the graph is not the input's
         assert!(at(&gpu, "-init_hw_device").unwrap() < at(&gpu, "-i").unwrap());
         assert!(at(&gpu, "-filter_complex").is_none());
         let filter = at(&gpu, "-vf").unwrap();
         assert!(filter > at(&gpu, "-i").unwrap());
-        // The range is said (the stream is for the limited range) before the picture goes up
         assert!(gpu[filter + 1].starts_with("setparams=range=tv,hwupload"));
         assert!(!gpu[filter + 1].contains("vpp_qsv"));
         assert!(filter < at(&gpu, "-c:v").unwrap());
         assert!(at(&gpu, "-pix_fmt").is_none());
-        // Without it the CPU changes the colors
         let cpu = capture_args(Encoder::Qsv, &settings());
         assert!(at(&cpu, "-init_hw_device").is_none());
         assert!(at(&cpu, "-vf").is_none());
@@ -545,14 +535,12 @@ mod tests {
             monitor_hz: 120,
             ..settings()
         };
-        // The one inside the graph has the same source, escaped
         for encoder in ORDER.into_iter().filter(|e| *e != Encoder::QsvGpu) {
             let args = capture_args(encoder, &faster_screen);
             let source = args.iter().find(|a| a.starts_with("ddagrab=")).unwrap();
             // Three quarters of a period of the screen, so that all of its own pictures pass
             let cap = "select='isnan(prev_selected_t)+gte(t-prev_selected_t,0.00625)'";
             let at = source.find(cap).unwrap();
-            // Before the copy to the CPU
             assert!(source.find("hwdownload").is_none_or(|copy| copy > at));
         }
     }

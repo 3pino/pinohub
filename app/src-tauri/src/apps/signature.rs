@@ -11,7 +11,6 @@ fn text(b64: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not text".to_string())
 }
 
-/// Ok when `sig_b64` is a valid signature of `data` made with the key `pubkey_b64`.
 pub fn verify(pubkey_b64: &str, sig_b64: &str, data: &[u8]) -> Result<(), String> {
     let key = PublicKey::decode(&text(pubkey_b64)?).map_err(|e| format!("public key: {e}"))?;
     let sig = Signature::decode(&text(sig_b64)?).map_err(|e| format!("signature: {e}"))?;

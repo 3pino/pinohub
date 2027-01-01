@@ -1,6 +1,3 @@
-//! The pen of the device as a pen of the PC: what is to be injected for what the device says. Nothing here is of one
-//! OS; the injection is (`inject`).
-//!
 //! What a pen may do is in this order: out of range, near (hover), on the screen (contact), near again, out of range.
 //! The frames keep to it whatever the device says, and say it again for a pen that is silent (`keep_alive`): Windows
 //! ends one itself after about half a second, on the screen or near it.
@@ -12,13 +9,11 @@ pub enum PenPhase {
     /// Near the screen (it comes into range with this too).
     Hover,
     Down,
-    /// Still on the screen.
     Update,
     /// Lifted, and still near.
     Up,
     /// The contact ended without being one; the pen is out of range after it.
     Cancel,
-    /// Out of range.
     Leave,
 }
 
@@ -90,7 +85,7 @@ impl PenFrame {
     }
 }
 
-/// What the pen did since the PC was given it, for the log: whether the device gives the pressure and the tilt at all.
+/// For the log: whether the device gives the pressure and the tilt at all.
 #[derive(Debug, Default)]
 struct Used {
     samples: u64,
@@ -111,7 +106,7 @@ pub struct PenState {
 }
 
 impl PenState {
-    /// The frames for a sample of the pen, in order (none when it says nothing).
+    /// The frames are in order.
     pub fn handle(&mut self, pen: Pen) -> Vec<PenFrame> {
         match pen.action {
             // A move of a pen that is not on the screen: what was lifted by `release` goes on until the next down
@@ -189,12 +184,10 @@ impl PenState {
         vec![held.then(phase)]
     }
 
-    /// Whether there is a pen to keep alive.
     pub fn in_range(&self) -> bool {
         self.held.is_some()
     }
 
-    /// The frame that tells the pen again as it is.
     pub fn keep_alive(&self) -> Option<PenFrame> {
         self.held.map(|held| PenFrame {
             phase: if self.touching {
@@ -216,7 +209,6 @@ impl PenState {
         used.button |= pen.barrel || pen.barrel2;
     }
 
-    /// A line of what the pen did (none when there was no pen).
     pub fn summary(&self) -> Option<String> {
         let used = &self.used;
         (used.samples > 0).then(|| {
@@ -261,7 +253,6 @@ mod tests {
         }
     }
 
-    /// The phases with their places and pressures.
     fn told(frames: Vec<PenFrame>) -> Vec<(PenPhase, u16, u16)> {
         frames.iter().map(|f| (f.phase, f.x, f.pressure)).collect()
     }
@@ -282,7 +273,6 @@ mod tests {
             told(state.handle(pen(PenAction::Move, 3, 200))),
             vec![(PenPhase::Update, 3, 200)]
         );
-        // Lifted where it was last told to be, and still near
         assert_eq!(
             told(state.handle(pen(PenAction::Up, 9, 0))),
             vec![(PenPhase::Up, 3, 0)]
@@ -318,7 +308,6 @@ mod tests {
             vec![(PenPhase::Leave, 1, 0), (PenPhase::Hover, 2, 0)]
         );
         state.handle(eraser(PenAction::Down, 3, 50));
-        // In the middle of a contact too
         assert_eq!(
             told(state.handle(pen(PenAction::Move, 4, 60))),
             vec![
@@ -332,12 +321,10 @@ mod tests {
     #[test]
     fn what_is_out_of_order_is_put_in_order() {
         let mut state = PenState::default();
-        // Nothing is on the screen
         assert!(state.handle(pen(PenAction::Move, 1, 9)).is_empty());
         assert!(state.handle(pen(PenAction::Up, 1, 0)).is_empty());
         assert!(state.handle(pen(PenAction::Cancel, 1, 0)).is_empty());
         assert!(state.handle(pen(PenAction::Leave, 1, 0)).is_empty());
-        // A down without a hover, a second down, and a hover without an up
         assert_eq!(
             told(state.handle(pen(PenAction::Down, 2, 10))),
             vec![(PenPhase::Down, 2, 10)]
@@ -350,7 +337,6 @@ mod tests {
             told(state.handle(pen(PenAction::Hover, 4, 0))),
             vec![(PenPhase::Up, 3, 0), (PenPhase::Hover, 4, 0)]
         );
-        // It leaves from the screen
         state.handle(pen(PenAction::Down, 5, 12));
         assert_eq!(
             told(state.handle(pen(PenAction::Leave, 5, 0))),
@@ -366,7 +352,6 @@ mod tests {
             told(state.handle(pen(PenAction::Cancel, 9, 0))),
             vec![(PenPhase::Cancel, 2, 0)]
         );
-        // The stroke goes on on the device: nothing of it is the PC's
         assert!(state.handle(pen(PenAction::Move, 3, 10)).is_empty());
         state.handle(pen(PenAction::Hover, 4, 0));
         assert_eq!(told(state.release()), vec![(PenPhase::Leave, 4, 0)]);
@@ -383,13 +368,11 @@ mod tests {
                 .map(|t| (t.action, t.pointer, t.x))
                 .collect()
         };
-        // Near: nothing
         assert!(finger(state.handle(pen(PenAction::Hover, 1, 0))).is_empty());
         assert_eq!(
             finger(state.handle(pen(PenAction::Down, 2, 100))),
             vec![(TouchAction::Down, 9, 2)]
         );
-        // A move is told as a down too: a finger that is not down yet comes down with it
         assert_eq!(
             finger(state.handle(pen(PenAction::Move, 3, 100))),
             vec![(TouchAction::Down, 9, 3)]

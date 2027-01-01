@@ -1,20 +1,5 @@
-//! One use of the extra screen, from the start to the end. The steps:
-//!
-//! 1. adb (taken when it is not there), the device on USB, the size of its screen
-//! 2. what the OS needs for the screen (`host`: programs, the driver) and the virtual monitor of that size
-//! 3. a port on this PC that the device reaches through `adb reverse`, and its screen, started with `am start`;
-//!    the monitor has the shape the screen says it is held in
-//! 4. the monitor's picture goes to the device (`host::Capture`), the touches and the pen come back as input
-//!    (`host::Input`)
-//!
-//! When the user asks for a diagnosis, the measurement of the delay (Windows) takes the place of step 4 for its time.
-//!
-//! When the device turns, it says so: the monitor takes the other shape and the capture starts again.
-//! When another app comes in front on the device, it says so: the capture stops, the monitor and the connection
-//! stay, and the capture starts again when the screen is shown.
-//!
-//! Whatever was set up is undone when it ends, however it ends, even when the future is dropped to stop it (`Undo`,
-//! and the capture's own drop).
+//! Whatever a use sets up is undone when it ends, however it ends, even when the future is dropped to stop it
+//! (`Undo`, and the capture's own drop).
 
 use super::adb::{Adb, Device};
 use super::delay::{self, PenDelay, PictureDelay};
@@ -32,13 +17,13 @@ use tokio::net::TcpListener;
 
 pub type Report = Arc<dyn Fn(Update) + Send + Sync>;
 
-/// How many times in a row the capture is made again when it ends after it had started.
+/// In a row (`STEADY`).
 const RECOVERIES: u32 = 3;
 
 /// A capture that ran this long was well: what ends the next one is the first of a row again.
 const STEADY: Duration = Duration::from_secs(30);
 
-/// How the use ended, when it did not fail: the device went away (the cable, or its screen was closed).
+/// The cable was taken out, or the device closed its screen.
 pub struct DeviceLeft;
 
 struct Undo {
@@ -50,7 +35,7 @@ struct Undo {
 /// away by the end of the one before.
 static UNDOING: AtomicUsize = AtomicUsize::new(0);
 
-/// Blocks until what the uses before set up is undone (at most a while: the undoing is limited too).
+/// Blocks, at most a while: the undoing is limited too.
 fn wait_until_undone() {
     let until = Instant::now() + Duration::from_secs(20);
     while UNDOING.load(Ordering::SeqCst) > 0 && Instant::now() < until {
@@ -97,7 +82,7 @@ impl Drop for AbortOnDrop {
     }
 }
 
-/// The writing half of the connection to the device. The ping and the picture take turns to write.
+/// The ping and the picture take turns to write.
 ///
 /// A device that stops reading (it hangs, or its screen went away without the connection ending) leaves a write
 /// waiting for good: the use's loop would wait with it, and the check for silence would not come. A write that has
@@ -143,11 +128,9 @@ pub(super) async fn blocking<T: Send + 'static>(
         .map_err(|e| e.to_string())
 }
 
-/// What the measurement of the delay is given by the use (`host::Host::measure`).
 #[cfg_attr(not(windows), allow(dead_code))]
 pub(super) struct Measure<'a> {
     pub fps: u32,
-    /// The monitor's mode as the use has it (60 Hz, the way up the device is held).
     pub mode: vdd::Mode,
     pub writer: &'a Writer,
     pub sayings: &'a mut tokio::sync::mpsc::UnboundedReceiver<Said>,
@@ -156,9 +139,7 @@ pub(super) struct Measure<'a> {
     pub epoch: Instant,
     /// When the device was last heard, in milliseconds after `epoch`.
     pub heard: &'a AtomicU64,
-    /// The task that reads from the device.
     pub reading: tokio::task::AbortHandle,
-    /// The user stopped it.
     pub cancel: &'a AtomicBool,
 }
 
@@ -174,13 +155,11 @@ pub(super) struct Measured {
 const RESTART_EMPTY_AFTER: Duration = Duration::from_secs(4);
 /// A device that stays `offline` (adb has it, the device does not answer) gets the same, after this long.
 const RESTART_OFFLINE_AFTER: Duration = Duration::from_secs(10);
-/// How long it is waited for a device that is not listed at all, after the restart.
+/// After the restart.
 const WAIT_NOT_LISTED: Duration = Duration::from_secs(15);
-/// How long for one that is listed and not ready (`offline`, `authorizing`).
+/// Listed and not ready (`offline`, `authorizing`).
 const WAIT_NOT_READY: Duration = Duration::from_secs(25);
-/// How long for the user to allow USB debugging on the device.
 const WAIT_ALLOW: Duration = Duration::from_secs(40);
-/// How long adb may fail to answer before it is given up.
 const GIVE_UP_ADB: Duration = Duration::from_secs(60);
 
 #[derive(Debug, PartialEq, Eq)]
@@ -191,7 +170,7 @@ enum Next {
     GiveUp,
 }
 
-/// What to do about the devices that adb lists now, `waited` after the start.
+/// `waited`: since the start.
 fn next_step(devices: &[Device], waited: Duration, restarted: bool) -> Next {
     if let Some(ready) = devices.iter().find(|d| d.state == "device") {
         return Next::Use(ready.clone());
@@ -223,8 +202,6 @@ fn next_step(devices: &[Device], waited: Duration, restarted: bool) -> Next {
     }
 }
 
-/// The device to use: the one on USB that has allowed this PC. It waits for the allowance and for a device that
-/// is not ready yet, and starts adb's server again once when it lists no device.
 async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
     let start = Instant::now();
     // What the waits count from: the start, and again when adb's server was ended
@@ -280,7 +257,6 @@ async fn pick_device(adb: &Adb, report: &Report) -> Result<Device, String> {
     .to_string())
 }
 
-/// One use. `asking`: the user's asking for a diagnosis while it goes.
 pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, String> {
     let adb = |progress: Box<dyn Fn(u8) + Send + Sync>| async move {
         Ok(Adb::new(&tools::ensure_adb(progress).await?))
@@ -288,7 +264,7 @@ pub async fn run(report: Report, asking: Arc<Asking>) -> Result<DeviceLeft, Stri
     run_with(report, asking, adb).await
 }
 
-/// [run], with the adb that `make_adb` gives (told how far the download has come).
+/// `make_adb` is told how far the download has come.
 pub(super) async fn run_with<F, Fut>(
     report: Report,
     asking: Arc<Asking>,
@@ -298,7 +274,6 @@ where
     F: FnOnce(Box<dyn Fn(u8) + Send + Sync>) -> Fut,
     Fut: std::future::Future<Output = Result<Adb, String>>,
 {
-    // The desktop is watched from the start to a minute after the end (`desktop.rs`)
     let _watch = super::desktop::hold();
     super::desktop::step("preparing");
     let step = |text: &str| report(Update::Step(text.to_string()));
@@ -422,7 +397,6 @@ where
     let epoch = Instant::now();
     let heard = Arc::new(AtomicU64::new(0));
     progress(92);
-    // The monitor has the shape the device is held in now
     let mut mode = vdd::shaped(base, landscape);
     super::log::line(&format!(
         "hello: landscape={landscape}, monitor {}x{}",
@@ -790,7 +764,6 @@ where
     Ok(DeviceLeft)
 }
 
-/// What the device says that the loop of the use, or the measurement, acts on.
 pub(super) enum Said {
     Turned(bool),
     Visible(bool),
@@ -816,7 +789,6 @@ impl Drop for Still {
     }
 }
 
-/// What follows the pictures that are sent.
 struct Sent {
     settle: Still,
     flush: Flush,
@@ -831,7 +803,6 @@ impl Sent {
         self.delay.restart(Instant::now());
     }
 
-    /// The line of the log for the time since the last one, when the pen was used in it.
     fn say(&mut self, pen: PenDelay) {
         if let Some(line) = self.delay.line(pen, self.logged.elapsed()) {
             super::log::line(&line);
@@ -840,7 +811,7 @@ impl Sent {
     }
 }
 
-/// Sends the pictures, with when the capture took each (none: it does not say). A write that fails is left: the loop
+/// `stamps`: when the capture took each picture, empty when it does not say. A write that fails is left: the loop
 /// learns of the connection from the device's side, or from the writer being stalled.
 async fn send_pictures(writer: &Writer, pictures: Vec<Vec<u8>>, stamps: &[u32], sent: &mut Sent) {
     let came = Instant::now();
@@ -893,7 +864,6 @@ mod tests {
 
     #[test]
     fn a_device_that_is_not_ready_is_waited_for() {
-        // `authorizing` is waited for as it is, `offline` gets one restart of the server
         assert_eq!(
             next_step(&[listed("authorizing")], secs(12), false),
             Next::Wait

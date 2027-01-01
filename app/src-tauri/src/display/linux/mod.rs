@@ -1,8 +1,4 @@
-//! What of a use is Linux's (`session`): KDE Plasma 6 on Wayland, the only desktop it works with. The virtual
-//! monitor is KWin's (`kwin`, asked for by a process of its own: `monitor`; its Hz: `rate`), its picture is encoded
-//! by GStreamer (`video`), the touches go to KWin and the pen
-//! to a pen tablet that is made here (`input`, `tablet`). What is missing of GStreamer is installed (`setup`). A
-//! device that is joined is asked about with a notification (`notify`).
+//! KDE Plasma 6 on Wayland is the only desktop the extra screen works with on Linux.
 
 mod input;
 mod kwin;
@@ -26,7 +22,6 @@ pub(super) use report::report;
 use setup::elevated;
 pub(super) use tablet::{allowed as pen_allowed, permit as permit_pen};
 
-/// Whether this desktop gives the app what the screen needs: KDE Plasma 6 on Wayland.
 pub(super) fn supported() -> bool {
     // It does not become unsupported while it runs; a KDE that did not give it may give it a moment after an install
     static SUPPORTED: AtomicBool = AtomicBool::new(false);
@@ -40,10 +35,8 @@ pub(super) fn supported() -> bool {
     supported
 }
 
-/// What takes the monitor away at the end of the use.
 pub(super) type Closer = Box<dyn FnOnce() + Send>;
 
-/// What KWin and GStreamer are for one use.
 pub(super) struct Host {
     kwin: Arc<kwin::Kwin>,
     encoder: video::Encoder,
@@ -54,7 +47,6 @@ pub(super) struct Host {
 }
 
 impl Host {
-    /// GStreamer with an encoder that works (installed when something is missing), and KWin.
     pub(super) async fn prepare(report: &Report) -> Result<Self, String> {
         report(Update::Step("映像の準備中".to_string()));
         report(Update::Progress(30));
@@ -85,7 +77,7 @@ impl Host {
         Box::new(move || kwin.close())
     }
 
-    /// Makes the monitor of `base`; the mode it has.
+    /// Returns the mode the monitor has.
     pub(super) async fn open(
         &mut self,
         base: vdd::Mode,
@@ -97,12 +89,12 @@ impl Host {
         Ok(vdd::Mode { hz, ..base })
     }
 
-    /// The monitor takes the shape of `mode`: it is made again (the one of before goes).
+    /// The monitor is made again; the one of before goes.
     pub(super) async fn turn(&mut self, mode: vdd::Mode) -> Result<(), String> {
         self.make(mode).await.map(|_| ())
     }
 
-    /// Makes the monitor of `mode`; the Hz it took.
+    /// Returns the Hz the monitor took.
     async fn make(&mut self, mode: vdd::Mode) -> Result<u32, String> {
         let (kwin, name, description) = (
             self.kwin.clone(),
@@ -124,7 +116,6 @@ impl Host {
         Ok(input)
     }
 
-    /// The monitor is another one now: the pen is put on it.
     pub(super) fn follow(&self) {
         if let Some(input) = &self.input {
             input.follow();
@@ -138,7 +129,7 @@ impl Host {
         Ok(Capture(picture))
     }
 
-    /// The capture again, of the monitor that is there, or of one made again when KWin closed it.
+    /// The monitor is made again when KWin closed it.
     pub(super) async fn capture_again(
         &mut self,
         mode: vdd::Mode,
@@ -151,7 +142,6 @@ impl Host {
         self.capture(mode, fps).await
     }
 
-    /// The monitor in the mode of the device that turned, and the capture of it.
     pub(super) async fn turned_capture(
         &mut self,
         mode: vdd::Mode,
@@ -170,7 +160,7 @@ impl Host {
     }
 }
 
-/// A name for the monitor of the device: the same each time for the same device.
+/// The same for the same device each time (`Host::name`).
 fn monitor_name(serial: &str) -> String {
     let kept: String = serial
         .chars()
@@ -180,16 +170,14 @@ fn monitor_name(serial: &str) -> String {
     format!("Pinohub-{kept}")
 }
 
-/// The picture of one capture.
 pub(super) struct Capture(video::Capture);
 
 impl Capture {
-    /// The pictures that came with the start.
     pub(super) fn first(&mut self) -> Vec<Vec<u8>> {
         self.0.first()
     }
 
-    /// The next picture; an error when the capture ended. Cancel safe.
+    /// An error: the capture ended. Cancel safe.
     pub(super) async fn next(&mut self) -> Result<Vec<Vec<u8>>, ()> {
         self.0.picture().await.map(|picture| vec![picture])
     }
@@ -211,7 +199,6 @@ impl Capture {
         let _ = blocking(move || drop(self.0)).await;
     }
 
-    /// What GStreamer said, now that it ended.
     pub(super) async fn ended(self) -> Ended {
         let text = self.0.error().to_string();
         self.stop().await;
@@ -220,7 +207,6 @@ impl Capture {
     }
 }
 
-/// Why a capture ended.
 #[derive(Default)]
 pub(super) struct Ended {
     /// It can be made again.
@@ -239,7 +225,7 @@ impl Ended {
             .to_string()
     }
 
-    /// The error of the use (the whole of what GStreamer said is kept in a file).
+    /// The whole of what GStreamer said is kept in a file.
     pub(super) fn into_error(self) -> String {
         if let Some(layout) = crate::data::layout() {
             let path = layout.display_last_error();

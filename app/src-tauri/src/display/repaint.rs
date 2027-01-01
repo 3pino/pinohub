@@ -12,12 +12,11 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_EX_TRANSPARENT, WS_POPUP,
 };
 
-/// Paints at (`x`, `y`) of the desktop, on a thread of its own that ends with the window.
+/// On a thread of its own that ends with the window.
 pub fn burst(x: i32, y: i32) {
     std::thread::spawn(move || paint(x, y, REPAINTS));
 }
 
-/// Paints there once.
 pub fn once(x: i32, y: i32) {
     std::thread::spawn(move || paint(x, y, 1));
 }

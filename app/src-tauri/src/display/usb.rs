@@ -1,11 +1,8 @@
-//! Whether a device with USB debugging is joined to this PC. Such a device has an "ADB interface" (the one adb
-//! itself looks for), and it is there only while the cable is in and debugging is on. Asking the OS for it needs
-//! neither adb nor its server.
+//! A device with USB debugging has an "ADB interface" (the one adb itself looks for), and it is there only while the
+//! cable is in and debugging is on. Asking the OS for it needs neither adb nor its server.
 
-/// What the look at the interfaces found, compared with the look before.
 #[derive(Debug, PartialEq, Eq)]
 pub enum Change {
-    /// An interface that was not there is there now.
     Arrived,
     /// The last interface is gone.
     Gone,
@@ -68,7 +65,7 @@ pub fn adb_interfaces() -> Vec<String> {
     interfaces_in(std::path::Path::new("/sys/bus/usb/devices"))
 }
 
-/// [adb_interfaces] of the devices that `root` lists, as sysfs does.
+/// `root` is laid out as sysfs is.
 #[cfg(not(windows))]
 fn interfaces_in(root: &std::path::Path) -> Vec<String> {
     let read = |path: std::path::PathBuf| {
@@ -117,7 +114,6 @@ mod tests {
     fn a_new_interface_is_an_arrival_and_the_last_one_going_is_gone() {
         assert_eq!(change(&[], &list(&["a"])), Change::Arrived);
         assert_eq!(change(&list(&["a"]), &list(&["a", "b"])), Change::Arrived);
-        // One that stays, and one that goes while another stays: nothing to say
         assert_eq!(change(&list(&["a"]), &list(&["a"])), Change::Nothing);
         assert_eq!(change(&list(&["a", "b"]), &list(&["a"])), Change::Nothing);
         assert_eq!(change(&list(&["a"]), &[]), Change::Gone);

@@ -1,6 +1,5 @@
-//! The sync folders of this device: each has an engine of `pinohub-sync-core` on its own thread (`Runner`). Nothing
-//! runs and nothing is asked of the server by itself while there is no folder. Every call here may block; Tauri is not
-//! used here (mod.rs).
+//! Nothing runs and nothing is asked of the server by itself while there is no folder. Every call here may block;
+//! Tauri is not used here.
 
 use std::collections::{BTreeMap, HashSet};
 use std::fs;
@@ -45,9 +44,7 @@ pub(crate) const TRIGGERS: Triggers = Triggers {
 const TICK: Duration = Duration::from_secs(30);
 /// The wall clock ran ahead of the running time by this much: the PC slept.
 const SLEPT: Duration = Duration::from_secs(60);
-/// The largest content shown line by line.
 const TEXT_LIMIT: u64 = 256 * 1024;
-/// The largest image shown before and after.
 const IMAGE_LIMIT: u64 = 10 * 1024 * 1024;
 const REFUSED_FOLDER: &str = "このフォルダは同期できません";
 const BAD_PATTERN: &str = "指定が正しくありません";
@@ -59,7 +56,7 @@ const NO_ACCESS: &str = "権限が必要";
 const UNREADABLE: &str = "同期の設定を読み込めません";
 const FIXED: &str = "アプリの設定は変更できません";
 
-/// Told after anything the view shows may have changed. Called from the engines' threads.
+/// Called from the engines' threads.
 pub(crate) type Changed = Arc<dyn Fn() + Send + Sync>;
 
 pub(crate) struct Options {
@@ -78,7 +75,6 @@ pub(crate) struct Options {
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
     pub changed: Changed,
-    /// What holds the cycles back (Android: the permission and the network).
     pub gate: Gate,
     /// Whether the storage of a path is there and not being taken out. None (a PC): not asked.
     pub mounted: Option<Mounted>,
@@ -87,7 +83,7 @@ pub(crate) struct Options {
     /// Android: the storage the system runs from. A folder which is not on it is on a card: a sync may fill the
     /// card, and it can be taken out. None (a PC): room is left free wherever a folder is.
     pub system: Option<PathBuf>,
-    /// The apps' common folder, which 「アプリの設定」 synchronises. None: it is not offered.
+    /// The apps' common folder. None: 「アプリの設定」 is not offered.
     pub works: Option<PathBuf>,
     /// Android: what it says of the apps of 「アプリの設定」, asked whenever it matters. None (a PC): the common
     /// folder says it.
@@ -98,10 +94,9 @@ pub(crate) type Mounted = Arc<dyn Fn(&Path) -> bool + Send + Sync>;
 
 pub(crate) type AskApps = Arc<dyn Fn() -> PhoneApps + Send + Sync>;
 
-/// The apps of 「アプリの設定」 on a phone (by [`app_settings::PHONE_APPS`]), by the versions installed.
+/// The apps are those of [`app_settings::PHONE_APPS`], told apart by the versions installed.
 #[derive(Debug, Default, Deserialize)]
 pub(crate) struct PhoneApps {
-    /// Synchronised.
     pub ready: Vec<String>,
     /// Left out until they are updated.
     pub outdated: Vec<String>,
@@ -115,13 +110,11 @@ struct Folder {
     live: Arc<Mutex<Live>>,
     /// None while the engine cannot be opened, or once it is being removed.
     runner: Mutex<Option<Runner>>,
-    /// Of the engine on that thread.
     interrupt: Mutex<Interrupt>,
     /// Its cycles were asked to end, until [`SyncHost::resume`].
     quiesced: AtomicBool,
 }
 
-/// This device's names as they are now.
 #[derive(Clone, PartialEq, Eq)]
 struct Names {
     device: String,
@@ -152,7 +145,6 @@ pub(crate) struct SyncHost {
     inner: Arc<Inner>,
 }
 
-/// What adding a folder would do.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Check {
@@ -160,7 +152,7 @@ pub(crate) struct Check {
     pub exists: bool,
     pub local_files: u64,
     pub local_bytes: u64,
-    /// Whether the share's side is counted; a server may not be able to without registering.
+    /// False when the server cannot count the share's side without registering the folder.
     pub remote_known: bool,
     pub remote_files: u64,
     pub remote_bytes: u64,
@@ -179,11 +171,10 @@ pub(crate) struct Check {
     pub id: Option<String>,
     /// Other synchronisation tools which keep the folder.
     pub tools: Vec<&'static str>,
-    /// How the folder of the share settles conflicts, when it is one already.
+    /// None: the folder of the share is not a sync folder yet.
     pub policy: Option<ConflictPolicy>,
 }
 
-/// What 「開始」 of 「アプリの設定」 would do.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppSettingsCheck {
@@ -200,7 +191,6 @@ pub(crate) struct AppSettingsCheck {
     pub tools: Vec<&'static str>,
 }
 
-/// What a folder being added leaves out, as chosen on its screen.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 pub(crate) struct Chosen {
     /// For all devices; None: as the folder has it.
@@ -210,7 +200,6 @@ pub(crate) struct Chosen {
     pub here: Vec<String>,
 }
 
-/// What a folder does not synchronise.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ExcludeLists {
@@ -222,18 +211,16 @@ pub(crate) struct ExcludeLists {
     pub outdated: Vec<String>,
 }
 
-/// The tree of a folder's files, and what the list it was asked with names.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct TreeView {
     pub levels: Vec<Level>,
-    /// The conditions to offer besides the screen's own.
+    /// Besides the screen's own.
     pub conditions: Vec<String>,
     /// The device names which the list names.
     pub names: Vec<String>,
 }
 
-/// What a folder of this device does not synchronise.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Excluded {
@@ -259,14 +246,13 @@ pub(crate) struct ServerFolder {
 pub(crate) struct ServerView {
     /// `ok`, `unset`, `unsupported`, `update_required` or `offline`.
     pub state: &'static str,
-    /// This device's id, to tell it in the lists of devices.
+    /// This device's id, as in the lists of devices.
     pub me: String,
     pub folders: Vec<ServerFolder>,
     /// None: 「アプリの設定」 is not offered here.
     pub app_settings: Option<AppSettingsServer>,
 }
 
-/// 「アプリの設定」 of this user on the server.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct AppSettingsServer {
@@ -289,7 +275,6 @@ impl From<FolderInfo> for ServerFolder {
     }
 }
 
-/// An entry of a folder's history.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChangeView {
@@ -308,7 +293,7 @@ pub(crate) struct ChangeView {
     pub gap_after: bool,
 }
 
-/// A page of the history, the newest first.
+/// Newest first.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChangePage {
@@ -317,7 +302,6 @@ pub(crate) struct ChangePage {
     pub next: Option<String>,
 }
 
-/// One entry and a page of its files.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ChangeFiles {
@@ -327,14 +311,13 @@ pub(crate) struct ChangeFiles {
     pub next: Option<String>,
 }
 
-/// The content of one side of a change.
 #[derive(Debug, Clone, Deserialize)]
 pub(crate) struct SideRef {
     pub hash: String,
     pub size: u64,
 }
 
-/// The two sides of a changed file, to be shown. None: there was no file.
+/// A side of None: there was no file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(tag = "kind", rename_all = "snake_case")]
 pub(crate) enum Compare {
@@ -351,7 +334,6 @@ pub(crate) enum Compare {
     Other,
 }
 
-/// A file of a folder, by when it last changed.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct ListedFile {
@@ -374,7 +356,7 @@ pub(crate) struct VersionView {
     pub current: bool,
 }
 
-/// A page of the versions of a file, the newest first.
+/// Newest first.
 #[derive(Debug, Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Versions {
@@ -383,7 +365,6 @@ pub(crate) struct Versions {
     pub next: Option<String>,
 }
 
-/// One file of a large change which waits.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Affected {
@@ -406,7 +387,6 @@ pub(crate) struct ConflictSummary {
 pub(crate) struct Side {
     #[serde(flatten)]
     pub who: Who,
-    /// When it was edited.
     pub time_ms: i64,
     pub size: u64,
     /// None: not a small text.
@@ -418,7 +398,6 @@ pub(crate) struct Side {
 pub(crate) struct ConflictDetail {
     pub id: String,
     pub path: String,
-    /// The content which was kept aside.
     pub kept: Side,
     /// The current one; None: deleted.
     pub current: Option<Side>,
@@ -463,7 +442,7 @@ fn engine_kind(e: &EngineError) -> String {
     }
 }
 
-/// Takes a cycle's result into what the screen shows. Returns whether the cycle came through.
+/// Returns whether the cycle came through.
 fn apply(live: &mut Live, result: &Result<SyncReport, EngineError>) -> bool {
     live.running = false;
     live.transferred = 0;
@@ -488,8 +467,8 @@ fn apply(live: &mut Live, result: &Result<SyncReport, EngineError>) -> bool {
     }
 }
 
-/// What a cycle which came through changes of a folder's record; whether it is to be saved. 「最終同期」 is that of a
-/// cycle which left nothing to do (`complete`), so that it does not say so while something fails every time.
+/// Returns whether the record is to be saved. 「最終同期」 is that of a cycle which left nothing to do (`complete`), so
+/// that it does not say so while something fails every time.
 fn note_cycle(record: &mut Record, complete: bool, server: &str, now: i64) -> bool {
     // The same server under another address: it has the folder
     let moved = !server.is_empty() && record.server != server;
@@ -515,7 +494,6 @@ fn slept(since_last_tick: Duration) -> bool {
     since_last_tick > TICK + SLEPT
 }
 
-/// What the log says of a state which stops a folder.
 fn log_line(status: &Status) -> Option<&'static str> {
     match status {
         Status::FolderMissing => Some("a folder or its marker is missing on this device"),
@@ -551,7 +529,7 @@ fn resolve_folder(path: &Path) -> Option<PathBuf> {
     }
 }
 
-/// What a device leaves out by the two lists; an error for a line which is not a pattern.
+/// An error for a line which is not a pattern.
 fn excludes_of(all: &[String], here: &[String], names: &Names) -> Result<Excludes, String> {
     let device = exclude::Device {
         platform: Platform::current(),
@@ -569,14 +547,12 @@ fn either(a: &[String], b: &[String]) -> Vec<String> {
     lines.filter(|l| !l.starts_with('!')).cloned().collect()
 }
 
-/// What is wrong with a line of a list.
 pub(crate) enum Mistake {
     Condition(conditions::Problem),
     /// A pattern which cannot be read.
     Pattern,
 }
 
-/// The mistakes of a list, by line, to show before it is saved.
 pub(crate) fn mistakes(list: &[String]) -> Vec<String> {
     let mut found: Vec<(usize, String)> = mistaken(list)
         .into_iter()
@@ -616,7 +592,7 @@ pub(crate) fn mistaken(list: &[String]) -> Vec<(usize, Mistake)> {
     found
 }
 
-/// `list` with a file or folder turned round (`excluded` now) under `condition` (`""`: all devices).
+/// `excluded`: what it is to be. `condition` `""`: all devices.
 pub(crate) fn turn(
     list: &[String],
     condition: &str,
@@ -735,7 +711,6 @@ fn image_type(path: &str) -> Option<&'static str> {
     })
 }
 
-/// The content as a text which can be shown line by line; None: it is not one.
 fn as_text(bytes: Vec<u8>) -> Option<String> {
     String::from_utf8(bytes)
         .ok()
@@ -755,7 +730,6 @@ impl Inner {
         (self.options.changed)();
     }
 
-    /// What tells this device's own versions from the others'.
     fn me(&self) -> Me {
         Me {
             id: self.options.server.device_id(),
@@ -782,7 +756,7 @@ impl Inner {
         self.store.save_app_settings(settings.as_ref())
     }
 
-    /// Reads the list of folders and starts them. Also again, while it could not be read.
+    /// Also called again while the list could not be read.
     fn load(self: &Arc<Self>) {
         let loaded = self.store.load().and_then(|records| {
             let settings = match &self.options.works {
@@ -902,7 +876,6 @@ impl Inner {
         config
     }
 
-    /// The apps whose settings are not synchronised here as their version is an older one.
     fn older_apps(&self, root: &Path) -> Vec<&'static str> {
         match &self.options.phone_apps {
             Some(ask) => {
@@ -970,7 +943,6 @@ impl Inner {
         runner
     }
 
-    /// Follows a cycle while it changes files, for 「同期中」 and its count.
     fn observer(&self, folder: &Folder) -> Observer {
         let live = folder.live.clone();
         let changed = self.options.changed.clone();
@@ -1036,7 +1008,6 @@ impl Inner {
         self.changed();
     }
 
-    /// The other devices of a folder whose apps are of before the conditions.
     fn outdated(&self, info: &FolderInfo) -> Vec<String> {
         let own = self.options.server.device_id();
         info.devices
@@ -1084,7 +1055,6 @@ impl Inner {
         });
     }
 
-    /// Notes that an 「元に戻す」 is complete, once the engine says that nothing of it is left.
     fn check_undo(self: &Arc<Self>, folder: &Arc<Folder>) {
         if !lock(&folder.record).reverting {
             return;
@@ -1149,7 +1119,6 @@ impl Inner {
         self.changed();
     }
 
-    /// Notices that the PC slept.
     fn tick(self: &Arc<Self>) {
         if !self.options.after_sleep || self.ticking.swap(true, Ordering::SeqCst) {
             return;
@@ -1174,7 +1143,7 @@ impl Inner {
 }
 
 impl SyncHost {
-    /// Reads the folders and starts them (a sync at start).
+    /// The folders synchronise at start.
     pub fn start(options: Options) -> Self {
         let store = Store {
             dir: options.dir.clone(),
@@ -1242,7 +1211,7 @@ impl SyncHost {
         }
     }
 
-    /// Lines for the diagnostic log: states and counts, no names and no paths.
+    /// For the diagnostic log: states and counts, no names and no paths.
     pub fn diagnose(&self) -> String {
         let view = self.view();
         if view.unreadable {
@@ -1312,7 +1281,7 @@ impl SyncHost {
         self.sync_now(None);
     }
 
-    /// Asks for a cycle of one folder, or of all. An engine which could not be opened is tried again.
+    /// None: all folders. An engine which could not be opened is tried again.
     pub fn sync_now(&self, id: Option<&str>) {
         for folder in self.inner.all() {
             if id.is_some_and(|id| id != folder.id) {
@@ -1370,7 +1339,7 @@ impl SyncHost {
         Ok(())
     }
 
-    /// The folder's setting on the server: the same for every device.
+    /// A setting on the server: the same for every device.
     pub fn set_policy(&self, id: &str, policy: ConflictPolicy) -> Result<(), String> {
         let folder = self.folder(id)?;
         let info = folder
@@ -1415,7 +1384,6 @@ impl SyncHost {
         wait.recv().map_err(|_| STOPPED.to_owned())
     }
 
-    /// 「反映」: the large change which was shown may happen.
     pub fn approve(&self, id: &str, token: &str) -> Result<(), String> {
         let folder = self.folder(id)?;
         let token = token.to_owned();
@@ -1428,8 +1396,7 @@ impl SyncHost {
         approved.map_err(|e| engine_text(&e))
     }
 
-    /// 「元に戻す」: brings back what the large change would remove or replace. False: it is not complete yet, and is
-    /// finished by the cycles which follow.
+    /// False: it is not complete yet, and is finished by the cycles which follow.
     pub fn revert(&self, id: &str, token: &str) -> Result<bool, String> {
         let folder = self.folder(id)?;
         let token = token.to_owned();
@@ -1485,7 +1452,7 @@ impl SyncHost {
         Ok(thread::spawn(move || inner.finish_removal(&folder)))
     }
 
-    /// What 「開始」 of 「アプリの設定」 would do, shown before it; changes nothing, here or on the server.
+    /// Changes nothing, here or on the server.
     pub fn check_app_settings(&self) -> Result<AppSettingsCheck, String> {
         self.check_access()?;
         let root = self.inner.options.works.clone().ok_or(REFUSED_FOLDER)?;
@@ -1516,9 +1483,9 @@ impl SyncHost {
         })
     }
 
-    /// 「開始」 of 「アプリの設定」. `choice`: whose content is taken where the two differ; what is replaced stays in the
-    /// history. None: the screen showed that the server has no settings; false: it has some by now, and nothing was
-    /// started. Also again, once what it synchronised with is gone.
+    /// `choice`: whose content is taken where the two differ; what is replaced stays in the history. None: the screen
+    /// showed that the server has no settings. Returns false when it has some by now, and nothing was started. Also
+    /// used again, once what it synchronised with is gone.
     pub fn start_app_settings(&self, choice: Option<JoinChoice>) -> Result<bool, String> {
         let _editing = lock(&self.inner.editing);
         if self.inner.unreadable.load(Ordering::SeqCst) {
@@ -1614,7 +1581,6 @@ impl SyncHost {
         )
     }
 
-    /// Whether the server can synchronise, and every sync folder it has.
     pub fn server(&self) -> ServerView {
         let me = self.inner.options.server.device_id();
         let (state, folders) = self.asked(LinkRemote::new(self.inner.options.server.clone()));
@@ -1634,7 +1600,6 @@ impl SyncHost {
         }
     }
 
-    /// The folders one API of the server has, or why it did not say.
     fn asked(&self, remote: LinkRemote) -> (&'static str, Vec<ServerFolder>) {
         if self.inner.options.server.url().is_empty() {
             return ("unset", Vec::new());
@@ -1667,14 +1632,12 @@ impl SyncHost {
         }
     }
 
-    /// What a folder of `public/` holds, for choosing where a sync folder is.
     pub fn share_entries(&self, path: &str) -> Result<Vec<ShareEntry>, String> {
         LinkRemote::new(self.inner.options.server.clone())
             .share_entries(path)
             .map_err(|e| error_text(&e))
     }
 
-    /// The paths of the share which are synchronised here.
     fn paths(&self) -> Vec<String> {
         self.inner
             .all()
@@ -1766,7 +1729,6 @@ impl SyncHost {
         if inside {
             return Err("他の同期フォルダと重なっています".into());
         }
-        // The markers of the folders around it
         let around = real.ancestors().find(|a| a.is_dir());
         match around.map(|a| check_new_root(a, &[])) {
             Some(Err(AddError::Synchronised(_))) => Err("同期中のフォルダです".into()),
@@ -1780,7 +1742,7 @@ impl SyncHost {
         self.check_with(root, path, &Chosen::default())
     }
 
-    /// The counts to show before a folder is added; changes nothing, here or on the server.
+    /// Changes nothing, here or on the server.
     pub fn check_with(&self, root: &str, path: &str, chosen: &Chosen) -> Result<Check, String> {
         self.check_access()?;
         let root = self.check_root(root)?;
@@ -2025,7 +1987,7 @@ impl SyncHost {
         std::mem::take(&mut *lock(&self.inner.removed))
     }
 
-    /// Puts back what an entry of the history changed; `preview`: only counts it.
+    /// `preview`: only counts what would be put back.
     pub fn revert_change(
         &self,
         id: &str,
@@ -2054,8 +2016,8 @@ impl SyncHost {
         Ok(response)
     }
 
-    /// What is not synchronised. `id`: a sync folder, also one which is not on this device; None: a new one.
-    /// `chosen`: of a folder which is being added, what was chosen for it so far.
+    /// `id`: a sync folder, also one which is not on this device; None: a new one. `chosen`: of a folder which is being
+    /// added, what was chosen for it so far.
     pub fn excludes(
         &self,
         id: Option<&str>,
@@ -2114,7 +2076,6 @@ impl SyncHost {
         Ok(Chosen { all, here })
     }
 
-    /// How many files of either side a folder of this device does not synchronise.
     pub fn excluded(&self, id: &str) -> Result<Excluded, String> {
         let (all, here) = tree::parted(&self.excludes(Some(id), None)?.list);
         let excludes = excludes_of(&all, &here, &lock(&self.inner.names))?;
@@ -2125,7 +2086,7 @@ impl SyncHost {
         })
     }
 
-    /// The files of a folder, read again when `fresh` or when those of another one are kept.
+    /// Read again when `fresh`, or when those of another folder are kept.
     fn listing(
         &self,
         id: Option<&str>,
@@ -2165,9 +2126,9 @@ impl SyncHost {
         Ok(listing)
     }
 
-    /// Writes what a folder of this device leaves out: `list` as the screen has it, `base` as it was shown. The
-    /// folder's list and this device's own lines are kept apart ([`tree::parted`]); the folder's is written only
-    /// when it changed, and not once the server has another one than `base`.
+    /// `list`: as the screen has it, `base`: as it was shown. The folder's list and this device's own lines are kept
+    /// apart ([`tree::parted`]); the folder's is written only when it changed, and not once the server has another one
+    /// than `base`.
     pub fn set_excludes(&self, id: &str, list: &[String], base: &[String]) -> Result<(), String> {
         let folder = self.folder(id)?;
         if folder.app_settings {
@@ -2223,8 +2184,8 @@ impl SyncHost {
         Ok(())
     }
 
-    /// The files of a folder as a tree, for the levels `open` besides the top. `id`: a sync folder, also one which is
-    /// not on this device; `root`: the folder here of one which is being added. `fresh`: read again.
+    /// `open`: the levels to give besides the top. `id`: a sync folder, also one which is not on this device; `root`:
+    /// the folder here of one which is being added. `fresh`: read again.
     #[allow(clippy::too_many_arguments)]
     pub fn tree(
         &self,
@@ -2362,8 +2323,7 @@ impl SyncHost {
         }
     }
 
-    /// The files of a folder, the last changed first, to reach the versions of each: also of what
-    /// changed before the server kept a history, and of what is in the versions only.
+    /// Last changed first. Also has what changed before the server kept a history, and what is in the versions only.
     pub fn listed_files(&self, id: &str) -> Result<Vec<ListedFile>, String> {
         let folder = self.folder(id)?;
         let mut files = Vec::new();
@@ -2412,7 +2372,7 @@ impl SyncHost {
             .collect())
     }
 
-    /// A page of the history, the newest first. `before`: the `next` of the page of the newer ones.
+    /// `before`: the `next` of the page of the newer ones.
     pub fn changes(&self, id: &str, before: Option<&str>) -> Result<ChangePage, String> {
         let folder = self.folder(id)?;
         let page = folder
@@ -2429,7 +2389,7 @@ impl SyncHost {
         })
     }
 
-    /// An entry of the history and a page of its files. `after`: the `next` of the page before.
+    /// `after`: the `next` of the page before.
     pub fn change(
         &self,
         id: &str,
@@ -2448,7 +2408,6 @@ impl SyncHost {
         })
     }
 
-    /// What a file was before and after a change, as far as it can be shown.
     pub fn compare(
         &self,
         id: &str,
@@ -2497,7 +2456,7 @@ impl SyncHost {
         })
     }
 
-    /// A page of the versions of a file. `before`: the `next` of the page of the newer ones.
+    /// `before`: the `next` of the page of the newer ones.
     pub fn versions(&self, id: &str, path: &str, before: Option<&str>) -> Result<Versions, String> {
         let folder = self.folder(id)?;
         let page = folder
@@ -2539,7 +2498,7 @@ impl SyncHost {
             .collect())
     }
 
-    /// Makes an earlier version current. `current_version`: that of the current file as it was shown.
+    /// `current_version`: that of the current file as it was shown.
     pub fn restore(
         &self,
         id: &str,
@@ -2616,7 +2575,6 @@ impl SyncHost {
         }
     }
 
-    /// Ends every engine's thread (the tests).
     #[cfg(test)]
     pub(crate) fn stop(&self) {
         for folder in self.inner.all() {

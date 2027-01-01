@@ -1,7 +1,3 @@
-//! What of a use is Windows' (`session`): ffmpeg and the virtual monitor's driver, the monitor (`vdd`), its picture
-//! (ffmpeg with `encoder`'s arguments, sharpened by painting the screen again: `repaint`), the input (`inject`) and
-//! the measurement of the delay (`measure_run`).
-
 use super::encoder::{self, Settings};
 use super::protocol::Pictures;
 use super::session::{blocking, Measure, Measured, Report};
@@ -15,22 +11,18 @@ use tokio::process::Command;
 
 pub(super) use super::inject::Input;
 
-/// What takes the monitor away at the end of the use.
 pub(super) type Closer = Box<dyn FnOnce() + Send>;
 
-/// How long ffmpeg may take to give the first picture.
 const FIRST_PICTURE: Duration = Duration::from_secs(15);
 
-/// How many times ffmpeg is started for the first picture.
 const CAPTURE_TRIES: u32 = 8;
 
 /// How many of them take the capture inside the graph (`QsvGpu`) before the capture as ffmpeg's input is taken.
 const GRAPH_TRIES: u32 = 4;
 
-/// What the screen says when the check of the encoder does not end (the graphics driver does not answer).
+/// The check of the encoder does not end when the graphics driver does not answer.
 const GRAPHICS_NOT_ANSWERING: &str = "グラフィックスが応答しません";
 
-/// What Windows needs for the screen, and the monitor once it is there.
 pub(super) struct Host {
     ffmpeg: PathBuf,
     encoder: encoder::Encoder,
@@ -39,7 +31,6 @@ pub(super) struct Host {
 }
 
 impl Host {
-    /// ffmpeg, the encoder of this PC and the driver (the approval, once).
     pub(super) async fn prepare(report: &Report) -> Result<Self, String> {
         let step = |text: &str| report(Update::Step(text.to_string()));
         let progress = |percent: u8| report(Update::Progress(percent));
@@ -87,7 +78,7 @@ impl Host {
         Box::new(vdd::close)
     }
 
-    /// Makes the monitor of `base`; the mode it has (60 Hz when the driver does not take the one of `base`).
+    /// Returns the mode the monitor has: 60 Hz when the driver does not take the one of `base`.
     pub(super) async fn open(
         &mut self,
         base: vdd::Mode,
@@ -113,13 +104,11 @@ impl Host {
         Ok(base)
     }
 
-    /// The monitor takes the shape of `mode`.
     pub(super) async fn turn(&mut self, mode: vdd::Mode) -> Result<(), String> {
         self.monitor = Some(blocking(move || vdd::turn(mode)).await??);
         Ok(())
     }
 
-    /// The touches of the device go to the PC as a touch screen's (as the mouse when Windows does not take that).
     pub(super) async fn input(&mut self) -> Result<Arc<Input>, String> {
         let monitor = self.monitor()?.clone();
         let input = Arc::new(blocking(move || Input::new(&monitor)).await?);
@@ -127,7 +116,6 @@ impl Host {
         Ok(input)
     }
 
-    /// The monitor is another size now: the input is put on it from now on.
     pub(super) fn follow(&self) {
         if let (Some(input), Some(monitor)) = (&self.input, &self.monitor) {
             input.follow(monitor);
@@ -141,7 +129,7 @@ impl Host {
         Ok(capture)
     }
 
-    /// The monitor again (it is there already when only the desktop was taken away), and the capture of it.
+    /// The monitor is there already when only the desktop was taken away.
     pub(super) async fn capture_again(
         &mut self,
         mode: vdd::Mode,
@@ -151,7 +139,6 @@ impl Host {
         self.capture(mode, fps).await
     }
 
-    /// The monitor in the mode of the device that turned, and the capture of it.
     pub(super) async fn turned_capture(
         &mut self,
         mode: vdd::Mode,
@@ -161,7 +148,6 @@ impl Host {
         self.capture(mode, fps).await
     }
 
-    /// The measurement of the delay, in place of the capture of the use.
     pub(super) async fn measure(&mut self, cx: Measure<'_>) -> Measured {
         let Some(input) = self.input.clone() else {
             return Measured {
@@ -197,7 +183,7 @@ impl Host {
     }
 }
 
-/// The place on the desktop where the screen is painted again: the lower right corner of the monitor.
+/// Where the screen is painted again.
 fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
     (
         monitor.left + monitor.width - 2,
@@ -205,7 +191,6 @@ fn corner_of(monitor: &vdd::Monitor) -> (i32, i32) {
     )
 }
 
-/// ffmpeg, with the first bytes of its picture.
 pub(super) struct Capture {
     pub(super) child: tokio::process::Child,
     pub(super) picture: tokio::process::ChildStdout,
@@ -217,13 +202,12 @@ pub(super) struct Capture {
 }
 
 impl Capture {
-    /// The pictures that came with the start.
     pub(super) fn first(&mut self) -> Vec<Vec<u8>> {
         let first = std::mem::take(&mut self.first);
         self.cutter.push(&first)
     }
 
-    /// The pictures that are complete with what comes next; an error when ffmpeg ended. Cancel safe.
+    /// An error: ffmpeg ended. Cancel safe.
     pub(super) async fn next(&mut self) -> Result<Vec<Vec<u8>>, ()> {
         match self.picture.read(&mut self.chunk).await {
             Ok(n) if n > 0 => Ok(self.cutter.push(&self.chunk[..n])),
@@ -250,7 +234,6 @@ impl Capture {
         let _ = self.child.kill().await;
     }
 
-    /// What ffmpeg said, now that it ended.
     pub(super) async fn ended(self) -> Ended {
         let text = tokio::time::timeout(Duration::from_secs(1), self.said)
             .await
@@ -264,7 +247,6 @@ impl Capture {
     }
 }
 
-/// Why a capture ended.
 #[derive(Default)]
 pub(super) struct Ended {
     /// It can be made again.
@@ -277,7 +259,7 @@ impl Ended {
         last_line(&self.text)
     }
 
-    /// The error of the use (the whole of what ffmpeg said is kept in a file).
+    /// The whole of what ffmpeg said is kept in a file.
     pub(super) fn into_error(self) -> String {
         capture_error(&self.text)
     }
@@ -297,7 +279,6 @@ fn last_line(text: &str) -> String {
     }
 }
 
-/// The error for ffmpeg that ended: the screen shows the last line, and the whole of it is kept in a file.
 fn capture_error(text: &str) -> String {
     if let Some(layout) = crate::data::layout() {
         let path = layout.display_last_error();

@@ -5,18 +5,17 @@
 use super::video;
 use std::process::Command;
 
-/// The elements a use cannot do without, and the package that has each.
+/// An element and the package which has it.
 const NEEDED: [(&str, &str); 3] = [
     ("pipewiresrc", "gstreamer1.0-pipewire"),
     ("appsrc", "gstreamer1.0-plugins-base"),
     ("videoconvert", "gstreamer1.0-plugins-base"),
 ];
 
-/// Installs what the screen needs (`linux/install-display`, which the package puts there).
+/// The package puts it there (`linux/install-display`).
 const INSTALL: &str = "/usr/lib/pinohub/install-display";
 
-/// Runs a program of the package as the administrator: the desktop asks for the password, and says what for
-/// (`linux/dev.pinohub.app.policy`). Blocks.
+/// The desktop asks for the password, and says what for (`linux/dev.pinohub.app.policy`). Blocks.
 pub(super) fn elevated(program: &str) -> Result<(), String> {
     let out = tauri_kit::session_end::output(Command::new("pkexec").arg(program))
         .map_err(|e| format!("pkexec を実行できません（{e}）"))?;
@@ -39,7 +38,6 @@ pub(super) fn elevated(program: &str) -> Result<(), String> {
     }
 }
 
-/// The package of an element that is not there.
 fn missing() -> Option<&'static str> {
     NEEDED
         .iter()
@@ -47,15 +45,14 @@ fn missing() -> Option<&'static str> {
         .map(|(_, package)| *package)
 }
 
-/// Installs what the screen needs. Blocks.
+/// Blocks.
 fn install() -> Result<(), String> {
     crate::display::log::line("installing what the screen needs");
     elevated(INSTALL)?;
     gstreamer::Registry::update().map_err(|e| e.to_string())
 }
 
-/// An encoder that works on this PC, with everything else the capture needs; installs what is missing. Blocks.
-/// `installing` is called before something is installed.
+/// `installing` is called before something is installed. Blocks.
 pub(super) fn prepare(installing: impl Fn()) -> Result<video::Encoder, String> {
     video::init()?;
     let found = missing().is_none().then(video::pick).flatten();

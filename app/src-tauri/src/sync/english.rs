@@ -1,5 +1,5 @@
-//! What the host says to the screen, in the words of `3pino-works sync`. Every message of the host, of the requests to
-//! the server and of the store has a line here: a test reads their sources for one which has none.
+//! Every message of the host, of the requests to the server and of the store has a line here: a test reads their
+//! sources for one which has none.
 
 const ENGLISH: &[(&str, &str)] = &[
     // host.rs
@@ -90,7 +90,7 @@ const ENGLISH: &[(&str, &str)] = &[
     ),
 ];
 
-/// A message of the host in English; what is not the host's is returned as it is.
+/// What is not the host's is returned as it is.
 pub(super) fn english(message: &str) -> String {
     ENGLISH
         .iter()

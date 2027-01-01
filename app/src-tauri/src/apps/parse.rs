@@ -1,4 +1,4 @@
-//! Reading what the system tools print (`dpkg-query`, `reg query`). Pure, so they are tested on every OS.
+//! Pure, so these are tested on every OS.
 #![allow(dead_code)]
 
 /// The version `dpkg-query -W -f='${db:Status-Abbrev}\t${Version}\n' <package>` prints for an installed package.
@@ -9,7 +9,7 @@ pub fn dpkg_version(out: &str) -> Option<String> {
     (status.trim() == "ii" && !version.trim().is_empty()).then(|| version.trim().to_string())
 }
 
-/// Whether the installed deb version matches the target release version (`~` and `-` compare equal).
+/// `~` and `-` compare equal.
 pub fn deb_version_matches(installed: &str, target: &str) -> bool {
     let normalize = |v: &str| v.replace('~', "-");
     super::catalog::compare_versions(&normalize(installed), &normalize(target))
@@ -33,7 +33,6 @@ pub fn desktop_exec(text: &str) -> Option<&str> {
     (!program.is_empty()).then_some(program)
 }
 
-/// Picks the most useful error line from `dpkg -i` stderr for one package in a batch.
 pub fn deb_error_for(stderr: &str, product: &str) -> String {
     let lines: Vec<&str> = stderr
         .lines()
@@ -78,7 +77,6 @@ pub fn reg_value(out: &str, name: &str) -> Option<String> {
     None
 }
 
-/// `"C:\Users\a\AppData\Local\fixplor"` -> `C:\Users\a\AppData\Local\fixplor`.
 pub fn unquote(s: &str) -> &str {
     s.trim().trim_matches('"')
 }
@@ -134,7 +132,6 @@ Errors were encountered while processing:
         assert_eq!(desktop_exec(text), Some("fixplor"));
         let text = "[Desktop Entry]\nExec=\"/opt/a b/app\" %U\n";
         assert_eq!(desktop_exec(text), Some("/opt/a b/app"));
-        // Only the entry's own, not an action's
         assert_eq!(
             desktop_exec("[Desktop Entry]\n[Desktop Action x]\nExec=a"),
             None

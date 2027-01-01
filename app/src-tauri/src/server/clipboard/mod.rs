@@ -1,5 +1,4 @@
-//! Each copy made on this PC, as it happens (Pinohub Clip, `clipsync`). What the app that copied marks as not to be
-//! kept (a password manager) is said so, and not read further.
+//! What the app that copied marks as not to be kept (a password manager) is said so, and not read further.
 //!
 //! The content is not read again and again: Windows has a number which grows with every change, Wayland and X11 tell of
 //! a new owner. So a picture copied after another one is seen too.
@@ -18,7 +17,6 @@ pub use windows::unread;
 use image::ImageDecoder;
 use resvg::{tiny_skia, usvg};
 
-/// What one copy holds.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Copied {
     /// A text which is more than blanks.
@@ -50,7 +48,7 @@ impl Picture {
     }
 }
 
-/// Whether a picture of this type can be put on the clipboard here ([`pixels`] reads it). HEIC and AVIF cannot.
+/// False for HEIC and AVIF: [`pixels`] cannot read them.
 pub fn reads(mime: &str) -> bool {
     let mime = mime.to_ascii_lowercase();
     let Some(name) = mime.strip_prefix("image/") else {
@@ -98,7 +96,7 @@ pub fn pixels(file: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
 const SVG_MIN_EDGE: f32 = 1024.0;
 const MAX_EDGE: f32 = 16384.0;
 
-/// The pixels of an SVG. Nothing outside the file is read.
+/// Nothing outside the file is read.
 fn drawing(file: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
     let fonts = usvg::FontdbResolver::system();
     let resolvers = usvg::Resolvers {

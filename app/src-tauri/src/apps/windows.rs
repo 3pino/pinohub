@@ -1,8 +1,5 @@
-//! Windows: the NSIS installer of an app (`/P`: passive, it shows its progress and asks nothing). What is
-//! installed is in the registry, under `Software\Microsoft\Windows\CurrentVersion\Uninstall\<product name>`
-//! (HKCU for a per-user install, HKLM for a machine-wide one): `DisplayVersion`, `InstallLocation`, `MainBinaryName`.
-//! The product name is `Entry::product` (the id for most apps). An installer for every user of the PC
-//! (`Entry::machine_wide`) is started with the administrator's rights.
+//! What is installed is in the registry, under `Software\Microsoft\Windows\CurrentVersion\Uninstall\<product name>`
+//! (HKCU for a per-user install, HKLM for a machine-wide one), as the Tauri NSIS installer writes it.
 
 use super::{
     catalog::{Entry, Package},
@@ -43,14 +40,13 @@ use windows_sys::Win32::{
     },
 };
 
-/// What this OS downloads for an app.
 pub const PACKAGE: Package = Package::Setup;
 
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 const DETACHED_PROCESS: u32 = 0x0000_0008;
 const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
 
-/// The text `reg query` prints for the app's key, from HKCU or else HKLM.
+/// HKCU, or else HKLM.
 fn registry(entry: &Entry) -> Option<String> {
     ["HKCU", "HKLM"].iter().find_map(|root| {
         let key = format!(
@@ -143,7 +139,6 @@ const ELEVATED: &str = "try { $p = Start-Process -FilePath $env:PINOHUB_SETUP -A
 /// Windows' ERROR_CANCELLED.
 const CANCELLED: i32 = 1223;
 
-/// Runs the installer to its end, with the administrator's rights when `elevate`; its exit code.
 fn run_setup(elevate: bool, file: &Path, args: &[&str]) -> std::io::Result<i32> {
     let status = if elevate {
         session_end::status(
@@ -217,8 +212,8 @@ fn watch_setup(setup: u32) -> std::io::Result<()> {
     .map(drop)
 }
 
-/// Pinohub itself, once it has saved (`running::update_self`): the installer runs on its own (`/R`: it starts the new
-/// version when it is done) while this app ends (its files are replaced).
+/// The installer runs on its own (`/R`: it starts the new version when it is done), as this app ends for its files to
+/// be replaced.
 pub fn install_self(file: &Path, app: &AppHandle) -> Result<(), Failure> {
     let setup = session_end::spawn(
         Command::new(file)
@@ -250,7 +245,7 @@ pub fn after_install_command(_entry: &Entry) -> Option<Command> {
     None
 }
 
-/// The Windows session of a process: another user's processes are in other sessions.
+/// Another user's processes are in other sessions.
 fn session(pid: u32) -> Option<u32> {
     let mut session = 0;
     // SAFETY: writes the one number it is given
@@ -272,7 +267,7 @@ fn program_of(pid: u32) -> Option<String> {
     }
 }
 
-/// Whether this process may end that one (not one that runs as administrator while this one does not).
+/// False for one that runs as administrator while this one does not.
 fn may_end(pid: u32) -> bool {
     // SAFETY: the handle, if any, is closed at once
     unsafe {
@@ -285,7 +280,7 @@ fn may_end(pid: u32) -> bool {
     }
 }
 
-/// The processes of the program in this user's session.
+/// Only those of this user's session.
 pub fn processes(exe: &Path) -> Vec<Proc> {
     let mut found = Vec::new();
     let Some(name) = exe.file_name().and_then(|n| n.to_str()) else {
@@ -324,7 +319,7 @@ pub fn processes(exe: &Path) -> Vec<Proc> {
     found
 }
 
-/// Whether one of the processes shows a window (a minimized one counts; one closed to the tray does not).
+/// A minimized window counts; one closed to the tray does not.
 pub fn has_window(processes: &[Proc]) -> bool {
     struct Search<'a> {
         processes: &'a [Proc],
@@ -362,7 +357,7 @@ pub fn has_window(processes: &[Proc]) -> bool {
     search.found
 }
 
-/// Starts the app (not waiting for it). `hidden`: in the tray, without the window.
+/// `hidden`: in the tray, without the window.
 pub fn launch(entry: &Entry, hidden: bool) -> Result<(), String> {
     let exe = exe(entry).ok_or("not installed")?;
     let mut command = Command::new(exe);

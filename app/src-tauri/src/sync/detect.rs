@@ -1,15 +1,13 @@
-//! Whether another synchronisation tool keeps a folder, by the marks it leaves there. Two tools on one folder see
-//! each other's work as changes of their own, so the add dialog says so.
+//! Two synchronisation tools on one folder see each other's work as changes of their own, so the add dialog says when
+//! another one keeps it.
 
 use std::collections::BTreeSet;
 use std::fs;
 use std::path::Path;
 
-/// How far below the folder a mark is looked for, and how many entries at most are read.
 const DEPTH: usize = 3;
 const MOST_ENTRIES: usize = 20_000;
 
-/// The tool whose mark a name in `dir` is.
 fn mark(dir: &Path, name: &str) -> Option<&'static str> {
     let lower = name.to_ascii_lowercase();
     match lower.as_str() {
@@ -28,7 +26,6 @@ fn mark(dir: &Path, name: &str) -> Option<&'static str> {
     }
 }
 
-/// The marks in `dir`, and the folders in it.
 fn look(
     dir: &Path,
     found: &mut BTreeSet<&'static str>,
@@ -53,8 +50,8 @@ fn look(
     folders
 }
 
-/// The tools which keep `root`, a folder above it or a folder inside it. `onedrive`: the folders OneDrive syncs
-/// (Windows names them in the environment).
+/// Looks at `root`, the folders above it and those inside it. `onedrive`: the folders OneDrive syncs (Windows names
+/// them in the environment).
 pub(crate) fn other_tools(root: &Path, onedrive: &[std::path::PathBuf]) -> Vec<&'static str> {
     let mut found = BTreeSet::new();
     let mut left = MOST_ENTRIES;

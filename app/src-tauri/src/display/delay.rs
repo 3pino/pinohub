@@ -1,10 +1,7 @@
-//! What the log says of a pen that lags (development/display.md): how long its samples wait in this PC before Windows
-//! has them, how many pictures the capture gives, how far they are behind on their way here, and when they were
-//! furthest behind. A line at most every [EVERY], only for a time in which the pen was used.
+//! For finding why a pen lags (development/display.md).
 
 use std::time::{Duration, Instant};
 
-/// The time that one line is of.
 pub const EVERY: Duration = Duration::from_secs(10);
 
 /// A picture that comes this much later than the quickest one is late: the line is seen to lag.
@@ -13,14 +10,13 @@ const LATE_MS: u32 = 50;
 /// With no picture for this long, the screen had stood still.
 const STILL_MS: u32 = 200;
 
-/// The median and the largest of `values` in milliseconds.
+/// Returns the median and the largest, in milliseconds.
 fn spread(mut values: Vec<u32>) -> (f64, f64) {
     values.sort_unstable();
     let ms = |us: Option<&u32>| f64::from(us.copied().unwrap_or(0)) / 1000.0;
     (ms(values.get(values.len() / 2)), ms(values.last()))
 }
 
-/// The pen's samples that Windows was given.
 #[derive(Debug, Default)]
 pub struct PenDelay {
     /// From the reading of a sample to Windows having it, in microseconds.
@@ -32,7 +28,6 @@ pub struct PenDelay {
 }
 
 impl PenDelay {
-    /// A sample was given to Windows `took` after it was read, in a call of `called`, with `waiting` more behind it.
     pub fn sample(&mut self, took: Duration, called: Duration, waiting: usize) {
         self.took.push(took.as_micros().min(u32::MAX.into()) as u32);
         self.called = self.called.max(called);
@@ -40,7 +35,6 @@ impl PenDelay {
     }
 }
 
-/// When one picture was taken and came.
 #[derive(Debug, Clone, Copy)]
 struct Came {
     /// When it came less its stamp, in milliseconds.
@@ -76,7 +70,6 @@ fn late(came: &[Came], quickest: i64) -> Option<String> {
     ))
 }
 
-/// The pictures of the captures.
 #[derive(Debug)]
 pub struct PictureDelay {
     /// When the capture started, and the least time since then that a picture came after its own stamp (the
@@ -119,8 +112,7 @@ impl PictureDelay {
         self.moved = (0, 0);
     }
 
-    /// A picture came from the capture at `now` with `stamp` (milliseconds; none from a capture that has none), and
-    /// was given to the connection in `sending`.
+    /// `stamp` is in milliseconds; None from a capture that has none.
     pub fn picture(&mut self, now: Instant, stamp: Option<u32>, sending: Duration) {
         self.pictures += 1;
         match &mut self.second {
@@ -148,7 +140,7 @@ impl PictureDelay {
         }
     }
 
-    /// The line of the `over` that ends now, when the pen was used in it; what was counted is gone either way.
+    /// None when the pen was not used; what was counted is gone either way.
     pub fn line(&mut self, pen: PenDelay, over: Duration) -> Option<String> {
         let came = std::mem::take(&mut self.came);
         let pictures = std::mem::take(&mut self.pictures);

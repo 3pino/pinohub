@@ -1,16 +1,11 @@
-//! The OS's version and the installed apps of 3pino Works with theirs, as the server is told: read at the start, and
-//! again whenever the OS's list of installed programs changes.
-
 use super::{catalog, platform, SELF_ID};
 use std::collections::BTreeMap;
 use tokio::sync::watch;
 
-/// What the server is told of this PC.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Versions {
-    /// The OS's name and version.
     pub os: String,
-    /// The installed apps (the catalog's ids) and their versions.
+    /// Keyed by the catalog's ids.
     pub apps: BTreeMap<String, String>,
 }
 
@@ -34,7 +29,7 @@ fn read() -> Versions {
     }
 }
 
-/// The versions as they are now and whenever they change; None until the first reading.
+/// None until the first reading.
 pub fn watch() -> watch::Receiver<Option<Versions>> {
     let (tx, rx) = watch::channel(None);
     tauri::async_runtime::spawn(async move {

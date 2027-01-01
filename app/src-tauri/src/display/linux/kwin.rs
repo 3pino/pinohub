@@ -33,7 +33,6 @@ const GONE: Duration = Duration::from_secs(3);
 /// What KWin calls a virtual output: this, then the name it was made with.
 pub const OUTPUT_PREFIX: &str = "Virtual-";
 
-/// Whether the compositor of this session is KWin of Plasma 6 and gives this program what the screen needs.
 pub fn available() -> bool {
     // Plasma 5 has the same calls in another shape, and is not supported
     if std::env::var("KDE_SESSION_VERSION").is_ok_and(|v| v == "4" || v == "5") {
@@ -54,7 +53,7 @@ pub fn available() -> bool {
     has(SCREENCAST, SCREENCAST_SINCE) && has(FAKE_INPUT, FAKE_INPUT_SINCE)
 }
 
-/// A monitor of the desktop, in the desktop's (logical) coordinates.
+/// In the desktop's (logical) coordinates.
 #[derive(Debug, Clone, Default)]
 struct Output {
     name: String,
@@ -73,7 +72,6 @@ struct Seen {
     node: Option<u32>,
     failed: Option<String>,
     closed: bool,
-    /// The connection ended (KWin went away).
     lost: bool,
 }
 
@@ -94,7 +92,7 @@ impl Shared {
         self.changed.notify_all();
     }
 
-    /// Waits until `done` says so, for at most `limit`; what it said last.
+    /// Returns what `done` said last.
     fn wait<T>(&self, limit: Duration, mut done: impl FnMut(&Seen) -> Option<T>) -> Option<T> {
         let until = Instant::now() + limit;
         let mut seen = self.seen();
@@ -111,7 +109,6 @@ impl Shared {
     }
 }
 
-/// What the thread that reads KWin's events keeps.
 #[derive(Default)]
 struct State {
     shared: Arc<Shared>,
@@ -219,13 +216,12 @@ impl Dispatch<WlCallback, ()> for State {
 delegate_noop!(State: ignore ZxdgOutputManagerV1);
 delegate_noop!(State: ignore OrgKdeKwinFakeInput);
 
-/// A monitor that was made: its name on the desktop, and the process that keeps it there.
 struct Monitor {
     output: String,
     holder: Holder,
 }
 
-/// The connection. Dropping it takes the monitor away.
+/// Dropping it takes the monitor away.
 pub struct Kwin {
     connection: Connection,
     qh: QueueHandle<State>,
@@ -236,7 +232,7 @@ pub struct Kwin {
 }
 
 impl Kwin {
-    /// Connects to the compositor of this session. Blocks.
+    /// Blocks.
     pub fn connect() -> Result<Arc<Self>, String> {
         let failed = |e: &dyn std::fmt::Display| format!("KDE に接続できません（{e}）");
         let connection = Connection::connect_to_env().map_err(|e| failed(&e))?;
@@ -292,7 +288,7 @@ impl Kwin {
         let _ = self.connection.flush();
     }
 
-    /// Makes a monitor of `width` x `height` pixels (the one of before goes first). Blocks.
+    /// The monitor of before goes first. Blocks.
     pub fn make(
         &self,
         name: &str,
@@ -354,7 +350,6 @@ impl Kwin {
         }
     }
 
-    /// Takes the monitor away.
     pub fn close(&self) {
         let Some(monitor) = self.monitor().take() else {
             return;
@@ -365,14 +360,13 @@ impl Kwin {
         });
     }
 
-    /// The PipeWire node of the monitor's picture, while the monitor is there.
+    /// The PipeWire node of the monitor's picture.
     pub fn node(&self) -> Option<u32> {
         self.monitor().as_ref()?;
         let seen = self.shared.seen();
         (!seen.closed && !seen.lost).then_some(seen.node).flatten()
     }
 
-    /// The name of the monitor on the desktop.
     pub fn output(&self) -> Option<String> {
         self.monitor().as_ref().map(|m| m.output.clone())
     }
