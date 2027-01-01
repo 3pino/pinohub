@@ -1280,9 +1280,13 @@ fn a_save_of_one_folder_does_not_hold_up_another() {
     let add = |name: &str| {
         let root = pc.root(name);
         fs::write(root.join("a.md"), "a").unwrap();
-        pc.add(&root, name)
+        pc.add(&root, name);
+        // what it returns is the first folder's
+        let folders = pc.host().view().folders.into_iter();
+        folders.filter(|f| f.name == name).map(|f| f.id).collect::<String>()
     };
     let (one, two) = (add("one"), add("two"));
+    assert!(!two.is_empty() && two != one);
     let shown = pc.host().excludes(Some(&one), None).unwrap().list;
 
     let gate = Arc::new(Mutex::new(()));
