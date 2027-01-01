@@ -237,6 +237,18 @@ def of(told, kind, action):
     return [facts for k, a, facts in told if k == kind and a == action]
 
 
+def without_early_leave(told):
+    """The pen's part of `told`, without one "leave" just before the first "down". The app cannot tell the HOVER_EXIT of
+    a pen that comes down from that of one that goes away, so this may be told (DisplayActivity). Measured on a PC with
+    that order (Windows' pointer and mouse messages, libinput): the line starts at the same place with the same
+    pressure, only the pen is made anew for it."""
+    pens = [t for t in told if t[0] == "pen"]
+    first = next((i for i, t in enumerate(pens) if t[1] == "down"), 0)
+    if first and pens[first - 1][1] == "leave":
+        del pens[first - 1]
+    return pens
+
+
 def wait(found, seconds=30):
     until = time.time() + seconds
     while not found():
@@ -342,7 +354,7 @@ def main():
     devices.stroke(3000, 5000)
     told = pc.take()
     check("a stroke is told as the pen: near, down, moves, up, gone",
-          actions(told, "pen") == ["hover", "down", "move", "up", "hover", "leave"], told)
+          actions(without_early_leave(told), "pen") == ["hover", "down", "move", "up", "hover", "leave"], told)
     check("and not as a finger", not actions(told, "touch"), told)
     pressed = [f["pressure"] for f in of(told, "pen", "down") + of(told, "pen", "move")]
     check("with its pressure", bool(pressed) and pressed[0] > 10000 and pressed[-1] > pressed[0], told)
