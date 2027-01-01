@@ -809,7 +809,6 @@ impl Session<'_> {
             return Ok(());
         }
         self.say("  Devices")?;
-        // This device's first
         let mine = devices.iter().filter(|d| d.id == me);
         for device in mine.chain(devices.iter().filter(|d| d.id != me)) {
             self.say(format!("    {}", text::device(device, me)))?;
