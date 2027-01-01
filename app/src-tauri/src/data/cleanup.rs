@@ -5,7 +5,7 @@ use super::{store, Layout, Roots, IDENTIFIER, OVERRIDE_ENV};
 use std::ffi::OsString;
 use std::path::Path;
 use tauri_kit::app_paths::{
-    old::{self, Earlier, Item, Places, Refused, Removed},
+    old::{self, Earlier, Item, Places, Refused},
     AppPaths,
 };
 
@@ -37,7 +37,8 @@ pub(super) fn remove(
         env,
     };
     match old::remove(&places, &items(&layout.roots, window, app)) {
-        Ok(done) if done != Removed::default() => crate::diag::info(
+        // Without a removal nothing is said: on Windows the install folder is left at every start
+        Ok(done) if done.removed > 0 || !done.failed.is_empty() => crate::diag::info(
             "data",
             &format!(
                 "old folders: {} removed, {} left, failed: {:?}",
