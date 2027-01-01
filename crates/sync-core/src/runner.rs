@@ -8,6 +8,7 @@ use std::time::{Duration, Instant};
 use notify::{Config, EventKind, RecommendedWatcher, RecursiveMode, Watcher};
 use pinohub_sync_protocol::exclude::Excludes;
 use pinohub_sync_protocol::path::MARKER_DIR;
+use pinohub_sync_protocol::FolderSettings;
 
 use crate::{Engine, EngineError, Hold, Interrupt, Status, SyncReport};
 
@@ -74,24 +75,33 @@ fn matters(root: &Path, excludes: &Excludes, app_settings: bool, path: &Path) ->
         || !excludes.is_excluded(&path, true)
 }
 
+/// `listed`: what the folder left out in the last cycle. A line may have been taken out of the defaults there: what it
+/// named counts then.
 fn watcher(
     root: PathBuf,
     app_settings: bool,
-    excludes: Arc<Mutex<Excludes>>,
+    listed: Arc<Mutex<Option<Excludes>>>,
     commands: Sender<Command>,
 ) -> notify::Result<RecommendedWatcher> {
     let base = root.clone();
+    let excludes = if app_settings {
+        Excludes::app_settings::<&str>(&[])
+    } else {
+        Excludes::of(&FolderSettings::default())
+            .map_err(|e| notify::Error::generic(&e.to_string()))?
+    };
     let handle = move |event: notify::Result<notify::Event>| {
         // Reading is not a change; the engine's own temporary files are not either.
         let changed = match event {
             Ok(event) => {
                 !matches!(event.kind, EventKind::Access(_))
                     && (event.paths.is_empty() || {
-                        let excludes = excludes.lock().unwrap_or_else(PoisonError::into_inner);
-                        event
-                            .paths
-                            .iter()
-                            .any(|p| matters(&base, &excludes, app_settings, p))
+                        let listed = listed.lock().unwrap_or_else(PoisonError::into_inner);
+                        let listed = listed.as_ref().filter(|_| !app_settings);
+                        event.paths.iter().any(|p| {
+                            matters(&base, &excludes, app_settings, p)
+                                || listed.is_some_and(|listed| matters(&base, listed, false, p))
+                        })
                     })
             }
             // events were lost: look at everything
@@ -141,8 +151,8 @@ impl State {
         } else if self.triggers.watch.is_some() && self.watching.is_none() {
             let config = self.engine.config();
             let (root, app_settings) = (config.root.clone(), config.app_settings);
-            let excludes = self.engine.heeded();
-            self.watching = watcher(root, app_settings, excludes, self.commands.clone()).ok();
+            let listed = self.engine.listed();
+            self.watching = watcher(root, app_settings, listed, self.commands.clone()).ok();
         }
         let failed = self.triggers.watch.is_some() && self.watching.is_none();
         self.watch_failed.store(failed, Ordering::Relaxed);
@@ -314,8 +324,6 @@ impl Drop for Runner {
 
 #[cfg(test)]
 mod tests {
-    use pinohub_sync_protocol::FolderSettings;
-
     use super::*;
 
     #[test]
@@ -375,9 +383,7 @@ mod tests {
         std::fs::create_dir_all(&outside).unwrap();
         std::os::unix::fs::symlink(&outside, root.join("link")).unwrap();
         let (send, changes) = mpsc::channel();
-        let excludes = Excludes::of(&FolderSettings::default()).unwrap();
-        let excludes = Arc::new(Mutex::new(excludes));
-        let _watching = watcher(root.clone(), false, excludes, send).unwrap();
+        let _watching = watcher(root.clone(), false, Arc::default(), send).unwrap();
         std::fs::write(outside.join("a.md"), "a").unwrap();
         let noticed = changes.recv_timeout(Duration::from_millis(500));
         assert!(noticed.is_err(), "a change outside was noticed");

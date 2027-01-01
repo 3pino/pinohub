@@ -456,7 +456,7 @@ pub struct Engine {
     observer: Option<Observer>,
     trash_cleaned: Option<Instant>,
     interrupt: Interrupt,
-    heeded: Arc<Mutex<Excludes>>,
+    listed: Arc<Mutex<Option<Excludes>>>,
 }
 
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
@@ -502,11 +502,6 @@ impl Engine {
     pub fn open(mut config: EngineConfig, remote: Arc<dyn Remote>) -> Result<Self, EngineError> {
         absolute(&mut config)?;
         let db = Db::open(&config.state_db, &config.folder_id)?;
-        let heeded = if config.app_settings {
-            Excludes::app_settings::<&str>(&[])
-        } else {
-            Excludes::of(&Default::default()).map_err(|e| EngineError::Config(e.to_string()))?
-        };
         Ok(Self {
             config,
             remote,
@@ -514,13 +509,13 @@ impl Engine {
             observer: None,
             trash_cleaned: None,
             interrupt: Interrupt::default(),
-            heeded: Arc::new(Mutex::new(heeded)),
+            listed: Arc::default(),
         })
     }
 
-    /// What the watcher of [`crate::Runner`] passes over: what the last cycle left out, before one the defaults.
-    pub(crate) fn heeded(&self) -> Arc<Mutex<Excludes>> {
-        self.heeded.clone()
+    /// What the last cycle left out here, kept up to date; None before the first. For [`crate::Runner`]'s watcher.
+    pub(crate) fn listed(&self) -> Arc<Mutex<Option<Excludes>>> {
+        self.listed.clone()
     }
 
     pub fn interrupt_handle(&self) -> Interrupt {
@@ -869,10 +864,7 @@ impl Engine {
         }
         let failed = |e: ExcludeError| Stop::Status(Status::Failed(e.to_string()));
         let (all, excludes) = exclusions(&self.config, &folder, None).map_err(failed)?;
-        // The apps of 「アプリの設定」 which are left out change: what they record of it starts a cycle anyway.
-        if !self.config.app_settings {
-            *self.heeded.lock().unwrap_or_else(PoisonError::into_inner) = excludes.clone();
-        }
+        *self.listed.lock().unwrap_or_else(PoisonError::into_inner) = Some(excludes.clone());
         let (entries, unusable, left_out) = self.server_view(&all, &excludes, problems)?;
         Ok(ServerSide {
             folder,
