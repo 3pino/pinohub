@@ -159,6 +159,14 @@ fn device(app: &AppPaths) -> Result<Map<String, Value>, String> {
     }
 }
 
+/// Whether a node's state holds a sign-in: Tailscale saves a `profile-` entry once signed in, and empties it when
+/// the profile goes.
+pub(super) fn holds_sign_in(state: &Map<String, Value>) -> bool {
+    state
+        .iter()
+        .any(|(key, value)| key.starts_with("profile-") && !value.is_null())
+}
+
 pub(super) fn has_device_id(map: &Map<String, Value>) -> bool {
     map.get("device_id")
         .and_then(Value::as_str)

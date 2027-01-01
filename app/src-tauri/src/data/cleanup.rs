@@ -123,8 +123,16 @@ fn carried(old: &Path, app: &AppPaths) -> bool {
     let Some(old) = old else {
         return true;
     };
-    (store::auth_from_old(&old).is_none() || !store::auth_key(app).is_empty())
+    (store::auth_from_old(&old).is_none() || key_not_needed_from_old(app))
         && (!store::has_device_id(&old) || store::device_has_id(app))
+}
+
+/// The new side holds an auth key, or needs none: with the node signed in, a key which was cleared is not wanted
+/// back. Not while the key's file cannot be read.
+fn key_not_needed_from_old(app: &AppPaths) -> bool {
+    store::read_object(&store::auth_path(app)).is_ok()
+        && (!store::auth_key(app).is_empty()
+            || signed_in(&app.secrets_dir().join(store::TAILSCALE_STATE)) == Some(true))
 }
 
 /// The old node state holds no sign-in, or the one in use holds one too. False also when one cannot be read.
@@ -136,9 +144,8 @@ fn sign_in_kept(old: &Path, new: &Path) -> bool {
     }
 }
 
-/// Whether the node state of the folder `state` holds a sign-in (Tailscale saves a `profile-` entry only once signed
-/// in). None: it cannot be read.
+/// Whether the node state of the folder `state` holds a sign-in. None: it cannot be read.
 fn signed_in(state: &Path) -> Option<bool> {
     let found = store::read_object(&state.join(store::TAILNET)).ok()?;
-    Some(found.is_some_and(|map| map.keys().any(|key| key.starts_with("profile-"))))
+    Some(found.is_some_and(|map| store::holds_sign_in(&map)))
 }

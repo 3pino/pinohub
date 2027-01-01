@@ -107,17 +107,21 @@ fn move_in(roots: &Roots, app: &AppPaths) -> Result<(), String> {
     placed
 }
 
-/// An older version run after the move keeps the node's state in the old folder. When it changed it (it signed in
-/// again, say), that state is the newer one and is taken over. Before the core starts. False: it could not be.
+/// An older version run after the move keeps the node's state in the old folder. When it signed in there again, that
+/// state is the newer one and is taken over; one without a sign-in (as on Android) replaces nothing. Before the core
+/// starts. False: it could not be.
 fn take_over_tailnet(roots: &Roots, app: &AppPaths) -> bool {
     let tunnel = roots.config.join("tunnel");
     let old = tunnel.join("tailscale");
-    let now = match std::fs::read(old.join(store::TAILNET)) {
-        Ok(bytes) => store::digest(&bytes),
+    let bytes = match std::fs::read(old.join(store::TAILNET)) {
+        Ok(bytes) => bytes,
         Err(e) => return e.kind() == std::io::ErrorKind::NotFound,
     };
+    let now = store::digest(&bytes);
+    let signed_in = serde_json::from_slice(&bytes).is_ok_and(|state| store::holds_sign_in(&state));
     match store::seen(app, store::TAILNET) {
         Some(before) if before == now => return true,
+        Some(_) if !signed_in => return true,
         Some(_) => {
             if let Err(e) = copy_state(&tunnel, app) {
                 crate::diag::warn(

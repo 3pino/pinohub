@@ -60,8 +60,9 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
   - 移行の記録がない、またはこの起動で移した。
   - 古いノードの状態を取り込めない。
   - `THREEPINO_WORKS_HOME` か `PINOHUB_CONFIG_DIR` がある。
-- ホームフォルダの外のファイルと、リンクやジャンクションの先は削除しない。
-- `config.json` と `tunnel/config.json` は、`settings.jsonc` が読めない場合と、`config.json` の認証キーか `device_id` が新しい方にない場合は残す。
+- ホームフォルダの外のファイルと、リンクやジャンクションの先は削除しない。新しいフォルダの中のリンクやジャンクションが指すものも削除しない。
+- `config.json` と `tunnel/config.json` は、`settings.jsonc` が読めない場合と、`config.json` の `device_id` が新しい方にない場合は残す。
+- `config.json` の認証キーが新しい方にない場合は、新しい方の tailnet がログイン済みのときのみ削除する。`tunnel-auth.json` が読めない場合は残す。
 - `tunnel/tailscale/` は、古い方にログインがあるのに新しい方にない場合は残す。
 - 削除を始めるときに `app/local/old-places.json` を書き、その後は古い場所の内容を取り込まない。
 - 削除できなかったものは次の起動で削除する。件数は診断ログに残る。
@@ -70,7 +71,7 @@ Pinohub が設定とファイルを置く場所。PC の実装は `app/src-tauri
 
 - 旧版は、旧 `config.json` と `tunnel/` のみを読み書きする。新版は、移行のあと旧 `config.json` に書かない。
 - 旧版に戻してログインし直したあと、新版を起動すると、ノードの状態のみを取り込む。旧版で変えた設定は取り込まない。古い場所の削除を始めた後は、状態も取り込まない。
-- 移行の前の版は、削除の後は初期状態で起動する。サインイン、設定、tailnet のログインがやり直しになる。
+- 削除の後に、PC は 0.3.19 以前、Android は 0.3.15 以前に戻すと、初期状態で起動する。サインイン、設定、tailnet のログインがやり直しになる。
 - コアの PID は `app/local/core.pid` に書く。
 
 ## Android
