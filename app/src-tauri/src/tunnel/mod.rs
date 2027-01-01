@@ -347,6 +347,10 @@ impl Tunnel {
         }
     }
 
+    pub fn stop_for_update(&self, _grace: Duration) {
+        self.stop_now();
+    }
+
     fn set_status(&self, change: impl FnOnce(&mut TunnelStatus)) {
         if let Ok(mut s) = self.inner.status.lock() {
             change(&mut s);
@@ -2075,6 +2079,58 @@ mod tests {
         assert_eq!(tunnel.status().state, "off");
         assert!(!tunnel.options().enabled);
         assert!(!pid_file.exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// An update that is about to replace the core's program ends the core, and the loop does not start it again. When
+    /// Pinohub is still running after the wait, the update did not come: the core runs again.
+    #[cfg(target_os = "linux")]
+    #[tokio::test]
+    async fn the_core_stays_down_for_an_update() {
+        use std::os::unix::fs::PermissionsExt;
+        let _env = ENV.lock().await;
+        let dir = temp("update-test");
+        std::fs::create_dir_all(&dir).unwrap();
+        let core = dir.join("fake-core");
+        std::fs::write(
+            &core,
+            "#!/bin/sh\ncase \"$1\" in\n run) echo >> \"$0.starts\"; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
+        )
+        .unwrap();
+        std::fs::set_permissions(&core, std::fs::Permissions::from_mode(0o755)).unwrap();
+        std::env::set_var("PINOHUB_CORE", &core);
+        std::env::set_var("PINOHUB_CONFIG_DIR", dir.join("config"));
+        std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
+        let starts = || {
+            std::fs::read_to_string(dir.join("fake-core.starts"))
+                .map_or(0, |said| said.lines().count())
+        };
+        let started = |times: usize| async move {
+            tokio::time::timeout(Duration::from_secs(15), async {
+                while starts() < times {
+                    tokio::time::sleep(Duration::from_millis(100)).await;
+                }
+            })
+            .await
+            .unwrap_or_else(|_| panic!("the core did not start {times} times"));
+        };
+
+        let tunnel = Tunnel::start(|| {});
+        started(1).await;
+        tunnel.stop_for_update(Duration::from_secs(6));
+        assert!(tunnel.inner.pid.lock().unwrap().is_none());
+        // Longer than the loop waits before it starts a core that ended again
+        tokio::time::sleep(MIN_BACKOFF * 2).await;
+        assert_eq!(starts(), 1, "the core started during the update");
+        // The update did not come
+        started(2).await;
+        // (Switched off, so that this tunnel's loop goes idle and does not touch the next test's folders)
+        tunnel
+            .set_options(Options {
+                enabled: false,
+                ..Default::default()
+            })
+            .unwrap();
         let _ = std::fs::remove_dir_all(&dir);
     }
 

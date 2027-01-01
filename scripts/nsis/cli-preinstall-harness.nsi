@@ -7,7 +7,25 @@ SilentInstall silent
 InstallDir "$TEMP\pinohub-cli-preinstall-harness"
 !include "LogicLib.nsh"
 Var UpdateMode
+!define MAINBINARYNAME "pinohub-app"
+!define PRODUCTNAME "pinohub"
 !include "${__FILEDIR__}\..\..\app\src-tauri\windows\hooks.nsh"
+
+; The Tauri template's macro, which ends the app. Here it writes down what it was asked to end, and whether the core
+; was still running then.
+!macro CheckIfAppIsRunning executablePath productName
+  StrCpy $8 "core-running"
+  ClearErrors
+  FileOpen $9 "$INSTDIR\pinohub-core.exe" a
+  ${IfNot} ${Errors}
+    FileClose $9
+    StrCpy $8 "core-ended"
+  ${EndIf}
+  FileOpen $9 "$INSTDIR\app-check.txt" w
+  FileWrite $9 "${executablePath}|$8"
+  FileClose $9
+  ClearErrors
+!macroend
 
 Function .onInit
   ClearErrors

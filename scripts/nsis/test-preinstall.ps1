@@ -6,6 +6,8 @@
 # 5. Once processes exit, stale .old files are cleaned up on the next run.
 # 6. pinohub.exe (the old name) and its .old files are deleted.
 # 7. A running pinohub.exe is moved aside without an error, and deleted by a later run.
+# 8. The app is ended before its core, and every core run from the install folder is ended and can be overwritten.
+#    A core run from another folder goes on.
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -19,7 +21,8 @@ if (-not (Test-Path -LiteralPath $csc -PathType Leaf)) {
   throw "missing $csc"
 }
 
-$base = Join-Path ([System.IO.Path]::GetTempPath()) ("pinohub-preinstall-" + [Guid]::NewGuid().ToString('N'))
+# A space and an apostrophe, as a user's folder may have them
+$base = Join-Path ([System.IO.Path]::GetTempPath()) ("pinohub preinstall o'neil " + [Guid]::NewGuid().ToString('N'))
 $dir = $base.TrimEnd('\')
 New-Item -ItemType Directory -Path $dir | Out-Null
 
@@ -171,6 +174,36 @@ try {
     throw "case7-legacy-running: remained: $($leftovers.Name -join ', ')"
   }
   Write-Host 'case 7 (running old name moved aside, then deleted): passed'
+
+  # 8. The core, started as the app starts it: with no window
+  function Start-NoWindow($path) {
+    $info = [System.Diagnostics.ProcessStartInfo]::new($path)
+    $info.UseShellExecute = $false
+    $info.CreateNoWindow = $true
+    [System.Diagnostics.Process]::Start($info)
+  }
+  $core = Join-Path $dir 'pinohub-core.exe'
+  $otherDir = Join-Path $dir 'elsewhere'
+  New-Item -ItemType Directory -Path $otherDir | Out-Null
+  $otherCore = Join-Path $otherDir 'pinohub-core.exe'
+  Copy-Item -LiteralPath $sleeper -Destination $core
+  Copy-Item -LiteralPath $sleeper -Destination $otherCore
+  $run = Start-NoWindow $core
+  $api = Start-NoWindow $core
+  $other = Start-NoWindow $otherCore
+  $procs += $run, $api, $other
+  Start-Sleep -Milliseconds 300
+  if ($run.HasExited -or $api.HasExited -or $other.HasExited) { throw 'case8-core: a sleeper exited early' }
+  $took = Measure-Command { Invoke-Harness }
+  Write-Host "case 8: the preinstall hook took $([int]$took.TotalSeconds) s"
+  if (-not $run.HasExited -or -not $api.HasExited) { throw 'case8-core: a core of the install folder still runs' }
+  if ($other.HasExited) { throw 'case8-core: a core of another folder was ended' }
+  $asked = Get-Content -LiteralPath (Join-Path $dir 'app-check.txt') -Raw
+  if ($asked -ne "$(Join-Path $dir 'pinohub-app.exe')|core-running") { throw "case8-core: the app was not ended first: $asked" }
+  Assert-Hash $core $sleeperHash 'case8-core-kept'
+  [System.IO.File]::WriteAllBytes($core, $v2Bytes)
+  Assert-Hash $core $v2Hash 'case8-core-overwrite'
+  Write-Host 'case 8 (the core of the install folder ended, another one not): passed'
 }
 finally {
   foreach ($p in $procs) {
