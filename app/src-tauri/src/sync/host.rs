@@ -2582,6 +2582,14 @@ impl SyncHost {
         }
     }
 
+    /// Whether the running cycle of a folder was asked to end.
+    #[cfg(test)]
+    pub(crate) fn interrupting(&self, id: &str) -> bool {
+        self.inner
+            .find(id)
+            .is_some_and(|folder| lock(&folder.interrupt).is_requested())
+    }
+
     #[cfg(test)]
     pub(crate) fn stop(&self) {
         for folder in self.inner.all() {

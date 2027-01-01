@@ -27,8 +27,16 @@ use super::view::{FolderView, State};
 use super::Picked;
 
 /// The address of the server set on a PC, which a test can change. While the second lock is held, requests do not
-/// go on. The last: the PC's id.
-struct Address(Mutex<String>, Mutex<()>, AtomicUsize, &'static str);
+/// go on. Then the PC's id, and what runs before each request, on the thread which makes it.
+struct Address(
+    Mutex<String>,
+    Mutex<()>,
+    AtomicUsize,
+    &'static str,
+    Mutex<Option<BeforeRequest>>,
+);
+
+type BeforeRequest = Arc<dyn Fn() + Send + Sync>;
 
 impl Server for Address {
     fn url(&self) -> String {
@@ -36,6 +44,10 @@ impl Server for Address {
     }
     fn client(&self) -> Result<Client, String> {
         self.2.fetch_add(1, Ordering::SeqCst);
+        let before = lock(&self.4).clone();
+        if let Some(before) = before {
+            before();
+        }
         drop(lock(&self.1));
         Client::builder()
             .no_proxy()
@@ -79,6 +91,7 @@ impl Pc {
                 Mutex::default(),
                 AtomicUsize::default(),
                 name,
+                Mutex::default(),
             )),
             held: Arc::default(),
             card: None,
@@ -1188,6 +1201,121 @@ fn what_this_device_leaves_out_by_itself_stays_on_it() {
     });
 }
 
+/// Saves on a thread of its own, with `before` run ahead of each of its requests, by their number.
+fn saving(
+    pc: &Pc,
+    id: &str,
+    list: Vec<String>,
+    base: Vec<String>,
+    before: impl Fn(usize) + Send + Sync + 'static,
+) -> thread::JoinHandle<Result<(), String>> {
+    const NAME: &str = "saving";
+    let requests = AtomicUsize::new(0);
+    *lock(&pc.address.4) = Some(Arc::new(move || {
+        if thread::current().name() == Some(NAME) {
+            before(requests.fetch_add(1, Ordering::SeqCst));
+        }
+    }));
+    let (host, id) = (pc.host().clone(), id.to_owned());
+    thread::Builder::new()
+        .name(NAME.into())
+        .spawn(move || host.set_excludes(&id, &list, &base))
+        .unwrap()
+}
+
+/// `shown` with a line for all devices and one for this one.
+fn with_lines(shown: &[String], all: &str, here: &str) -> Vec<String> {
+    let mut list = lines(&[all]);
+    list.extend_from_slice(shown);
+    list.extend(lines(&["this:", &format!("  {here}")]));
+    list
+}
+
+/// A save ends the running cycle, and another one goes on which leaves out the lines from before it and those of it.
+/// When that one has ended before the save fails, what the first was to send must not wait for the next trigger.
+#[test]
+fn a_save_which_does_not_go_through_loses_no_cycle() {
+    let server = Arc::new(HttpMemoryServer::new());
+    let tested: Arc<dyn TestServer> = server.clone();
+    let pc = Pc::new("NucBox", &tested.url());
+    let root = pc.root("work");
+    fs::write(root.join("a.md"), "a").unwrap();
+    let id = pc.add(&root, "work");
+    fs::write(root.join("b.md"), "b").unwrap();
+    let shown = pc.host().excludes(Some(&id), None).unwrap().list;
+    // by another device: the save which follows is refused
+    write_shared_list(&tested, &id, &["*.bak"]);
+
+    // the cycle which is to send b.md waits before it reads anything
+    let gate = pc.held.clone();
+    let closed = gate.lock().unwrap();
+    pc.host().sync_now(None);
+    let (host, folder) = (pc.host().clone(), id.clone());
+    let next = with_lines(&shown, "*.old", "/b.md");
+    let saved = saving(&pc, &id, next, shown, move |request| {
+        // the list is about to be written: answered once the cycle which went on has ended
+        if request == 1 {
+            let _ = host.affected(&folder, "");
+        }
+    });
+    eventually("asked to end", || pc.host().interrupting(&id));
+    drop(closed);
+    assert_eq!(
+        saved.join().unwrap().unwrap_err(),
+        "他のデバイスで指定が変わりました"
+    );
+
+    eventually("sent", || {
+        on_server(&tested, &id)
+            .iter()
+            .any(|(path, _)| path == "b.md")
+    });
+}
+
+#[test]
+fn two_saves_at_once_keep_the_lines_of_the_one_which_went_through() {
+    let server = HttpMemoryServer::start();
+    let pc = Pc::new("NucBox", &server.url());
+    let root = pc.root("work");
+    fs::write(root.join("a.md"), "a").unwrap();
+    let id = pc.add(&root, "work");
+    let shown = pc.host().excludes(Some(&id), None).unwrap().list;
+
+    // The second is made from the same screen while the first is about to write the list
+    let second = Arc::new(Mutex::new(None));
+    let (host, folder, base) = (pc.host().clone(), id.clone(), shown.clone());
+    let (next, started) = (with_lines(&shown, "*.two", "/two/"), second.clone());
+    let first = saving(
+        &pc,
+        &id,
+        with_lines(&shown, "*.one", "/one/"),
+        shown,
+        move |request| {
+            if request != 1 {
+                return;
+            }
+            let (host, folder) = (host.clone(), folder.clone());
+            let (next, base) = (next.clone(), base.clone());
+            let other = thread::spawn(move || host.set_excludes(&folder, &next, &base));
+            // It gets as far as it can: it ends here unless it waits for the first
+            for _ in 0..100 {
+                if other.is_finished() {
+                    break;
+                }
+                thread::sleep(Duration::from_millis(10));
+            }
+            *lock(&started) = Some(other);
+        },
+    );
+    let first = first.join().unwrap();
+    let second = lock(&second).take().unwrap().join().unwrap();
+
+    assert_ne!(first.is_ok(), second.is_ok(), "{first:?} {second:?}");
+    let through = if first.is_ok() { "  /one/" } else { "  /two/" };
+    let list = pc.host().excludes(Some(&id), None).unwrap().list;
+    assert_eq!(&list[list.len() - 2..], ["this:", through]);
+}
+
 #[test]
 fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     let server = Arc::new(HttpMemoryServer::new());
@@ -1349,6 +1477,7 @@ fn pinohubs_own_folders_and_what_is_around_them_are_refused() {
             Mutex::default(),
             AtomicUsize::default(),
             "NucBox",
+            Mutex::default(),
         )),
         device: "NucBox".into(),
         tailnet_name: None,
