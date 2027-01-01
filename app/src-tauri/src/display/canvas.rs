@@ -1,6 +1,5 @@
-//! The test screen of the measurement (`measure_run`): a window over the whole virtual monitor, on a thread of its
-//! own. It paints a patch for a tap, moves one, or follows the fingers with lines, and says when. The patch is of
-//! random cells, so that its picture is large enough to be told from the pointer's.
+//! The test screen of the measurement. The patches are of random cells, so that their picture is large enough to be
+//! told from the pointer's.
 
 use std::cell::RefCell;
 use std::collections::HashMap;
@@ -35,10 +34,9 @@ use windows_sys::Win32::UI::WindowsAndMessaging::{
     WM_POINTERUPDATE, WNDCLASSEXW, WS_EX_NOACTIVATE, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP,
 };
 
-/// The side of the patch of a tap, and of the one that moves.
+/// Also the side of the moving patch.
 const TAP_PATCH: i32 = 320;
 const MOVING_PATCH: i32 = 640;
-/// The side of one cell of a patch.
 const CELL: i32 = 8;
 /// The moving patch is painted this often.
 const STEP: Duration = Duration::from_micros(16_667);
@@ -46,21 +44,18 @@ const STEP: Duration = Duration::from_micros(16_667);
 pub enum Command {
     /// The two lines at the top.
     Text(String, String),
-    /// The patch moves all the time.
     Animate(bool),
     /// Lines follow the fingers.
     Draw(bool),
-    /// The pointer goes there (desktop pixels), or back to where it was.
+    /// Desktop pixels; None: back to where it was.
     Pointer(Option<(i32, i32)>),
     Close,
 }
 
 pub enum Event {
-    /// Windows gave the window a touch (`down`: a finger came down).
+    /// `down`: a finger came down.
     Touched { at: u64, down: bool },
-    /// The window has painted for the touch.
     Painted { at: u64 },
-    /// The pointer was moved.
     Moved { at: u64 },
 }
 
@@ -70,7 +65,7 @@ pub struct Canvas {
 }
 
 impl Canvas {
-    /// The window over `rect` (`left, top, width, height` on the desktop). Times are microseconds after `epoch`.
+    /// `rect`: left, top, width, height on the desktop. Times are microseconds after `epoch`.
     pub fn open(rect: (i32, i32, i32, i32), epoch: Instant) -> Result<Self, String> {
         let (commands, incoming) = mpsc::channel();
         let (said, events) = unbounded_channel();
@@ -157,7 +152,6 @@ impl State {
         (self.size.1 / 6).max(120)
     }
 
-    /// Random cells in a square of `side` pixels at (`x`, `y`) of the window.
     fn patch(&mut self, dc: HDC, x: i32, y: i32, side: i32) {
         let cells = side / CELL;
         let mut pixels = vec![0u32; (side * side) as usize];
@@ -268,7 +262,7 @@ impl State {
         );
     }
 
-    /// A finger, or the mouse where Windows does not take touches, at `at` of the window.
+    /// Also the mouse, where Windows does not take touches.
     fn touched(&mut self, window: HWND, id: u32, at: (i32, i32), down: bool, up: bool) {
         let _ = self.events.send(Event::Touched {
             at: self.now(),
@@ -550,7 +544,6 @@ fn serve(
                 next = Instant::now() + STEP;
             }
         }
-        // Until a message comes, or 1 ms
         // SAFETY: the timer is this thread's; -10_000 is 1 ms from now in 100 ns steps
         unsafe {
             if timer.is_null() {
@@ -562,7 +555,6 @@ fn serve(
             }
         }
     }
-    // The pointer goes back to where it was
     if let Some(Some(p)) = with(|s| s.saved_pointer.take()) {
         // SAFETY: two numbers
         unsafe { SetCursorPos(p.x, p.y) };
@@ -595,7 +587,6 @@ mod tests {
         PEN_FLAG_ERASER, PEN_FLAG_INVERTED, PT_PEN, PT_TOUCH, WNDPROC,
     };
 
-    /// What the window got of a pen.
     #[derive(Debug, Clone, Copy)]
     struct PenSeen {
         message: u32,
@@ -605,9 +596,9 @@ mod tests {
     }
 
     static PEN_SEEN: Mutex<Vec<PenSeen>> = Mutex::new(Vec::new());
-    /// The pointer messages the window got: the message and the kind of pointer.
+    /// The message and the kind of pointer.
     static POINTERS_SEEN: Mutex<Vec<(u32, i32)>> = Mutex::new(Vec::new());
-    /// The mouse messages a window got that knows no pen: the message and where in the window.
+    /// The message and where in the window.
     static MOUSE_SEEN: Mutex<Vec<(u32, i32, i32)>> = Mutex::new(Vec::new());
     /// The window procedure of the test screen, behind the one that listens.
     static BEFORE: AtomicIsize = AtomicIsize::new(0);
@@ -678,7 +669,6 @@ mod tests {
         }
     }
 
-    /// Puts `listener` before the test screen's own procedure.
     fn listen(listener: unsafe extern "system" fn(HWND, u32, WPARAM, LPARAM) -> LRESULT) {
         // SAFETY: the class name ends with 0; the window is of this process, and it lives until the test ends
         unsafe {
@@ -691,7 +681,6 @@ mod tests {
         }
     }
 
-    /// A sample of the pen at `x` of a line a quarter down the screen.
     fn at(action: PenAction, x: u16, pressure: u16) -> Pen {
         Pen {
             action,
@@ -706,8 +695,7 @@ mod tests {
         }
     }
 
-    /// A line of the pen from a quarter across the screen to the right, as the device tells it. `middle` runs once
-    /// the pen is down.
+    /// `middle` runs once the pen is down.
     fn line(input: &Input, middle: impl FnOnce()) {
         input.pen(at(PenAction::Hover, 16384, 0));
         input.pen(at(PenAction::Down, 16384, 32768));
@@ -722,7 +710,6 @@ mod tests {
         std::thread::sleep(Duration::from_millis(600));
     }
 
-    /// The line of `line` was drawn with the left button: down at its start, moved, up at its end.
     fn assert_mouse_line() {
         let seen = std::mem::take(&mut *MOUSE_SEEN.lock().unwrap());
         let near = |(x, y): (i32, i32), to: (i32, i32)| (x - to.0).abs() <= 2 && (y - to.1).abs() <= 2;
@@ -743,8 +730,7 @@ mod tests {
         );
     }
 
-    /// An app that knows no pen draws with it: Windows makes the left button of it. A pen that Windows refuses is a
-    /// finger, from where it was, and the next contact is a pen again.
+    /// For an app that knows no pen, Windows makes the left button of a pen.
     fn a_pen_draws_in_every_app(input: &Input) {
         listen(mouse_only);
         MOUSE_SEEN.lock().unwrap().clear();
@@ -767,25 +753,21 @@ mod tests {
             )
         };
         POINTERS_SEEN.lock().unwrap().clear();
-        // Refused from the start: a finger
         REFUSE_PEN.store(true, Ordering::SeqCst);
         line(input, || {});
         REFUSE_PEN.store(false, Ordering::SeqCst);
         let (pen, down, up, seen) = drawn();
         assert!(!pen && down && up, "{seen:?}");
-        // Refused in the middle of a contact: the rest of it is a finger
         line(input, || REFUSE_PEN.store(true, Ordering::SeqCst));
         REFUSE_PEN.store(false, Ordering::SeqCst);
         let (pen, down, up, seen) = drawn();
         assert!(pen && down && up, "{seen:?}");
-        // The next contact is a pen again
         line(input, || {});
         let (pen, down, _, seen) = drawn();
         assert!(pen && !down, "{seen:?}");
     }
 
-    /// The pen arrives as a pen with its pressure and tilt, and stays on the screen while the device is silent
-    /// (Windows ends a pen after about half a second).
+    /// Windows ends a pen which is silent for about half a second.
     fn a_pen_arrives_as_a_pen(input: &Input) {
         assert!(input.takes_pen());
         listen(listening);
@@ -806,7 +788,6 @@ mod tests {
         input.pen(pen(PenAction::Move, false, 65535));
         std::thread::sleep(Duration::from_millis(50));
         input.pen(pen(PenAction::Up, false, 0));
-        // The other end, while the pen is still near
         input.pen(pen(PenAction::Hover, true, 0));
         input.pen(pen(PenAction::Down, true, 65535));
         input.pen(pen(PenAction::Up, true, 0));
@@ -847,7 +828,6 @@ mod tests {
         }
     }
 
-    /// A mouse message for the test screen at 400,300 of it.
     fn post(message: u32, buttons: WPARAM) {
         // SAFETY: the class name ends with 0; a window that is not there fails the assertion before the post
         unsafe {
@@ -857,7 +837,7 @@ mod tests {
         }
     }
 
-    /// What only runs on Windows: the window, its thread and its messages. It opens on the machine that tests.
+    /// Opens a window on the machine that tests.
     #[test]
     fn the_test_screen_opens_and_tells_what_happens_on_it() {
         let mut canvas = Canvas::open((0, 0, 800, 600), Instant::now()).unwrap();
@@ -870,7 +850,6 @@ mod tests {
         canvas.send(Command::Pointer(None));
         std::thread::sleep(Duration::from_millis(100));
 
-        // A tap: the patch is painted when it goes down
         post(WM_LBUTTONDOWN, 1);
         assert!(matches!(
             next(&mut canvas),
@@ -883,7 +862,6 @@ mod tests {
             Event::Touched { down: false, .. }
         ));
 
-        // A line: painted all the way
         canvas.send(Command::Draw(true));
         std::thread::sleep(Duration::from_millis(100));
         for (message, buttons) in [(WM_LBUTTONDOWN, 1), (WM_MOUSEMOVE, 1), (WM_LBUTTONUP, 0)] {

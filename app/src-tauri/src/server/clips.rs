@@ -1,5 +1,4 @@
-//! The shared clipboard and files of the server's users (development/push.md) on a PC: the screen's history,
-//! sending, copying and saving. The same commands and answers as Android (HubPlugin.kt, push/Clips.kt).
+//! See development/push.md. The same commands and answers as Android (HubPlugin.kt, push/Clips.kt).
 
 use super::clipsync::Received;
 use super::protocol::{self, api_url, clip_path};
@@ -82,8 +81,7 @@ impl ServerLink {
         self.data(id).await?.text().await.map_err(request_error)
     }
 
-    /// Reads a synced clip (`messages::is_synced`) and puts it on this PC's clipboard; `number`: from
-    /// `clipsync::expect`.
+    /// `number`: from `clipsync::expect`.
     pub(super) async fn receive(
         &self,
         app: &AppHandle,
@@ -167,7 +165,7 @@ pub async fn clips_list(
     Ok(json!({ "clips": clips, "login": link.status().login }))
 }
 
-/// The other users of the server (who a clip can go to). Resolves `{ users }`.
+/// Resolves `{ users }`.
 #[tauri::command]
 pub async fn clips_users(link: State<'_, ServerLink>) -> Result<Value, String> {
     Ok(json!({ "users": link.get_json("users").await? }))
@@ -194,7 +192,7 @@ pub async fn clip_send_text(
     Ok(json!({ "clip": clip }))
 }
 
-/// Lets the user pick a file and sends it, streamed: there is no size limit. Resolves `{ cancelled }` or `{ clip }`.
+/// Streamed: there is no size limit. Resolves `{ cancelled }` or `{ clip }`.
 #[tauri::command]
 pub async fn clip_send_file(
     app: AppHandle,
@@ -218,7 +216,7 @@ pub async fn clip_send_file(
     Ok(json!({ "cancelled": false, "clip": clip }))
 }
 
-/// Sends files dropped on the window. Resolves `{ clips }`.
+/// Resolves `{ clips }`.
 #[tauri::command]
 pub async fn clip_send_paths(
     app: AppHandle,
@@ -266,7 +264,7 @@ pub async fn clip_copy(
     super::clipsync::put(&app, text)
 }
 
-/// Puts a picture of the history on this PC's clipboard, drawn to pixels by the screen (lib/clipImage.ts).
+/// The picture comes as pixels, already drawn.
 #[tauri::command]
 pub async fn clip_write_image(webview: Webview, image: JsImage) -> Result<(), String> {
     // The pixels stay in the webview's table while they are written (nothing here waits)
@@ -291,8 +289,7 @@ fn image_mime(clip: &Value) -> Option<&str> {
     plain.then_some(mime)
 }
 
-/// An image clip as a `data:` address, for copying it as an image. Resolves `{ url }`; `url` is null for a clip
-/// that is not an image.
+/// Resolves `{ url }`, a `data:` address; `url` is null for a clip that is not an image.
 #[tauri::command]
 pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Value, String> {
     use base64::Engine;
@@ -308,8 +305,7 @@ pub async fn clip_preview(link: State<'_, ServerLink>, id: String) -> Result<Val
     Ok(json!({ "url": url }))
 }
 
-/// Saves a clip to Downloads/pinohub-clip (a new name when one is taken). Resolves `{ path }`; the screen offers to
-/// show it in the file manager (opener's `revealItemInDir`).
+/// Resolves `{ path }`.
 #[tauri::command]
 pub async fn clip_save(
     app: AppHandle,
@@ -352,7 +348,7 @@ impl Saving {
         self.0.lock().unwrap_or_else(|e| e.into_inner())
     }
 
-    /// `path` is being written. False: the saves were interrupted before, and it is removed.
+    /// False: the saves were interrupted before, and the file is removed.
     fn begin(&self, path: &Path) -> bool {
         match self.lock().as_mut() {
             Some(paths) => {
@@ -366,7 +362,7 @@ impl Saving {
         }
     }
 
-    /// `path` is written or given up. False: an interruption has removed it.
+    /// False: an interruption has removed the file.
     fn end(&self, path: &Path) -> bool {
         self.lock().as_mut().is_some_and(|paths| paths.remove(path))
     }
@@ -378,7 +374,6 @@ impl Saving {
     }
 }
 
-/// Before Pinohub quits or restarts for an update: the files being saved go.
 pub fn interrupt_saves() {
     SAVING.interrupt();
 }
@@ -417,7 +412,7 @@ async fn receive<B: AsRef<[u8]>>(
     }
 }
 
-/// Deletes a clip from everyone's history (only its sender may).
+/// Only the clip's sender may.
 #[tauri::command]
 pub async fn clip_delete(link: State<'_, ServerLink>, id: String) -> Result<(), String> {
     let server = link.server()?;
@@ -513,7 +508,6 @@ mod tests {
         assert_eq!(image_mime(&c("file", "image/png")), None);
         assert_eq!(image_mime(&c("image", "text/html")), None);
         assert_eq!(image_mime(&c("image", "image/")), None);
-        // Nothing but the type may be put in the address
         assert_eq!(image_mime(&c("image", "image/png,<b>")), None);
         assert_eq!(image_mime(&c("image", "image/png;base64")), None);
     }
@@ -565,11 +559,9 @@ mod tests {
             assert!(receive(&saving, &cut, file, body).await.is_err());
             assert!(!cut.exists());
 
-            // One that begins after that does not stay either
             let (late, file) = create_new(&dir, "late.txt").await.unwrap();
             assert!(receive(&saving, &late, file, chunks(&["a"])).await.is_err());
             assert!(!late.exists());
-            // What was saved before stays
             assert!(kept.exists());
         });
         std::fs::remove_dir_all(&dir).unwrap();

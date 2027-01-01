@@ -20,17 +20,17 @@ object ClipRequests {
         return "clips?" + q.entries.joinToString("&") { (k, v) -> "$k=${enc(v)}" }
     }
 
-    /** The history, newest first; [before]: older than this clip. */
+    /** [before]: only older than this clip. */
     fun listPath(before: String?, limit: Int = 50): String =
         "clips?limit=$limit" + (before?.takeIf { it.isNotEmpty() }?.let { "&before=${enc(it)}" } ?: "")
 
-    /** One clip (`clips/<id>`) or its content (`clips/<id>/data`). Only IDs the server makes (ULID). */
+    /** Only IDs the server makes (ULID). */
     fun clipPath(id: String, data: Boolean = false): String {
         require(ID.matches(id)) { "clip id: $id" }
         return "clips/$id" + if (data) "/data" else ""
     }
 
-    /** `image` for pictures, else `file` (texts are sent as `text`). */
+    /** Texts are not asked about: they are sent as `text`. */
     fun kindOf(mime: String): String = if (mime.lowercase().startsWith("image/")) "image" else "file"
 
     /**

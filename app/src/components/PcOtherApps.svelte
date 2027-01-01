@@ -12,10 +12,9 @@
   import { native } from '../lib/native';
   import { ui } from '../lib/ui.svelte';
 
-  // A PC: whether other applications (ssh, file sharing) reach the tailnet. On Windows that takes administrator rights
-  // once, asked only by the button here. The row is there only while something is to be done or they cannot (`always`:
-  // in every state, as the result of a setup step). That follows `tun` alone, not the connection's state, so the row
-  // does not come and go while the core starts or reconnects.
+  // On Windows, letting other applications (ssh, file sharing) reach the tailnet takes administrator rights once, asked
+  // only by the button here. The row follows `tun` alone, not the connection's state, so it does not come and go while
+  // the core starts or reconnects. `always`: shown in every state, as the result of a setup step.
   let { always = false }: { always?: boolean } = $props();
 
   const name = '他のアプリケーション';

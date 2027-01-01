@@ -26,7 +26,6 @@ use crate::{Gate, Hold, Observer, Step};
 
 #[derive(Debug)]
 pub(crate) enum Refused {
-    /// Something in the folder is in the way.
     Blocked(ProblemKind),
     Io(io::Error),
 }
@@ -40,9 +39,7 @@ impl From<io::Error> for Refused {
 #[derive(Debug, PartialEq, Eq)]
 pub(crate) enum DirRemoval {
     Removed,
-    /// Only excluded files are left in it.
     KeptExcluded,
-    /// Something else is left in it.
     KeptContent,
 }
 
@@ -55,7 +52,6 @@ pub(crate) struct Local<'a> {
     pub gate: Option<&'a Gate>,
 }
 
-/// The time in the name of a copy, in the device's time zone.
 fn stamp() -> String {
     jiff::Zoned::now().strftime("%m-%d %H.%M").to_string()
 }
@@ -92,7 +88,6 @@ fn is_file(path: &Path) -> io::Result<bool> {
     }
 }
 
-/// Whether everything left in a folder is excluded.
 fn only_excluded(dir: &Path, rel: &str, excludes: &Excludes) -> io::Result<bool> {
     for entry in fs::read_dir(dir)? {
         let entry = entry?;
@@ -114,7 +109,6 @@ fn only_excluded(dir: &Path, rel: &str, excludes: &Excludes) -> io::Result<bool>
     Ok(true)
 }
 
-/// The files and folders which are `depth` levels below `dir`.
 fn items_at(
     dir: &Path,
     rel: Option<&str>,
@@ -136,7 +130,6 @@ fn items_at(
     Ok(())
 }
 
-/// Removes the folders which are empty, `dir` included.
 fn remove_empty_dirs(dir: &Path) {
     if let Ok(entries) = fs::read_dir(dir) {
         for entry in entries.flatten() {
@@ -225,7 +218,6 @@ impl Local<'_> {
         Ok(())
     }
 
-    /// A new empty file for content being received.
     pub fn temporary(&self) -> io::Result<(PathBuf, File)> {
         let dir = self.holder("tmp");
         fs::create_dir_all(&dir)?;
@@ -234,8 +226,6 @@ impl Local<'_> {
         Ok((path, file))
     }
 
-    /// The deepest folder above `rel` which can hold a file: where a file or a link is in the way,
-    /// the one which holds that.
     fn folder_for<'r>(&self, rel: &'r str) -> Option<&'r str> {
         names::ancestors(rel)
             .take_while(|dir| {
@@ -244,8 +234,7 @@ impl Local<'_> {
             .last()
     }
 
-    /// Moves `file` beside `rel` under the name of a copy, so that it is synchronised as a new
-    /// file. When a file has taken the place of a folder above it, the copy goes beside that.
+    /// Under the name of a copy, `file` is synchronised as a new file.
     fn keep_copy(&self, file: &Path, rel: &str) -> Result<(), Refused> {
         let parent = self.folder_for(rel);
         if let Some(parent) = parent {
@@ -275,8 +264,7 @@ impl Local<'_> {
         }
     }
 
-    /// Moves the file at `target` out of the way. None: its content is not `expected`, and it is
-    /// back where it was.
+    /// None: its content is not `expected`, and it is back where it was.
     fn take_aside(
         &self,
         target: &Path,
@@ -297,7 +285,6 @@ impl Local<'_> {
         }
     }
 
-    /// Moves a file to the trash and returns where it is.
     fn discard(&self, file: &Path, rel: &str) -> Result<PathBuf, Refused> {
         let to = join_rel(&self.holder("trash").join(fsutil::unique()), rel);
         if let Some(parent) = to.parent() {
@@ -310,7 +297,7 @@ impl Local<'_> {
         Ok(to)
     }
 
-    /// Puts the content of `from` where nothing is. False: something is there now.
+    /// False: something is there now.
     pub fn install_new(&self, from: &Path, rel: &str) -> Result<bool, Refused> {
         let target = self.target(rel)?;
         self.create_parents(rel)?;
@@ -327,8 +314,7 @@ impl Local<'_> {
         }
     }
 
-    /// Puts the content of `from` in place of the file whose content is `expected`. False: the file
-    /// is not as expected; it is left as it is.
+    /// False: the file is not as `expected`; it is left as it is.
     pub fn replace(&self, from: &Path, rel: &str, expected: &str) -> Result<bool, Refused> {
         let target = self.target(rel)?;
         if !is_file(&target)? {
@@ -359,8 +345,7 @@ impl Local<'_> {
         Ok(true)
     }
 
-    /// Removes the file whose content is `expected`: returns where it is in the trash, or None when
-    /// the file is not as expected and stays.
+    /// None: the file is not as `expected` and stays. Otherwise its place in the trash.
     pub fn remove_file(&self, rel: &str, expected: &str) -> Result<Option<PathBuf>, Refused> {
         let target = self.target(rel)?;
         if !is_file(&target)? {
@@ -379,7 +364,6 @@ impl Local<'_> {
         Ok(Some(trashed))
     }
 
-    /// Removes a folder only if nothing is left in it.
     pub fn remove_dir(&self, rel: &str, excludes: &Excludes) -> Result<DirRemoval, Refused> {
         let target = self.target(rel)?;
         match fs::symlink_metadata(&target) {
@@ -415,8 +399,7 @@ impl Local<'_> {
         }
     }
 
-    /// The names in the folder of `rel` which are `rel`'s name but for the case, each with whether
-    /// it is a folder.
+    /// The `bool`: whether it is a folder.
     pub fn spellings(&self, rel: &str) -> Result<Vec<(String, bool)>, Refused> {
         let dir = match names::parent(rel) {
             Some(parent) => self.target(parent)?,
@@ -440,8 +423,7 @@ impl Local<'_> {
         Ok(found)
     }
 
-    /// Renames a file or folder to a name of its own folder which differs only by case. Nothing is
-    /// replaced.
+    /// For names which differ only by case. Nothing is replaced.
     pub fn respell(&self, from: &str, to: &str) -> Result<(), Refused> {
         let source = join_rel(self.root, from);
         let target = join_rel(self.root, to);
@@ -466,8 +448,8 @@ impl Local<'_> {
         }
     }
 
-    /// Renames a file or folder to the name of a copy, to make room for the server's one of the
-    /// same name. It is then synchronised as something new.
+    /// Makes room for the server's one of the same name. What is renamed is then synchronised as
+    /// something new.
     pub fn set_aside(&self, rel: &str) -> Result<(), Refused> {
         let target = self.target(rel)?;
         self.step(Step::SettingAside(rel));
@@ -483,7 +465,6 @@ impl Local<'_> {
         let target = join_rel(self.root, rel);
         let there = match fsutil::exists(&target) {
             Ok(there) => there,
-            // something above it is a file now
             Err(e) if e.kind() == io::ErrorKind::NotADirectory => true,
             Err(e) => return Err(e.into()),
         };
@@ -514,7 +495,6 @@ impl Local<'_> {
         }
     }
 
-    /// Brings back what a change of case left on its way.
     fn recover_renames(&self, problems: &mut Vec<Problem>) {
         let holder = self.holder("renaming");
         let Ok(dirs) = fs::read_dir(&holder) else {
@@ -541,7 +521,6 @@ impl Local<'_> {
                 }
             }
         }
-        // only what is empty goes
         remove_empty_dirs(&holder);
     }
 
@@ -584,7 +563,6 @@ impl Local<'_> {
         Ok(())
     }
 
-    /// Removes what has been in the trash for longer than `keep`.
     pub fn clean_trash(&self, keep: Duration) {
         let Ok(entries) = fs::read_dir(self.holder("trash")) else {
             return;

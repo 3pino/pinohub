@@ -21,8 +21,6 @@
   import PcOtherApps from './PcOtherApps.svelte';
   import ServerPicker from './ServerPicker.svelte';
 
-  // A PC's first-run setup, one step per screen. The steps whose result can be read move on by themselves once
-  // done; the others are confirmed by the user (the last two have nothing to wait for: 次へ is open).
   let { mode, onclose }: { mode: 'first' | 'again'; onclose: () => void } = $props();
 
   type StepId = 'welcome' | 'login' | 'server' | 'apps' | 'startup';

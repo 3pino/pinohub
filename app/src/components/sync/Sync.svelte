@@ -1,4 +1,3 @@
-<!-- Pinohub Sync (beta): the sync folders, which devices have each and how they stand, and their sub-pages. -->
 <script lang="ts">
   import { onDestroy, onMount, untrack } from 'svelte';
   import Plus from '@lucide/svelte/icons/plus';
@@ -30,16 +29,13 @@
   import SyncStart from './SyncStart.svelte';
   import SyncVersions from './SyncVersions.svelte';
 
-  /** How often the devices are asked about while the screen is open. */
   const ASK_EVERY = 30_000;
 
   const folders = $derived(sync.view?.folders ?? []);
-  /** 「アプリの設定」 of this device, first in the list; the others are folders of the share. */
   const appSettings = $derived(folders.find((f) => f.appSettings) ?? null);
   const shared = $derived(folders.filter((f) => !f.appSettings));
   const waiting = $derived(folders.filter((f) => f.confirm));
   const server = $derived(sync.server?.state ?? null);
-  /** The folders of other devices which this one does not have. */
   const others = $derived(
     // 「アプリの設定」 is in no folder of the share, so it hides none of the same path
     (sync.server?.folders ?? []).filter((s) => !shared.some((f) => f.id === s.id || f.path === s.path)),
@@ -52,7 +48,6 @@
     page?.name === 'download' ? (sync.server?.folders.find((f) => f.id === page.id) ?? null) : null,
   );
 
-  // A folder which was removed: back to the list
   $effect(() => {
     const gone =
       page?.name === 'download'
@@ -61,7 +56,7 @@
           page && 'id' in page && !(page.name === 'exclude' && page.adding) && sync.view && !folder;
     if (gone) ui.syncPages = [];
   });
-  // Each sub-page closes with the back action, the newest first
+  // One layer for each sub-page, so that back closes one at a time
   $effect(() => {
     const removers = Array.from({ length: ui.syncPages.length }, () => ui.pushLayer(() => ui.closeSyncPage()));
     return () => removers.forEach((remove) => remove());
@@ -86,7 +81,6 @@
       ui.toast(errorText(e), 'error');
     }
   }
-  // Asked when the screen opens, when the connection changes, after the folders changed and now and then
   const connection = $derived(`${hub.server?.url ?? ''} ${hub.server?.state ?? ''}`);
   $effect(() => {
     void connection;

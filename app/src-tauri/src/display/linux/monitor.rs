@@ -31,10 +31,9 @@ const END: Duration = Duration::from_secs(3);
 /// The pointer is in the picture.
 const POINTER_EMBEDDED: u32 = 2;
 
-/// What KWin says of the stream of the monitor, as the process tells it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Said {
-    /// The monitor is there, and this is the PipeWire node of its picture.
+    /// The PipeWire node of the monitor's picture.
     Node(u32),
     Failed(String),
     Closed,
@@ -59,13 +58,13 @@ impl Said {
     }
 }
 
-/// The app's side of the process. Dropping it ends the process, and the monitor goes.
+/// Dropping it ends the process, and the monitor goes.
 pub struct Holder {
     child: Child,
 }
 
 impl Holder {
-    /// Starts the process. `told` gets what it says, and `None` once when it ended.
+    /// `told` gets what the process says, and `None` once when it ended.
     pub fn start(
         name: &str,
         description: &str,
@@ -124,7 +123,7 @@ fn program() -> std::io::Result<PathBuf> {
     )
 }
 
-/// Runs the process of a monitor, when this is one; its exit code. Called before anything else of the app.
+/// Called before anything else of the app. Some: this was the process of a monitor, with this exit code.
 pub fn process() -> Option<i32> {
     let mut args = std::env::args_os().skip(1);
     if args.next()?.to_str() != Some(ARG) {
@@ -152,7 +151,6 @@ fn say(said: &Said) {
     let _ = writeln!(out, "{}", said.line()).and_then(|()| out.flush());
 }
 
-/// Whether the stream is over.
 #[derive(Default)]
 struct State {
     over: bool,
@@ -196,7 +194,6 @@ impl Dispatch<ZkdeScreencastStreamUnstableV1, ()> for State {
 
 delegate_noop!(State: ignore ZkdeScreencastUnstableV1);
 
-/// Makes the monitor and keeps it until the standard input ends or KWin ends the stream.
 fn hold(name: &str, description: &str, width: i32, height: i32) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("KDE に接続できません（{e}）");
     let connection = Connection::connect_to_env().map_err(|e| failed(&e))?;

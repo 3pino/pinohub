@@ -11,8 +11,7 @@
   import { ui } from '../lib/ui.svelte';
   import ProgressBar from './ProgressBar.svelte';
 
-  // Makes a device on USB the extra screen of another (development/display.md). A PC does it itself; an Android device asks
-  // the PC over the line the PC offered. The choices are read when it starts, so they are fixed while it goes.
+  // The choices are read when the extra screen starts, so they are fixed while it goes (development/display.md).
   let { onclose }: { onclose: () => void } = $props();
 
   const SCALES = [
@@ -28,11 +27,10 @@
   // There is no choice when the device's screen does not show 120 Hz
   let fast = $state(true);
   let rate = $state('120');
-  // What the user chose; none until then, and the PC takes the fastest the device shows
+  // None until the user chooses: the PC takes the fastest the device shows
   let hz: number | undefined;
 
   let status = $state<DisplayStatus | null>(null);
-  // 接続 was pressed here and the answer has not come yet
   let starting = $state(false);
   // 接続 was pressed here: an error of an earlier use is not this one's
   let asked = $state(false);
@@ -116,7 +114,6 @@
     onclose();
   }
 
-  // The device is the extra screen now: the dialog has nothing more to say
   $effect(() => {
     if (asked && running) onclose();
   });
@@ -196,7 +193,6 @@
 </Modal>
 
 <style>
-  /* Each part is apart from the one above; the buttons a little more */
   .body {
     display: flex;
     flex-direction: column;

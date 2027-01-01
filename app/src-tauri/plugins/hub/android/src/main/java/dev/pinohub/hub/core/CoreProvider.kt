@@ -12,10 +12,8 @@ import dev.pinohub.hub.Hub
 import org.json.JSONObject
 
 /**
- * The screen's way into the core: `call(method, args)` runs [CoreApi] in the core's process and
- * answers with JSON. Not exported, and refuses any caller but pinohub itself. Declared without a
- * process of its own, so it lives with the service; a call starts the core's process when it is not
- * running (without starting the service).
+ * Not exported, and refuses any caller but pinohub itself. Declared without a process of its own, so it lives with the
+ * service; a call starts the core's process when it is not running (without starting the service).
  *
  * A large answer (the diagnostic log's parts, a list of large text clips) goes through a file in the cache instead
  * of the binder, whose transactions are limited to 1 MB ([Core.put]).

@@ -1,4 +1,3 @@
-<!-- 「アプリの設定」 while this device does not synchronise it: always in the list, with 「開始」. -->
 <script lang="ts">
   import Settings from '@lucide/svelte/icons/settings';
   import Button from '@3pino/ui-kit-web/Button.svelte';

@@ -1,7 +1,5 @@
-//! pinohub's own messages from the server, as notifications on a PC: a clip someone sent and the test
-//! message. The same words as Android (push/Messages.kt). A PC notification has no buttons: the clip
-//! is copied or saved on the Clip screen. A text or a picture from the user's own other device goes on the
-//! clipboard without a notification (`clipsync`).
+//! The same words as Android (push/Messages.kt). A PC notification has no buttons: the clip is copied or saved on the
+//! Clip screen.
 
 use super::clipboard;
 use serde_json::Value;
@@ -12,8 +10,7 @@ pub struct Notice {
     pub body: String,
 }
 
-/// What to show for a message to pinohub (`app == "pinohub"`); `None`: nothing (a clip sent from this
-/// PC, a clip taken back, a type this version does not know).
+/// `None`: nothing to show (a clip sent from this PC, a clip taken back, a type this version does not know).
 pub fn notice(data: &Value, own_device: &str, login: &str) -> Option<Notice> {
     match data.get("type").and_then(Value::as_str)? {
         "test" => Some(Notice {
@@ -42,7 +39,6 @@ fn clip(c: &Value, own_device: &str, login: &str) -> Option<Notice> {
 pub fn of_clip(c: &Value, login: &str) -> Notice {
     let s = |k: &str| c.get(k).and_then(Value::as_str).unwrap_or("");
     let title = if !login.is_empty() && s("from") == login {
-        // The user's other device: by its name when the server says it
         match s("fromDeviceName") {
             "" => "他のデバイスから".to_owned(),
             name => format!("{name} から"),
@@ -72,7 +68,6 @@ pub fn textless(data: &Value) -> Option<&Value> {
     (data["type"] == "clip" && clip["kind"] == "text" && !clip["text"].is_string()).then_some(clip)
 }
 
-/// The message of [`textless`] with the text which was read.
 pub fn with_text(data: &Value, text: String) -> Value {
     let mut data = data.clone();
     data["clip"]["text"] = text.into();
@@ -115,7 +110,6 @@ mod tests {
             notice(&read, "me", "alice").unwrap().body,
             "長い".repeat(250)
         );
-        // Nothing to read: a text which came with the message, a file, another message
         for other in [
             msg(json!({"id": "1", "kind": "text", "text": "hi"})),
             msg(json!({"id": "1", "kind": "file"})),
@@ -153,7 +147,6 @@ mod tests {
                 body: "a.pdf".into()
             })
         );
-        // The device's name, when the server says it
         let named = msg(
             json!({"id": "5", "from": "alice", "fromDevice": "phone", "fromDeviceName": "Pixel 9a", "kind": "file", "name": "a.pdf"}),
         );
@@ -184,8 +177,6 @@ mod tests {
             // Not before the login is known
             assert!(!is_synced(&c, "me", ""));
         }
-        // A friend's text and picture are shown, and not put on the clipboard; so are my files and a picture which
-        // cannot be read here
         for c in [
             json!({"id": "2", "from": "bob", "fromDevice": "x", "kind": "text", "text": "hi"}),
             json!({"id": "3", "from": "bob", "fromDevice": "x", "kind": "image", "mime": "image/png"}),

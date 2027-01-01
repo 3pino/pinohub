@@ -1,4 +1,4 @@
-//! What the user chooses for the extra screen (the settings file's `display` section). It is read when a use starts.
+//! The settings file's `display` section, read when a use starts.
 
 use crate::data::store;
 use serde::{Deserialize, Serialize};
@@ -17,14 +17,12 @@ pub const PLAIN: u32 = 60;
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
-    /// The size of the picture: the percent of the device's screen.
     pub scale: u32,
-    /// The Hz the user chose; none until the user does.
+    /// None until the user chooses.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub hz: Option<u32>,
 }
 
-/// What a dialog shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Choices {
@@ -51,7 +49,7 @@ impl Options {
             .cleaned()
     }
 
-    /// Keeps what was chosen. A rate that is not given stays as it was.
+    /// A rate that is not given stays as it was.
     pub fn save(self) -> Result<(), String> {
         let kept = Self {
             hz: self.hz.or(Self::read().hz),
@@ -114,7 +112,6 @@ mod tests {
     fn a_file_without_a_key_has_its_default() {
         assert_eq!(read(r#"{"scale": 75}"#), options(75, None));
         assert_eq!(read("{}"), Options::default());
-        // No rate is written until one is chosen
         assert_eq!(
             serde_json::to_string(&options(100, None)).unwrap(),
             r#"{"scale":100}"#
@@ -123,16 +120,13 @@ mod tests {
 
     #[test]
     fn the_rate_is_the_chosen_one_as_far_as_the_screen_shows_it() {
-        // Not chosen: the fastest the screen shows
         assert_eq!(options(100, None).rate(Some(165)), 120);
         assert_eq!(options(100, None).rate(Some(120)), 120);
         assert_eq!(options(100, None).rate(Some(90)), 60);
         assert_eq!(options(100, None).rate(None), 60);
         assert_eq!(options(100, Some(120)).rate(None), 120);
-        // Chosen
         assert_eq!(options(100, Some(60)).rate(Some(165)), 60);
         assert_eq!(options(100, Some(120)).rate(Some(165)), 120);
-        // 120 chosen with another device: the nearest this screen shows
         assert_eq!(options(100, Some(120)).rate(Some(60)), 60);
     }
 }

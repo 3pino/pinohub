@@ -1,6 +1,5 @@
-//! What `3pino-works sync` asks (crates/sync-ipc), answered with the same calls as the screen's (`pc`). The screen's
-//! rule that only a picked folder is taken does not apply: the user names the folder, and the host refuses the places
-//! it refuses for the screen too. The command speaks English: what is refused is said so (`english`).
+//! The screen's rule that only a picked folder is taken does not apply: the user names the folder, and the host
+//! refuses the places it refuses for the screen too.
 
 use std::collections::BTreeSet;
 use std::path::Path;
@@ -15,7 +14,7 @@ use serde_json::Value;
 use super::english::english;
 use super::host::{self, Chosen, ExcludeLists, Mistake, SideRef, SyncHost};
 
-/// Listens at `endpoint` (inside a tokio runtime) until what is returned is dropped.
+/// Inside a tokio runtime. Listens until what is returned is dropped.
 pub(super) fn serve(
     host: SyncHost,
     endpoint: Endpoint,
@@ -34,7 +33,6 @@ pub(super) fn serve(
     })
 }
 
-/// Listens for `3pino-works sync` for as long as Pinohub runs.
 pub(super) fn listen(host: SyncHost) {
     tauri::async_runtime::spawn(async move {
         match pinohub_sync_ipc::endpoint().and_then(|endpoint| serve(host, endpoint)) {
@@ -104,12 +102,11 @@ fn check_lines(list: &[String]) -> Result<(), String> {
     Err(lines.join("\n"))
 }
 
-/// The one pattern of a line, with its condition; None: a comment, a blank line or a condition alone.
+/// None: a comment, a blank line or a condition alone.
 fn rule(line: &str) -> Option<Rule> {
     conditions::rules(&[line]).into_iter().next()
 }
 
-/// The lines of `list` which say the same as `wanted`.
 fn same_as(list: &[String], wanted: &Rule) -> BTreeSet<usize> {
     conditions::rules(list)
         .into_iter()
@@ -125,7 +122,7 @@ fn same_as(list: &[String], wanted: &Rule) -> BTreeSet<usize> {
         .collect()
 }
 
-/// `list` with `lines` added, each into the block of its condition; what it has already is not added.
+/// Each line goes into the block of its condition; what the list has already is not added.
 fn added(list: &[String], lines: &[String]) -> Vec<String> {
     let mut list = list.to_vec();
     for line in lines {
@@ -140,7 +137,7 @@ fn added(list: &[String], lines: &[String]) -> Vec<String> {
     list
 }
 
-/// `list` without `lines`; an error for one it does not have.
+/// An error for a line which the list does not have.
 fn removed(list: &[String], lines: &[String]) -> Result<Vec<String>, String> {
     let mut list = list.to_vec();
     for line in lines {
@@ -167,7 +164,7 @@ fn edited(lists: &ExcludeLists, edit: ExcludeEdit) -> Result<Vec<String>, String
     })
 }
 
-/// What a folder being added leaves out with `lines` added. `id`: the server folder, if there is one.
+/// `id`: the server folder, if there is one.
 fn chosen(host: &SyncHost, id: Option<&str>, lines: &[String]) -> Result<Chosen, String> {
     if lines.is_empty() {
         return Ok(Chosen::default());

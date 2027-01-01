@@ -34,7 +34,6 @@ pub fn hash_bytes(bytes: &[u8]) -> String {
     hasher.finish()
 }
 
-/// The hash and the length of what `reader` gives.
 pub fn hash_reader(mut reader: impl Read) -> io::Result<(String, u64)> {
     let mut hasher = Hasher::new();
     let mut buffer = vec![0; 64 * 1024];

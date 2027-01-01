@@ -2,15 +2,12 @@ package dev.pinohub.hub.display
 
 import kotlin.math.abs
 
-/**
- * The times of the pictures, while the PC measures (development/display.md): kept from the picture's arrival until
- * the screen has shown it, then given to [send] as REPORT. Called from the reader, the decoder's threads.
- */
+/** Called from the reader's and the decoder's threads. */
 class PictureRecords(private val send: (ByteArray) -> Unit) {
     private val waiting = LinkedHashMap<Long, DisplayProtocol.PictureTimes>()
     private var generation = 0
 
-    /** The number that the records of the pictures from now on carry. What is there goes first, with its own. */
+    /** What is there goes first, with the number it was recorded under. */
     @Synchronized
     fun begin(next: Int) {
         flush(System.nanoTime(), all = true)
@@ -70,7 +67,7 @@ class BulkMeter {
     private var bytes = 0L
     private var firstNs = 0L
 
-    /** The report when [payload] is the last one. */
+    /** Returns the report when [payload] is the last one. */
     fun take(payload: ByteArray, nowNs: Long): ByteArray? {
         if (firstNs == 0L) firstNs = nowNs else bytes += payload.size + 5L
         if (payload.firstOrNull() != 1.toByte()) return null

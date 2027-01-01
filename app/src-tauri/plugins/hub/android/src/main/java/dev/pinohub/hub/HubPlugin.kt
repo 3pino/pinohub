@@ -30,7 +30,6 @@ import java.util.concurrent.Executors
 import org.json.JSONArray
 import org.json.JSONObject
 
-// Command arguments. Tauri builds them from JSON.
 @InvokeArg
 class SettingsArgs {
     var authKey: String = ""
@@ -82,7 +81,6 @@ class StartArgs {
     var allowVpn: Boolean = true
 }
 
-/** What the user chose for the extra screen's picture (the dialog). */
 @InvokeArg
 class DisplayOptionsArgs {
     var scale: Int = 100
@@ -119,18 +117,15 @@ class ClipIdArgs {
 
 @InvokeArg
 class CatalogArgs {
-    /** Also look up the latest releases (network). */
     var checkLatest: Boolean = false
 }
 
 /**
- * The entry from the WebView (Svelte) to the resident service. The command names and
- * permissions match build.rs and permissions/default.toml.
+ * The command names match build.rs and permissions/default.toml.
  *
- * This runs in the screen's process (`:ui`). The service, the server connection and the settings
- * live in the core's process: the commands ask it through [Core] ([dev.pinohub.hub.core.CoreApi]
- * does the work) and keep here only what needs the activity (pickers, the VPN consent, permission
- * dialogs, opening other apps) and what only reads the package manager (versions and icons).
+ * This runs in the screen's process (`:ui`): the service, the server connection and the settings are the core's, asked
+ * through [Core]. Only what needs the activity (pickers, consent and permission dialogs, opening apps) or only reads
+ * the package manager is done here.
  */
 @TauriPlugin
 class HubPlugin(private val activity: Activity) : Plugin(activity) {
@@ -140,7 +135,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         DiagBridge.register(activity)
     }
 
-    /** A permission notice opened the screen again, not yet taken by it. */
     @Volatile
     private var permissionRequested = false
 
@@ -163,7 +157,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Runs [method] in the core and resolves with its answer. */
     private fun core(invoke: Invoke, method: String, args: JSONObject = JSONObject()) =
         background(invoke) { Core.call(activity, method, args) }
 
@@ -175,11 +168,11 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun getSettings(invoke: Invoke) = core(invoke, "get_settings")
 
-    /** Takes in what changed in the shared copy of the settings. Resolves `{ changed, unreadable }`. */
+    /** Resolves `{ changed, unreadable }`. */
     @Command
     fun syncSettings(invoke: Invoke) = core(invoke, "sync_settings")
 
-    /** Saves the settings; a running service restarts when the tunnel options changed. Resolves `{ restarted }`. */
+    /** A running service restarts when the tunnel options changed. Resolves `{ restarted }`. */
     @Command
     fun setSettings(invoke: Invoke) {
         val a = invoke.parseArgs(SettingsArgs::class.java)
@@ -217,15 +210,10 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    // ---- VPN consent (only without AdGuard, where pinohub is the VPN) ----
-
     @Volatile
     private var afterConsent: (() -> Unit)? = null
 
-    /**
-     * Runs [then] once Android allows pinohub's VPN (asks the user the first time). [ownVpn]: whether
-     * the core would be the VPN with the saved settings; null asks the core. Call off the UI thread.
-     */
+    /** [ownVpn]: whether the core would be the VPN with the saved settings; null asks the core. Call off the UI thread. */
     private fun withVpnConsent(invoke: Invoke, allowVpn: Boolean = true, ownVpn: Boolean? = null, then: () -> Unit) {
         val needed = try {
             allowVpn && (ownVpn ?: Core.call(activity, "own_vpn").optBoolean("ownVpn"))
@@ -286,20 +274,16 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Asks the server for a test message to this user's devices (it comes back as a notification). */
     @Command
     fun serverTest(invoke: Invoke) = core(invoke, "server_test")
 
-    // ---- Clips (the shared clipboard and files; development/push.md) ----
-
-    /** The history, newest first. `before`: older than this clip. */
+    /** Newest first. `before`: only older than this clip. */
     @Command
     fun clipsList(invoke: Invoke) {
         val args = invoke.parseArgs(ClipListArgs::class.java)
         core(invoke, "clips_list", JSONObject().put("before", args.before ?: JSONObject.NULL))
     }
 
-    /** The other users of the server (who a clip can go to). */
     @Command
     fun clipsUsers(invoke: Invoke) = core(invoke, "clips_users")
 
@@ -309,7 +293,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         core(invoke, "clip_send_text", JSONObject().put("text", args.text).put("to", JSONArray(args.to.toList())))
     }
 
-    /** Lets the user pick a file and sends it. Resolves `{ cancelled }` or `{ clip }`. */
+    /** Resolves `{ cancelled }` or `{ clip }`. */
     @Command
     fun clipSendFile(invoke: Invoke) {
         val args = invoke.parseArgs(ClipToArgs::class.java)
@@ -332,11 +316,11 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         background(invoke) { Core.call(activity, "clip_send_file", args).put("cancelled", false) }
     }
 
-    /** What another app shared to pinohub, waiting to be sent (it stays until sent or discarded). */
+    /** What another app shared stays until sent or discarded. */
     @Command
     fun pendingShare(invoke: Invoke) = core(invoke, "pending_share")
 
-    /** Sends what was shared to [ClipToArgs.to] (and my own devices). Resolves `{ clips }`. */
+    /** Also goes to my own devices. Resolves `{ clips }`. */
     @Command
     fun sendShared(invoke: Invoke) {
         val args = invoke.parseArgs(ClipToArgs::class.java)
@@ -346,25 +330,21 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun discardShared(invoke: Invoke) = core(invoke, "discard_shared")
 
-    /** Puts a clip on the clipboard: a text as text, an image or a file as a file (a content address). */
     @Command
     fun clipCopy(invoke: Invoke) = core(invoke, "clip_copy", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
-    /** Saves a clip to Download/pinohub-clip. Resolves `{ path }`. */
+    /** Resolves `{ path }`. */
     @Command
     fun clipSave(invoke: Invoke) = core(invoke, "clip_save", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
-    /** Deletes a clip from everyone's history (only its sender may). */
+    /** From everyone's history; only its sender may. */
     @Command
     fun clipDelete(invoke: Invoke) = core(invoke, "clip_delete", JSONObject().put("id", invoke.parseArgs(ClipIdArgs::class.java).id))
 
-    /**
-     * Looks for 3pino Works Servers among the online devices of the tailnet (port 8100 only).
-     * Only when the user asks; needs the core running and the tailnet logged in.
-     */
+    /** Only when the user asks: it probes the tailnet's devices. */
     @Command
     fun findServer(invoke: Invoke) {
-        // The port is a setting of the server; 0: not given
+        // 0: not given
         core(invoke, "find_server", JSONObject().put("port", invoke.parseArgs(PortArgs::class.java).port))
     }
 
@@ -372,7 +352,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun pendingSetup(invoke: Invoke) = core(invoke, "pending_setup")
 
-    // The device as a PC's extra screen (display/DisplayControl.kt): the same words as the PC's own commands
     @Command
     fun displayStatus(invoke: Invoke) = core(invoke, "display_status")
 
@@ -390,15 +369,14 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun displayOptions(invoke: Invoke) = core(invoke, "display_options")
 
-    /** Whether the user tapped the notification that offers the extra screen (once): the screen opens its dialog. */
+    /** The tap on the extra screen's offer is told only once. */
     @Command
     fun displayDialogRequested(invoke: Invoke) = core(invoke, "display_dialog_requested")
 
-    /** The permissions the features in use need, and the missing ones (permissions/PermissionNeeds.kt). */
     @Command
     fun permissions(invoke: Invoke) = core(invoke, "permissions")
 
-    /** Whether a permission notice opened the screen (once): `{ requested }`. */
+    /** Resolves `{ requested }`, true only once for each permission notice. */
     @Command
     fun takePermissionRequest(invoke: Invoke) {
         val requested = PermissionWatch.takeOpenRequest(activity.intent) || permissionRequested
@@ -406,35 +384,31 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("requested", requested))
     }
 
-    /** Offer pre-releases of the 3pino Works apps (the apps screen). */
     @Command
     fun setBeta(invoke: Invoke) = core(invoke, "set_beta", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
-    /** Android clipboard auto-send status (copy/CopyFeature.kt): `{ on, hasShizuku }`. */
+    /** Resolves `{ on, hasShizuku }`. */
     @Command
     fun copyButton(invoke: Invoke) = core(invoke, "copy_button")
 
-    /** Turns clipboard auto-send on (grants missing permissions once through Shizuku) or off. */
+    /** Turning it on grants the missing permissions through Shizuku. */
     @Command
     fun setCopyButton(invoke: Invoke) =
         core(invoke, "set_copy_button", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
-    /** The first-run setup is done (or shown again: false). */
     @Command
     fun setOnboarded(invoke: Invoke) = core(invoke, "set_onboarded", JSONObject().put("value", invoke.parseArgs(FlagArgs::class.java).value))
 
-    /** AdGuard VPN's SOCKS5 with the saved settings, checked now. Resolves a check item. */
+    /** Resolves a check item. */
     @Command
     fun probeExit(invoke: Invoke) = core(invoke, "probe_exit")
 
     @Command
     fun testInternet(invoke: Invoke) = core(invoke, "test_internet")
 
-    /** The connection test (tunnel/NetProbe.kt): its result is kept for the diagnostic report. */
+    /** The result is kept for the diagnostic report. */
     @Command
     fun connectionTest(invoke: Invoke) = core(invoke, "connection_test")
-
-    // ---- the diagnostic log: the core's part, asked by the screen's Rust (diag/android.rs) ----
 
     @Command
     fun diagRoute(invoke: Invoke) = core(invoke, "diag_route")
@@ -451,13 +425,11 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     @Command
     fun diagClear(invoke: Invoke) = core(invoke, "diag_clear")
 
-    // ---- AdGuard's settings export ----
-
-    /** The export the user picked last (read again when the fixed copy is written). */
+    /** Read again when the fixed copy is written. */
     @Volatile
     private var backupUri: Uri? = null
 
-    /** Lets the user pick AdGuard's settings export and checks it. Resolves `{ cancelled }` or the result. */
+    /** Resolves `{ cancelled }` or the result. */
     @Command
     fun adguardReadBackup(invoke: Invoke) {
         val intent = Intent(Intent.ACTION_OPEN_DOCUMENT)
@@ -481,7 +453,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** Writes the fixed copy of the picked export to Download/pinohub. Resolves `{ path }`. */
+    /** Resolves `{ path }`. */
     @Command
     fun adguardSaveFixed(invoke: Invoke) {
         background(invoke) {
@@ -491,17 +463,13 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /**
-     * The buttons of the setup check. Resolves `{ ok }`; `ok` is false when the app's Automation
-     * password is not set yet (the screen then asks for it).
-     */
+    /** Resolves `{ ok }`; `ok` is false when the app's Automation password is not set yet. */
     @Command
     fun runAction(invoke: Invoke) {
         val action = invoke.parseArgs(ActionArgs::class.java).action
         val ok = when (action) {
             "adguard_start", "adguard_proxy", "vpn_connect" ->
                 return core(invoke, "automation", JSONObject().put("action", action))
-            // Through Shizuku in the core (the settings screen is not opened)
             "battery" -> return background(invoke) {
                 val r = Core.call(activity, "settings_fix", JSONObject().put("items", JSONArray(listOf("battery"))))
                 JSONObject().put("ok", r.getJSONArray("items").getJSONObject(0).getBoolean("ok"))
@@ -529,7 +497,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         return true
     }
 
-    /** AdGuard and AdGuard VPN: installed or not, and their versions. */
     @Command
     fun companionApps(invoke: Invoke) {
         val list = JSArray()
@@ -549,10 +516,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("apps", list))
     }
 
-    /**
-     * Installs AdGuard / AdGuard VPN from its official APK through Shizuku. Resolves like
-     * installApp: `{ ok: true, version }` or `{ ok: false, code, message }`.
-     */
+    /** Resolves `{ ok: true, version }` or `{ ok: false, code, message }`. */
     @Command
     fun installCompanion(invoke: Invoke) {
         val id = invoke.parseArgs(AppArgs::class.java).id
@@ -560,7 +524,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         core(invoke, "install_companion", JSONObject().put("id", id))
     }
 
-    /** Opens AdGuard / AdGuard VPN (their settings live there). Resolves `{ opened }`. */
+    /** Resolves `{ opened }`. */
     @Command
     fun openApp(invoke: Invoke) {
         val app = Companions.byId(invoke.parseArgs(AppArgs::class.java).id)
@@ -571,19 +535,17 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         invoke.resolve(JSObject().put("opened", Companions.open(activity, app.pkg)))
     }
 
-    // --- installs and updates through Shizuku (installer/) ---------------------------------
-
     /** `{ state, manager }`: state is ShizukuShell.State's code; manager the installed Shizuku app, if any. */
     @Command
     fun shizukuStatus(invoke: Invoke) = background(invoke) { shizukuJson(Core.call(activity, "shizuku_status")) }
 
-    /** Asks Shizuku for the permission (its dialog). Resolves like shizukuStatus once answered. */
+    /** Resolves like shizukuStatus once Shizuku's dialog is answered. */
     @Command
     fun shizukuRequest(invoke: Invoke) = background(invoke) { shizukuJson(Core.call(activity, "shizuku_request")) }
 
     /**
-     * The Android settings (tauri-kit's SettingChecks ids), checked in the core's process, where Shizuku's
-     * binder is. Resolves `{ state, manager, items: [{ id, ok, error }] }` (app-kit-web's ChecksResult).
+     * Checked in the core's process, where Shizuku's binder is. Resolves
+     * `{ state, manager, items: [{ id, ok, error }] }` (app-kit-web's ChecksResult).
      */
     @Command
     fun settingsCheck(invoke: Invoke) {
@@ -591,14 +553,12 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         background(invoke) { shizukuJson(Core.call(activity, "settings_check", JSONObject().put("items", items))) }
     }
 
-    /** Grants what is missing through Shizuku (asks for its permission first), then checks again. */
     @Command
     fun settingsFix(invoke: Invoke) {
         val items = JSONArray(invoke.parseArgs(ItemsArgs::class.java).items.toList())
         background(invoke) { shizukuJson(Core.call(activity, "settings_fix", JSONObject().put("items", items))) }
     }
 
-    /** Adds the installed Shizuku app and its icon to the core's answer (`{ state }`). */
     private fun shizukuJson(core: JSONObject): JSONObject {
         val manager = ShizukuShell.installedManager(activity)
         return core
@@ -606,7 +566,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
             .put("icon", manager?.let { Icons.pngBase64(activity, it) } ?: JSONObject.NULL)
     }
 
-    /** Opens an installed catalog app. Resolves `{ opened }`. */
+    /** Resolves `{ opened }`. */
     @Command
     fun openCatalogApp(invoke: Invoke) {
         val entry = Catalog.byId(invoke.parseArgs(AppArgs::class.java).id)
@@ -618,9 +578,8 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
-     * The catalog with what is installed; with `checkLatest`, also the latest release of each
-     * (`latest` is null when it could not be read, `latestError` says why). The installed companion apps come with it
-     * (`companion: true`; their `latest` is set only when there is a newer version).
+     * `latest` is null when it could not be read (`latestError` says why). For the companion apps (`companion: true`) it
+     * is set only when there is a newer version.
      */
     @Command
     fun catalog(invoke: Invoke) {
@@ -637,13 +596,12 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         }
     }
 
-    /** The work that updating the apps `ids` would interrupt. Resolves `{ apps: [{ id, name, work, mark }] }`. */
+    /** Resolves `{ apps: [{ id, name, work, mark }] }`. */
     @Command
     fun updateWork(invoke: Invoke) = core(invoke, "update_work", invoke.getArgs())
 
     /**
-     * Installs or updates a catalog app to its latest release, or updates a companion app, through Shizuku
-     * (installer/ScreenInstall.kt says what it takes and resolves with). Updating pinohub itself ends this process when
+     * installer/ScreenInstall.kt says what it takes and resolves with. Updating pinohub itself ends this process when
      * Android replaces it.
      */
     @Command
@@ -654,19 +612,18 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         core(invoke, "install_app", args)
     }
 
-    /** The user cancelled an install that asked: what it downloaded is let go. */
     @Command
     fun discardInstall(invoke: Invoke) = core(invoke, "discard_install", invoke.getArgs())
 
-    /** How installs ended before pinohub replaced itself, once. Resolves `{ results }`. */
+    /** How installs ended before pinohub replaced itself, told only once. Resolves `{ results }`. */
     @Command
     fun takeInstallResults(invoke: Invoke) = core(invoke, "take_install_results")
 
-    /** The screen has saved and pinohub's own update follows (the settings screen's button). */
+    /** Call after the screen has saved: pinohub's own update follows. */
     @Command
     fun prepareOwnUpdate(invoke: Invoke) = core(invoke, "prepare_own_update", invoke.getArgs())
 
-    /** Active catalog installs and their phase (`downloading`, `waiting`, `installing`). Answers at once. */
+    /** Phases: `downloading`, `waiting`, `installing`. */
     @Command
     fun installStatus(invoke: Invoke) = core(invoke, "install_status")
 
@@ -679,19 +636,18 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
     }
 
     /**
-     * The Android settings of the setup, granted through Shizuku (the shell may grant them): the
-     * notifications and the exception from battery optimization; also turns on start-on-boot. Each that
-     * fails is left to its own button. Resolves `{ notifications, battery }` (allowed after this).
+     * Also turns on start-on-boot. A setting which cannot be granted is left to its own button. Resolves
+     * `{ notifications, battery }`: what is allowed after this.
      */
     @Command
     fun grantWithShizuku(invoke: Invoke) = core(invoke, "grant_with_shizuku")
 
-    // Pinohub Sync: the engine is in the core (its method "sync"). Its answers are not always objects: `{ value }`.
+    // Answers of the core's "sync" method are not always objects: they come as `{ value }`.
 
     private fun syncAsk(method: String, args: JSONObject): JSONObject =
         Core.call(activity, "sync", JSONObject().put("method", method).put("args", args))
 
-    /** `{ method, args }`: a command of the screen's, by the name it has on a PC. */
+    /** `{ method, args }`: `method` is the command's name on a PC. */
     @Command
     fun syncCall(invoke: Invoke) {
         val args = invoke.getArgs()
@@ -699,7 +655,7 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         core(invoke, "sync", call)
     }
 
-    /** The system's folder picker. Resolves `{ value }`: the folder, or null when it was cancelled. */
+    /** Resolves `{ value }`: the folder, or null when it was cancelled. */
     @Command
     fun syncPickFolder(invoke: Invoke) {
         startActivityForResult(invoke, Intent(Intent.ACTION_OPEN_DOCUMENT_TREE), "onSyncFolderPicked")
@@ -721,7 +677,6 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
         background(invoke) { syncAsk("sync_picked", JSONObject().put("root", folder.path)) }
     }
 
-    /** Shows the folder of a sync folder (`{ id }`) in the system's file manager. */
     @Command
     fun syncOpen(invoke: Invoke) {
         val id = invoke.getArgs().getString("id")

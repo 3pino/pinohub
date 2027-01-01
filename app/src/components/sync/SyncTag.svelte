@@ -1,4 +1,3 @@
-<!-- What a change did to a file, as a short mark. -->
 <script lang="ts">
   import type { FileAction } from '../../lib/sync';
 

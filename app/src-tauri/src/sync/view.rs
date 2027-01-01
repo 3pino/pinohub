@@ -1,5 +1,3 @@
-//! What the screen, the tray, `3pino-works sync` and the diagnostic log are told of the sync folders.
-
 use std::path::Path;
 
 use pinohub_sync_core::protocol::{Author, ConflictPolicy, Failure, FolderInfo, Via};
@@ -8,7 +6,6 @@ use serde::Serialize;
 
 use super::store::Record;
 
-/// What 「アプリの設定」 is called wherever a folder is named.
 const APP_SETTINGS_NAME: &str = "アプリの設定";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -57,14 +54,13 @@ impl State {
     }
 }
 
-/// What one folder's runner has said.
 #[derive(Default)]
 pub(crate) struct Live {
     /// None: no cycle has ended yet.
     pub status: Option<Status>,
     pub conflicts: u64,
     pub problems: Vec<Problem>,
-    /// A cycle is changing files.
+    /// True while a cycle is changing files.
     pub running: bool,
     /// The files sent or received by the cycle which is running.
     pub transferred: u32,
@@ -103,7 +99,6 @@ impl From<&MassChange> for Confirm {
     }
 }
 
-/// Who made a content, as the screen names it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Who {
@@ -112,7 +107,6 @@ pub(crate) struct Who {
     pub this_device: bool,
 }
 
-/// This device, as authors are compared with it.
 pub(crate) struct Me {
     /// Its Pinohub id (a name says nothing about which device it was).
     pub id: String,
@@ -144,7 +138,7 @@ pub(crate) struct FolderView {
     pub name: String,
     /// Relative to `public/`.
     pub path: String,
-    /// The folder on this device, as it is shown.
+    /// As it is shown.
     pub root: String,
     pub state: State,
     pub paused: bool,
@@ -159,14 +153,14 @@ pub(crate) struct FolderView {
     pub last_synced_ms: Option<i64>,
     /// Local changes are not watched (they wait for the interval).
     pub watch_failed: bool,
-    /// It is 「アプリの設定」, which stays: it has no way to be removed here.
+    /// 「アプリの設定」 cannot be removed here.
     pub app_settings: bool,
-    /// Of it: the apps whose settings are not synchronised here as their version is an older one.
+    /// Apps whose settings are not synchronised here as their version is an older one.
     pub outdated: Vec<&'static str>,
 }
 
 impl FolderView {
-    /// How many things of this folder want the user: the navigation bar's number.
+    /// How many things of this folder want the user.
     pub fn attention(&self) -> u64 {
         if self.removing {
             return 0;
@@ -388,7 +382,6 @@ mod tests {
             ..record()
         };
         assert_eq!(state(&paused, &failed, true, "http://s"), State::Paused);
-        // Switched off while a cycle runs
         let pausing = Live {
             pausing: true,
             ..live(Status::UpToDate)

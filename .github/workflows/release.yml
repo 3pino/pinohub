@@ -1,6 +1,4 @@
-# タグ（v0.2.0 など）を push すると、全プラットフォームをビルドして GitHub Releases に公開する。
 # タグのバージョンは scripts/version-files.txt の各ファイルの version と一致させること（`release-version bump` で揃える。CONTRIBUTING.md）。
-# リリースの共通の手順（版の照合・下書き・APK・latest.json・公開）は 3pino/works の docs/release.md。
 #
 # 署名（GitHub の Secrets）:
 #   TAURI_SIGNING_PRIVATE_KEY / TAURI_SIGNING_PRIVATE_KEY_PASSWORD … デスクトップの自動更新の署名（アプリに公開鍵が入っている）
@@ -8,7 +6,6 @@
 # 鍵は手元の ~/.config/pinohub-keys/ にある。失うと、自動更新と APK の更新ができなくなる（入れ直しになる）。
 name: Release
 
-# 手で動かしたとき（workflow_dispatch）は、ビルドのみ（リリースは作らない。デスクトップの配布物は artifact に残す）。
 on:
   workflow_dispatch:
   push:
@@ -56,7 +53,6 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y libwebkit2gtk-4.1-dev libayatana-appindicator3-dev librsvg2-dev libssl-dev patchelf libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
-      # tailnet のコア（子プロセス）。deb・NSIS に同梱する（tauri.*.conf.json の externalBin）
       - name: コア（デスクトップ用のバイナリ）を取る
         shell: bash
         env:
@@ -98,7 +94,7 @@ jobs:
           [[ $(/usr/bin/3pino-works --version) == '3pino-works '* ]]
           /usr/bin/3pino-works --help > /dev/null
       # Visual C++ ランタイムの無い Windows でも動くように、CLI は C ランタイムを静的に組み込む（scripts/prepare-cli.mjs）。
-      # runner にはランタイムがあるので、起動ではなく import の表で確認する。失敗すると公開に進まない
+      # runner にはランタイムがあるので、起動ではなく import の表で確認する
       - name: Check that the Windows CLI loads no C runtime DLL
         if: runner.os == 'Windows'
         shell: pwsh
@@ -127,7 +123,6 @@ jobs:
           $envKey = 'HKCU:\Environment'
           $markKey = 'HKCU:\Software\pinohub-cli-path'
 
-          # The value as stored (%VARIABLES% not expanded) and its type
           function Get-UserPath { (Get-Item $envKey).GetValue('Path', $null, 'DoNotExpandEnvironmentNames') }
           function Get-UserPathKind {
             $key = Get-Item $envKey
@@ -228,7 +223,6 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: scripts/fetch-core.sh
-      # Node・Java・Rust・NDK・署名の鍵・APK のビルドと名前・署名の確認・リリースへの追加（3pino/works の tauri-build）
       - uses: 3pino/works/.github/actions/tauri-build@v0.29.9
         with:
           job: android-release

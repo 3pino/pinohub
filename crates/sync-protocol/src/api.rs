@@ -149,7 +149,6 @@ pub struct ChangesResponse {
     pub changes: Vec<Entry>,
     /// The `since` of the next request.
     pub next: u64,
-    /// More changes follow.
     pub more: bool,
     /// The server's newest position.
     pub head: Cursor,
@@ -264,7 +263,6 @@ pub enum OpResult {
     },
     /// Recorded in the history ([`Op::Archive`]).
     Archived,
-    /// The content was not uploaded.
     MissingContent,
     Rejected {
         code: String,
@@ -410,12 +408,10 @@ pub struct RevertResponse {
 #[serde(rename_all = "camelCase")]
 pub struct DeviceReport {
     pub name: String,
-    /// A phone or a tablet.
     #[serde(default)]
     pub mobile: bool,
     /// The position up to which the device's folder has the server's changes.
     pub seq: u64,
-    /// Changes are being sent or received.
     pub syncing: bool,
     pub paused: bool,
 }

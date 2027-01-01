@@ -19,14 +19,12 @@ import org.json.JSONObject
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The copy of the settings in the shared storage (`.3pino-works/pinohub/settings.jsonc`, tauri-kit's
- * shared-settings; development/data.md, "Android"). Only the core's process uses it, and what is taken from the copy
- * is applied as a save on the screen is. Without all-files access nothing happens.
+ * Only the core's process uses this (development/data.md, "Android"). What is taken from the copy is applied as a save
+ * on the screen is. Without all-files access nothing happens.
  */
 object SharedCopy {
     private const val TAG = "SharedCopy"
 
-    /** Values were taken from the copy that the screen has not read yet. */
     private val taken = AtomicBoolean()
 
     @Volatile
@@ -85,10 +83,7 @@ object SharedCopy {
             .onFailure { AppLog.w(TAG, "not restarted (${it.javaClass.simpleName})", change = true) }
     }
 
-    /**
-     * [sync] for the screen: `{ changed, unreadable }`. `changed`: values were taken since it last asked, so it
-     * reads the settings again.
-     */
+    /** `{ changed, unreadable }`. `changed`: values were taken since the screen last asked. */
     fun forScreen(context: Context): JSONObject {
         sync(context)
         return JSONObject().put("changed", taken.getAndSet(false)).put("unreadable", unreadable)

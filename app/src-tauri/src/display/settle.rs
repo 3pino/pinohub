@@ -1,5 +1,3 @@
-//! When the picture stops changing, the last one is made again a few times (development/display.md).
-//!
 //! Only what changed is taken and encoded, so the picture that stays on the device is the last of the motion, as
 //! coarse as the bitrate left it. Painting on the virtual monitor (`repaint`) makes the capture give the same
 //! screen again, and the encoder spends what it has on making it sharp. It is done a few times and then not again
@@ -7,10 +5,8 @@
 
 use std::time::{Duration, Instant};
 
-/// How long nothing has to change before the screen is painted again.
 const STILL: Duration = Duration::from_millis(200);
 
-/// How many times it is painted, and how far apart.
 pub const REPAINTS: u32 = 8;
 pub const BETWEEN: Duration = Duration::from_millis(40);
 
@@ -31,7 +27,6 @@ pub struct Settle {
 }
 
 impl Settle {
-    /// For a stream of `kbps` at `fps` pictures a second.
     pub fn new(kbps: u32, fps: u32) -> Self {
         Self {
             large: (kbps as usize * 1000 / 8) / fps.max(1) as usize / 8,
@@ -42,7 +37,6 @@ impl Settle {
         }
     }
 
-    /// A picture of `length` bytes went to the device.
     pub fn picture(&mut self, now: Instant, length: usize) {
         if let Some((_, pictures)) = &mut self.burst {
             *pictures += 1;
@@ -60,7 +54,7 @@ impl Settle {
         }
     }
 
-    /// The time of [Settle::due] has come: whether the screen is to be painted now.
+    /// Returns whether to paint now.
     pub fn fire(&mut self, now: Instant) -> bool {
         match self.due() {
             Some(at) if now >= at => {}
@@ -86,7 +80,6 @@ impl Settle {
     }
 }
 
-/// How long no picture has to come after the pen for [Flush] to paint.
 const PEN_STILL: Duration = Duration::from_millis(60);
 
 /// A pen moves the pointer more often than pictures are taken (`encoder`'s cap), so the last change of the desktop
@@ -112,7 +105,6 @@ impl Flush {
             .flatten()
     }
 
-    /// Whether the screen is to be painted now.
     pub fn fire(&mut self, now: Instant, samples: u64) -> bool {
         match self.due(samples) {
             Some(at) if now >= at => {
@@ -151,7 +143,6 @@ mod tests {
             s.picture(start + ms(220 + i * 40), 30_000);
         }
         assert!(!s.fire(start + ms(816)));
-        // Nothing more: the still screen costs nothing
         assert_eq!(s.due(), None);
         assert_eq!((s.bursts, s.came), (1, REPAINTS));
     }
@@ -181,16 +172,13 @@ mod tests {
         let start = Instant::now();
         let mut f = Flush::default();
         f.picture(start);
-        // No pen: nothing is painted
         assert_eq!(f.due(0), None);
         f.picture(start + ms(8));
         assert_eq!(f.due(3), Some(start + ms(68)));
         assert!(!f.fire(start + ms(40), 3));
         assert!(f.fire(start + ms(68), 3));
-        // The painting's own picture asks for no other one
         f.picture(start + ms(80));
         assert_eq!(f.due(3), None);
-        // The pen moves again
         assert_eq!(f.due(4), Some(start + ms(140)));
     }
 

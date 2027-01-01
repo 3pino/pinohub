@@ -3,7 +3,6 @@
 // save; the core holds what it downloaded until the next call or `discard_install`.
 import type { AppWork, BatchInstallResult, InstallOptions, InstallResult } from './native';
 
-/** What one call answers. */
 export type InstallStep =
   | InstallResult
   | { ok: false; code: 'confirm'; message: string; apps: AppWork[] }
@@ -16,7 +15,6 @@ export interface InstallCall {
   saved: boolean;
   /** The user agreed to update the app although it cannot save. */
   discard: boolean;
-  /** A call that goes on with what the one before it downloaded. */
   resume: boolean;
   /** Pinohub's own: how the other installs ended, kept for after it. */
   results: BatchInstallResult[];

@@ -25,26 +25,20 @@ use tauri_kit::app_paths::{
 };
 
 const SCHEMA_VERSION: u64 = 1;
-/// The folder of the tailnet's state among the secrets.
 pub(crate) const TAILSCALE_STATE: &str = "tailscale-state";
-/// The key of the old node's state among the digests.
 pub(super) const TAILNET: &str = "tailscaled.state";
 const AUTH_FILE: &str = "tunnel-auth.json";
 const SERVER: &str = "server_url";
 const TUNNEL: &str = "tunnel";
 const AUTH_KEY: &str = "authKey";
-/// The keys of settings.jsonc.
 const SETTING_KEYS: [&str; 5] = [SERVER, "beta", "onboarded", TUNNEL, "display"];
-/// Keys of `local/state.json`: what the last notification about the administrator rights was for, the digest of
-/// the old node's state, the settings as last read, and how installs ended that the screen has not shown yet
-/// (`installNotices`: as the versions before kept it).
 const NOTICE: &str = "tunnelNotice";
+/// As the versions before kept it.
 const INSTALL_NOTICES: &str = "installNotices";
 const INSTALL_RESULTS: &str = "installResults";
 const LEGACY: &str = "legacy";
 const LAST: &str = "settings";
 
-/// What the screen is told when settings.jsonc cannot be read.
 const UNREADABLE: &str = "設定ファイルを読み込めません";
 const NO_FOLDER: &str = "no config folder";
 
@@ -55,8 +49,7 @@ fn lock() -> MutexGuard<'static, ()> {
     WRITE_LOCK.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A file that holds a JSON object; `None` when there is none, or it is empty. The error does not quote the content
-/// (it can hold the auth key).
+/// None: no file, or an empty one. The error does not quote the content (it can hold the auth key).
 pub(super) fn read_object(path: &Path) -> Result<Option<Map<String, Value>>, String> {
     let bytes = match std::fs::read(path) {
         Ok(bytes) if bytes.trim_ascii().is_empty() => return Ok(None),
@@ -86,7 +79,7 @@ fn old_config(roots: &Roots) -> PathBuf {
     roots.config.join("config.json")
 }
 
-/// The old config.json (one that cannot be read reads as empty).
+/// One that cannot be read reads as empty.
 fn old_values(roots: &Roots) -> Map<String, Value> {
     read_object(&old_config(roots))
         .ok()
@@ -94,8 +87,8 @@ fn old_values(roots: &Roots) -> Map<String, Value> {
         .unwrap_or_default()
 }
 
-/// Rewrites the old config.json with `change` applied, keeping every key it does not touch. A file that cannot be read
-/// is not written over. The caller holds the lock.
+/// Keys that `change` does not touch are kept. A file that cannot be read is not written over. The caller holds the
+/// lock.
 fn write_old(roots: &Roots, change: impl FnOnce(&mut Map<String, Value>)) -> Result<(), String> {
     let path = old_config(roots);
     let mut map = read_object(&path)
@@ -169,7 +162,7 @@ fn device(app: &AppPaths) -> Result<Map<String, Value>, String> {
 enum File {
     Values(Map<String, Value>),
     Missing,
-    /// Why it cannot be read (without its content).
+    /// Without the file's content.
     Broken(String),
 }
 
@@ -186,7 +179,7 @@ fn read_file(path: &Path) -> File {
     }
 }
 
-/// An `http` or `https` address, or empty: what the other apps read too.
+/// The other apps read the same address.
 fn is_address(url: &str) -> bool {
     let url = url.trim();
     let web = url.starts_with("http://") || url.starts_with("https://");
@@ -214,10 +207,8 @@ fn valid(key: &str, value: &Value) -> bool {
     }
 }
 
-/// The settings in use.
 struct Settings {
     values: Map<String, Value>,
-    /// What is wrong with the file.
     problem: Option<String>,
 }
 
@@ -261,7 +252,7 @@ fn settings(app: &AppPaths) -> Settings {
     settings
 }
 
-/// settings.jsonc made whole: `values` over the defaults, with a word on each.
+/// `values` over the defaults.
 fn template(values: &Map<String, Value>) -> String {
     let get = |key: &str, default: Value| {
         let value = values.get(key).cloned().unwrap_or(default);
@@ -294,7 +285,7 @@ fn template(values: &Map<String, Value>) -> String {
     )
 }
 
-/// Makes settings.jsonc when it is not there; whether it did.
+/// True: the file was not there and was made.
 fn make_settings(app: &AppPaths, values: &Map<String, Value>) -> std::io::Result<bool> {
     let made = app_paths::fs::atomic_write_if_unchanged(
         &app.settings_jsonc(),
@@ -304,7 +295,7 @@ fn make_settings(app: &AppPaths, values: &Map<String, Value>) -> std::io::Result
     Ok(made == WriteIfUnchanged::Written)
 }
 
-/// Changes one key of settings.jsonc; the rest of the file stays as it is. The caller holds the lock.
+/// The rest of the file stays as it is. The caller holds the lock.
 fn update_setting(app: &AppPaths, key: &str, value: Value) -> Result<(), String> {
     let path = app.settings_jsonc();
     let failed = |e: std::io::Error| format!("設定ファイルを保存できません（{e}）");
@@ -339,7 +330,6 @@ fn remember(app: &AppPaths) {
     }
 }
 
-/// An address the way the screen saves it (one that is none stays as it is).
 fn tidy(url: &str) -> String {
     normalize_server(url).unwrap_or_else(|| url.to_owned())
 }
@@ -348,7 +338,6 @@ fn address(values: &Map<String, Value>) -> String {
     tidy(values.get(SERVER).and_then(Value::as_str).unwrap_or(""))
 }
 
-/// At the start, with the unified folder: makes the settings when there are none, and keeps the values as read.
 pub(super) fn at_start(layout: &Layout) {
     let Some(app) = layout.unified() else {
         return;
@@ -362,7 +351,7 @@ pub(super) fn at_start(layout: &Layout) {
     remember(app);
 }
 
-/// After a change of settings.jsonc: keeps the values. Returns what is wrong with the file.
+/// Returns what is wrong with the file.
 pub(super) fn settings_changed_in(layout: &Layout) -> Option<String> {
     let app = layout.unified()?;
     {
@@ -456,7 +445,7 @@ pub(super) fn state_from_old(old: Option<&Map<String, Value>>, tailnet: String) 
     json_bytes(&state)
 }
 
-/// settings.jsonc of the old config.json. Only the known values: nothing else may hold a secret there.
+/// Only the known values: nothing else may hold a secret there.
 pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
     let server = tidy(old.get(SERVER).and_then(Value::as_str).unwrap_or(""));
     let mut values = Map::new();
@@ -483,7 +472,6 @@ pub(super) fn settings_from_old(old: &Map<String, Value>) -> Vec<u8> {
     template(&values).into_bytes()
 }
 
-/// The settings, from whichever folder is in use.
 fn values(layout: &Layout) -> Map<String, Value> {
     match layout.unified() {
         Some(app) => settings(app).values,
@@ -491,7 +479,6 @@ fn values(layout: &Layout) -> Map<String, Value> {
     }
 }
 
-/// Pre-releases count as the latest.
 pub(crate) fn beta_in(layout: &Layout) -> bool {
     values(layout)
         .get("beta")
@@ -503,7 +490,7 @@ pub(crate) fn set_beta_in(layout: &Layout, value: bool) -> Result<(), String> {
     set_section_in(layout, "beta", json!(value))
 }
 
-/// 3pino Works Server (`http://host:8100`); empty: none. The apps read the same key.
+/// Empty: none. The other apps read the same key.
 pub(crate) fn server_url_in(layout: &Layout) -> String {
     let values = values(layout);
     match layout.unified() {
@@ -541,7 +528,7 @@ pub(crate) fn set_server_url_in(layout: &Layout, url: &str) -> Result<(), String
     Ok(())
 }
 
-/// Whether the first-run setup is over: it was finished, or the server was set already (a version before it).
+/// A server which was set already, by a version before the setup, counts as a finished setup.
 pub(crate) fn onboarded_in(layout: &Layout) -> bool {
     values(layout)
         .get("onboarded")
@@ -553,8 +540,7 @@ pub(crate) fn set_onboarded_in(layout: &Layout, value: bool) -> Result<(), Strin
     set_section_in(layout, "onboarded", json!(value))
 }
 
-/// A key of the settings as it is (the tunnel's and the display's choices). The tunnel's has the auth key in it,
-/// wherever that is kept.
+/// The tunnel's has the auth key in it, wherever that is kept.
 pub(crate) fn section_in(layout: &Layout, key: &str) -> Option<Value> {
     let found = values(layout).remove(key);
     match layout.unified() {
@@ -592,7 +578,7 @@ fn save_section(app: &AppPaths, key: &str, value: Value) -> Result<(), String> {
             }
             let auth = chosen.remove(AUTH_KEY);
             write_auth_key(app, auth.as_ref().and_then(Value::as_str).unwrap_or(""))?;
-            // Keys the screen does not know stay
+            // Keys that are not given stay
             let mut tunnel = match settings(app).values.remove(TUNNEL) {
                 Some(Value::Object(map)) => map,
                 _ => Map::new(),
@@ -642,13 +628,12 @@ pub(crate) fn set_install_notices_in(layout: &Layout, notices: Value) -> Result<
     set_state_in(layout, INSTALL_NOTICES, notices)
 }
 
-/// What an older version kept, removed: it is shown once.
+/// What an older version kept. It is removed, to be shown once.
 pub(crate) fn take_install_notices_in(layout: &Layout) -> Option<Value> {
     take_state_in(layout, INSTALL_NOTICES)
 }
 
-/// Keeps how installs ended (objects with an `id`) for the screen that could not be told; a later result of an app
-/// replaces the earlier one.
+/// Objects with an `id`; a later result of an app replaces the earlier one.
 pub(crate) fn add_install_results_in(layout: &Layout, results: Vec<Value>) -> Result<(), String> {
     let mut kept = match take_state_in(layout, INSTALL_RESULTS) {
         Some(Value::Object(kept)) => kept,
@@ -662,7 +647,7 @@ pub(crate) fn add_install_results_in(layout: &Layout, results: Vec<Value>) -> Re
     set_state_in(layout, INSTALL_RESULTS, Value::Object(kept))
 }
 
-/// What [`add_install_results_in`] kept, removed: it is shown once.
+/// Removes what it returns: it is shown once.
 pub(crate) fn take_install_results_in(layout: &Layout) -> Vec<Value> {
     match take_state_in(layout, INSTALL_RESULTS) {
         Some(Value::Object(kept)) => kept.into_iter().map(|(_, result)| result).collect(),
@@ -709,7 +694,7 @@ fn set_device_value(layout: &Layout, key: &str, value: Value) -> Result<(), Stri
     }
 }
 
-/// This PC's ID for the server (made once: 32 characters of `A-Za-z0-9_-`, like Android's).
+/// Made once: 32 characters of `A-Za-z0-9_-`, like Android's.
 pub(crate) fn device_id_in(
     layout: &Layout,
     make: impl FnOnce() -> String,
@@ -727,8 +712,8 @@ pub(crate) fn device_id_in(
     Ok(id)
 }
 
-/// Records that this version has started, and says whether the last start was another version (or none was known
-/// yet): the first start after an update (or after the first install of a version that records this).
+/// True: the last start was another version, or none was recorded (also the first start of a version that records
+/// this).
 pub(crate) fn first_start_of_version_in(layout: &Layout, current: &str) -> bool {
     if !started_other_version_in(layout, current) {
         return false;
@@ -739,8 +724,7 @@ pub(crate) fn first_start_of_version_in(layout: &Layout, current: &str) -> bool 
     true
 }
 
-/// Whether the last start was another version (or none was known). Does not record anything: that is
-/// [`first_start_of_version_in`], later in the start.
+/// Records nothing: that is [`first_start_of_version_in`], later in the start.
 pub(crate) fn started_other_version_in(layout: &Layout, current: &str) -> bool {
     device_value(layout, "started_version")
         .as_ref()
@@ -748,7 +732,7 @@ pub(crate) fn started_other_version_in(layout: &Layout, current: &str) -> bool {
         != Some(current)
 }
 
-/// Whether the user turned the start at login on (kept here too: an update can lose the OS's entry, see `autostart.rs`).
+/// Kept here too: an update can lose the OS's entry (`autostart.rs`).
 pub(crate) fn autostart_wanted_in(layout: &Layout) -> bool {
     device_value(layout, "autostart")
         .and_then(|v| v.as_bool())
@@ -759,7 +743,7 @@ pub(crate) fn set_autostart_wanted_in(layout: &Layout, value: bool) -> Result<()
     set_device_value(layout, "autostart", json!(value))
 }
 
-/// This PC's name on the tailnet, as it was last said.
+/// As it was last said.
 pub(crate) fn tailnet_name_in(layout: &Layout) -> Option<String> {
     match device_value(layout, "tailnet_name") {
         Some(Value::String(name)) if !name.is_empty() => Some(name),

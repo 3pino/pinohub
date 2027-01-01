@@ -1,6 +1,3 @@
-//! The one WebSocket to the server. Connects again by itself, waiting longer after each failure (up to
-//! a minute), and at once when the address changes.
-
 use super::clips::SHORT;
 use super::handoff::{server_line, Handoff};
 use super::messages::{is_synced, notice, of_clip, textless, with_text, Notice};
@@ -31,10 +28,9 @@ const SILENCE: Duration = Duration::from_secs(150);
 const PING_EVERY: Duration = Duration::from_secs(45);
 const CLOSED: &str = "サーバーが接続を閉じました";
 
-/// The event the screen hears when a clip came or went (`{ type, id }`), to read the history again.
+/// `{ type, id }`: a clip came or went.
 pub const CLIPS_EVENT: &str = "pinohub://clips";
 
-/// The connection and the HTTP client, shared by the commands (cheap to clone).
 #[derive(Clone)]
 pub struct ServerLink {
     inner: Arc<Inner>,
@@ -47,22 +43,19 @@ struct Inner {
     /// The HTTP client for the OS's network; [`ServerLink::http`] gives the one for the proxy while the route is one.
     http: reqwest::Client,
     proxied: Mutex<Option<(u16, reqwest::Client)>>,
-    /// How the server is reached (the tailnet core's proxy, or the OS's network).
     route: watch::Receiver<Route>,
-    /// The tailnet, for what the apps are told of it.
     tunnel: Tunnel,
-    /// The running apps on this PC (development/link.md, "PC").
     handoff: Handoff,
     /// What the apps were last told of the tailnet.
     told: Mutex<Reach>,
-    /// What to send on the connection, while there is one (the apps' `up`).
+    /// Some only while there is a connection.
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
-    /// Told when the address, the state or the login changes (the sync).
+    /// Told when the address, the state or the login changes.
     changes: watch::Sender<()>,
 }
 
 impl ServerLink {
-    /// Reads the saved server and starts the connection (also when none is set: it waits for one).
+    /// Also when no server is set: it waits for one.
     pub fn start(app: &AppHandle, tunnel: &Tunnel) -> Self {
         let route = tunnel.route();
         let url = store::server_url();
@@ -101,12 +94,10 @@ impl ServerLink {
         link
     }
 
-    /// What the apps are told of the tailnet now, [url] being the server's address.
     pub fn reach(&self, url: &str) -> Reach {
         Reach::of(&self.inner.tunnel.status(), url)
     }
 
-    /// Sends the apps the server and the tailnet as they are now.
     fn tell(&self) {
         self.inner.handoff.server_changed(|| {
             let status = self.status();
@@ -118,7 +109,6 @@ impl ServerLink {
         });
     }
 
-    /// What an app is told: the server, the tailnet and this PC.
     pub(super) fn line(&self, kind: &str, status: &ServerStatus, reach: &Reach) -> String {
         let name = device_name::shown();
         server_line(kind, status, self.proxy_url(), reach, (self.device(), &name))
@@ -148,7 +138,6 @@ impl ServerLink {
         }
     }
 
-    /// Changes of the connection from now on.
     pub fn changes(&self) -> watch::Receiver<()> {
         self.inner.changes.subscribe()
     }
@@ -157,7 +146,7 @@ impl ServerLink {
         self.inner.route.borrow().clone()
     }
 
-    /// A new address: the connection starts over with it at once (empty: none).
+    /// The connection starts over with it at once. Empty: no server.
     pub fn set_url(&self, url: String) {
         self.update(|s| {
             *s = ServerStatus {
@@ -169,7 +158,7 @@ impl ServerLink {
         self.inner.url.send_replace(url);
     }
 
-    /// The saved address changed (settings.jsonc was edited).
+    /// For a settings.jsonc which was edited: the connection starts over only when the address changed.
     pub fn follow_url(&self, url: String) {
         let changed = *self.inner.url.borrow() != url;
         if changed {
@@ -211,7 +200,7 @@ impl ServerLink {
         &self.inner.handoff
     }
 
-    /// Sends an app's message to the server. Err: `not_connected`.
+    /// Err: `not_connected`.
     pub fn send_up(&self, app: &str, data: &Value) -> Result<(), &'static str> {
         if self.status().state != "connected" {
             return Err("not_connected");
@@ -222,7 +211,6 @@ impl ServerLink {
             .map_err(|_| "not_connected")
     }
 
-    /// The server's address while connected; otherwise the reason it cannot be used.
     pub fn server(&self) -> Result<String, String> {
         let s = self.status();
         if s.state == "connected" {
@@ -272,7 +260,7 @@ async fn follow_tailnet(link: ServerLink, mut changes: watch::Receiver<()>) {
     }
 }
 
-/// The running apps also hear when this PC is renamed (also with no server set).
+/// Also with no server set.
 async fn follow_name(link: ServerLink) {
     let mut changes = device_name::changes();
     while changes.changed().await.is_ok() {
@@ -330,7 +318,7 @@ async fn run(
             backoff = MIN_BACKOFF;
             continue;
         }
-        // The hello says them: read before the first connection
+        // The hello says the versions: read them before the first connection
         let _ = installed.wait_for(Option::is_some).await;
         let reported = installed.borrow_and_update().clone().unwrap_or_default();
         let name = device_name::shown();
@@ -401,7 +389,6 @@ async fn run(
     }
 }
 
-/// Returns once this PC's name is not [sent] any more.
 async fn renamed(sent: &str) {
     let mut changes = device_name::changes();
     while device_name::shown() == sent {
@@ -411,7 +398,7 @@ async fn renamed(sent: &str) {
     }
 }
 
-/// One connection, until it is lost; returns why.
+/// Returns why the connection was lost.
 async fn session(
     app: &AppHandle,
     link: &ServerLink,
@@ -523,8 +510,7 @@ async fn open(
     Ok(ws)
 }
 
-/// A message from the server: pinohub's own become notifications (and the clips screen reads again);
-/// another app's goes to that app when it runs (confirmed either way: the server does not keep it).
+/// A message is confirmed whether or not its app runs: the server does not keep it.
 fn deliver(app: &AppHandle, link: &ServerLink, seq: i64, to: &str, at: i64, data: &Value) {
     if to != "pinohub" {
         let n = link.handoff().deliver(to, seq, at, data);

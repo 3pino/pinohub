@@ -1,5 +1,3 @@
-//! The toast that asks, when a device with USB debugging is joined, whether it is to be the extra screen (Windows).
-//!
 //! It is made with Windows' own toast API and not with the notification plugin, because the plugin cannot take a
 //! toast back (the toast has to go when the cable is taken out) and reports a click only while the toast is on the
 //! screen. This one stays on the screen until the user answers or it is taken back (`scenario="reminder"`), and a
@@ -41,12 +39,12 @@ fn send(order: Order) {
     let _ = orders.send(order);
 }
 
-/// Shows the toast (the one that is shown is taken back first).
+/// The one that is shown is taken back first.
 pub fn show(app: &AppHandle) {
     send(Order::Show(app.clone()));
 }
 
-/// Takes the toast back, from the screen and from the notification center.
+/// Also from the notification center.
 pub fn hide() {
     // Nothing was ever shown: there is nothing to take back, and no thread to start for it
     if ORDERS.get().is_some() {

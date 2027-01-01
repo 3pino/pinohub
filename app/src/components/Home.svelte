@@ -26,7 +26,7 @@
   const running = $derived(status?.state === 'running');
   const ts = $derived(status?.tailscale ?? null);
 
-  // A control server of the user's own (not Tailscale): there is no Tailscale console for it
+  // There is no Tailscale console for a control server of the user's own
   let controlUrl = $state<string | null>(null);
   onMount(() => {
     const load = () => {

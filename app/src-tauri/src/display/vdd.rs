@@ -53,8 +53,8 @@ pub fn shaped(base: Mode, landscape: bool) -> Mode {
     }
 }
 
-/// The mode that shows a device's screen (pixels, in the way up the device is held: a portrait screen stays
-/// portrait) at `percent` of its size. The long side is at most 2560 before the percent; even numbers; 60 Hz.
+/// `screen`: pixels, the way up the device is held (a portrait screen stays portrait). The long side is at most 2560
+/// before `percent`; even numbers; 60 Hz.
 pub fn fit_mode(screen: (u32, u32), percent: u32) -> Mode {
     let (w, h) = (u64::from(screen.0.max(2)), u64::from(screen.1.max(2)));
     let long = w.max(h);
@@ -97,7 +97,7 @@ pub fn xml_has_mode(xml: &str, mode: Mode) -> bool {
         })
 }
 
-/// The settings with the mode added (as they are when the mode is there already).
+/// Unchanged when the mode is there already.
 pub fn xml_with_mode(xml: &str, mode: Mode) -> Option<String> {
     if xml_has_mode(xml, mode) {
         return Some(xml.to_string());
@@ -143,7 +143,7 @@ pub fn program_data_dir() -> Option<PathBuf> {
     std::env::var_os("ProgramData").map(|p| PathBuf::from(p).join("Pinohub").join("display"))
 }
 
-/// What the tasks run: enable or disable the driver's device. PowerShell, ASCII only.
+/// ASCII only.
 const DEVICE_SCRIPT: &str = r"param([string]$Action)
 $ErrorActionPreference = 'Stop'
 $device = Get-PnpDevice | Where-Object { $_.HardwareID -contains 'Root\MttVDD' } | Select-Object -First 1
@@ -153,7 +153,7 @@ else { Disable-PnpDevice -InstanceId $device.InstanceId -Confirm:$false }
 exit 0
 ";
 
-/// The script of the approval (runs elevated). PowerShell.
+/// Runs elevated.
 pub fn install_script(dir: &std::path::Path) -> String {
     let dir = dir.to_string_lossy().replace('\'', "''");
     let device_script = base64_of(DEVICE_SCRIPT.as_bytes());
@@ -276,7 +276,6 @@ fn base64_of(bytes: &[u8]) -> String {
     out
 }
 
-/// The virtual monitor, once Windows has it.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Monitor {
     /// `\\.\DISPLAY5`
@@ -327,13 +326,13 @@ mod platform {
         .map_err(|e| format!("{program} を実行できません（{e}）"))
     }
 
-    /// Whether the approval has been given (the tasks exist).
+    /// True: the approval was given (the tasks exist).
     pub fn installed() -> bool {
         run_hidden("schtasks.exe", &["/Query", "/TN", TASK_ON]).unwrap_or(false)
             && run_hidden("schtasks.exe", &["/Query", "/TN", TASK_OFF]).unwrap_or(false)
     }
 
-    /// The approval: installs the driver and the tasks (UAC asks once).
+    /// UAC asks once.
     pub fn install() -> Result<(), String> {
         let dir = program_data_dir().ok_or("ProgramData を取得できません")?;
         run_elevated(&install_script(&dir))?;
@@ -348,7 +347,7 @@ mod platform {
         PathBuf::from(SETTINGS_DIR).join("vdd_settings.xml")
     }
 
-    /// Puts the mode in the driver's settings (the user may write them). Whether the settings changed.
+    /// True: the settings changed.
     pub fn ensure_mode(mode: Mode) -> Result<bool, String> {
         let path = settings_path();
         let xml = std::fs::read_to_string(&path)
@@ -362,7 +361,7 @@ mod platform {
         Ok(true)
     }
 
-    /// A command for the driver. It takes one command for each connection.
+    /// The driver takes one command for each connection.
     pub fn send(command: &str) -> std::io::Result<()> {
         use std::io::Write;
         let mut last = None;
@@ -403,7 +402,7 @@ mod platform {
         s.encode_utf16().chain(std::iter::once(0)).collect()
     }
 
-    /// The monitor of the driver, if it is on the desktop.
+    /// None: the monitor of the driver is not on the desktop.
     pub fn find_monitor() -> Option<Monitor> {
         let mut found: Option<(String, usize)> = None;
         let mut position = 0usize;
@@ -476,7 +475,7 @@ mod platform {
         list.into_iter().find(|(n, _)| n == name).map(|(_, r)| r)
     }
 
-    /// Sets the monitor's mode (the registry keeps it for the next time).
+    /// The registry keeps the mode for the next time.
     pub fn apply_mode(name: &str, mode: Mode) -> Result<(), String> {
         let device = wide(name);
         // SAFETY: a zeroed DEVMODEW with its size set is what the calls want
@@ -526,8 +525,8 @@ mod platform {
         );
     }
 
-    /// The monitor with the mode, ready to be captured. Blocks. The mode turned a quarter is put in the driver's
-    /// settings too, so that the monitor can turn with the device without the driver starting again.
+    /// Blocks. The mode turned a quarter is put in the driver's settings too, so that the monitor can turn with the
+    /// device without the driver starting again.
     pub fn open(mode: Mode) -> Result<Monitor, String> {
         open_with(mode, &[])
     }
@@ -583,7 +582,7 @@ mod platform {
         Ok(monitor)
     }
 
-    /// The monitor of the driver with another mode (the device turned), or a new one when it is gone. Blocks.
+    /// A new monitor when it is gone. Blocks.
     pub fn turn(mode: Mode) -> Result<Monitor, String> {
         match find_monitor() {
             Some(monitor) => set_mode(&monitor.name, mode),
@@ -613,8 +612,8 @@ mod platform {
         (result == 0).then(|| text(&request.viewGdiDeviceName))
     }
 
-    /// Takes the monitor `name` off the desktop, the other monitors as they are. Not saved: the next time the
-    /// driver's monitor comes, Windows puts it on the desktop as before.
+    /// The other monitors stay as they are. Not saved: the next time the driver's monitor comes, Windows puts it on
+    /// the desktop as before.
     fn detach(name: &str) -> Result<(), String> {
         const ERROR_INSUFFICIENT_BUFFER: u32 = 122;
         for _ in 0..3 {
@@ -730,7 +729,6 @@ mod platform {
         }
     }
 
-    /// The driver's adapter and its monitor as the desktop has them now, for the watch (`desktop.rs`).
     pub fn desktop_state() -> super::super::desktop::Seen {
         use windows_sys::Win32::UI::WindowsAndMessaging::{GetSystemMetrics, SM_CMONITORS};
         let (mut adapter, mut on_desktop) = (false, false);
@@ -779,7 +777,6 @@ mod platform {
         list
     }
 
-    /// The display devices and the monitors, for the report: one line each.
     pub fn describe_displays() -> String {
         let mut out = String::new();
         for device in display_devices() {
@@ -847,12 +844,10 @@ mod tests {
         assert_eq!(tall, mode(1202, 1920));
         assert_eq!(tall.turned(), wide);
         assert_eq!(wide.turned(), tall);
-        // From either shape, the one that is asked for
         for base in [tall, wide] {
             assert_eq!(shaped(base, false), tall);
             assert_eq!(shaped(base, true), wide);
         }
-        // A monitor that is square has no other shape
         let square = mode(1000, 1000);
         assert_eq!(shaped(square, true), square);
         assert_eq!(shaped(square, false), square);

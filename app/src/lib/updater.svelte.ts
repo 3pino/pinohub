@@ -1,4 +1,3 @@
-// App self-update state wired to @3pino/app-kit-web/updater.
 import { isTauri } from '@3pino/app-kit-web/core/platform';
 import { createGithubUpdateBackend, Updater } from '@3pino/app-kit-web/updater';
 import { catalog } from './catalog.svelte';
@@ -7,7 +6,6 @@ import { ui } from './ui.svelte';
 import { holdWhileWaiting, withOthersWork } from './updateWork';
 
 const backend = createGithubUpdateBackend({ repo: '3pino/pinohub' });
-// With the other apps' work over Pinohub's tailnet and their installs (Android: also the work of Pinohub's service)
 if (backend.restartPlugin) {
   backend.restartPlugin = withOthersWork(backend.restartPlugin, {
     work: async () => {

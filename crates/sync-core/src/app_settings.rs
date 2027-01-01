@@ -1,6 +1,3 @@
-//! 「アプリの設定」 on a device ([`pinohub_sync_protocol::app_settings`]): which apps are synchronised here, and
-//! which of their settings files say something.
-
 use std::fmt;
 use std::fs;
 use std::io;
@@ -18,8 +15,8 @@ use pinohub_sync_protocol::hash;
 use crate::fsutil::join_rel;
 use crate::scan::{Found, ProblemKind, Scan};
 
-/// Which apps are ready to be synchronised on this device. The default is a PC's: those which have recorded in the
-/// common folder the migration they need.
+/// Which apps are ready to be synchronised here. The default is a PC's: those which have recorded in the common
+/// folder the migration they need.
 #[derive(Clone, Default)]
 pub struct Apps(Option<Arc<dyn Fn() -> Vec<String> + Send + Sync>>);
 
@@ -55,8 +52,7 @@ impl fmt::Debug for Apps {
     }
 }
 
-/// What of 「アプリの設定」 is synchronised on this device: the listed files of the apps which are ready here and
-/// whose files the server takes (`server`: [`pinohub_sync_protocol::FolderInfo::apps`]).
+/// `server`: [`pinohub_sync_protocol::FolderInfo::apps`], the apps whose files the server takes.
 pub(crate) fn excludes(apps: &Apps, root: &Path, server: &[String]) -> Excludes {
     let synchronised = synchronised(apps, root, server);
     let skip: Vec<&str> = APPS
@@ -79,7 +75,6 @@ fn synchronised(apps: &Apps, root: &Path, server: &[String]) -> Vec<&'static str
     here
 }
 
-/// The journals which are synchronised on this device: Kakiume's, when it is.
 pub(crate) fn journals(apps: &Apps, root: &Path, server: &[String]) -> &'static [&'static str] {
     if synchronised(apps, root, server).contains(&"kakiume") {
         &JOURNALS
@@ -92,13 +87,12 @@ pub(crate) fn journals(apps: &Apps, root: &Path, server: &[String]) -> &'static 
 /// synchronisation is stopped, so that an older copy of theirs does not come back.
 const HAND_OVER: &str = "kakiume/app/local/pinohub-sync.json";
 
-/// Whether the mark of [`hand_over`] is there. Records of Kakiume's files without it are of a folder which was since
-/// removed and made anew.
+/// Records of Kakiume's files without the mark of [`hand_over`] are of a folder which was since removed and made
+/// anew.
 pub(crate) fn handed_over(root: &Path) -> io::Result<bool> {
     root.join(HAND_OVER).try_exists()
 }
 
-/// Whether Kakiume is synchronised on this device.
 pub(crate) fn has_kakiume(apps: &Apps, root: &Path, server: &[String]) -> bool {
     synchronised(apps, root, server).contains(&"kakiume")
 }
@@ -125,7 +119,6 @@ const REQUIRED: [(&str, &str); 3] = [
     ("kakiume", "sync"),
 ];
 
-/// The apps which are not synchronised on a PC. `root`: the apps' common folder.
 fn not_ready(root: &Path) -> Vec<&'static str> {
     REQUIRED
         .iter()
@@ -162,7 +155,7 @@ pub fn outdated_apps(root: &Path) -> Vec<&'static str> {
     apps
 }
 
-/// Whether some of Kakiume's files are only at the top of its folder, where versions before the move keep them.
+/// Versions before the move keep Kakiume's files at the top of its folder.
 fn unmoved(folder: &Path) -> bool {
     let Ok(entries) = fs::read_dir(folder) else {
         return false;
@@ -182,7 +175,6 @@ fn unmoved(folder: &Path) -> bool {
     })
 }
 
-/// What a settings file says.
 #[derive(Debug, PartialEq, Eq)]
 enum Says {
     Settings,
@@ -212,7 +204,6 @@ fn says(bytes: &[u8]) -> Says {
     }
 }
 
-/// What a list of words says: an empty one is as one without a setting, and another content than a list cannot be read.
 fn words(bytes: &[u8]) -> Says {
     if is_word_list(bytes) {
         Says::Settings

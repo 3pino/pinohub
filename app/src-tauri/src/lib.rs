@@ -72,10 +72,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .with_updater()
         .plugin(tauri_plugin_diag::init(diag::config()))
-        // The theme shared by the apps (on a phone, its plugin asks pinohub's own link provider)
         .plugin(tauri_plugin_theme::init("pinohub"));
 
-    // The window opens where and as large as it was last closed (kept while pinohub runs, written at exit)
     #[cfg(any(windows, target_os = "linux"))]
     let window_state = {
         let state = tauri_plugin_window_state::Builder::default();
@@ -91,9 +89,8 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
         .plugin(window_state.build())
-        // An update saves, quits and brings back what was there (after the single instance and the window state)
+        // After the single instance and the window state
         .plugin(tauri_plugin_update_restart::init("pinohub"))
-        // The number of apps with an update on the taskbar and dock icons (Linux; `tray::set_update_badge`)
         .plugin(tauri_kit::launcher_badge::plugin(&tray::DESKTOP_FILES))
         // Started at login: in the tray, without the window
         .plugin(
@@ -130,8 +127,7 @@ pub fn run() {
             let display = display::Display::new();
             app.manage(display.clone());
             display::start_background(app.handle(), display);
-            // Before quitting or restarting for an update: the files being saved are removed, the extra screen ends as
-            // when it is stopped, then the core
+            // The core ends last: a running sync cycle goes through it
             {
                 use tauri_plugin_update_restart::UpdateRestartExt;
                 app.update_restart().on_interrupt(|app| {
@@ -252,7 +248,6 @@ pub fn run() {
     let builder = builder
         .plugin(tauri_plugin_hub::init())
         .plugin(tauri_plugin_apk_updater::init())
-        // Saves what the screen shows before an update replaces pinohub, and brings it back
         .plugin(tauri_plugin_update_restart::init("pinohub"));
 
     let app = builder

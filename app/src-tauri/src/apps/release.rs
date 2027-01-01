@@ -1,5 +1,5 @@
-//! GitHub releases: which version is the latest, and the download of a file. No API (so no rate limit):
-//! `releases/latest` (its redirect) and `releases.atom`. Only github.com and its asset hosts are talked to.
+//! No API (so no rate limit): `releases/latest` (its redirect) and `releases.atom`. Only github.com and its asset hosts
+//! are talked to.
 
 use super::catalog::{self, Entry, Package};
 use reqwest::{redirect::Policy, Client};
@@ -106,7 +106,6 @@ pub async fn latest_tag(
     Ok(None)
 }
 
-/// The tags in the atom feed (the newest releases, pre-releases too).
 async fn atom_tags(entry: &Entry) -> Result<Vec<String>, String> {
     let atom = following()?
         .get(entry.atom_url())
@@ -130,7 +129,6 @@ fn check_url(url: &str) -> Result<(), String> {
     }
 }
 
-/// A small text file (the `.sig`).
 pub async fn fetch_text(url: &str) -> Result<String, String> {
     check_url(url)?;
     let mut resp = following()?
@@ -150,7 +148,7 @@ pub async fn fetch_text(url: &str) -> Result<String, String> {
     String::from_utf8(bytes).map_err(|_| "not text".into())
 }
 
-/// Saves the file at `url` to `dest` (replacing it).
+/// Replaces `dest`.
 pub async fn download(url: &str, dest: &Path) -> Result<(), String> {
     check_url(url)?;
     let mut resp = following()?
@@ -207,7 +205,7 @@ mod tests {
         });
     }
 
-    /// Against GitHub: the real download (through GitHub's redirect to its asset host) passes the signature.
+    /// Against GitHub.
     #[test]
     #[ignore]
     fn a_real_download_passes_its_signature() {

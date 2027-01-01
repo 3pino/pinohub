@@ -1,6 +1,4 @@
-//! The decisions which the server and the devices have to make alike: what a commit operation does
-//! to the current state of its path, when a change has to be confirmed, and when an edit time can
-//! be trusted.
+//! The decisions which the server and the devices have to make alike.
 
 use std::collections::{HashMap, VecDeque};
 
@@ -13,8 +11,7 @@ pub const TIME_TOLERANCE_MS: i64 = 2_000;
 /// A device which said that it is synchronising is not taken to be, after this long without a word.
 pub const SYNCING_STALE_MS: i64 = 10 * 60 * 1000;
 
-/// How a device stands, from what it last said (`age_ms` ago) and `pending`, the files changed on
-/// the server since.
+/// `age_ms`: since the device last said. `pending`: the files changed on the server since.
 pub fn device_status(paused: bool, syncing: bool, age_ms: i64, pending: u64) -> DeviceStatus {
     if paused {
         DeviceStatus::Paused
@@ -77,7 +74,6 @@ pub fn edit_age(
     Some(now_ms.saturating_sub(modified_ms).max(0) as u64)
 }
 
-/// The live state of a path, for the decisions.
 #[derive(Debug, Clone, Copy)]
 pub enum Current<'a> {
     Dir {
@@ -91,7 +87,6 @@ pub enum Current<'a> {
     },
 }
 
-/// The file an [`crate::api::Op::Put`] brings.
 #[derive(Debug, Clone, Copy)]
 pub struct Incoming<'a> {
     pub path: &'a str,
@@ -107,7 +102,6 @@ pub struct Incoming<'a> {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum PutDecision {
-    /// The content is already current.
     Unchanged,
     /// It becomes current; the old content stays in the history.
     Write,
@@ -260,17 +254,14 @@ mod tests {
                 };
                 decide_put(policy, &incoming, Some(file("v2", "theirs", Some(5))))
             };
-            // whichever is newer
             assert_eq!(decide(Some("base"), "new", Some(1)), PutDecision::Merge);
             assert_eq!(decide(Some("base"), "new", Some(9)), PutDecision::Merge);
-            // one side alone changed it: as any file
             assert_eq!(decide(Some("theirs"), "new", None), PutDecision::Write);
             assert_eq!(
                 decide(Some("base"), "base", None),
                 PutDecision::KeepInHistory
             );
             assert_eq!(decide(Some("base"), "theirs", None), PutDecision::Unchanged);
-            // what it was changed from is not known: the lines of both, not one side's
             assert_eq!(decide(None, "new", Some(1)), PutDecision::Merge);
             let unbased = Incoming {
                 merge: true,
@@ -292,7 +283,6 @@ mod tests {
                 PutDecision::Write
             );
             assert_eq!(d(None, None), PutDecision::Write);
-            // deleted since `base`: the change is kept
             assert_eq!(d(Some("v1"), None), PutDecision::Write);
             assert_eq!(
                 d(None, Some(file("v2", "new", None))),
@@ -322,17 +312,14 @@ mod tests {
                 };
                 decide_put(policy, &incoming, Some(current))
             };
-            // only the permission changed since `base`: the new content is written
             assert_eq!(
                 decide("new", Some("old"), executable("v2", "old")),
                 PutDecision::Write
             );
-            // only the permission is brought, to a content which changed since
             assert_eq!(
                 decide("old", Some("old"), executable("v2", "newer")),
                 PutDecision::KeepInHistory
             );
-            // the same content as the current one, the permission of which changed since
             assert_eq!(
                 decide("new", Some("old"), executable("v2", "new")),
                 PutDecision::KeepInHistory

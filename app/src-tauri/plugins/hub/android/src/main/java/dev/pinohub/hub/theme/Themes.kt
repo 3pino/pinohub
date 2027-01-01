@@ -19,8 +19,6 @@ import java.nio.file.StandardCopyOption
  *   own themes, so it is still written. An app with neither follows all apps.
  * - `theme` (and an `apps.<id>` which does not match its list): the choice of a version with one theme. It counts over
  *   the list. `theme` is no longer written, and is removed when the list of all apps is.
- *
- * Pinohub Sync keeps these files the same on the user's devices.
  */
 class Themes(private val shared: File) {
     /** A failure with a message for the screen. */
@@ -29,7 +27,7 @@ class Themes(private val shared: File) {
     private val settings = File(shared, "settings.jsonc")
     private val themes = File(shared, "themes")
 
-    /** What the screen of the app [app] shows, without the CSS ([file] gives it). */
+    /** Without the CSS ([file] gives it). */
     fun state(app: String): JSONObject {
         var error: String? = null
         val map = try {
@@ -80,7 +78,6 @@ class Themes(private val shared: File) {
         write(map.toString(2) + "\n")
     }
 
-    /** The file of a theme; null when there is none of that name. */
     fun file(name: String): File? = File(themes, "$name.css").takeIf { valid(name) && it.isFile }
 
     private fun set(map: JSONObject, app: String, scope: String, theme: String, on: Boolean, order: List<String>) {
@@ -143,7 +140,6 @@ class Themes(private val shared: File) {
 
         private fun valid(name: String) = name.isNotEmpty() && !name.startsWith(".") && name.none { it == '/' || it == '\\' }
 
-        /** The theme names of an entry, each once. */
         private fun strings(value: Any?): List<String> {
             val array = value as? JSONArray ?: return emptyList()
             return (0 until array.length()).mapNotNull { array.opt(it) as? String }.distinct()
@@ -171,7 +167,7 @@ class Themes(private val shared: File) {
             map.remove(THEME)
         }
 
-        /** This app's own themes, or (null) that it follows all apps. */
+        /** Null [names]: the app follows all apps. */
         private fun putOwn(map: JSONObject, app: String, names: List<String>?) {
             if (names == null) {
                 map.optJSONObject(APPS)?.remove(app)
@@ -184,7 +180,6 @@ class Themes(private val shared: File) {
             map.put(APP_THEMES, lists.put(app, JSONArray(names)))
         }
 
-        /** Those of [order] first, then the others by name. */
         private fun inOrder(names: List<String>, order: List<String>): List<String> {
             val set = names.toSet()
             return order.filter { it in set } + (set - order.toSet()).sorted()
@@ -197,7 +192,6 @@ class Themes(private val shared: File) {
             return out + next
         }
 
-        /** JSON with comments and trailing commas (JSONC) as plain JSON. */
         fun plain(text: String): String {
             val out = StringBuilder(text.length)
             var i = 0

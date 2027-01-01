@@ -51,17 +51,13 @@ describe('the history cards', () => {
     await vi.waitFor(() => expect(cards()[1].querySelector('img')).not.toBeNull());
     const [text, photo, large, file, long] = cards();
     expect(text.querySelector('p')?.textContent).toBe('メモ');
-    // The image's name is on the picture
     expect(photo.querySelector('.name')?.textContent).toBe('photo.jpg');
     expect(large.querySelector('img')?.getAttribute('src')).toBe('http://127.0.0.1:1234/03');
     expect(file.textContent).toContain('report.pdf');
-    // Another user's name, and nothing for my own devices
     expect(file.querySelector('.who')?.textContent).toBe('Bob');
     expect(text.querySelector('.who')).toBeNull();
-    // The buttons are a column of their own, not under the content
     for (const card of cards()) expect([...card.children].map((c) => c.className.split(' ')[0])).toEqual(['content', 'actions']);
     expect(labels(text.querySelector('.actions')!)).toEqual(['コピー', '保存']);
-    // A text too long to come with the list is read
     await vi.waitFor(() => expect(long.querySelector('p')?.textContent).toBe('長いログ'));
     expect(native.clipText).toHaveBeenCalledExactlyOnceWith('01');
     const all = document.body.textContent ?? '';
@@ -98,7 +94,6 @@ describe('the history cards', () => {
       expect(card.querySelector('.reading')).toBeNull();
       expect(card.querySelector('.loader')).toBeNull();
     }
-    // The screen itself reads nothing of them
     expect(native.clipPreview).not.toHaveBeenCalled();
     cards()[1].querySelector<HTMLButtonElement>('button.picture')!.click();
     await tick();
@@ -162,7 +157,6 @@ describe('a video and a PDF', () => {
     expect(report.querySelector('.picture .pdf-thumb')).not.toBeNull();
     expect(zip.querySelector('.picture')).toBeNull();
     expect(native.clipMedia).toHaveBeenCalledTimes(2);
-    // Neither is downloaded for the list
     expect(native.clipImage).not.toHaveBeenCalled();
   });
 
@@ -198,7 +192,6 @@ describe('what another app shared', () => {
   it('is its text and files, without their sizes', async () => {
     ui.shared = { text: 'https://example.com', files: [{ name: 'a.jpg', mime: 'image/jpeg', size: 2048 }] };
     await show([]);
-    // An empty history, once read
     await vi.waitFor(() => expect(document.body.textContent).toContain('まだありません。'));
     const text = document.body.textContent ?? '';
     expect(text).toContain('https://example.com');

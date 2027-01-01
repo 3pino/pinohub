@@ -1,7 +1,4 @@
-//! The clipboard kept in step across the user's own devices (Pinohub Clip, development/push.md): a text or a picture
-//! copied on this PC goes into the history and to the user's other devices, whatever its size, and a text or a picture
-//! one of them sent is put on this PC's clipboard (without a notification). What the app that copied marks as not to be
-//! kept is not sent. A phone does the same in its own way (copy/).
+//! What the app that copied marks as not to be kept is not sent.
 //!
 //! What pinohub itself puts on the clipboard (from another device, or from the history) is remembered, so that it is
 //! not sent again.
@@ -66,9 +63,8 @@ fn mark_of(copied: &Copied) -> Option<Mark> {
     }
 }
 
-/// Notes what the watch saw (`now`: its mark); whether it is to be sent. It becomes the last one seen either way, so
-/// that what was copied while the server was away is not sent later. `existing`: it was there when pinohub started
-/// looking, so it is not a new copy.
+/// Returns whether to send. It becomes the last one seen either way, so that what was copied while the server was away
+/// is not sent later. `existing`: it was there when pinohub started looking, so it is not a new copy.
 fn note(state: &mut State, copied: &Copied, now: Option<Mark>, existing: bool) -> bool {
     if now.is_some() && state.last == now {
         return false;
@@ -84,7 +80,6 @@ fn note(state: &mut State, copied: &Copied, now: Option<Mark>, existing: bool) -
     !existing
 }
 
-/// Watches the clipboard while pinohub runs.
 pub fn start(link: ServerLink) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<Copied>();
     let server = link.clone();
@@ -125,21 +120,19 @@ async fn send(link: &ServerLink, copied: Copied) -> Result<(), String> {
         .map(|_| ())
 }
 
-/// Puts a text of the history on the clipboard; it is not sent again.
+/// It is not sent again.
 pub fn put(app: &AppHandle, text: String) -> Result<(), String> {
     let mut state = state();
     state.copies += 1;
     write_text(app, &mut state, text)
 }
 
-/// The same for a picture of the history.
 pub fn put_image(app: &AppHandle, image: &Image<'_>) -> Result<(), String> {
     let mut state = state();
     state.copies += 1;
     write_image(app, &mut state, image)
 }
 
-/// What was read of a clip from another device.
 pub enum Received {
     Text(String),
     /// The picture's file.
@@ -153,8 +146,7 @@ pub fn expect() -> u64 {
     state.copies
 }
 
-/// Puts a clip from another device on the clipboard, unless something was copied or a later clip came since
-/// [`expect`] gave `number`; it is not sent again.
+/// Not when something was copied or a later clip came since [`expect`] gave `number`. It is not sent again.
 pub fn put_received(app: &AppHandle, number: u64, received: Received) -> Result<(), String> {
     match received {
         Received::Text(text) => if_latest(number, |state| write_text(app, state, text)),
@@ -206,7 +198,6 @@ mod tests {
         State { last, copies: 0 }
     }
 
-    /// Whether the watch sends what it sees.
     fn sent(state: &mut State, copied: Copied) -> bool {
         let now = mark_of(&copied);
         note(state, &copied, now, false)
@@ -244,7 +235,6 @@ mod tests {
         assert!(!sent(&mut last, png.clone()));
         // Told of again as another file of the same pixels
         assert!(!sent(&mut last, picture(image::ImageFormat::Bmp, 1)));
-        // One screenshot after another, a text, and the first picture again
         assert!(sent(&mut last, picture(image::ImageFormat::Png, 2)));
         assert!(sent(&mut last, text("a")));
         assert!(sent(&mut last, png));
@@ -300,11 +290,9 @@ mod tests {
             .unwrap();
             written
         };
-        // Two pictures one after another, the first read after the second
         let (first, second) = (expect(), expect());
         assert!(put(second));
         assert!(!put(first));
-        // The user copies something while one is read
         let third = expect();
         sent(&mut state(), text("mine"));
         assert!(!put(third));

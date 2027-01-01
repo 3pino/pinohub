@@ -1,5 +1,3 @@
-//! `3pino-works dev <app>`: talks to a running 3pino Works desktop app over local IPC.
-
 use std::fs::{self, OpenOptions};
 use std::io::{self, Read, Write};
 use std::path::{Path, PathBuf};
@@ -124,7 +122,6 @@ fn report_error(app: DevApp, error: &Error, json: bool, stderr: &mut impl Write)
     error.exit_code()
 }
 
-/// Where the app listens, and where the CLI puts files.
 struct Context<'a> {
     app: DevApp,
     endpoint: &'a Endpoint,
@@ -682,7 +679,6 @@ mod tests {
         let bytes = fs::read(test.cwd.path().join("a = b.png")).unwrap();
         assert!(bytes.starts_with(PNG_SIGNATURE));
 
-        // Without a path: two new files named after the target app with a timestamp.
         let mut paths = Vec::new();
         for _ in 0..2 {
             let (code, out, err) = test.run(&["disnans", "screenshot", "--json"], "").await;

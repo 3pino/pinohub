@@ -25,7 +25,7 @@ object Delivery {
     const val PERMISSION = "dev.pinohub.permission.DELIVER"
     const val OWN_APP = "pinohub"
 
-    /** What happened, for the log. */
+    /** Returns what happened, for the log. */
     fun deliver(ctx: Context, m: PushProtocol.Incoming.Msg): String {
         if (m.app == OWN_APP) return Messages.handle(ctx, m)
         val entry = Catalog.byId(m.app) ?: return "unknown app"

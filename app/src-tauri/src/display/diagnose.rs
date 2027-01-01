@@ -1,21 +1,11 @@
-//! The diagnostic report's part about the extra screen (a PC's): what is needed to see why a use failed or the PC
-//! froze, without a script on the PC.
-//!
-//! - Linux: the desktop, the GPU, GStreamer's encoders, the pen's permission, adb's devices (`linux::report`)
-//! - the state: the use, the options, the driver, the display devices and the monitors, adb's devices
-//! - Windows' word: the display adapters, the tasks On and Off, the System and Application logs (graphics, devices,
-//!   crashes of dwm and the like). A freeze of the graphics that was reset (`Win` + `Ctrl` + `Shift` + `B`, or by
-//!   Windows) leaves a dump in `LiveKernelReports\WATCHDOG*`: the list of the recent ones says when it froze
-//! - the virtual driver's log (its errors and warnings); `display.log` (with the desktop's watch) is a log of the
-//!   report's own
-//!
-//! Every part is limited in time: a part that does not answer says so, and the report goes on.
+//! What is needed to see why a use failed or the PC froze, without a script on the PC. Every part is limited in time: a
+//! part that does not answer says so, and the report goes on.
 
 use std::io::{Read, Seek, SeekFrom};
 use std::path::Path;
 use std::time::Duration;
 
-/// The end of a text file, at most `bytes`, from the first whole line.
+/// At most `bytes`, from the first whole line.
 pub fn tail(path: &Path, bytes: u64) -> Option<String> {
     let mut file = std::fs::File::open(path).ok()?;
     let len = file.metadata().ok()?.len();
@@ -49,7 +39,7 @@ pub fn driver_lines(log: &str, last: usize) -> Vec<&str> {
     kept[kept.len().saturating_sub(last)..].to_vec()
 }
 
-/// What a kernel dump's header says: its bug check code and the first parameters. `None` for another file.
+/// The bug check code and the first parameters. `None` for another file.
 pub fn dump_code(header: &[u8]) -> Option<(u32, [u64; 4])> {
     if header.len() < 0x60 || &header[..8] != b"PAGEDU64" {
         return None;
@@ -59,7 +49,7 @@ pub fn dump_code(header: &[u8]) -> Option<(u32, [u64; 4])> {
     Some((code, [word(0x40), word(0x48), word(0x50), word(0x58)]))
 }
 
-/// How long ago, in words: `35 min`, `5 h 10 min`, `3 d 4 h`.
+/// `35 min`, `5 h 10 min`, `3 d 4 h`.
 pub fn ago(age: Duration) -> String {
     let minutes = age.as_secs() / 60;
     let (days, hours, minutes) = (minutes / 1440, minutes / 60 % 24, minutes % 60);
@@ -72,7 +62,7 @@ pub fn ago(age: Duration) -> String {
     }
 }
 
-/// Runs `work` on a thread of its own, for at most `limit` (it is left to end by itself after).
+/// After `limit` the thread is left to end by itself.
 pub fn within<T: Send + 'static>(
     limit: Duration,
     work: impl FnOnce() -> T + Send + 'static,
@@ -84,7 +74,7 @@ pub fn within<T: Send + 'static>(
     rx.recv_timeout(limit).ok()
 }
 
-/// The section of the report. Blocks (some seconds; at most about a minute).
+/// Blocks (some seconds; at most about a minute).
 pub fn report(display: &super::Display, out: &mut String) {
     use std::fmt::Write;
     let status = display.status();
@@ -114,7 +104,6 @@ fn platform(out: &mut String) {
     adb_devices("shared, port 5037", out);
 }
 
-/// What adb lists, when it was taken.
 fn adb_devices(server: &str, out: &mut String) {
     use super::{adb::Adb, tools};
     use std::fmt::Write;
@@ -179,7 +168,7 @@ fn platform(out: &mut String) {
     out.push_str(&dumps());
 }
 
-/// What Windows says: the adapters, the tasks, the logs. ASCII only (it goes through `-EncodedCommand`).
+/// ASCII only: it goes through `-EncodedCommand`.
 #[cfg(windows)]
 const WINDOWS_WORD: &str = r#"
 $ErrorActionPreference = 'SilentlyContinue'
@@ -220,7 +209,7 @@ fn windows_word() -> String {
     }
 }
 
-/// Runs a PowerShell script (ASCII) and gives what it wrote (UTF-8), or why not. Ended after `limit`.
+/// The script is ASCII, its output UTF-8. Ended after `limit`.
 #[cfg(windows)]
 fn powershell(script: &str, limit: Duration) -> Result<String, String> {
     use base64::Engine;
@@ -275,8 +264,8 @@ fn powershell(script: &str, limit: Duration) -> Result<String, String> {
     Ok(text.trim_start_matches('\u{feff}').replace("\r\n", "\n"))
 }
 
-/// The kernel's dumps of the last two weeks, newest first. `WATCHDOG*` ones come from a freeze of the graphics that
-/// was reset.
+/// `WATCHDOG*` dumps come from a freeze of the graphics that was reset (`Win` + `Ctrl` + `Shift` + `B`, or by
+/// Windows).
 #[cfg(windows)]
 fn dumps() -> String {
     let root = std::env::var_os("SystemRoot")
@@ -355,8 +344,6 @@ fn dumps() -> String {
     out
 }
 
-/// The virtual driver's own log (`C:\VirtualDisplayDriver\Logs`): its errors, warnings and steps, without the debug
-/// lines. `None` when there is none.
 #[cfg(windows)]
 pub fn driver_log() -> Option<String> {
     let dir = Path::new(r"C:\VirtualDisplayDriver\Logs");

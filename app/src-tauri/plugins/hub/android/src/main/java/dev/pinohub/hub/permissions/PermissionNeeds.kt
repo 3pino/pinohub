@@ -7,10 +7,7 @@ import dev.pinohub.hub.copy.CopySettings
 import dev.pinohub.hub.tunnel.TunnelSettings
 import dev.threepino.shizuku.PermissionWatch.Watched
 
-/**
- * The Android settings the features in use need (development/permissions.md). The names are the ones the settings
- * screen calls them by and the notice lists.
- */
+/** The names are the ones the settings screen calls the settings by and the notice lists. */
 object PermissionNeeds {
     data class State(
         val onboarded: Boolean,
@@ -18,7 +15,6 @@ object PermissionNeeds {
         val serviceWanted: Boolean,
         /** Pinohub is the VPN itself (no AdGuard in front of it) and the service should run. */
         val vpn: Boolean,
-        /** Pinohub Clip's sending of what is copied. */
         val copy: Boolean,
         val sdk: Int,
     )

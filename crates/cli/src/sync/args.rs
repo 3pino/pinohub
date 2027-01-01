@@ -1,5 +1,4 @@
-//! `3pino-works sync …`. A folder is named as in the list, or by its path of the share; the app settings are
-//! `app-settings`. A value which the running Pinohub can list is optional here: left out, the list is shown (mod.rs).
+//! A value which the running Pinohub can list is optional here: left out, the list is shown (mod.rs).
 
 use std::path::PathBuf;
 

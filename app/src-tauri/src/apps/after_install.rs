@@ -1,6 +1,5 @@
-//! An app's own step after it was installed or updated (`Entry::after_install`): its installed program, run with
-//! Pinohub's rights (the user's, never pkexec). It never makes the install fail: at most the screen says what is left
-//! to restart. Linux only: there is nothing to run on Windows.
+//! The step runs with the user's rights, never pkexec, and never makes the install fail: at most the screen says what
+//! is left to restart. Linux only: there is nothing to run on Windows.
 
 use super::{
     catalog::{AfterInstall, Entry},
@@ -14,7 +13,6 @@ use std::{
 };
 use tauri_kit::session_end;
 
-/// What is left to the user after an install (`INSTALL_NOTICE_TEXT` in lib/apps.ts).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub enum Notice {
@@ -31,8 +29,7 @@ fn left_to_do(code: Option<i32>) -> bool {
     !matches!(code, Some(0 | 2))
 }
 
-/// Runs `command` to its end, waiting at most `limit` (after that it goes on by itself, and a thread collects it):
-/// its exit code and what it wrote to standard error.
+/// After `limit` the command goes on by itself, and a thread collects it. Returns the exit code and standard error.
 fn finish(command: &mut Command, limit: Duration) -> Result<(Option<i32>, String), String> {
     command
         .stdin(Stdio::null())
@@ -51,10 +48,8 @@ fn finish(command: &mut Command, limit: Duration) -> Result<(Option<i32>, String
     Ok((out.status.code(), said))
 }
 
-/// The step of `entry`, after it was installed.
 pub fn run(entry: &Entry) -> Option<Notice> {
     let action = entry.after_install?;
-    // None: nothing to run on this OS
     let mut command = platform::after_install_command(entry)?;
     let code = match finish(command.args(action.args()), WAIT) {
         Ok((code, said)) => {

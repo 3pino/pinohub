@@ -1,5 +1,4 @@
-//! Windows: the clipboard's sequence number is looked at (it grows with every change, and costs no opening of the
-//! clipboard), and the content is read when it changed.
+//! The clipboard's sequence number grows with every change, and looking at it costs no opening of the clipboard.
 
 use super::{png_of, Copied, Picture};
 use clipboard_win::{formats, raw, register_format, Clipboard};
@@ -54,7 +53,6 @@ fn read() -> Result<(Copied, Option<u32>), String> {
     Ok((copied, raw::seq_num().map(|n| n.get())))
 }
 
-/// The number of a named format, when the clipboard holds it.
 fn held(name: &str) -> Option<u32> {
     register_format(name)
         .map(|f| f.get())
@@ -162,7 +160,6 @@ mod tests {
         bmp.into_inner()
     }
 
-    /// Empties the clipboard, puts `set` there, and reads it as the watch does.
     fn after(set: impl FnOnce()) -> Copied {
         {
             let _open = Clipboard::new_attempts(100).unwrap();
@@ -212,8 +209,7 @@ mod tests {
         assert_eq!(after(|| {}), Copied::Empty);
     }
 
-    /// What Pinohub writes (a picture from another device) is read back with the same pixels, so it is known and not
-    /// sent back.
+    /// With the same pixels back, it is known and not sent again.
     #[test]
     fn a_picture_pinohub_writes_is_read_back_as_it_is() {
         let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());

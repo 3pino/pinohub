@@ -1,4 +1,4 @@
-// Pinohub Sync: what the Rust says of the sync folders (src-tauri/src/sync), and how the screen words it.
+// The types mirror what src-tauri/src/sync says.
 import { plainName } from './devices';
 
 export type SyncState =
@@ -18,7 +18,7 @@ export type SyncState =
   | 'unsupported'
   | 'failed'
   | 'removing'
-  /** Android: the access to all files is not granted. */
+  /** Android: no access to all files. */
   | 'no_access'
   /** Android: on a metered network, and 「モバイル通信でも同期」 is off. */
   | 'waiting';
@@ -27,7 +27,7 @@ export type ServerSyncState = 'ok' | 'unset' | 'unsupported' | 'update_required'
 
 export interface Confirm {
   token: string;
-  /** Whose files changed: this device's, what arrives from others, or writes to the share. */
+  /** `server`: what arrives from others. `share`: writes to the share. */
   source: 'this' | 'server' | 'share';
   deleted: number;
   changed: number;
@@ -44,22 +44,21 @@ export interface SyncFolder {
   name: string;
   /** Under the share's `public/`. */
   path: string;
-  /** The folder of this device. */
+  /** On this device. */
   root: string;
   state: SyncState;
   paused: boolean;
-  /** It was asked to be removed. */
   removing: boolean;
   conflicts: number;
   problems: number;
-  /** The files sent or received by the running cycle. */
+  /** Sent or received by the running cycle. */
   transferred: number;
   confirm: Confirm | null;
   policy: ConflictPolicy | null;
   lastSyncedMs: number | null;
-  /** Local changes are not watched (they are synchronised at the interval). */
+  /** Local changes are synchronised at the interval only. */
   watchFailed: boolean;
-  /** It is 「アプリの設定」, which has no folder of the share and stays. */
+  /** 「アプリの設定」, which has no folder of the share and stays. */
   appSettings?: boolean;
   /** Of it: the apps whose settings are not synchronised here as their version is an older one. */
   outdated?: string[];
@@ -76,7 +75,6 @@ export interface SyncCheck {
   exists: boolean;
   localFiles: number;
   localBytes: number;
-  /** Whether the share's side is counted. */
   remoteKnown: boolean;
   remoteFiles: number;
   remoteBytes: number;
@@ -88,42 +86,37 @@ export interface SyncCheck {
   localOnlyBytes: number;
   remoteOnlyBytes: number;
   unsyncable: number;
-  /** The files of either side which are not synchronised. */
+  /** Of either side. */
   excluded: number;
   tools: string[];
-  /** The folder of the share when it is a sync folder already, and how it settles conflicts. */
+  /** Of the share's folder, when it is a sync folder already. */
   id: string | null;
   policy: ConflictPolicy | null;
 }
 
-/** What 「開始」 of 「アプリの設定」 would do. */
 export interface AppSettingsCheck {
   /** The server has settings of another device. */
   exists: boolean;
   /** The files which only this device has, and which only the server has. */
   upload: number;
   download: number;
-  /** The files with other contents on both sides. */
   differentPaths: string[];
-  /** The apps whose settings are left alone here, as their version is an older one. */
   outdated: string[];
   tools: string[];
 }
 
-/** What a folder of this device does not synchronise, as its screen has it. */
 export interface ExcludeLists {
   /**
    * The folder's lines, for all devices, which may have a condition on the device; then this device's own, under
    * `this:`.
    */
   list: string[];
-  /** What 「初期値に戻す」 gives. */
   defaults: string[];
   /** The other devices whose app is of before the conditions: a condition stops them. */
   outdated: string[];
 }
 
-/** What was chosen for a folder being added: the lines for all devices (null: as the folder has it), and this device's. */
+/** `all` null: as the folder has it. */
 export interface Chosen {
   all: string[] | null;
   here: string[];
@@ -134,7 +127,6 @@ export interface ExcludeRow {
   path: string;
   dir: boolean;
   size: number;
-  /** The files in a folder. */
   files: number;
   excluded: boolean;
   /** Not to be chosen here: by a folder above it, or under a condition by the lines of all devices. */
@@ -153,18 +145,17 @@ export interface ExcludeTree {
   levels: ExcludeLevel[];
   /** The conditions of the list to offer besides {@link CONDITIONS}. */
   conditions: string[];
-  /** The device names which the list names. */
+  /** Device names. */
   names: string[];
 }
 
-/** What a folder of this device does not synchronise. */
 export interface Excluded {
   files: number;
-  /** The device names which its list names. */
+  /** Device names. */
   names: string[];
 }
 
-/** Under which condition files are chosen: "" for all devices, `this` for this one, or a condition of the list. */
+/** "": all devices. `this`: this one. */
 export const CONDITIONS = [
   { value: '', label: 'すべて' },
   { value: 'this', label: 'このデバイス' },
@@ -178,18 +169,17 @@ export const CONDITIONS = [
 export const conditionLabel = (condition: string): string =>
   CONDITIONS.find((c) => c.value === condition)?.label ?? condition;
 
-/** The names which are of no device of the tailnet; none while the tailnet's devices are not known. */
+/** None while the tailnet's devices are not known. */
 export const missingNames = (names: string[], known: string[] | null): string[] =>
   known ? names.filter((name) => !known.some((k) => k.toLowerCase() === plainName(name).toLowerCase())) : [];
 
-/** The lines of a list written as text; the empty ones at the end are not lines. */
+/** Empty lines at the end are not lines. */
 export function listLines(text: string): string[] {
   const lines = text.split(/\r?\n/);
   while (lines.at(-1)?.trim() === '') lines.pop();
   return lines;
 }
 
-/** The rows of the tree as shown: under each open folder its own, one step further in. */
 export function treeRows(levels: ExcludeLevel[], open: string[]): { row: ExcludeRow; depth: number }[] {
   const byDir = new Map(levels.map((level) => [level.dir, level.rows]));
   const under = (dir: string, depth: number): { row: ExcludeRow; depth: number }[] =>
@@ -202,11 +192,9 @@ export function treeRows(levels: ExcludeLevel[], open: string[]): { row: Exclude
 
 export type DeviceStatus = 'latest' | 'syncing' | 'behind' | 'paused' | 'unknown';
 
-/** A device which has a sync folder, as the server knows it. */
 export interface Device {
   id: string;
   name: string;
-  /** A phone or a tablet. */
   mobile: boolean;
   status: DeviceStatus;
   /** The files changed on the server which it does not have yet. */
@@ -215,7 +203,6 @@ export interface Device {
   syncedMs?: number;
 }
 
-/** A sync folder of the server. */
 export interface ServerFolder {
   id: string;
   name: string;
@@ -226,23 +213,21 @@ export interface ServerFolder {
   devices: Device[];
 }
 
-/** What the server says of all sync folders. */
 export interface ServerView {
   state: ServerSyncState;
   /** This device's id. */
   me: string;
   folders: ServerFolder[];
-  /** 「アプリの設定」 of this user; `folder` null: no device has started it. */
+  /** `folder` null: no device has started it. */
   appSettings?: { state: ServerSyncState; folder: ServerFolder | null } | null;
 }
 
-/** A folder of this device: as the commands take it, and as it is shown. */
+/** `root`: as the commands take it. `shown`: as it is shown. */
 export interface Place {
   root: string;
   shown: string;
 }
 
-/** A file or folder of the share. */
 export interface ShareEntry {
   name: string;
   dir: boolean;
@@ -261,7 +246,6 @@ export interface RevertResult {
   /** Those left as they are because they changed since. */
   skipped: number;
   failed: number;
-  /** Files which are (would be) taken away. */
   removed: number;
   /** Of one file: 1 when it changed again after the entry. */
   later: number;
@@ -282,13 +266,12 @@ export interface ChangeCounts {
   moved: number;
 }
 
-/** An entry of a folder's history. */
 export interface HistoryEntry extends Who {
   id: string;
   kind: ChangeKind;
   atMs: number;
   counts: ChangeCounts;
-  /** The first of its paths, and how many it has. */
+  /** The first of its paths. */
   path: string;
   files: number;
   /** For an undo and for putting back: when the entry which it took back was made. */
@@ -310,7 +293,6 @@ export interface FileContent {
 
 export type FileAction = 'added' | 'changed' | 'deleted' | 'moved' | 'unknown';
 
-/** What one entry of the history did to one path. */
 export interface ChangedFile {
   path: string;
   action: FileAction;
@@ -331,7 +313,6 @@ export interface EntryFiles {
 /** The two sides of a changed file; null: there was no file. `image`: `data:` URLs. */
 export type Compare = { kind: 'text' | 'image'; before: string | null; after: string | null } | { kind: 'other' };
 
-/** A file of a folder, by when it last changed. */
 export interface ListedFile extends Who {
   path: string;
   atMs: number;
@@ -362,9 +343,9 @@ export interface ConflictSide extends Who {
 export interface ConflictDetail {
   id: string;
   path: string;
-  /** The content which was kept aside. */
+  /** Kept aside. */
   kept: ConflictSide;
-  /** The current content; null: deleted. */
+  /** null: deleted. */
   current: ConflictSide | null;
   currentVersion: string | null;
 }
@@ -375,7 +356,6 @@ export interface SyncVersions {
   next: string | null;
 }
 
-/** One file of a large change which waits, or which adding a folder would replace. */
 export interface AffectedFile {
   path: string;
   deleted?: boolean;
@@ -425,7 +405,6 @@ const WORKING: readonly SyncState[] = ['pausing', 'reverting'];
 /** Nothing is synchronised until a person does something. */
 export const stopped = (state: SyncState) => STOPPED.includes(state);
 
-/** What runs now and is to be waited for. */
 export const working = (state: SyncState) => WORKING.includes(state);
 
 export const stateText = (state: SyncState, appSettings = false) =>
@@ -440,8 +419,7 @@ const APP_NAMES: Record<string, string> = { fixplor: 'Fixplor', disnans: 'Disnan
 /** `kakiume-layout`: its files have not moved yet, which it does when opened after signing in anew. */
 const UNMOVED_TEXT: Record<string, string> = { 'kakiume-layout': 'サインインし直して Kakiume を開くと同期開始' };
 
-/** What is left alone here: 「Fixplor の更新が必要」, and what starts the synchronisation of one which has not moved its
- * files. Empty: every app is synchronised. */
+/** Empty: every app is synchronised. */
 export function outdatedTexts(apps: string[] | undefined): string[] {
   const older = (apps ?? []).filter((app) => !UNMOVED_TEXT[app]).map((app) => APP_NAMES[app] ?? app);
   const unmoved = (apps ?? []).flatMap((app) => UNMOVED_TEXT[app] ?? []);
@@ -450,7 +428,6 @@ export function outdatedTexts(apps: string[] | undefined): string[] {
 
 export type Tone = 'ok' | 'warn' | 'busy' | 'muted';
 
-/** The word at the right of a folder's row. */
 export function rowStatus(folder: SyncFolder): { text: string; tone: Tone } {
   if (folder.state === 'removing') return { text: stateText('removing'), tone: 'muted' };
   if (WORKING.includes(folder.state)) return { text: stateText(folder.state), tone: 'busy' };
@@ -475,14 +452,13 @@ export function rowIcon(folder: SyncFolder): RowIcon {
   return tone === 'busy' ? 'busy' : 'folder';
 }
 
-/** Where the changes come from, and for those between this device and the share, where 「反映」 takes them. */
 const SOURCE_TEXT: Record<Confirm['source'], string> = {
   this: 'このデバイス → 共有',
   server: '共有 → このデバイス',
   share: '共有',
 };
 
-/** 「このデバイス → 共有　削除 240 件」. 「アプリの設定」 goes to the server instead. */
+/** 「アプリの設定」 goes to the server, not the share. */
 export function confirmText(confirm: Confirm, appSettings = false): string {
   const counts = [
     confirm.deleted > 0 ? `削除 ${confirm.deleted} 件` : '',
@@ -515,7 +491,6 @@ const PROBLEM_TEXT: Record<string, string> = {
 
 export const problemText = (kind: string) => PROBLEM_TEXT[kind] ?? '同期できません';
 
-/** `12/26 14:32`, with the year when it is another one. */
 export function dateTime(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const two = (n: number) => String(n).padStart(2, '0');
@@ -523,7 +498,6 @@ export function dateTime(ms: number, now = Date.now()): string {
   return d.getFullYear() === new Date(now).getFullYear() ? day : `${d.getFullYear()}/${day}`;
 }
 
-/** `3 日前`. */
 export function ago(ms: number, now = Date.now()): string {
   const minutes = Math.max(1, Math.floor((now - ms) / 60_000));
   if (minutes < 60) return `${minutes} 分前`;
@@ -533,7 +507,6 @@ export function ago(ms: number, now = Date.now()): string {
 
 export const lastSyncText = (ms: number | null) => (ms === null ? '未同期' : `${ago(ms)}に同期`);
 
-/** How another device's folder stands. */
 export function deviceState(device: Device): { text: string; tone: Tone } {
   switch (device.status) {
     case 'latest':
@@ -551,7 +524,6 @@ export const joinPath = (folder: string, name: string) => (folder ? `${folder}/$
 
 export const parentPath = (path: string) => path.slice(0, Math.max(0, path.lastIndexOf('/')));
 
-/** What an entry of the history is listed as. */
 export function entryTitle(entry: HistoryEntry, now = Date.now()): string {
   if (entry.targetMs !== null && entry.kind === 'undo') return `${dateTime(entry.targetMs, now)} の取り消し`;
   if (entry.targetMs !== null && entry.kind === 'point') return `${dateTime(entry.targetMs, now)} の時点を復元`;
@@ -560,16 +532,13 @@ export function entryTitle(entry: HistoryEntry, now = Date.now()): string {
   return entry.files > 1 ? `${entry.path} 他 ${entry.files - 1} 件` : entry.path;
 }
 
-/** Who made an entry: a device, or a write to the share. */
 export const entryWho = (who: Who) => who.device || '共有';
 
-/** `14:32`. */
 export function clockTime(ms: number): string {
   const d = new Date(ms);
   return `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
 }
 
-/** The day entries of the history are listed under: 「今日」, `12/26`, with the year when it is another one. */
 export function dayText(ms: number, now = Date.now()): string {
   const d = new Date(ms);
   const today = new Date(now);
@@ -580,7 +549,6 @@ export function dayText(ms: number, now = Date.now()): string {
 
 export const fileName = (path: string) => path.slice(path.lastIndexOf('/') + 1);
 
-/** The name a local folder gets on the share unless another is typed. */
 export function baseName(root: string): string {
   return root.split(/[\\/]/).filter(Boolean).at(-1) ?? '';
 }
@@ -594,7 +562,6 @@ export interface DiffLine {
 /** Beyond this many pairs of differing lines, all of them are marked. */
 const DIFF_CELLS = 4_000_000;
 
-/** The lines of two texts, each marked when the other has no matching line (longest common subsequence). */
 export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] } {
   const split = (text: string) => text.replace(/\r\n/g, '\n').replace(/\n$/, '').split('\n');
   const left = split(a);
@@ -637,19 +604,18 @@ export function diffLines(a: string, b: string): { a: DiffLine[]; b: DiffLine[] 
   return { a: mark(left, same[0]), b: mark(right, same[1]) };
 }
 
-/** One line of a comparison shown in one column. `gap`: unchanged lines left out. */
+/** `gap`: unchanged lines left out. */
 export interface DiffRow {
   kind: 'same' | 'del' | 'add' | 'gap';
-  /** The line number on each side. */
+  /** Line numbers. */
   before: number | null;
   after: number | null;
   text: string;
 }
 
-/** The unchanged lines shown around a change. */
 const CONTEXT = 3;
 
-/** The lines of a change, the removed ones before the added ones. null: there was no file on that side. */
+/** Removed lines come before added ones. null: there was no file on that side. */
 export function diffRows(before: string | null, after: string | null): DiffRow[] {
   const marked = before !== null && after !== null ? diffLines(before, after) : null;
   const whole = (text: string | null) => (text === null ? [] : diffLines(text, text).a.map((l) => ({ ...l, diff: true })));

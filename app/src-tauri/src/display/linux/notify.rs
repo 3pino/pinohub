@@ -1,6 +1,4 @@
-//! The notification that asks, when a device with USB debugging is joined, whether it is to be the extra screen
-//! (Windows' is `toast`). It stays until the user answers or it is taken back (`expire_timeout` 0); a click opens
-//! Pinohub's dialog (`super::super::request_dialog`).
+//! The notification stays until the user answers or it is taken back (`expire_timeout` 0).
 
 use std::collections::HashMap;
 use std::sync::{Mutex, MutexGuard, PoisonError};
@@ -26,7 +24,7 @@ fn shown() -> MutexGuard<'static, Shown> {
     SHOWN.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-/// Shows the notification (the one that is shown is taken back first).
+/// The one that is shown is taken back first.
 pub(crate) fn show(app: &AppHandle) {
     hide();
     let asked = shown().asked;
@@ -40,7 +38,6 @@ pub(crate) fn show(app: &AppHandle) {
         });
 }
 
-/// Takes the notification back.
 pub(crate) fn hide() {
     let mut shown = shown();
     shown.asked += 1;
@@ -59,7 +56,6 @@ fn close(bus: &Connection, id: u32) {
     );
 }
 
-/// Shows it and waits for what becomes of it.
 fn ask(app: &AppHandle, asked: u64) -> zbus::Result<()> {
     let bus = Connection::session()?;
     let proxy = Proxy::new(&bus, SERVICE, PATH, SERVICE)?;
@@ -67,7 +63,6 @@ fn ask(app: &AppHandle, asked: u64) -> zbus::Result<()> {
     let signals = proxy.receive_all_signals()?;
     // `default` is a click on the notification itself
     let actions = ["default", "開く", "open", "開く", "dismiss", "閉じる"];
-    // The app's name and icon
     let hints: HashMap<&str, Value<'_>> =
         HashMap::from([("desktop-entry", Value::from("pinohub-app"))]);
     let id: u32 = proxy.call(

@@ -27,7 +27,6 @@ object ServerFinder {
     private const val PARALLEL = 8
 
     enum class Kind {
-        /** A server with pinohub's part. */
         READY,
 
         /** A 3pino Works Server older than v0.2.0 (no pinohub's part). */
@@ -37,14 +36,14 @@ object ServerFinder {
         DOWN,
     }
 
-    /** An online device of the tailnet: [dns] is its name there (empty if unknown). */
+    /** [dns]: empty if unknown. */
     data class Device(val name: String, val ip: String, val dns: String = "")
 
     data class Found(val name: String, val url: String, val kind: Kind, val version: String = "")
 
     data class Health(val kind: Kind, val version: String)
 
-    /** What `/api/health` told: not a 3pino Works Server at all (null), or what kind of one. */
+    /** Null: not a 3pino Works Server. */
     fun classify(body: String): Health? {
         val json = runCatching { JSONObject(body) }.getOrNull() ?: return null
         val apps = json.optJSONObject("apps") ?: return null
@@ -55,30 +54,26 @@ object ServerFinder {
         return Health(if (apps.optBoolean("pinohub") && json.optBoolean("ok")) Kind.READY else Kind.DOWN, version)
     }
 
-    /** `http://ip:port` (an IPv6 address needs brackets). */
+    /** An IPv6 address needs brackets. */
     fun address(ip: String, port: Int): String {
         val host = if (ip.contains(':') && !ip.startsWith("[")) "[$ip]" else ip
         return "http://$host:$port"
     }
 
-    /** The ports to try, in order: the typed one, the saved address's, the default. */
     fun ports(typed: Int?, saved: String): List<Int> {
         val savedPort = runCatching { URI(saved).port }.getOrDefault(-1).takeIf { it in 1..65535 }
         return listOfNotNull(typed?.takeIf { it in 1..65535 }, savedPort, DEFAULT_PORT).distinct()
     }
 
-    /** The addresses to ask on one device, in order. */
     fun candidates(device: Device, ports: List<Int>): List<String> {
         val out = ports.map { address(device.ip, it) }.toMutableList()
         if (device.dns.isNotEmpty()) out.add("https://${device.dns}")
         return out
     }
 
-    /** Ready ones first, then the others; by name. */
     fun sort(found: List<Found>): List<Found> =
         found.sortedWith(compareBy<Found> { it.kind.ordinal }.thenBy { it.name.lowercase() })
 
-    /** Asks every device (at most [PARALLEL] at once); the ones that answer are returned. */
     fun find(devices: List<Device>, proxyPort: Int, typedPort: Int?, saved: String): List<Found> {
         val withIp = devices.filter { it.ip.isNotEmpty() }
         if (withIp.isEmpty()) return emptyList()

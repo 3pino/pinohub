@@ -1,27 +1,23 @@
-// The sync folders as the Rust tells them: read at the start and on every `pinohub://sync`. Android's Rust is in the
-// sync's process, which tells the screen nothing: the view is read now and then while the screen shows. What the server
-// says of all folders is asked while the Sync screens are open.
+// Android's Rust is in the sync's process, which tells the screen nothing: there the view is read now and then while
+// the screen shows, elsewhere on every `pinohub://sync`.
 import { errorText } from './errors';
 import { isAndroid, native } from './native';
 import type { JoinChoice, Place, ServerView, SyncView } from './sync';
 
-/** A folder being added or downloaded: kept while another screen (the share's folders) is in front of it. */
+/** Kept here while another screen (the share's folders) is in front of it. */
 export interface Setup {
-  /** The folder of this device. */
   place: Place | null;
   /** Under the share's `public/`. */
   path: string;
   /** The path was picked: another folder of this device does not change it. */
   named: boolean;
-  /** Whose content is taken where the two sides differ. */
   choice: JoinChoice;
   /** What no device synchronises, once chosen here; null: as the folder of the share has it. */
   all: string[] | null;
-  /** What this device leaves out besides. */
+  /** Left out on this device only. */
   here: string[];
 }
 
-/** Android: how often the view is read while the screen shows and there are folders. */
 const READ_EVERY = 2000;
 
 const blank = (): Setup => ({ place: null, path: '', named: false, choice: 'download', all: null, here: [] });
@@ -38,19 +34,18 @@ class SyncStore {
   private again = false;
   private asked = 0;
 
-  /** Starts the screen of a new folder, or of a download of the server folder at `path`. */
+  /** `path`: of the server folder to download; "": a new folder. */
   begin(path = '') {
     this.setup = { ...blank(), path, named: path !== '' };
   }
 
-  /** Asks the server again; an older answer does not replace a newer one. */
+  /** An older answer does not replace a newer one. */
   async askServer(): Promise<void> {
     const mine = ++this.asked;
     const server = await native.syncServer();
     if (mine === this.asked) this.server = server;
   }
 
-  /** Follows the changes; returns the stopper. */
   start(): () => void {
     if (isAndroid) return this.follow();
     let stopped = false;

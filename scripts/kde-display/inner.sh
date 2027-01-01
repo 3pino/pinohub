@@ -1,6 +1,5 @@
 #!/bin/sh
-# Inside run.sh's sandbox: the session (PipeWire, KWin without a screen), Pinohub, a window of another program, and
-# the fake device that checks.
+# Runs inside run.sh's sandbox.
 base="$1"
 state="$2"
 app="$3"

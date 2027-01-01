@@ -1,23 +1,5 @@
 //! A device on USB as an extra screen of this PC (development/display.md): on Windows, and on KDE Plasma 6
 //! (Wayland). Other Linux desktops are not supported (`supported`).
-//!
-//! The steps are in `session`; what of them is of one OS is in `windows` and `linux` (`host`). This module keeps the
-//! state the screen shows and the commands: `display_status`, `display_start`, `display_stop`, `display_diagnose`,
-//! `display_diagnose_stop`, `display_options`, `display_dialog_requested`, `display_pen_permit`.
-//!
-//! - `protocol`: what goes over the USB cable (the Kotlin side is `display/DisplayProtocol.kt`)
-//! - `options`: the size and the rate of the picture, as the user chose them
-//! - `touch`, `pen`, `inject` (Windows), `linux/input` and `linux/tablet`: the touches and the pen of the device as
-//!   the PC's input
-//! - `settle`: the last picture of a change is made again until it is sharp (Windows: `repaint`)
-//! - `measure`, `measure_run`, `canvas`: the measurement of the delay, when the user asks for a diagnosis (Windows)
-//! - `encoder`: the bitrate and ffmpeg's arguments; `tools`: adb and ffmpeg, taken at the first use; `adb`
-//! - `vdd`: the size of the virtual monitor, and on Windows the monitor itself (the Virtual Display Driver)
-//! - `usb`, `offer`, `toast` (Windows) or `linux/notify`: the question, when a device with USB debugging is joined,
-//!   whether it is to be the extra screen (on this PC: a notification; on the device: a notification)
-//! - `control`: the line the device uses to ask this PC to start, from its own dialog
-//! - `log`: `display.log`; `desktop`: whether the desktop answers, while it is used and after (Windows); `diagnose`:
-//!   the report's part about the extra screen
 
 // What is of one OS only is not used on the other
 #![cfg_attr(not(windows), allow(dead_code))]
@@ -71,8 +53,6 @@ use tokio::sync::watch;
 
 pub(crate) const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
-/// Whether this PC can have an extra screen: Windows, or a Linux desktop that gives the app what it needs (KDE
-/// Plasma 6 on Wayland).
 pub fn supported() -> bool {
     #[cfg(windows)]
     {
@@ -92,44 +72,36 @@ pub(crate) fn kill_left_adb(tools: &std::path::Path) {
     }
 }
 
-/// What the session tells while it goes.
 pub enum Update {
-    /// What it is doing (the screen shows it as it is).
+    /// Shown to the user as it is.
     Step(String),
-    /// How far the preparing has come, 0 to 100.
+    /// 0 to 100.
     Progress(u8),
-    /// The device is the PC's screen now.
     Running(String),
-    /// Where the diagnosis that was asked for is.
     Diagnosis(Diagnosed),
 }
 
-/// The diagnosis of the delay that the user asked for, as the session says it.
 pub enum Diagnosed {
     Running,
     Done,
     Cancelled,
-    /// Why there is no result.
     Failed(&'static str),
 }
 
-/// The user's asking for a diagnosis, from the commands to the session that goes.
+/// From the commands to the session that goes.
 #[derive(Default)]
 pub struct Asking {
     pub asked: tokio::sync::Notify,
-    /// The user stopped it.
     pub cancel: AtomicBool,
     /// The use was made for the diagnosis: it ends with it.
     pub own_use: AtomicBool,
 }
 
-/// What the screen shows.
 #[derive(Debug, Clone, Serialize, PartialEq, Eq)]
 #[serde(rename_all = "camelCase")]
 pub struct Status {
-    /// This PC can do it (`supported`).
     pub supported: bool,
-    /// This PC cannot, and a device with USB debugging is on the cable: the list of devices says so.
+    /// Only on a PC which cannot: a device with USB debugging is on the cable.
     pub cabled: bool,
     /// The pen of the device can be a pen on this PC once the user allows it (`display_pen_permit`).
     pub pen_permit: bool,
@@ -139,15 +111,11 @@ pub struct Status {
     pub message: String,
     /// `preparing`: how far it has come, 0 to 100 (`running`: 100).
     pub progress: u8,
-    /// The addresses, on the tailnet, of the devices that are on the cable and have said who they are: the lists of
-    /// devices show the button for an extra screen on those only.
+    /// Addresses on the tailnet of the devices that are on the cable and have said who they are.
     pub joined: Vec<String>,
-    /// The delay can be diagnosed on this PC.
     pub diagnosable: bool,
-    /// The diagnosis of the delay (「拡張画面の診断」): `off`, `preparing` (the use is being made ready for it),
-    /// `running`, `done`, `error`.
+    /// `off`, `preparing` (the use is being made ready), `running`, `done`, `error`.
     pub diagnosis: &'static str,
-    /// `diagnosis` is `error`: why.
     pub diagnosis_error: String,
 }
 
@@ -177,7 +145,6 @@ struct Inner {
     generation: u64,
     /// The state of the diagnosis and why it failed (apart from `status`, which the session replaces as it goes).
     diagnosis: (&'static str, String),
-    /// Of the session that is going.
     asking: Arc<Asking>,
 }
 
@@ -237,7 +204,6 @@ impl Display {
         status
     }
 
-    /// The devices that said, over their line, that they are on the cable.
     fn joined(&self) -> &control::Joined {
         &self.joined
     }
@@ -249,7 +215,7 @@ impl Display {
         }
     }
 
-    /// What the session says on its way. A bar does not go back while it prepares.
+    /// A bar does not go back while it prepares.
     fn apply(&self, generation: u64, update: Update) {
         let mut inner = self.inner.lock().unwrap();
         if inner.generation != generation {
@@ -281,7 +247,7 @@ impl Display {
         }
     }
 
-    /// Diagnoses the delay, making the use first when none goes (it ends with the diagnosis then).
+    /// A use made for the diagnosis ends with it.
     pub fn diagnose(&self) {
         let own = self.inner.lock().unwrap().stop.is_none();
         if own {
@@ -303,7 +269,7 @@ impl Display {
         inner.asking.asked.notify_one();
     }
 
-    /// The user stops the diagnosis. The use that was made for it ends too.
+    /// The use that was made for the diagnosis ends too.
     pub fn diagnose_stop(&self) {
         let end_use = {
             let mut inner = self.inner.lock().unwrap();
@@ -323,15 +289,14 @@ impl Display {
         }
     }
 
-    /// Starts a session with the options (saved: they are what the next dialog shows); nothing happens when one is
-    /// going.
+    /// The options are saved: the next dialog shows them. Nothing happens when a session is going.
     pub fn start_with(&self, options: Chosen) -> Result<(), String> {
         options.save()?;
         self.start();
         Ok(())
     }
 
-    /// Starts a session; nothing happens when one is going.
+    /// Nothing happens when a session is going.
     pub fn start(&self) {
         if !supported() {
             self.inner.lock().unwrap().status = Status::new("error", "未対応");
@@ -383,7 +348,6 @@ impl Display {
         });
     }
 
-    /// The session `generation` ended by itself, which leaves `status`.
     fn ended(&self, generation: u64, status: Status) {
         let mut inner = self.inner.lock().unwrap();
         if inner.generation != generation {
@@ -402,7 +366,6 @@ impl Display {
         inner.stop = None;
     }
 
-    /// Ends the session that is going. The screen shows `off` when it is over.
     pub fn stop(&self) {
         let mut inner = self.inner.lock().unwrap();
         if let Some(stop) = inner.stop.take() {
@@ -433,11 +396,9 @@ impl Display {
 /// session may end.
 #[cfg(all(test, windows))]
 pub(crate) fn everything_that_starts_a_process() {
-    // The end of Pinohub while a use is going: the virtual monitor
     let display = Display::new();
     display.inner.lock().unwrap().stop = Some(watch::channel(false).0);
     display.stop_now();
-    // adb, of a use and of the watch of the cable
     let adb = adb::Adb::new(std::path::Path::new(r"C:\no-such-folder\adb.exe"));
     assert!(adb
         .devices()
@@ -450,7 +411,7 @@ pub fn display_status(display: State<'_, Display>) -> Status {
     display.status()
 }
 
-/// Starts a use. `options`, when given, are what the use is made with (and what the next dialog shows).
+/// `options` are also what the next dialog shows.
 #[tauri::command]
 pub fn display_start(display: State<'_, Display>, options: Option<Chosen>) -> Result<(), String> {
     match options {
@@ -497,7 +458,6 @@ pub fn display_dialog_requested() -> Requested {
     }
 }
 
-/// The line for the device's dialog, and the question when a device is joined.
 pub fn start_background(app: &AppHandle, display: Display) {
     use tauri::Manager;
     let _ = display.app.set(app.clone());
@@ -526,7 +486,7 @@ pub fn start_background(app: &AppHandle, display: Display) {
         });
 }
 
-/// The user allows the pen of the device to be a pen on this PC (Linux: a password dialog of the desktop). Blocks.
+/// Blocks: on Linux the desktop asks for the password.
 #[tauri::command]
 pub async fn display_pen_permit() -> Result<(), String> {
     #[cfg(target_os = "linux")]
@@ -544,8 +504,7 @@ pub fn display_stop(display: State<'_, Display>) {
     display.stop();
 }
 
-/// What the user chose for the picture (it is used when the next use starts), and whether 120 Hz is a choice: the
-/// device on USB shows it, or there is none to ask (adb is not taken for the question).
+/// 120 Hz is a choice when the device on USB shows it, or there is none to ask (adb is not taken for the question).
 #[tauri::command]
 pub async fn display_options() -> options::Choices {
     let screen = session::blocking(|| {
@@ -563,7 +522,7 @@ pub async fn display_options() -> options::Choices {
     }
 }
 
-/// What a screen shows of an error: the first line, short (adb can say a whole stack trace).
+/// The first line, short: adb can say a whole stack trace.
 fn one_line(message: &str) -> String {
     let line = message.lines().find(|l| !l.trim().is_empty()).unwrap_or("");
     let line = line.trim();
@@ -603,7 +562,6 @@ mod tests {
         let status = display.status();
         assert_eq!((status.state, status.progress), ("preparing", 40));
         assert_eq!(status.message, "adb を準備中");
-        // Another use's word is not heard
         display.apply(0, Update::Progress(90));
         assert_eq!(display.status().progress, 40);
         display.apply(1, Update::Running("device".into()));
@@ -622,7 +580,6 @@ mod tests {
         assert_eq!(display.status().state, "running");
     }
 
-    /// A use that goes, without its session.
     fn going() -> (Display, watch::Receiver<bool>) {
         let display = Display::new();
         let (stop, stopped) = watch::channel(false);
@@ -653,7 +610,6 @@ mod tests {
         display.diagnose();
         display.apply(1, Update::Diagnosis(Diagnosed::Done));
         assert_eq!(display.status().diagnosis, "done");
-        // The use that was there before it stays
         assert!(!*stopped.borrow());
     }
 
@@ -724,7 +680,6 @@ mod tests {
         display.stop();
         assert!(*stopped.borrow());
         assert_eq!(display.status().state, "off");
-        // The session ends later and reports with its own generation: nothing changes
         display.set(1, Status::new("error", "late"));
         assert_eq!(display.status().state, "off");
     }

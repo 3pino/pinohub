@@ -1,5 +1,4 @@
-//! What the apps on this PC are told of the tailnet (development/link.md): its state, whether the server's device
-//! is online, and what is wrong with the route from this PC. No device's name or address leaves pinohub.
+//! See development/link.md. No device's name or address leaves pinohub.
 
 use crate::tunnel::TunnelStatus;
 
@@ -11,9 +10,9 @@ pub struct Reach {
     /// `off`, `starting`, `login`, `approval`, `running`, or `os` (the OS's Tailscale, or its network, carries the
     /// traffic).
     pub tailnet: &'static str,
-    /// `online`, `offline` or `unknown`.
+    /// `online`, `offline`, `unknown`.
     pub server_peer: &'static str,
-    /// What keeps the other applications from the tailnet, as an app shows it; empty when nothing does.
+    /// Shown by apps as it is. Empty: nothing keeps them from the tailnet.
     pub problem: &'static str,
 }
 
@@ -27,7 +26,6 @@ impl Reach {
             "running" => "running",
             // The OS's Tailscale runs, or there is no core in this build
             "conflict" | "missing" => "os",
-            // Switched off
             _ => "off",
         };
         let problem = match t.tun {
@@ -46,7 +44,7 @@ impl Reach {
     }
 }
 
-/// The device of [url]'s host, by its tailnet address, its full name or (a host without a dot) its short name.
+/// A host without a dot is taken as a short name.
 fn server_peer(t: &TunnelStatus, url: &str) -> &'static str {
     let normal = |name: &str| {
         name.trim_matches(['[', ']'])
@@ -68,7 +66,6 @@ fn server_peer(t: &TunnelStatus, url: &str) -> &'static str {
         let name = normal(name);
         name == host || (short && name.split('.').next() == Some(host.as_str()))
     };
-    // The server runs on this PC
     if t.self_ip == host || is_host(&t.self_dns) {
         return "online";
     }
@@ -131,7 +128,6 @@ mod tests {
         }
         assert_eq!(of("https://nas.tail1.ts.net"), "offline");
         assert_eq!(of("http://100.64.0.3:8100"), "offline");
-        // The same short name on another tailnet, another host, no address
         for unknown in ["http://server.tail2.ts.net:8100", "http://other:8100", "", "x"] {
             assert_eq!(of(unknown), "unknown", "{unknown}");
         }

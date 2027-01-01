@@ -1,5 +1,4 @@
-//! The line the device uses to ask this PC to make it the extra screen, and to hear how far the PC has come (the
-//! device's end is `display/DisplayControl.kt`). The PC listens on 127.0.0.1 on a port of its own, and `adb reverse`
+//! The device's end is `display/DisplayControl.kt`. The PC listens on 127.0.0.1 on a port of its own, and `adb reverse`
 //! makes it reachable on the device while the cable is in ([`super::offer`]).
 //!
 //! Lines, tab separated, one per line:
@@ -22,7 +21,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
 
-/// This PC's addresses on the tailnet (none while it is not known).
+/// Empty while the addresses are not known.
 pub type Own = Arc<dyn Fn() -> Vec<String> + Send + Sync>;
 
 #[derive(Debug, PartialEq, Eq)]
@@ -64,19 +63,18 @@ pub fn parse_command(line: &str) -> Option<Command> {
     }
 }
 
-/// What the device is told of this PC.
 pub fn who_line(addresses: &[String]) -> String {
     format!("who\t{}\n", addresses.join(","))
 }
 
-/// The addresses, on the tailnet, of the devices whose line to this PC is there now: each of them is on the cable.
+/// A device whose line to this PC is there is on the cable.
 #[derive(Clone, Default)]
 pub struct Joined {
     lines: Arc<Mutex<BTreeMap<u64, Vec<String>>>>,
 }
 
 impl Joined {
-    /// A line came; it counts until the guard is dropped.
+    /// The line counts until the guard is dropped.
     fn open(&self) -> Line {
         static NEXT: AtomicU64 = AtomicU64::new(1);
         let id = NEXT.fetch_add(1, Ordering::Relaxed);
@@ -112,7 +110,6 @@ impl Drop for Line {
     }
 }
 
-/// What the device is told of the use.
 pub fn state_line(status: &Status) -> String {
     let message = one_line(&status.message).replace(['\t', '\r', '\n'], " ");
     format!(
@@ -121,7 +118,7 @@ pub fn state_line(status: &Status) -> String {
     )
 }
 
-/// Starts to listen; the port, or none when there is no port to take.
+/// Returns the port; None when there is none to take.
 pub fn start(display: Display, own: Own) -> Option<u16> {
     let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).ok()?;
     listener.set_nonblocking(true).ok()?;
@@ -145,7 +142,6 @@ pub fn start(display: Display, own: Own) -> Option<u16> {
     Some(port)
 }
 
-/// How often the state is looked at, and how many looks without a word make a ping.
 const LOOK: Duration = Duration::from_millis(300);
 const LOOKS_PER_PING: u32 = 6;
 
@@ -157,7 +153,6 @@ async fn serve(stream: TcpStream, display: Display, own: Own) -> std::io::Result
     let mut quiet = 0u32;
     // What the device said of itself counts while this line is there
     let on_cable = display.joined().open();
-    // This PC's own addresses: told at first, and again when they change (looked at as often as a ping is due)
     let mut told_own: Vec<String> = Vec::new();
     let mut looks = LOOKS_PER_PING;
     loop {
@@ -257,7 +252,6 @@ mod tests {
         assert!(joined.addresses().is_empty());
         let first = joined.open();
         let second = joined.open();
-        // A line that has not said who it is has no address
         assert!(joined.addresses().is_empty());
         first.set(vec!["100.1.1.1".to_string()]);
         second.set(vec!["100.1.1.1".to_string(), "100.2.2.2".to_string()]);

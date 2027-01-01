@@ -1,4 +1,4 @@
-// Opens a link in the default app (the browser). A refusal shows as a toast instead of vanishing.
+// A refusal shows as a toast instead of vanishing.
 import { errorText } from './errors';
 import { ui } from './ui.svelte';
 

@@ -1,7 +1,4 @@
-//! Pinohub Sync (development/sync.md): folders of this device kept the same as folders of the server's share. The
-//! engine is `pinohub-sync-core`; `host` runs one for each folder. `pc` joins it to the app of a PC (the screen's
-//! commands and event, the tray, notifications, the connection to the server and its pushes) and `cli` to
-//! `3pino-works sync`, `android` to the core's process of an Android device.
+//! See development/sync.md.
 
 #[cfg(any(windows, target_os = "linux"))]
 mod cli;
@@ -34,7 +31,6 @@ use serde::Serialize;
 
 use self::remote::lock;
 
-/// A folder of this device: as it is given back to the commands, and as it is shown.
 #[derive(Serialize)]
 pub(crate) struct Place {
     root: String,

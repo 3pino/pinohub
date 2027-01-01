@@ -33,8 +33,6 @@
   import ServerPicker from './ServerPicker.svelte';
   import ServiceStatus from './ServiceStatus.svelte';
 
-  // The first-run setup, one step per screen. Steps whose result can be read move on by
-  // themselves once done; the others are confirmed by the user. AdGuard VPN and AdGuard can be skipped.
   let {
     mode,
     startAt = null,
@@ -60,7 +58,6 @@
   const current = $derived(STEPS[step]);
   const status = $derived(hub.status);
 
-  // ---- what each step reads ----
   let shizuku = $state<ShizukuStatus | null>(null);
   let exit = $state<CheckItem | null>(null);
   let installing = $state<CompanionApp['id'] | null>(null);
@@ -70,12 +67,10 @@
   const adguardApp = $derived(hub.apps.find((a) => a.id === 'adguard'));
   const shizukuReady = $derived(shizuku?.state === 'ready');
 
-  // AdGuard VPN's SOCKS5.
   let exitPort = $state('1080');
   let exitUser = $state('');
   let exitPassword = $state('');
 
-  // AdGuard's settings export: checked, fixed, imported back.
   let backup = $state<{ items: CheckItem[]; needsFix: boolean } | null>(null);
   let savedPath = $state<string | null>(null);
   let imported = $state(false);
@@ -148,7 +143,7 @@
     onclose();
   }
 
-  /** Whether the step's state has been read since it was shown (before that, "not done" means "unknown"). */
+  /** Before the step's state is read, "not done" means "unknown". */
   function isLoaded(id: StepId): boolean {
     switch (id) {
       case 'android':
@@ -191,7 +186,6 @@
     wasDone = d;
   });
 
-  // Back: the previous step (from the first one, close when it was opened again).
   $effect(() => {
     if (step > firstStep) {
       const s = step;
@@ -200,7 +194,6 @@
     if (mode === 'again') return ui.pushLayer(onclose);
   });
 
-  // ---- reading the state ----
   async function loadShizuku() {
     try {
       shizuku = await native.shizukuStatus();
@@ -254,7 +247,6 @@
     }
   });
 
-  // ---- actions ----
   async function act(task: () => Promise<unknown>) {
     busy = true;
     try {
@@ -267,8 +259,7 @@
     }
   }
 
-  // The Android step with Shizuku: grant what the shell can grant, once each time the step is shown.
-  // What fails stays on its own button below.
+  // Once each time the step is shown. What fails stays on its own button below.
   let granting = $state(false);
   let grantedStep = -1;
   $effect(() => {
@@ -372,7 +363,6 @@
 
   const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 
-  /** Starts the service when needed, then asks for the device name and opens the login link. */
   async function login() {
     busy = true;
     try {
@@ -399,7 +389,6 @@
     }
   }
 
-  /** Starts AdGuard (Automation, with the password read from its settings file); else opens it. */
   async function startAdguard() {
     await act(async () => {
       const { ok } = await native.runAction('adguard_start');
@@ -409,7 +398,6 @@
 
   const SOCKS_PATH = 'AdGuard VPN → 設定 → 一般設定 → 詳細設定 → 動作モード → SOCKS5';
 
-  // The numbered steps of AdGuard; the later ones appear as the earlier ones are done.
   type AgStep = 'install' | 'export' | 'pick' | 'save' | 'import' | 'start';
   const agSteps = $derived.by((): AgStep[] => {
     const out: AgStep[] = ['install', 'export', 'pick'];

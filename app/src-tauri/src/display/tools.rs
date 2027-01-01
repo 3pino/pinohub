@@ -1,6 +1,6 @@
-//! The programs the display uses, taken at the first use: adb (Google's platform-tools) and, on Windows, ffmpeg
-//! (BtbN's builds). They are not in the installer: ffmpeg alone is about 90 MB. Each is checked and put in
-//! `~/.3pino-works/pinohub/app/tools/display/` (development/data.md).
+//! adb (Google's platform-tools) and, on Windows, ffmpeg (BtbN's builds) are not in the installer: ffmpeg alone is
+//! about 90 MB. They are downloaded at the first use into `~/.3pino-works/pinohub/app/tools/display/`
+//! (development/data.md).
 //!
 //! - adb: Google's download has no checksum to check against, so it is taken over HTTPS from Google as it is.
 //! - ffmpeg: the release's `checksums.sha256` names the archive's SHA-256, which is checked.
@@ -32,7 +32,7 @@ pub fn ffmpeg_exe(dir: &Path) -> PathBuf {
     dir.join("ffmpeg").join("bin").join("ffmpeg.exe")
 }
 
-/// The SHA-256 that `checksums.sha256` (lines of `<hash>  <file>`) names for [name].
+/// `checksums` has lines of `<hash>  <file>`.
 pub fn expected_hash(checksums: &str, name: &str) -> Option<String> {
     checksums.lines().find_map(|line| {
         let mut words = line.split_whitespace();
@@ -56,7 +56,7 @@ fn client() -> Result<reqwest::Client, String> {
         .map_err(|e| e.to_string())
 }
 
-/// Takes [url] to [to]; its SHA-256. [progress] gets the percent.
+/// Returns the SHA-256. `progress` gets percents.
 async fn download(url: &str, to: &Path, progress: &impl Fn(u8)) -> Result<String, String> {
     let response = client()?
         .get(url)
@@ -105,7 +105,7 @@ async fn text(url: &str) -> Result<String, String> {
         .map_err(|e| format!("ダウンロードできません（{e}）"))
 }
 
-/// Unpacks a zip into [to], without its top folder. The programs stay ones that can be run.
+/// Without the zip's top folder. The programs stay executable.
 #[cfg(not(windows))]
 fn extract(zip: &Path, to: &Path) -> Result<(), String> {
     let failed = |e: &dyn std::fmt::Display| format!("zip を展開できません（{e}）");
@@ -117,8 +117,8 @@ fn extract(zip: &Path, to: &Path) -> Result<(), String> {
         .map_err(|e| failed(&e))
 }
 
-/// Unpacks a zip into [to], without its top folder (Windows 10 and later have `tar`, which reads zip and is far
-/// quicker than PowerShell's `Expand-Archive`).
+/// Without the zip's top folder. Windows 10 and later have `tar`, which reads zip and is far quicker than
+/// PowerShell's `Expand-Archive`.
 #[cfg(windows)]
 fn extract(zip: &Path, to: &Path) -> Result<(), String> {
     std::fs::create_dir_all(to).map_err(|e| format!("フォルダを作成できません（{e}）"))?;
@@ -171,7 +171,6 @@ async fn install(zip: PathBuf, target: PathBuf) -> Result<(), String> {
 /// One at a time: a device that is joined makes adb taken, and a use that starts at the same moment waits for it.
 static ADB_TAKING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
-/// adb, taken when it is not there. [progress] gets the percent of the download.
 pub async fn ensure_adb(progress: impl Fn(u8)) -> Result<PathBuf, String> {
     let _taking = ADB_TAKING.lock().await;
     let dir = dir().ok_or("保存先を取得できません")?;
@@ -186,7 +185,6 @@ pub async fn ensure_adb(progress: impl Fn(u8)) -> Result<PathBuf, String> {
     Ok(exe)
 }
 
-/// ffmpeg, taken when it is not there; its archive is checked against the release's checksum.
 pub async fn ensure_ffmpeg(progress: impl Fn(u8)) -> Result<PathBuf, String> {
     let dir = dir().ok_or("保存先を取得できません")?;
     let exe = ffmpeg_exe(&dir);

@@ -1,11 +1,9 @@
-//! The 3pino Works apps pinohub installs and updates on a PC (the Android side is `installer/Catalog.kt`).
-//! Each comes from the GitHub releases of one repository, and every file must carry a signature
-//! made with the pinned key (the `updater` public key of the app's `tauri.conf.json`).
+//! Each app comes from the GitHub releases of one repository, and every file must carry a signature made with the
+//! pinned key (the `updater` public key of the app's `tauri.conf.json`).
 
 pub struct Entry {
     pub id: &'static str,
     pub name: &'static str,
-    /// The bundle identifier (shown as `pkg` on the screen, like Android's package).
     pub identifier: &'static str,
     /// owner/name on GitHub.
     pub repo: &'static str,
@@ -18,7 +16,6 @@ pub struct Entry {
     /// Whether the installer is for every user of the PC (it needs the administrator's rights on Windows).
     #[cfg_attr(not(windows), allow(dead_code))]
     pub machine_wide: bool,
-    /// What the app needs once it is installed or updated (`after_install`); none for most.
     pub after_install: Option<AfterInstall>,
     /// Whether it stays in the tray with its window closed and starts that way with `--hidden`. A version without the
     /// update mechanism that ran without a window is opened again with it.
@@ -26,7 +23,6 @@ pub struct Entry {
     pub tray: bool,
 }
 
-/// A step an app needs after it was installed or updated, run from its installed program.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum AfterInstall {
     /// An input method: fcitx5 must be restarted to load the new files (`kakiume-tool --reload-ime`: exit 0 done, 2 a
@@ -35,7 +31,6 @@ pub enum AfterInstall {
 }
 
 impl AfterInstall {
-    /// The arguments of the app's program.
     pub fn args(self) -> &'static [&'static str] {
         match self {
             Self::ReloadIme => &["--reload-ime"],
@@ -50,7 +45,7 @@ pub fn by_id(id: &str) -> Option<&'static Entry> {
     ENTRIES.iter().find(|e| e.id == id)
 }
 
-/// The kind of file an app comes in on a PC. Each OS builds only its own kinds.
+/// Each OS builds only its own kinds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 #[allow(dead_code)]
 pub enum Package {
@@ -89,12 +84,11 @@ impl Entry {
     }
 }
 
-/// `v1.2.3` -> `1.2.3`.
 pub fn version_of(tag: &str) -> &str {
     tag.strip_prefix('v').unwrap_or(tag)
 }
 
-/// Whether this looks like a version tag: `v?N.N(.N(.N))` and an optional `-pre` or `+build`.
+/// `v?N.N(.N(.N))` with an optional `-pre` or `+build`.
 pub fn is_tag(tag: &str) -> bool {
     let s = tag.strip_prefix('v').unwrap_or(tag);
     let (core, rest) = match s.find(['-', '+']) {
@@ -127,7 +121,7 @@ pub fn tag_from_latest_redirect(repo: &str, location: Option<&str>) -> Option<St
     is_tag(tag).then(|| tag.to_string())
 }
 
-/// The tags in a repository's `releases.atom` (the newest releases, pre-releases included; no API, so no rate limit).
+/// `releases.atom`: pre-releases are included, and it is not an API, so there is no rate limit.
 pub fn tags_from_atom(repo: &str, atom: &str) -> Vec<String> {
     let needle = format!("href=\"https://github.com/{repo}/releases/tag/");
     let mut tags: Vec<String> = Vec::new();
@@ -143,8 +137,7 @@ pub fn tags_from_atom(repo: &str, atom: &str) -> Vec<String> {
     tags
 }
 
-/// Compares dotted versions (`0.2.10` > `0.2.9`). A pre-release sorts before its release, and pre-releases
-/// compare part by part as semver does (`beta.10` > `beta.9`). Same as Catalog.kt and lib/apps.ts.
+/// Semver's order for pre-releases (`beta.10` > `beta.9`). Same as Catalog.kt and lib/apps.ts.
 pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     use std::cmp::Ordering;
     fn split(v: &str) -> (Vec<u64>, String) {
@@ -194,7 +187,7 @@ pub fn compare_versions(a: &str, b: &str) -> std::cmp::Ordering {
     Ordering::Equal
 }
 
-/// The tags, the newest first, each once.
+/// Without duplicates.
 pub fn newest_first(mut tags: Vec<String>) -> Vec<String> {
     tags.sort_by(|a, b| compare_versions(b, a));
     tags.dedup();
@@ -304,10 +297,8 @@ mod tests {
     #[test]
     fn kakiume_is_installed_for_every_user_under_its_product_name() {
         let e = by_id("kakiume").unwrap();
-        // Its deb package, executable and Windows uninstall key are the product name, not the id
         assert_eq!(e.product, "kakiume-tool");
         assert!(e.machine_wide);
-        // An input method is restarted after it is installed; the others need nothing
         assert_eq!(e.after_install, Some(AfterInstall::ReloadIme));
         assert!(ENTRIES.iter().all(|other| other.id == "kakiume" || other.after_install.is_none()));
         assert_eq!(
@@ -318,7 +309,6 @@ mod tests {
             e.asset_name("0.11.10", Package::Setup),
             "kakiume_0.11.10_x64-setup.exe"
         );
-        // The others are named by their id, and are installed for the user
         let f = by_id("fixplor").unwrap();
         assert_eq!(f.product, "fixplor");
         assert!(!f.machine_wide);

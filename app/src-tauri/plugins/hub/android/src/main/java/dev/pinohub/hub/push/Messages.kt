@@ -14,11 +14,6 @@ import dev.pinohub.hub.tunnel.TunnelSettings
 import org.json.JSONObject
 import kotlin.concurrent.thread
 
-/**
- * pinohub's own messages from the server: a clip someone sent (a notification with ［コピー］ or
- * ［保存］; a text or a picture from the user's own other device goes on the clipboard instead), a clip taken
- * back, a change of a sync folder, and the test message.
- */
 object Messages {
     private const val TAG = "Messages"
     internal const val CHANNEL = "pinohub-clips"
@@ -72,7 +67,7 @@ object Messages {
         return "clip shown"
     }
 
-    /** The notification of a clip; [c] is the message's clip, which its button acts on. */
+    /** [c] is the message's clip, which the notification's button acts on. */
     private fun show(ctx: Context, clip: Clip, c: JSONObject) {
         val title = if (clip.from == PushClient.login) {
             // The user's other device: by its name when the server says it
@@ -118,7 +113,6 @@ object Messages {
         if (clipId.isNotEmpty()) manager(ctx).cancel(notificationId(clipId))
     }
 
-    /** A plain notification in the clips' channel (tapping opens pinohub). */
     fun notify(ctx: Context, id: Int, title: String, text: String) {
         manager(ctx).notify(id, builder(ctx, title, text).build())
     }

@@ -1,5 +1,3 @@
-//! [`Remote`] over HTTP.
-
 use std::io::{Read, Write};
 use std::time::Duration;
 
@@ -28,8 +26,7 @@ const DOWNLOAD_TIMEOUT: Duration = Duration::from_secs(6 * 60 * 60);
 /// For taking changes back, which writes as many files of the share as they had.
 const REVERT_TIMEOUT: Duration = Duration::from_secs(60 * 60);
 
-/// The server's sync API. The host gives the client: the proxy of the tailnet, the TLS roots and
-/// the headers it needs. A blocking client: it must not be used from within an async runtime.
+/// A blocking client: it must not be used from within an async runtime.
 pub struct HttpRemote {
     base: String,
     device: String,

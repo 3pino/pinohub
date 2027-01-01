@@ -1,4 +1,4 @@
-<!-- The files of a folder which cannot be synchronised. They are left as they are, never deleted. -->
+<!-- These files are left as they are, never deleted. -->
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { untrack } from 'svelte';

@@ -4,12 +4,8 @@ import android.app.ActivityManager
 import android.content.Context
 import android.os.Debug
 
-/**
- * How much memory pinohub's processes use now (the report's "processes and memory"): the core's
- * (the service; resident) and the screen's (`:ui`, only while it is open or kept by Android).
- */
 object ProcessMemory {
-    /** One process. Sizes in kB; -1 when Android did not say. */
+    /** Sizes in kB; -1 when Android did not say. */
     data class Entry(
         val name: String,
         val pid: Int,
@@ -44,7 +40,6 @@ object ProcessMemory {
 
     private fun Debug.MemoryInfo?.stat(key: String): Int = this?.getMemoryStat(key)?.toIntOrNull() ?: -1
 
-    /** The report's lines, one per process; [packageName] names the core's. */
     fun render(entries: List<Entry>, packageName: String): String {
         if (entries.isEmpty()) return "(unknown)"
         return entries.joinToString("\n") { e ->

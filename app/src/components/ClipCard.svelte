@@ -10,9 +10,6 @@
   import VideoThumb from '@3pino/viewer-kit-web/viewers/VideoThumb.svelte';
   import type { Clip } from '../lib/clips';
 
-  // One clip of the history: what is in it, with the buttons beside it, and another user's name under it.
-  // A text shows its first lines; an image, a video and a PDF are drawn small with their name on them, and open
-  // large; anything else is its name.
   let {
     clip,
     who = '',
@@ -27,35 +24,29 @@
     onsave,
   }: {
     clip: Clip;
-    /** The other user this went to or came from; empty between my own devices. */
+    /** Empty between my own devices. */
     who?: string;
-    /** A text clip's text: undefined while it is read, null when it cannot be. */
+    /** undefined while it is read, null when it cannot be. */
     text?: string | null;
-    /** An image's address: undefined while it is taken, null when the picture cannot be read or drawn. */
+    /** undefined while it is taken, null when the picture cannot be read or drawn. */
     picture?: string | null;
-    /** A video or a PDF whose content can be read a part at a time. */
+    /** Only when the content can be read a part at a time. */
     media?: { kind: 'video' | 'pdf'; url: string };
-    /** A button of this clip is working. */
     busy?: boolean;
     canCopy: boolean;
-    /** The picture was pressed: show it large. */
     onopen: () => void;
-    /** The picture cannot be read or drawn. */
     onbroken: () => void;
     oncopy: () => void;
     onsave: () => void;
   } = $props();
 
-  /** A long text is opened here. */
   let open = $state(false);
-  /** The closed text does not show all of it. */
   let more = $state(false);
-  /** The picture has been read and drawn. */
   let drawn = $state(false);
 
   const shown = $derived((text ?? '').replace(/^(\s*\n)+/, '').trimEnd());
 
-  /** Follows whether the closed text is cut off (it changes with the window's width). */
+  /** Whether the closed text is cut off changes with the window's width. */
   function watchCut(node: HTMLElement) {
     const check = () => {
       if (!open) more = node.scrollHeight > node.clientHeight + 1;
@@ -82,7 +73,6 @@
         <span class="missing">{text === null ? '取得できません' : '空白のみ'}</span>
       {/if}
     {:else if clip.kind === 'image' && picture !== null}
-      <!-- A box of one size until the picture is read; then as large as the picture -->
       <button type="button" class="picture" class:box={!drawn} class:reading={!drawn} onclick={onopen}>
         {#if picture}
           <img
@@ -179,7 +169,7 @@
   .who {
     overflow-wrap: anywhere;
   }
-  /* As large as the picture, up to 200 × 140; wide enough for its name */
+  /* Wide enough for the name on it */
   .picture {
     position: relative;
     display: flex;

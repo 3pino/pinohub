@@ -10,9 +10,8 @@ import java.io.File
 import java.io.OutputStream
 
 /**
- * Files pinohub hands to the user go to a folder of Download, where file managers and other apps'
- * pickers find them: saved clips to Download/pinohub-clip, AdGuard's fixed settings to
- * Download/pinohub. Writing again replaces the file; a write that fails or is cancelled leaves none.
+ * Under Download, so that file managers and other apps' pickers find the files. Writing again replaces the file; a
+ * write that fails or is cancelled leaves none.
  */
 object Downloads {
     const val DIR = "pinohub"

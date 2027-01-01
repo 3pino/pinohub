@@ -14,13 +14,8 @@
   import { openExternal } from '../lib/open';
   import { ui } from '../lib/ui.svelte';
 
-  // The devices of the tailnet, this one first, all shown. Each has a copy menu. The pencil opens Tailscale's
-  // admin console (asks first: it leaves the app); not offered with another control server. The device that is on
-  // the USB cable (a PC: an Android device; an Android device: a PC) has a button for an extra screen left of copy.
-  // A PC that cannot have an extra screen says so under the list while an Android device is on its cable.
   let { devices, console: consoleLink = true }: { devices: Device[]; console?: boolean } = $props();
 
-  // Whether this one can do it, and the addresses of the devices on the cable; looked at now and then
   let screenSupported = $state(false);
   let onCable = $state<string[]>([]);
   let cabled = $state(false);
@@ -53,6 +48,7 @@
     }
   }
 
+  // It leaves the app, so it asks first
   async function openConsole() {
     const ok = await ui.confirm({
       title: 'Tailscale を開きますか？',

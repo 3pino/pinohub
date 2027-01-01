@@ -17,8 +17,7 @@ const KEY_PREFIXES: [&str; 6] = [
     "chalpub:",
 ];
 
-/// `text` with `secrets`, keys and sign-in links replaced, and what follows any of `control_urls` + `/`. For whole
-/// lines: a cut secret does not match.
+/// For whole lines: a cut secret does not match.
 pub fn mask(text: &str, secrets: &[String], control_urls: &[String]) -> String {
     let mut known: Vec<&str> = secrets
         .iter()
@@ -50,7 +49,7 @@ pub fn mask(text: &str, secrets: &[String], control_urls: &[String]) -> String {
     })
 }
 
-/// Replaces what follows each `marker`, as far as `part` says it belongs to the value.
+/// `part`: the characters which belong to the value after `marker`.
 fn after(text: &str, marker: &str, part: impl Fn(char) -> bool) -> String {
     let mut out = String::with_capacity(text.len());
     let mut rest = text;
@@ -105,7 +104,6 @@ mod tests {
         }
         assert!(masked.contains("nodekey:[REDACTED] privkey:[REDACTED]"));
         assert!(masked.contains("https://hs.example/register/[REDACTED] now"));
-        // Twice is the same as once
         assert_eq!(mask(&masked, &[], &[]), masked);
     }
 

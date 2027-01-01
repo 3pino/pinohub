@@ -10,10 +10,8 @@ const pendingBatches: { ids: string[]; options: InstallOptions; resolve: (r: Bat
 const pendingStatuses: ((r: { states: Record<string, InstallPhase>; done?: BatchInstallResult[] }) => void)[] = [];
 const toasts: string[] = [];
 let savedBeta = true;
-/** What the native side kept from before the restart, given once. */
 let keptNotices: Record<string, InstallNotice> = {};
 let keptResults: BatchInstallResult[] = [];
-/** The work in progress on the PC, and the user's answers to the questions about it. */
 let work: AppWork[] = [];
 let answer_ = true;
 const confirms: { title: string; body: string; okLabel: string }[] = [];
@@ -70,7 +68,6 @@ const app = (installed: string | null, latest: string | null): CatalogApp => ({
   icon: null,
 });
 
-/** Lets the awaits after an answer run. */
 const settle = () => new Promise((r) => setTimeout(r, 0));
 
 async function answer(apps: CatalogApp[] = []) {
@@ -99,7 +96,6 @@ describe('catalog', () => {
     await settle();
     expect(pending.map((p) => p.checkLatest)).toEqual([false]);
     await answer();
-    // The check runs now, and the switch already shows the saved choice
     expect(catalog.beta).toBe(true);
     expect(catalog.checking).toBe(true);
     expect(pending.map((p) => p.checkLatest)).toEqual([true]);
@@ -118,11 +114,9 @@ describe('catalog', () => {
     const change = catalog.setBeta(false);
     expect(catalog.beta).toBe(false);
     await settle();
-    // The old check answers with the choice it began with
     pending.shift()?.resolve({ apps: [], beta: true });
     await settle();
     expect(catalog.beta).toBe(false);
-    // One more check follows, with the new choice
     expect(pending.map((p) => p.checkLatest)).toEqual([true]);
     await answer();
     await Promise.all([check, change]);
@@ -136,14 +130,12 @@ describe('catalog', () => {
 
     const first = catalog.install(disnans);
     const second = catalog.install(fixplor);
-    // Pressing the same app again while running is ignored
     const duplicate = catalog.install(disnans);
     await settle();
     expect(pendingInstalls.map((p) => p.id)).toEqual(['disnans', 'fixplor']);
     expect(catalog.installing).toBe(true);
     expect(catalog.jobs).toEqual({ disnans: 'downloading', fixplor: 'downloading' });
 
-    // Poll updates phases independently
     const poll = catalog.pollStatus();
     pendingStatuses.shift()?.({ states: { disnans: 'installing', fixplor: 'waiting' } });
     await poll;
@@ -162,7 +154,6 @@ describe('catalog', () => {
     // Only installed versions were refreshed while fixplor was still running
     expect(pending).toHaveLength(0);
 
-    // Finishing the last job refreshes installed versions and then latest versions
     pendingInstalls.shift()?.resolve({ ok: true, version: '1.2.0' });
     await settle();
     await answer([{ ...disnans, installed: '1.1.0' }, { ...fixplor, installed: '1.2.0' }]);
@@ -192,7 +183,6 @@ describe('catalog', () => {
 
     const single = catalog.install(disnans);
     await settle();
-    // disnans is already running; fixplor duplicate should also be ignored
     const batch = catalog.updateAll([disnans, fixplor, fixplor, kakiume]);
     await settle();
     expect(pendingBatches).toHaveLength(1);
@@ -303,7 +293,6 @@ describe('catalog', () => {
     expect(confirms[0]).toEqual({ title: '中断して更新しますか？', body: 'Disnans: 通話中・送信中\nFixplor: 転送中', okLabel: '更新' });
     expect(confirms[1].body).toBe('Disnans: 通話中・送信中');
 
-    // Confirmed: the install is told what may be interrupted
     answer_ = true;
     const batch = catalog.updateAll([disnans, fixplor]);
     await settle();
@@ -318,7 +307,6 @@ describe('catalog', () => {
     await answer([disnans, fixplor]);
     await answer([disnans, fixplor]);
     await batch;
-    // Cancelled during the install: nothing is said about that app
     expect(catalog.results).toEqual({});
     expect(toasts).toEqual(['x v1.1.0 をインストールしました']);
   });
@@ -331,7 +319,6 @@ describe('catalog', () => {
     while (pending.length) await answer([disnans]);
     await listed;
 
-    // Began while disnans was old, answered only after its update
     const stale = catalog.loadApps(false);
     const single = catalog.install(disnans);
     await settle();
@@ -354,7 +341,6 @@ describe('catalog', () => {
     const failed = { id: 'disnans', ok: false as const, code: 'download_failed', message: 'x' };
     const batch = catalog.updateAll([disnans, fixplor]);
     await settle();
-    // disnans fails while fixplor is still going in, and the user starts it again
     const poll = catalog.pollStatus();
     pendingStatuses.shift()?.({ states: { fixplor: 'installing' }, done: [failed] });
     await poll;

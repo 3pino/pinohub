@@ -1,6 +1,4 @@
-<!-- What a sync folder does not synchronise: one list, whose lines may have a condition on the device; the lines
-     under `this:` are this device's own. Chosen from its files or written as patterns. Leaving out deletes nothing.
-     `adding`: of a folder being added, kept with it until it starts. -->
+<!-- Leaving files out deletes nothing. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import ChevronDown from '@lucide/svelte/icons/chevron-down';
@@ -33,12 +31,10 @@
 
   const setup = sync.setup;
   let view = $state<'files' | 'lines'>('files');
-  /** Under which condition files are chosen. */
   let selection = $state('');
   let lists = $state<ExcludeLists | null>(null);
   let tree = $state<ExcludeTree | null>(null);
   let open = $state<string[]>([]);
-  /** The text of the list, kept while the files are shown. */
   let draft = $state('');
   let mistakes = $state<string[]>([]);
   let saving = $state(false);
@@ -92,7 +88,6 @@
     }
   }
 
-  /** Writes the list; false when it is not done. */
   async function save(list: string[]): Promise<boolean> {
     if (!lists || saving) return false;
     saving = true;

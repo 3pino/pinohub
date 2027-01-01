@@ -1,4 +1,3 @@
-# push・PR のたびに、試験とビルドが通るかを確かめる（成果物は配らない）。リリースは release.yml（タグ v*）、コアは core.yml。
 name: CI
 
 on:
@@ -15,7 +14,6 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  # 文書・誤字と、画面の型検査・試験
   test:
     runs-on: ubuntu-26.04
     steps:
@@ -24,7 +22,6 @@ jobs:
       - run: npx --yes -p github:3pino/works#v0.29.9 check-typos
       - run: npx --yes -p github:3pino/works#v0.29.9 check-pins
       - run: npx --yes -p github:3pino/works#v0.29.9 release-version check
-      # The apps' tables (scripts/works-apps.mjs) and this app (icon, hue, keys) against 3pino/works apps.json
       - run: node scripts/works-apps.mjs --check
       - run: node --test scripts/prepare-cli.test.mjs scripts/works-apps.test.mjs
       - run: npx --yes -p github:3pino/works#v0.29.9 check-app pinohub
@@ -40,7 +37,7 @@ jobs:
       - run: npm test
         working-directory: app
 
-  # Android（実機向けの arm64。デバッグ署名）。Kotlin の試験も実行する（3pino/works の tauri-build）
+  # Kotlin の試験も、3pino/works の tauri-build が実行する
   android:
     runs-on: ubuntu-26.04
     steps:
@@ -56,8 +53,6 @@ jobs:
           project-path: app
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
           gradle-tests: :tauri-plugin-hub:testDebugUnitTest :tauri-plugin-apk-updater:testDebugUnitTest
-      # The extra screen's input on a real Android screen (scripts/android-screen): a pen and fingers made with uinput,
-      # and what a stand-in PC is told of them
       - name: Pen and fingers on the extra screen (Android emulator)
         run: |
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
@@ -74,7 +69,6 @@ jobs:
           path: ${{ runner.temp }}/android-screen
           if-no-files-found: ignore
 
-  # Pinohub Sync（デバイスのエンジンと、サーバーと共通の型）。詳しくは development/sync.md
   sync:
     strategy:
       fail-fast: false
@@ -205,7 +199,7 @@ jobs:
           pwsh -NoProfile -File .\test-preinstall.ps1
           if ($LASTEXITCODE -ne 0) { throw 'preinstall harness failed' }
 
-  # デスクトップ版がビルドできるか（署名つきの配布物は release.yml。署名の鍵が要らないよう、バンドルは作らない）
+  # 署名の鍵が要らないよう、バンドルは作らない
   desktop:
     strategy:
       fail-fast: false
@@ -231,13 +225,12 @@ jobs:
           # GStreamer: 拡張画面の取り込み（src/display/linux）
           linux-packages: libayatana-appindicator3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
           rust-components: clippy
-      # 他のアプリのインストール・更新（src-tauri/src/apps）の試験。GitHub に触れるものは --ignored なので走らない
+      # GitHub に触れる試験は ignored なので走らない
       - run: cargo test --locked
         working-directory: app/src-tauri
       - run: cargo clippy --all-targets --locked -- -D warnings
         working-directory: app/src-tauri
         if: runner.os == 'Linux'
-      # Pinohub Clip's watch of the clipboard, on an X server and a KWin without a screen (Windows: in cargo test)
       - name: Clipboard on X11 and Wayland (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -245,9 +238,7 @@ jobs:
           sudo apt-get install -y kwin-wayland wl-clipboard xvfb xauth xclip dbus
           scripts/test-clipboard.sh
         timeout-minutes: 10
-      # The extra screen on KDE, with the app just built: windows on the virtual monitor, checked by the frames of the
-      # video (scripts/kde-display). KWin screencasts only with OpenGL: vgem gives it a GPU to draw with, and Mesa
-      # draws on the CPU.
+      # KWin screencasts only with OpenGL: vgem gives it a GPU to draw with, and Mesa draws on the CPU.
       - name: Extra screen in a KWin without a screen (Linux)
         if: runner.os == 'Linux'
         run: |
@@ -275,7 +266,7 @@ jobs:
           path: |
             ${{ runner.temp }}/kde-display/*.png
             ${{ runner.temp }}/kde-display/*.log
-      # The privileged part, with the real core. The runner is an administrator without the UAC question.
+      # The runner is an administrator without the UAC question.
       - name: tun with and without the privilege (Linux)
         if: runner.os == 'Linux'
         run: scripts/test-tun-privilege.sh

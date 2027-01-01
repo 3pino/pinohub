@@ -1,5 +1,3 @@
-//! A clip's content for the screen (development/push.md): the text of a clip the history came without, and an
-//! address which reads an image (all of it, by its `<img>`) or a video and a PDF (a part at a time).
 //! The viewers read with `<img>`, `fetch` and `<video>`, and must be able to stop a download: Tauri's own protocols answer
 //! with the whole body, and WebKitGTK plays no video from them. So it is HTTP on 127.0.0.1, on a PC and on Android
 //! alike.
@@ -30,18 +28,15 @@ use tokio::sync::OnceCell;
 
 /// The app's own screen: Linux; Windows and Android.
 const ORIGINS: [&str; 2] = ["tauri://localhost", "http://tauri.localhost"];
-/// The screen of `tauri dev`.
 const DEV_ORIGIN: &str = "http://localhost:5193";
-/// For asking whether the server reads parts (as the other small requests).
 const SHORT: Duration = Duration::from_secs(30);
 
 type Body = UnsyncBoxBody<Bytes, io::Error>;
 
-/// The server's address and the client which reaches it now.
 type Upstream =
     Arc<dyn Fn() -> BoxFuture<'static, Result<(String, reqwest::Client), String>> + Send + Sync>;
 
-/// An address on this device which reads the content of the clip `id`; None when the server cannot give a part of it.
+/// None: the server cannot give a part of the clip.
 #[tauri::command]
 pub async fn clip_media<R: Runtime>(
     app: AppHandle<R>,
@@ -50,14 +45,13 @@ pub async fn clip_media<R: Runtime>(
     media(&app).open(&id).await
 }
 
-/// An address on this device which reads the content of the image clip `id`. An `<img>` reads all of it, so every
-/// server will do, and nothing is asked of it here.
+/// For an image: an `<img>` reads all of it, so every server will do, and nothing is asked of it here.
 #[tauri::command]
 pub async fn clip_image<R: Runtime>(app: AppHandle<R>, id: String) -> Result<String, String> {
     media(&app).address(&id).await
 }
 
-/// The content of a text clip (the history comes without the text of a large one).
+/// The history comes without the text of a large clip.
 #[tauri::command]
 pub async fn clip_text<R: Runtime>(app: AppHandle<R>, id: String) -> Result<String, String> {
     media(&app).text(&id).await
@@ -80,7 +74,7 @@ fn upstream<R: Runtime>(app: AppHandle<R>) -> Upstream {
     })
 }
 
-/// Android: the server and the proxy to it are the core's to say (as for the diagnostic log).
+/// The server and the proxy to it are the core's to say.
 #[cfg(target_os = "android")]
 fn upstream<R: Runtime>(app: AppHandle<R>) -> Upstream {
     type Cached = Option<(Option<String>, reqwest::Client)>;
@@ -140,7 +134,6 @@ impl Media {
         }))
     }
 
-    /// The request to the server for the content of the clip `id`.
     async fn data(&self, id: &str) -> Result<reqwest::RequestBuilder, String> {
         check(id)?;
         let (server, client) = (self.0.upstream)().await?;
@@ -178,7 +171,7 @@ impl Media {
         }
     }
 
-    /// The address of the clip `id`: the same one each time.
+    /// The same address for the same clip.
     async fn address(&self, id: &str) -> Result<String, String> {
         check(id)?;
         let port = *self
@@ -299,8 +292,7 @@ async fn answer(media: &Media, host: &str, request: Request<Incoming>) -> Respon
     response
 }
 
-/// The content of the clip of the address `path`, passed on as it comes: when the screen stops reading, the download
-/// from the server stops too.
+/// Passed on as it comes: when the screen stops reading, the download from the server stops too.
 async fn read(media: &Media, path: &str, range: Option<&HeaderValue>) -> Response<Body> {
     let id = lock(&media.0.clips)
         .get(path.trim_start_matches('/'))
@@ -356,7 +348,7 @@ mod tests {
 
     const CONTENT: &[u8] = b"0123456789";
 
-    /// A server with one clip; `ranges`: whether it reads parts.
+    /// `ranges`: whether it reads parts.
     async fn server(ranges: Arc<AtomicBool>) -> String {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
@@ -415,7 +407,6 @@ mod tests {
     async fn reads_a_part_of_one_clip() {
         let media = relay(Arc::new(AtomicBool::new(true))).await;
         let url = media.open("01ABC").await.unwrap().unwrap();
-        // The same clip keeps its address
         assert_eq!(media.open("01ABC").await.unwrap(), Some(url.clone()));
         let res = reqwest::Client::new()
             .get(&url)
@@ -433,7 +424,6 @@ mod tests {
             "http://tauri.localhost"
         );
         assert_eq!(res.bytes().await.unwrap().as_ref(), b"234");
-        // Without Range, all of it
         let res = reqwest::get(&url).await.unwrap();
         assert_eq!(res.status(), 200);
         assert_eq!(res.bytes().await.unwrap().as_ref(), CONTENT);
@@ -443,7 +433,6 @@ mod tests {
     async fn does_not_send_a_whole_file_for_a_part() {
         let ranges = Arc::new(AtomicBool::new(false));
         let media = relay(ranges.clone()).await;
-        // A server which does not read parts: no address
         assert_eq!(media.open("01ABC").await.unwrap(), None);
         // One which stops reading them after an address was given
         ranges.store(true, Ordering::Relaxed);
@@ -474,7 +463,6 @@ mod tests {
         ] {
             assert_eq!(request.send().await.unwrap().status(), expected);
         }
-        // Not an ID, or a clip the server does not have
         for id in ["", "../me", "a/b", "a?b", "02XYZ"] {
             assert!(media.open(id).await.is_err(), "{id}");
             assert!(media.text(id).await.is_err(), "{id}");
@@ -486,11 +474,10 @@ mod tests {
 
     #[tokio::test]
     async fn reads_an_image_from_any_server() {
-        // One which does not read parts
         let media = relay(Arc::new(AtomicBool::new(false))).await;
         let url = media.address("01ABC").await.unwrap();
         assert_eq!(media.address("01ABC").await.unwrap(), url);
-        // As an `<img>` asks: without Range and without Origin
+        // As an `<img>` asks
         let res = reqwest::get(&url).await.unwrap();
         assert_eq!(res.status(), 200);
         assert_eq!(res.bytes().await.unwrap().as_ref(), CONTENT);
@@ -498,7 +485,6 @@ mod tests {
 
     #[tokio::test]
     async fn reads_the_text_of_a_clip() {
-        // With and without a server which reads parts
         for ranges in [false, true] {
             let media = relay(Arc::new(AtomicBool::new(ranges))).await;
             assert_eq!(media.text("01ABC").await.unwrap(), "0123456789");

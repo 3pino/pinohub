@@ -1,5 +1,3 @@
-//! What the server and the devices say about folders, files, conflicts and versions.
-//!
 //! Each enum which a response holds has `Unknown`, for a value of a later version: the response is
 //! still read, and what is not understood is left alone.
 
@@ -26,11 +24,9 @@ impl From<String> for EntryKind {
     }
 }
 
-/// Where a change came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum Via {
-    /// The sync API, from a device.
     Device,
     /// A write to the share (SMB, or another app of the server).
     Share,
@@ -61,7 +57,6 @@ pub struct Author {
     pub via: Via,
 }
 
-/// The content of a file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Content {
@@ -109,7 +104,6 @@ pub struct Cursor {
     pub nonce: String,
 }
 
-/// What happens when two sides changed one file.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum ConflictPolicy {
@@ -149,13 +143,10 @@ pub struct FolderSettings {
     pub ignore: Option<Vec<String>>,
 }
 
-/// Why the server could not do what was asked for one path.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum Failure {
-    /// Not enough space on the server.
     NoSpace,
-    /// The server is not permitted to write there.
     Permission,
     /// Anything else, and a reason of a later version.
     Other,
@@ -171,11 +162,9 @@ impl From<String> for Failure {
     }
 }
 
-/// What a folder of the share holds, without it being registered.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareSummary {
-    /// Whether the folder is on the share.
     pub exists: bool,
     /// The files which would be synchronised (not those excluded by default, nor those with
     /// names which cannot be used), and their size.
@@ -186,7 +175,6 @@ pub struct ShareSummary {
     pub folder: Option<FolderInfo>,
 }
 
-/// The numbers of a large change which waits for a person.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct MassCounts {
@@ -224,9 +212,7 @@ pub struct FolderInfo {
     pub status: FolderState,
     pub files: u64,
     pub bytes: u64,
-    /// Open conflicts.
     pub conflicts: u64,
-    /// The devices which have the folder.
     #[serde(default)]
     pub devices: Vec<Device>,
     /// The server knows the conditions of an exclude list: only then is a list with conditions
@@ -239,13 +225,11 @@ pub struct FolderInfo {
     pub apps: Vec<String>,
 }
 
-/// How a device's folder stands to the server's.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum DeviceStatus {
     Latest,
     Syncing,
-    /// It does not have all of the server's changes.
     Behind,
     Paused,
     #[default]
@@ -264,14 +248,12 @@ impl From<String> for DeviceStatus {
     }
 }
 
-/// A device which has a sync folder.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Device {
     /// The pinohub id.
     pub id: String,
     pub name: String,
-    /// A phone or a tablet, for the screen's icon.
     #[serde(default)]
     pub mobile: bool,
     pub status: DeviceStatus,
@@ -285,19 +267,15 @@ pub struct Device {
     pub outdated: bool,
 }
 
-/// What one entry of the history is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", from = "String")]
 pub enum ChangeKind {
-    /// A device sent its changes.
     Sync,
     /// What was written to the share was read.
     Share,
-    /// A conflict was chosen.
     Resolve,
     /// An earlier version of a file was made current.
     Version,
-    /// One entry was taken back.
     Undo,
     /// The folder was put back to how it was right after an entry.
     Point,
@@ -336,7 +314,6 @@ impl From<String> for ChangeKind {
     }
 }
 
-/// The files of one entry of the history, by what happened to them.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangeCounts {
@@ -346,7 +323,6 @@ pub struct ChangeCounts {
     pub moved: u64,
 }
 
-/// One entry of a sync folder's history.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Change {
@@ -390,7 +366,6 @@ impl From<String> for FileAction {
     }
 }
 
-/// What one entry of the history did to one path.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ChangedFile {
@@ -409,7 +384,6 @@ pub struct ChangedFile {
     pub after: Option<Content>,
 }
 
-/// A file or folder of the share, for choosing where a sync folder is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ShareEntry {
@@ -429,12 +403,10 @@ pub struct Conflict {
     pub content: Content,
     pub author: Author,
     pub at_ms: i64,
-    /// The current state of the path, to choose against.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub current: Option<Entry>,
 }
 
-/// One state a path had.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Version {

@@ -24,9 +24,8 @@ import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
- * The notices of missing permissions (development/permissions.md): one per app, for Pinohub's own settings and for
- * the catalog's apps that say what they need (tauri-kit's PermissionProvider). A setting is told once while it is
- * missing, nothing is told while the app is in front, and the notice goes when nothing is missing.
+ * One notice per app (development/permissions.md). A setting is told once while it is missing, nothing is told while
+ * the app is in front, and the notice goes when nothing is missing.
  */
 object PermissionNotices {
     private const val TAG = "PermissionNotices"
@@ -46,7 +45,6 @@ object PermissionNotices {
 
     enum class Action { NONE, POST, UPDATE, CANCEL }
 
-    /** What to do with an app's notice, and the settings told by it from now on. */
     data class Decision(val action: Action, val told: Set<String>)
 
     fun decide(missing: Set<String>, told: Set<String>, front: Boolean, showing: Boolean): Decision {
@@ -61,7 +59,7 @@ object PermissionNotices {
         }
     }
 
-    /** Looks at every app soon, on another thread; calls made while one waits are one. [done] runs after it. */
+    /** Calls made while one waits are one. [done] runs after it. */
     fun check(context: Context, done: () -> Unit = {}) {
         val ctx = context.applicationContext
         if (!waiting.compareAndSet(false, true)) {

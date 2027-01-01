@@ -5,7 +5,6 @@ use tauri_kit::app_paths::{self, AppPaths};
 
 const KEY: &str = "tskey-auth-SECRET";
 
-/// A PC in a temporary folder, removed with it.
 struct Pc {
     dir: PathBuf,
 }
@@ -31,7 +30,6 @@ impl Pc {
         AppPaths::from_root(self.roots().unified.unwrap()).unwrap()
     }
 
-    /// The start of pinohub.
     fn start(&self) -> Layout {
         migrate::run(self.roots())
     }
@@ -44,7 +42,6 @@ impl Pc {
         json_of(&self.old("config.json"))
     }
 
-    /// What a version from before the unified folder left.
     fn set_up_old(&self) {
         write(
             &self.old("config.json"),
@@ -73,7 +70,6 @@ impl Pc {
         }
     }
 
-    /// Every file under `dir`, with its content.
     fn files(dir: &Path) -> Vec<(PathBuf, Vec<u8>)> {
         let mut found = Vec::new();
         let mut folders = vec![dir.to_owned()];
@@ -117,7 +113,6 @@ fn settings_of(pc: &Pc) -> Value {
     json_of(&pc.app().settings_jsonc())
 }
 
-/// Replaces `from` with `to` in a file, as an editor does.
 fn edit(path: &Path, from: &str, to: &str) {
     let before = text(path);
     assert!(before.contains(from), "{from} is not in {before}");
@@ -145,20 +140,17 @@ fn a_new_install_starts_in_the_unified_folder_and_makes_no_old_one() {
     );
     assert!(!pc.old("config.json").exists());
 
-    // Setup: the server, then the flag
     store::set_onboarded_in(&layout, false).unwrap();
     store::set_server_url_in(&layout, "http://s:8100").unwrap();
     assert!(!store::onboarded_in(&layout));
     store::set_onboarded_in(&layout, true).unwrap();
     assert!(store::onboarded_in(&layout));
     assert!(!pc.old("config.json").exists());
-    // The next start changes nothing
     let before = Pc::files(&pc.dir);
     pc.start();
     assert_eq!(Pc::files(&pc.dir), before);
 }
 
-/// What a start does first (`data::move_into_app`): all but the settings goes into `app/`, and is read there
 #[test]
 fn the_moved_data_is_read_in_app() {
     let pc = Pc::new("into-app");
@@ -188,7 +180,6 @@ fn the_moved_data_is_read_in_app() {
 
 #[test]
 fn what_an_install_left_is_shown_once_after_the_restart() {
-    // In the unified folder, and in the old one when the move failed
     for failed_move in [false, true] {
         let pc = Pc::new(if failed_move { "left-old" } else { "left" });
         if failed_move {
@@ -205,7 +196,6 @@ fn what_an_install_left_is_shown_once_after_the_restart() {
         assert_eq!(store::take_install_notices_in(&layout), None);
         let left = json!({ "kakiume": "restartFcitx5" });
         store::set_install_notices_in(&layout, left.clone()).unwrap();
-        // The results, a later one of an app in place of its earlier one
         assert!(store::take_install_results_in(&layout).is_empty());
         let first = vec![
             json!({ "id": "fixplor", "ok": false }),
@@ -214,7 +204,6 @@ fn what_an_install_left_is_shown_once_after_the_restart() {
         store::add_install_results_in(&layout, first).unwrap();
         let later = vec![json!({ "id": "fixplor", "ok": true })];
         store::add_install_results_in(&layout, later).unwrap();
-        // The new start
         let layout = pc.start();
         assert_eq!(store::take_install_notices_in(&layout), Some(left));
         assert_eq!(store::take_install_notices_in(&layout), None);
@@ -242,7 +231,6 @@ fn the_old_data_is_split_into_the_unified_folder() {
     let settings = settings_of(&pc);
     assert_eq!(settings["server_url"], "http://s:8100");
     assert_eq!(settings["beta"], true);
-    // A version before the flag: a set server is a finished setup
     assert_eq!(settings["onboarded"], true);
     assert_eq!(
         settings["tunnel"],
@@ -274,10 +262,8 @@ fn the_old_data_is_split_into_the_unified_folder() {
         "a netmap"
     );
     assert!(!state.join("tailscaled.log1.txt").exists());
-    // The core's config and logs are made again
     assert!(!app.secrets_dir().join("core.json").exists());
 
-    // The auth key is among the secrets and nowhere else
     for (path, body) in Pc::files(app.root()) {
         let has_key = body.windows(KEY.len()).any(|w| w == KEY.as_bytes());
         assert_eq!(
@@ -298,7 +284,6 @@ fn the_old_data_is_split_into_the_unified_folder() {
         }
     }
 
-    // A second start changes nothing
     let before = Pc::files(&pc.dir);
     pc.start();
     assert_eq!(Pc::files(&pc.dir), before);
@@ -308,7 +293,6 @@ fn the_old_data_is_split_into_the_unified_folder() {
 fn a_move_that_stops_leaves_the_old_folders_in_use_and_is_tried_again() {
     let pc = Pc::new("stopped");
     pc.set_up_old();
-    // A folder where a file is to be placed
     let in_the_way = pc.app().device_json();
     std::fs::create_dir_all(&in_the_way).unwrap();
 
@@ -319,7 +303,6 @@ fn a_move_that_stops_leaves_the_old_folders_in_use_and_is_tried_again() {
         "no file is made instead"
     );
     assert!(!pc.app().secrets_dir().join("tunnel-auth.json").exists());
-    // As before: the same values, read and written in the old file, other keys kept
     assert_eq!(store::server_url_in(&layout), "http://s:8100");
     assert_eq!(
         store::device_id_in(&layout, || "new".into()).unwrap(),
@@ -376,13 +359,11 @@ fn what_the_user_writes_in_the_file_stays_and_a_broken_one_is_left_alone() {
     store::set_beta_in(&layout, true).unwrap();
     assert!(text(&file).contains("// mine"));
 
-    // An address the other apps could not read: the last one stays in use
     edit(&file, "http://other:8100/", "typo:8100");
     assert!(store::settings_changed_in(&layout).is_some());
     assert_eq!(store::server_url_in(&layout), "http://other:8100");
     edit(&file, "typo:8100", "http://other:8100");
 
-    // A value a key cannot have: the last one stays in use, the rest applies
     edit(&file, "https://hs.example", "hs.example");
     edit(&file, "\"my-pc\"", "\"renamed\"");
     assert!(store::settings_changed_in(&layout).is_some());
@@ -393,7 +374,6 @@ fn what_the_user_writes_in_the_file_stays_and_a_broken_one_is_left_alone() {
     edit(&file, "\"hs.example\"", "\"https://hs.example\"");
     assert_eq!(store::settings_changed_in(&layout), None);
 
-    // A file that cannot be read: the values last read, and it is not written over
     let broken = "{ \"server_url\": ";
     std::fs::write(&file, broken).unwrap();
     assert!(store::settings_changed_in(&layout).is_some());
@@ -418,7 +398,6 @@ fn what_the_user_writes_in_the_file_stays_and_a_broken_one_is_left_alone() {
         "http://s:8100",
         "the old file stays as it was"
     );
-    // The next start too
     let layout = pc.start();
     assert_eq!(store::server_url_in(&layout), "http://other:8100");
     assert_eq!(text(&file), broken);
@@ -440,12 +419,10 @@ fn saving_the_tunnel_keeps_the_key_out_of_the_settings_and_the_old_file() {
         store::section_in(&layout, "tunnel").unwrap()["authKey"],
         "tskey-new"
     );
-    // The old file stays as it was
     assert_eq!(pc.old_config()["tunnel"]["authKey"], KEY);
     save("");
     assert!(!pc.app().secrets_dir().join("tunnel-auth.json").exists());
     assert_eq!(store::section_in(&layout, "tunnel").unwrap()["authKey"], "");
-    // And it does not come back at the next start
     let layout = pc.start();
     assert_eq!(store::section_in(&layout, "tunnel").unwrap()["authKey"], "");
 }
@@ -460,7 +437,7 @@ fn only_the_login_of_an_older_version_is_taken_over() {
         .secrets_dir()
         .join("tailscale-state/tailscaled.state");
     write(&state, "node-1, as the new version left it");
-    // The older version again: what it saves in the settings stays there
+    // The older version runs again
     let mut old = pc.old_config();
     old["server_url"] = json!("http://changed:8100");
     write(&pc.old("config.json"), &old.to_string());
@@ -473,7 +450,7 @@ fn only_the_login_of_an_older_version_is_taken_over() {
     assert_eq!(text(&state), "node-2");
 }
 
-/// config.json as v0.3.15 wrote it (the keys in order, no notice, `tun` among the tunnel's choices) and its folder.
+/// config.json as v0.3.15 wrote it.
 fn set_up_v0_3_15(pc: &Pc) {
     let config = r#"{
   "autostart": true,
@@ -539,7 +516,6 @@ fn the_data_of_v0_3_15_moves() {
     assert!(!state.join("tailscaled.log2.txt").exists());
 }
 
-/// Placing stops in the middle: the old folders stay in use, and the next start places what is there by then.
 #[cfg(target_os = "linux")]
 #[test]
 fn a_move_that_stops_while_the_files_are_placed_is_made_again() {
@@ -558,14 +534,12 @@ fn a_move_that_stops_while_the_files_are_placed_is_made_again() {
 
     let layout = pc.start();
     assert!(layout.unified().is_none(), "{}", layout.describe());
-    // Some are placed already; the settings, placed last, are not
     assert!(app.secrets_dir().join("tunnel-auth.json").exists());
     assert!(state.join("profile-data/abc/netmap-cache").exists());
     assert!(!state.join("tailscaled.state").exists());
     assert!(!app.settings_jsonc().exists());
     assert!(!app.local_dir().join("migration-state.json").exists());
     assert_eq!(store::server_url_in(&layout), "http://s:8100");
-    // Meanwhile, in the old folders
     write(
         &pc.old("tunnel/tailscale/tailscaled.state"),
         "node-1, later",
@@ -576,7 +550,6 @@ fn a_move_that_stops_while_the_files_are_placed_is_made_again() {
     std::fs::remove_file(&in_the_way).unwrap();
     let layout = pc.start();
     assert!(layout.unified().is_some(), "{}", layout.describe());
-    // What was placed before the stop is replaced with what the old folders hold now
     assert_eq!(
         store::section_in(&layout, "tunnel").unwrap()["authKey"],
         "tskey-later"
@@ -651,7 +624,6 @@ fn the_files_that_are_made_again_go_to_their_new_folders() {
         layout.display_last_error(),
         root.join("logs/display-last-error.txt")
     );
-    // In the old folders, as before
     let old = Layout::in_old(pc.roots(), "test");
     assert_eq!(old.downloads_dir(), pc.dir.join("cache/downloads"));
     assert_eq!(
@@ -666,9 +638,8 @@ fn the_diagnostic_log_has_a_folder_with_the_old_folders_in_use_too() {
     let layout = pc.start();
     let unified = pc.app().logs_dir();
     assert_eq!(layout.diag_logs_dir(), unified);
-    // The move did not work, the unified folder can still be written
     assert_eq!(Layout::in_old(pc.roots(), "test").diag_logs_dir(), unified);
-    // It cannot: a file is where the folder should be
+    // A file where the folder should be: it cannot be written
     let mut roots = pc.roots();
     write(&pc.dir.join("blocked"), "a file");
     roots.unified = Some(pc.dir.join("blocked"));
@@ -683,7 +654,6 @@ fn the_window_s_place_is_taken_over_once() {
     let pc = Pc::new("window");
     let new = pc.app().window_state_json();
     let old = pc.dir.join("identifier/.window-state.json");
-    // Neither: the new one
     assert_eq!(
         take_window_state(&new, &old).unwrap(),
         new.to_str().unwrap()

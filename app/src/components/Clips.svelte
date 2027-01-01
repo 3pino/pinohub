@@ -30,25 +30,18 @@
   let clips = $state<Clip[]>([]);
   let users = $state<ClipUser[]>([]);
   let me = $state('');
-  /** What is being read: the list again (更新), or the older clips (もっと見る). */
   let loading = $state<'list' | 'older' | null>(null);
-  /** More older clips may be on the server. */
   let more = $state(false);
-  /** Friends the next clip goes to (my own devices always get it). None by default, and none again after each send. */
+  /** My own devices always get a clip. No friends by default, and none again after each send. */
   let to = $state<string[]>([]);
-  /** What is being sent: what another app shared (送る), or files (ファイル, or dropped on the window). */
   let sending = $state<'shared' | 'files' | null>(null);
-  /** The clip a button is working on. */
   let busy = $state<string | null>(null);
 
-  /** Image clips' addresses on this device, by clip ID. The webview reads each when its card comes near the screen,
-      whatever its size. */
+  /** The webview reads each image only when its card comes near the screen, whatever its size. */
   let pictures = $state<Record<string, string>>({});
-  /** Pictures which cannot be read or drawn: the name instead. */
   let noPicture = $state<Record<string, boolean>>({});
   const pictureTried = new Set<string>();
 
-  /** Takes the address of an image clip (nothing is read yet). */
   async function addressPicture(id: string) {
     pictureTried.add(id);
     try {
@@ -62,8 +55,8 @@
     for (const c of clips) if (c.kind === 'image' && !pictureTried.has(c.id)) untrack(() => void addressPicture(c.id));
   });
 
-  /** The texts the history came without (large ones), by clip ID; null: it cannot be read. Read apart from the
-      images, so that a text does not wait for them. */
+  /** The history comes without large texts. null: it cannot be read. Read apart from the images, so that a text does
+      not wait for them. */
   let texts = $state<Record<string, string | null>>({});
   const textTried = new Set<string>();
   let readingTexts = false;
@@ -92,7 +85,7 @@
     if (clips.some(textless)) untrack(() => void loadTexts());
   });
 
-  /** Videos and PDFs are read a part at a time: the address of each, by clip ID. A clip with none shows its name. */
+  /** Videos and PDFs are read a part at a time. A clip without an address shows its name. */
   let media = $state<Record<string, string>>({});
   const mediaTried = new Set<string>();
   let openingMedia = false;
@@ -123,7 +116,6 @@
     if (clips.some((c) => previewKind(c))) untrack(() => void loadMedia());
   });
 
-  /** The clip shown large. */
   let viewing = $state<{ clip: Clip; item: LightboxItem } | null>(null);
   const viewers = { image: ImageViewer, pdf: PdfViewer, video: VideoViewer };
 
@@ -133,11 +125,9 @@
     if (src) viewing = { clip, item: { src, alt: clip.name || '画像', downloadUrl: src, kind: kind ?? 'image' } };
   }
 
-  // Back (Android's, and Alt+Left) closes it
   $effect(() => (viewing ? ui.pushLayer(() => (viewing = null)) : undefined));
 
   const connected = $derived(hub.server?.state === 'connected');
-  /** A PC: files are being dragged over the window. */
   let dragging = $state(false);
 
   async function load() {
@@ -185,7 +175,6 @@
     }
   }
 
-  // Read when the server comes up, and again when pinohub comes to the front (a clip may have arrived).
   $effect(() => {
     // Only `connected` is followed: load() reads and writes its own state
     if (connected) untrack(() => void load());
@@ -199,7 +188,6 @@
     return () => document.removeEventListener('visibilitychange', onVisible);
   });
 
-  // A PC: pinohub says when a clip came or went (src-tauri/src/server), and files dropped on the window are sent.
   onMount(() => {
     if (isAndroid) return;
     let stopped = false;
@@ -296,7 +284,6 @@
     }
   }
 
-  /** A PC copies a text and an image (as an image); Android copies any clip (an image and a file as a file). */
   const canCopy = (clip: Clip) => clip.kind === 'text' || clip.kind === 'image' || isAndroid;
 
   const copy = (clip: Clip) =>
@@ -314,7 +301,6 @@
   const save = (clip: Clip) =>
     run(clip, async () => {
       const path = await native.clipSave(clip.id);
-      // A PC: the saved file, shown in the file manager
       if (!isAndroid) ui.toast(`保存しました: ${path}`, 'info', { label: '開く', run: () => void reveal(path) });
       else return `保存しました: ${path}`;
     });

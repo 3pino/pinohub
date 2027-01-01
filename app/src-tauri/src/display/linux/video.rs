@@ -1,6 +1,3 @@
-//! The picture of the virtual monitor, as H.264: GStreamer in this process takes KWin's PipeWire node and encodes
-//! it on the GPU (VA-API, NVIDIA), or on the CPU where the GPU cannot.
-//!
 //! - The picture goes from KWin to the encoder in the GPU's memory (VA), and a picture that did not change is not
 //!   given at all: a still screen costs nothing.
 //! - The pipeline has no clock. With one, `pipewiresrc` holds every picture back by the time of the first one, and a
@@ -20,12 +17,10 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
 use tokio::sync::mpsc;
 
-/// How long the first picture may take.
 const FIRST_PICTURE: Duration = Duration::from_secs(10);
 /// How long the try of an encoder may take.
 const TRY: Duration = Duration::from_secs(5);
 
-/// What the picture is converted by when a GPU's VA encoder takes it.
 const VA: &str = "vapostproc ! video/x-raw(memory:VAMemory),format=NV12,colorimetry=bt709";
 
 /// An H.264 encoder, in the order that is tried.
@@ -120,8 +115,7 @@ impl Encoder {
     }
 }
 
-/// Gives the encoder of the pipeline (`name=encoder`) its settings. Which of them there are differs with the version
-/// of GStreamer.
+/// Which of the settings there are differs with the version of GStreamer.
 fn set_up(pipeline: &gst::Element, settings: &[(&str, String)]) {
     let Some(encoder) = pipeline
         .downcast_ref::<gst::Bin>()
@@ -151,7 +145,7 @@ pub fn init() -> Result<(), String> {
     gst::init().map_err(|e| format!("GStreamer を使えません（{e}）"))
 }
 
-/// Whether GStreamer has the element (its package is there, and for a GPU's, its driver).
+/// A GPU's element also needs its driver.
 pub fn has(element: &str) -> bool {
     gst::ElementFactory::find(element).is_some()
 }
@@ -161,7 +155,7 @@ pub fn has_plugin(name: &str) -> bool {
     gst::Registry::get().find_plugin(name).is_some()
 }
 
-/// The first encoder that encodes a few pictures on this PC. Blocks.
+/// Blocks.
 pub fn pick() -> Option<Encoder> {
     ORDER.into_iter().find(|encoder| {
         has(encoder.element())
@@ -205,7 +199,6 @@ fn encodes(encoder: Encoder) -> Result<(), String> {
     result
 }
 
-/// What gives the encoder its pictures.
 struct Feed {
     source: gst_app::AppSrc,
     caps: Option<gst::Caps>,
@@ -230,8 +223,7 @@ impl Feed {
         }
     }
 
-    /// Gives the encoder the last picture, at this time. Does not wait: a picture the encoder has not taken yet is
-    /// dropped for this one.
+    /// Does not wait: a picture the encoder has not taken yet is dropped for this one.
     fn push(&mut self) -> Result<(), gst::FlowError> {
         let Some(last) = &self.last else {
             return Ok(());
@@ -257,14 +249,14 @@ pub struct Capture {
     pictures: mpsc::Receiver<Vec<u8>>,
     errors: mpsc::UnboundedReceiver<String>,
     feed: Arc<Mutex<Feed>>,
-    /// The pictures that KWin gave.
+    /// How many pictures KWin gave.
     taken: Arc<AtomicU64>,
     first: Option<Vec<u8>>,
     error: String,
 }
 
 impl Capture {
-    /// Takes the PipeWire node, and waits for the first picture of it.
+    /// Waits for the first picture.
     pub async fn start(
         encoder: Encoder,
         node: u32,
@@ -405,12 +397,11 @@ impl Capture {
         Ok(capture)
     }
 
-    /// The pictures that came with the start.
     pub fn first(&mut self) -> Vec<Vec<u8>> {
         self.first.take().into_iter().collect()
     }
 
-    /// The next picture; an error when the pipeline ended. Cancel safe.
+    /// An error: the pipeline ended. Cancel safe.
     pub async fn picture(&mut self) -> Result<Vec<u8>, ()> {
         tokio::select! {
             biased;
@@ -437,7 +428,6 @@ impl Capture {
         });
     }
 
-    /// What GStreamer said when it ended.
     pub fn error(&self) -> &str {
         &self.error
     }

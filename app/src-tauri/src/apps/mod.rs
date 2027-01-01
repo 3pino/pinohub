@@ -1,16 +1,7 @@
-//! Installing and updating the 3pino Works apps on a PC (Linux and Windows). The Android side is the
-//! Kotlin plugin (installer/, through Shizuku); the screen calls the same commands on both:
-//! `catalog`, `set_beta`, `install_app`, `install_status`, `open_catalog_app` (and `install_apps`
-//! for a batch on a PC, which installs Linux `.deb` packages in one `pkexec dpkg -i` call).
+//! The command names are those of the Kotlin plugin (installer/) on Android too.
 //!
-//! The steps of an install: the latest version (`release`) -> the file and its `.sig` from GitHub ->
-//! the signature against the key pinned in the catalog (`signature`) -> the OS's way to install
-//! (`linux`, `windows`) -> the app's own step, if it has one (`after_install`). A file with a wrong
-//! signature is never installed. Downloads run in parallel across apps; only the OS install step waits
-//! its turn so package managers and prompts do not collide.
-//!
-//! An app that is running quits and is opened again around it (`running`), after the user's confirmation
-//! when that interrupts work (`update_work`, `confirm`).
+//! A file with a wrong signature is never installed. Downloads run in parallel across apps; only the OS install step
+//! waits its turn, so that package managers and prompts do not collide.
 
 mod after_install;
 mod catalog;
@@ -50,7 +41,7 @@ pub struct Installed {
     pub version: String,
 }
 
-/// Why an install did not happen. `code` is one the screen has words for (lib/apps.ts `installErrorText`).
+/// `code` is one the screen has words for (lib/apps.ts `installErrorText`).
 pub struct Failure {
     pub code: &'static str,
     pub message: String,
@@ -107,7 +98,7 @@ pub struct CatalogReply {
     beta: bool,
 }
 
-/// The app's own entry: it updates here too, and what is installed is the version that is running.
+/// What is installed of it is the version that is running.
 const SELF_ID: &str = "pinohub";
 
 async fn describe(entry: &'static Entry, check_latest: bool, beta: bool) -> App {
@@ -177,7 +168,6 @@ fn newer_than(installed: &str, than: &str) -> Option<String> {
         .then_some(installed)
 }
 
-/// The apps, what is installed, and (when asked) the latest versions.
 #[tauri::command]
 pub async fn catalog(app: AppHandle, check_latest: bool) -> CatalogReply {
     let mut reply = list(check_latest).await;
@@ -209,7 +199,6 @@ pub fn set_beta(value: bool) -> Result<(), String> {
     store::set_beta(value)
 }
 
-/// Where an active install is: downloading/verifying, waiting for the install lock, or installing.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Phase {
@@ -225,7 +214,6 @@ pub struct InstallStatusReply {
     done: Vec<BatchItemResult>,
 }
 
-/// Active installs from the apps screen, keyed by app id.
 struct InstallJobs {
     states: Mutex<BTreeMap<String, Phase>>,
     /// How the apps of a batch ended, each until its next install.
@@ -240,7 +228,7 @@ impl InstallJobs {
         }
     }
 
-    /// Marks `id` as downloading. Returns `false` when `id` is already running.
+    /// False: `id` is already running.
     fn begin(&self, id: &str) -> bool {
         let mut states = self.states.lock().unwrap_or_else(|e| e.into_inner());
         if states.contains_key(id) {
@@ -254,7 +242,6 @@ impl InstallJobs {
         true
     }
 
-    /// Keeps how an app of a batch ended, for `install_status`.
     fn keep(&self, result: &BatchItemResult) {
         self.done
             .lock()
@@ -285,7 +272,6 @@ impl InstallJobs {
             .remove(id);
     }
 
-    /// Whether an install of an app other than those of `ids` is going.
     fn busy_besides(&self, ids: &[&str]) -> bool {
         self.states
             .lock()
@@ -333,7 +319,6 @@ impl Drop for DirGuard {
 }
 
 static JOBS: InstallJobs = InstallJobs::new();
-/// Fair FIFO lock around the OS install step (`dpkg`, NSIS, UAC/polkit prompts).
 static INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
 
 fn make_private_dir(dir: &Path) -> Result<(), String> {
@@ -378,7 +363,7 @@ fn hold_until_exit(guard: tokio::sync::MutexGuard<'static, ()>) {
     std::mem::forget(guard);
 }
 
-/// Takes the OS's install step, showing the apps as waiting while another install has it. Not for an async context.
+/// Shows the apps as waiting while another install has the lock. Not for an async context.
 fn install_lock(ids: &[&str]) -> tokio::sync::MutexGuard<'static, ()> {
     if let Ok(guard) = INSTALL_LOCK.try_lock() {
         return guard;
@@ -541,9 +526,8 @@ pub fn watch_own_restart(app: AppHandle) {
     });
 }
 
-/// Linux, for the screen's own update button once it installed Pinohub: restarting now would cut another app's work
-/// over its tailnet or an install that goes on, or what must not be lost could not be saved. Pinohub restarts by itself
-/// once it can. `confirmed`: the work the user agreed to interrupt.
+/// Linux: Pinohub restarts once that would cut no other app's work over its tailnet and no install, and what must not
+/// be lost can be saved. `confirmed`: the work the user agreed to interrupt.
 #[tauri::command]
 pub fn restart_when_clear(app: AppHandle, confirmed: Confirmed) {
     #[cfg(target_os = "linux")]
@@ -645,7 +629,7 @@ struct PreparedApp {
     job_guard: JobGuard<'static>,
 }
 
-/// Linux: the debs in one `pkexec dpkg -i`, then `running`. Whether Pinohub restarts.
+/// Returns whether Pinohub restarts.
 #[cfg(target_os = "linux")]
 fn install_prepared(
     pc: &Pc,
@@ -697,7 +681,7 @@ fn install_prepared(
     restarting
 }
 
-/// Windows: one app after another (`running`), Pinohub last. Whether Pinohub ends.
+/// Pinohub goes last. Returns whether it ends.
 #[cfg(windows)]
 fn install_prepared(
     pc: &Pc,
@@ -759,7 +743,7 @@ fn install_prepared(
     restarting
 }
 
-/// Deduplicates app ids preserving order and moves `self_id` to the end.
+/// `self_id` goes to the end.
 fn dedupe_targets(ids: Vec<String>, self_id: &str) -> Vec<String> {
     let mut out = Vec::new();
     let mut has_self = false;
@@ -841,8 +825,6 @@ async fn prepare_app(
 /// The event that tells a window that there are results for it to take (`take_install_results`).
 const RESULTS_EVENT: &str = "pinohub://install-results";
 
-/// Downloads and verifies all target apps in parallel, then installs them.
-/// On Linux, all `.deb` packages share one `pkexec dpkg -i` call (at most one auth prompt).
 async fn install(
     app: AppHandle,
     ids: Vec<String>,
@@ -919,8 +901,8 @@ async fn install(
     }
 }
 
-/// Installs or updates the apps. `confirmed`: the work the user agreed to interrupt (`update_work`); `confirm`: where
-/// to ask about work that begins later.
+/// `confirmed`: the work the user agreed to interrupt (`update_work`); `confirm`: where to ask about work that begins
+/// later.
 #[tauri::command]
 pub async fn install_apps(
     app: AppHandle,
@@ -949,7 +931,7 @@ pub async fn install_app(
     }
 }
 
-/// The work that updating the apps would interrupt, to be confirmed first; empty: nothing to ask.
+/// Empty: nothing to ask.
 #[tauri::command]
 pub async fn update_work(app: AppHandle, ids: Vec<String>) -> Vec<AppWork> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -960,7 +942,6 @@ pub async fn update_work(app: AppHandle, ids: Vec<String>) -> Vec<AppWork> {
     .unwrap_or_default()
 }
 
-/// The answer to a question of an install that is going.
 #[tauri::command]
 pub fn answer_update_confirm(request: u64, ok: bool) {
     confirm::answer(request, ok);
@@ -1006,7 +987,6 @@ pub fn take_install_notices() -> Value {
     store::take_install_notices().unwrap_or_else(|| json!({}))
 }
 
-/// Active installs and their phase (`downloading`, `waiting`, `installing`), and the apps of a batch that have ended.
 #[tauri::command]
 pub fn install_status() -> InstallStatusReply {
     InstallStatusReply {
@@ -1098,7 +1078,6 @@ mod tests {
         assert_eq!(jobs.snapshot().get("disnans"), Some(&Phase::Installing));
         assert_eq!(jobs.snapshot().get("fixplor"), Some(&Phase::Waiting));
 
-        // Pinohub's own update waits for what is not of its batch
         assert!(jobs.busy_besides(&["pinohub", "disnans"]));
         assert!(!jobs.busy_besides(&["pinohub", "disnans", "fixplor"]));
 
@@ -1149,8 +1128,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&base);
     }
 
-    /// The check before the install reads the file as it is then: a missing file or a signature that
-    /// does not match stops the install.
     #[test]
     fn the_check_before_the_install_refuses_what_it_cannot_verify() {
         let dir = std::env::temp_dir().join(format!("pinohub-verify-{}", std::process::id()));
@@ -1191,7 +1168,6 @@ mod tests {
         assert!(held_back(std::slice::from_ref(&ok)).is_none());
         let code = |results: &[BatchItemResult]| held_back(results).map(|f| f.code);
         assert_eq!(code(&[ok.clone(), failed.clone()]), Some("skipped"));
-        // Cancelled by the user: nothing to say
         assert_eq!(code(&[ok, cancelled.clone()]), Some("cancelled"));
         assert_eq!(code(&[cancelled, failed]), Some("skipped"));
     }

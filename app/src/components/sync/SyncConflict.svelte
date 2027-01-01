@@ -1,4 +1,3 @@
-<!-- One conflict: the two contents side by side, and which becomes the file. -->
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { onMount } from 'svelte';

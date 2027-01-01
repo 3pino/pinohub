@@ -1,5 +1,3 @@
-//! The host against the engine's own test server (in memory, over HTTP), in temporary folders.
-
 use std::fs;
 use std::io::{Read, Write};
 use std::net::TcpListener;
@@ -49,7 +47,6 @@ impl Server for Address {
     }
 }
 
-/// One PC: its data folder, its folders and its host.
 struct Pc {
     name: &'static str,
     dir: tempfile::TempDir,
@@ -92,7 +89,7 @@ impl Pc {
         pc
     }
 
-    /// Starts Pinohub's sync, again after [`Pc::end`].
+    /// Also used again after [`Pc::end`].
     fn start(&mut self) {
         fs::create_dir_all(self.dir.path().join("home")).unwrap();
         let held = self.held.clone();
@@ -136,7 +133,7 @@ impl Pc {
         }));
     }
 
-    /// It is a phone from now on. Returns what changes what its Android says of the apps.
+    /// Returns what changes what its Android says of the apps.
     fn as_phone(&mut self, ready: &[&'static str], outdated: &[&'static str]) -> PhoneSays {
         let says = Arc::new(Mutex::new((ready.to_vec(), outdated.to_vec())));
         self.end();
@@ -145,7 +142,6 @@ impl Pc {
         says
     }
 
-    /// The apps' common folder of this PC.
     fn works(&self) -> PathBuf {
         self.dir.path().join("home").join(".3pino-works")
     }
@@ -173,7 +169,6 @@ impl Pc {
         self.host.as_ref().unwrap()
     }
 
-    /// A folder of this PC, made.
     fn root(&self, name: &str) -> PathBuf {
         let root = self.dir.path().join("home").join(name);
         fs::create_dir_all(&root).unwrap();
@@ -217,7 +212,6 @@ fn text(path: &Path) -> &str {
     path.to_str().unwrap()
 }
 
-/// The files of an entry, a page after another.
 fn all_files(pc: &Pc, id: &str, change: &str) -> Vec<ChangedFile> {
     let mut files = Vec::new();
     let mut after = None;
@@ -231,7 +225,6 @@ fn all_files(pc: &Pc, id: &str, change: &str) -> Vec<ChangedFile> {
     }
 }
 
-/// What the screen of one file of a change shows.
 fn compared(pc: &Pc, id: &str, file: &ChangedFile) -> Compare {
     let side = |content: &Option<Content>| {
         content.as_ref().map(|c| SideRef {
@@ -292,7 +285,6 @@ fn eventually(what: &str, done: impl Fn() -> bool) {
 fn a_folder_is_added_synchronised_and_left() {
     let server = HttpMemoryServer::start();
     let pc = Pc::new("NucBox", &server.url());
-    // Nothing runs and nothing is asked while there is no folder
     assert!(pc.host().view().folders.is_empty());
     assert_eq!(pc.host().server().state, "ok");
 
@@ -303,7 +295,6 @@ fn a_folder_is_added_synchronised_and_left() {
     assert!(!check.exists);
     assert_eq!((check.local_files, check.local_bytes), (1, 3));
     assert_eq!(check.tools, ["Syncthing"]);
-    // Looking changes nothing, here or on the server
     assert!(server.remote("observer").folders().unwrap().is_empty());
     assert!(!root.join(".pino-sync").exists());
 
@@ -314,7 +305,6 @@ fn a_folder_is_added_synchronised_and_left() {
     assert!(view.last_synced_ms.is_some());
     assert_eq!(on_server(&server, &id), [("a.md".into(), "one".into())]);
 
-    // The same folder, or one around it, is not added again
     assert_eq!(
         pc.host().check(text(&root), "other").unwrap_err(),
         "他の同期フォルダと重なっています"
@@ -356,7 +346,6 @@ fn the_commands_are_answered_like_the_screen() {
         (&check["exists"], &check["localFiles"]),
         (&json!(false), &json!(1))
     );
-    // The lines go to the list of all devices and to this device's own
     assert_eq!(check["here"], json!(["big/"]));
     assert!(strings(&check["all"]).contains(&"*.bak".into()));
     let added = ask(Request::Add {
@@ -491,7 +480,6 @@ fn the_commands_are_answered_like_the_screen() {
         }),
         "no such folder"
     );
-    // What the screen says of this is said in English
     assert_eq!(
         refused(Request::Add {
             root: text(&root).into(),
@@ -504,7 +492,6 @@ fn the_commands_are_answered_like_the_screen() {
         "already added"
     );
 
-    // Over the endpoint, as the CLI asks
     #[cfg(unix)]
     let endpoint = Endpoint::from_path(pc.dir.path().join("ipc").join("sync.sock"));
     #[cfg(windows)]
@@ -519,7 +506,6 @@ fn the_commands_are_answered_like_the_screen() {
             .unwrap()
     });
     assert_eq!(answered, Response::Ok(Value::Null));
-    // Gone once it is answered
     assert!(pc.host().view().folders.is_empty());
 }
 
@@ -584,7 +570,6 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     assert!(!current.who.this_device);
     assert_eq!(current.text.as_deref(), Some("one\nNucBox\n"));
 
-    // A choice made against what is not current any more is refused
     assert!(second
         .host()
         .resolve(&id, &listed[0].id, Choice::Conflict, None)
@@ -596,7 +581,6 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
     second.until("resolved", |f| f.conflicts == 0);
     eventually("chosen", || holds(&b.join("a.md"), "one\nMINI-S\n"));
 
-    // The history has the choice, with what the file was before and after it
     let history = second.host().changes(&id, None).unwrap();
     assert_eq!(history.next, None);
     let newest = &history.changes[0];
@@ -613,7 +597,6 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
         }
     );
 
-    // An earlier version comes back
     let page = second.host().versions(&id, "a.md", None).unwrap();
     assert_eq!(page.next, None);
     let versions = page.versions;
@@ -626,7 +609,6 @@ fn a_second_pc_joins_and_a_conflict_is_chosen() {
         .unwrap();
     eventually("restored", || holds(&b.join("a.md"), "one\ntwo\n"));
 
-    // The setting is the folder's, for both PCs
     second
         .host()
         .set_policy(&id, ConflictPolicy::Latest)
@@ -653,7 +635,6 @@ fn an_emptied_folder_waits_and_can_be_undone() {
     assert_eq!((confirm.source, confirm.deleted), ("this", 40));
     assert_eq!(view.attention(), 1);
     assert_eq!(on_server(&server, &id).len(), 40);
-    // What waits is listed by name
     let files = pc.host().affected(&id, &confirm.token).unwrap();
     assert_eq!(files.len(), 40);
     assert!(files.iter().all(|f| f.deleted));
@@ -677,7 +658,6 @@ fn an_emptied_folder_waits_and_can_be_undone() {
         .approve(&id, &view.confirm.unwrap().token)
         .unwrap();
     eventually("applied", || on_server(&server, &id).is_empty());
-    // The history has the deletions too, so that a deleted file can be brought back
     let history = pc.host().changes(&id, None).unwrap();
     assert_eq!(
         all_files(&pc, &id, &history.changes[0].id)
@@ -759,7 +739,6 @@ fn a_held_folder_says_so_and_goes_on_later() {
     assert_eq!(pc.folder().state, State::Waiting);
     assert_eq!(on_server(&server, &id).len(), 1);
 
-    // without the access nothing is compared or added
     pc.hold(Some(Hold::NoAccess));
     pc.host().sync_and_wait(Some(&id));
     assert_eq!(pc.folder().state, State::NoAccess);
@@ -784,7 +763,6 @@ fn a_card_which_is_taken_out_is_a_folder_which_is_not_found() {
     let id = pc.add(&root, "photos");
 
     out.store(true, Ordering::SeqCst);
-    // what cannot be seen now is not deleted
     fs::remove_file(root.join("a.jpg")).unwrap();
     pc.host().sync_and_wait(None);
     assert_eq!(pc.folder().state, State::LocalMissing);
@@ -823,7 +801,6 @@ fn pause_and_a_restart_keep_the_folder() {
     pc.start();
     eventually("sent at start", || on_server(&server, &id).len() == 3);
 
-    // Quiet before Pinohub ends, and on again when it did not
     pc.until("idle", |f| f.state == State::UpToDate);
     pc.host().quiesce(Duration::from_secs(5));
     fs::write(root.join("d.md"), "four").unwrap();
@@ -853,7 +830,6 @@ fn right_after_adding_differing_files_are_kept() {
     assert_eq!((check.different, check.different_paths.len()), (40, 40));
     assert!(second.host().add(text(&ours), "work", false, None).unwrap());
     second.until("added", |f| f.state == State::UpToDate && f.conflicts == 40);
-    // The shared content stays, and this device's is kept as conflicts
     let shared = on_server(&server, &id);
     assert!(shared.iter().all(|(_, content)| content == "shared"));
     assert!(holds(&ours.join("0.txt"), "shared"));
@@ -897,7 +873,6 @@ fn a_lost_list_of_folders_takes_the_folder_back() {
     pc.start();
     assert!(pc.host().view().folders.is_empty());
 
-    // Its state is made anew: what is missing here is received, not sent as deleted
     assert_eq!(pc.add(&root, "notes"), id);
     eventually("received", || root.join("a.md").exists());
     assert_eq!(on_server(&server, &id).len(), 1);
@@ -995,7 +970,6 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
     let check = pc.host().check(text(&root), "shared").unwrap();
     assert!(!check.exists);
 
-    // Another PC adds the same folder meanwhile
     let other = Pc::new("MINI-S", &server.url());
     let theirs = other.root("shared");
     fs::write(theirs.join("a.md"), "there").unwrap();
@@ -1014,12 +988,10 @@ fn files_which_were_not_shown_are_shown_before_a_folder_is_added() {
     assert_eq!(check.different_paths, ["a.md"]);
     assert_eq!((check.local_only, check.remote_only), (0, 0));
     assert_eq!(check.policy, Some(ConflictPolicy::Manual));
-    // The dialog is closed: what another PC registered stays
     pc.host().cancel_add();
     assert_eq!(server.remote("observer").folders().unwrap().len(), 1);
 }
 
-/// The paths of the folders which are registered on the server.
 fn registered(server: &Arc<dyn TestServer>) -> Vec<String> {
     let folders = server.remote("observer").folders().unwrap();
     folders.into_iter().map(|f| f.path).collect()
@@ -1040,7 +1012,6 @@ fn what_was_registered_and_not_added_is_taken_back() {
     assert!(!root.join(".pino-sync").join("folder.json").exists());
     fs::remove_file(&blocked).unwrap();
 
-    // Another name is added: the first one goes, and the folder is not held by it
     assert!(pc.host().add(text(&root), "second", true, None).unwrap());
     assert_eq!(registered(&server), ["second"]);
     pc.host().cancel_add();
@@ -1099,7 +1070,6 @@ fn an_undo_which_is_not_complete_is_said_until_it_is() {
     assert!(!pc.host().revert(&id, &confirm.unwrap().token).unwrap());
     assert_eq!(pc.folder().state, State::Reverting);
     assert!(!root.join("0.txt").exists());
-    // It is still said after a restart
     pc.end();
     pc.start();
     pc.until("after a restart", |f| f.state == State::Reverting);
@@ -1128,7 +1098,6 @@ fn lines(list: &[&str]) -> Vec<String> {
     list.iter().map(|l| (*l).to_owned()).collect()
 }
 
-/// The screen's list of a new folder, with these lines of this device's own.
 fn with_own(pc: &Pc, own: &[&str]) -> Vec<String> {
     let mut list = pc.host().excludes(None, None).unwrap().list;
     list.push("this:".into());
@@ -1136,7 +1105,6 @@ fn with_own(pc: &Pc, own: &[&str]) -> Vec<String> {
     list
 }
 
-/// What was chosen for a folder which is being added: these lines of this device's own.
 fn own(here: &[&str]) -> Chosen {
     Chosen {
         all: None,
@@ -1144,14 +1112,12 @@ fn own(here: &[&str]) -> Chosen {
     }
 }
 
-/// The folder's list as the server has it.
 fn shared_list(server: &Arc<dyn TestServer>, id: &str) -> Vec<String> {
     let folders = server.remote("observer").folders().unwrap();
     let folder = folders.into_iter().find(|f| f.id == id).unwrap();
     folder.settings.ignore.unwrap_or_default()
 }
 
-/// Another participant writes the folder's list.
 fn write_shared_list(server: &Arc<dyn TestServer>, id: &str, list: &[&str]) {
     let remote = server.remote("observer");
     let folders = remote.folders().unwrap();
@@ -1196,7 +1162,6 @@ fn what_this_device_leaves_out_by_itself_stays_on_it() {
             .set_device_names("NucBox".into(), Some(name.into()));
         kept_here(&pc, name);
     }
-    // another participant writes the folder's list, and takes everything out of it
     write_shared_list(&tested, &id, &[]);
     kept_here(&pc, "emptied");
 
@@ -1205,7 +1170,6 @@ fn what_this_device_leaves_out_by_itself_stays_on_it() {
     fs::write(root.join("video").join("v.mp4"), "v").unwrap();
     write_shared_list(&tested, &id, &["@kaz-win10: /video/"]);
     kept_here(&pc, "by name");
-    // again after a start, before the name is heard and after
     pc.end();
     pc.start();
     kept_here(&pc, "started");
@@ -1234,10 +1198,8 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     fs::write(root.join("video").join("a.mp4"), "v").unwrap();
     fs::write(root.join("a.md"), "a").unwrap();
 
-    // Chosen before the folder is added
     let defaults = pc.host().excludes(None, None).unwrap().list;
     let chosen = own(&["/video/"]);
-    // on the screen of the folder being added: one list, and back in its two parts
     let shown = pc.host().excludes(None, Some(chosen.clone())).unwrap().list;
     assert_eq!(shown, with_own(&pc, &["/video/"]));
     assert_eq!(pc.host().parted(&shown, &defaults).unwrap(), chosen);
@@ -1280,7 +1242,6 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
         ]
     );
 
-    // chosen under 「このデバイス」, a line goes among this device's own
     let turned = turn(&lists.list, "this", "a.md", false, false).unwrap();
     assert_eq!(turned, with_own(&pc, &["/video/", "/a.md"]));
     assert_eq!(
@@ -1295,7 +1256,6 @@ fn what_is_left_out_is_chosen_from_the_files_and_deletes_nothing() {
     next.push("/a.md".into());
     pc.host().set_excludes(&id, &next, &lists.list).unwrap();
     assert_eq!(pc.host().excludes(Some(&id), None).unwrap().list, next);
-    // a list which was changed meanwhile is not written over, and nothing of this device's changes with it
     let mut stale = lists.list.clone();
     stale.insert(0, "*.bak".into());
     assert!(pc.host().set_excludes(&id, &stale, &lists.list).is_err());
@@ -1369,7 +1329,6 @@ fn a_list_of_folders_which_cannot_be_read_is_not_written_over() {
         "同期の設定を読み込めません"
     );
 
-    // Readable again: the folders are there and go on
     fs::remove_dir(&list).unwrap();
     fs::rename(&kept, &list).unwrap();
     assert!(!pc.host().view().unreadable);
@@ -1436,7 +1395,6 @@ fn a_download_makes_its_folder_and_takes_the_chosen_side() {
     fs::write(a.join("b.md"), "only there").unwrap();
     let id = first.add(&a, "notes");
 
-    // The place offered may not be there yet
     let second = Pc::new("MINI-S", &server.url());
     let home = second.dir.path().join("home");
     let missing = home.join("Documents").join("notes");
@@ -1450,7 +1408,6 @@ fn a_download_makes_its_folder_and_takes_the_chosen_side() {
         ),
         (0, 2, 15)
     );
-    // but only a download makes it
     assert_eq!(
         second
             .host()
@@ -1462,7 +1419,6 @@ fn a_download_makes_its_folder_and_takes_the_chosen_side() {
     second.add(&missing, "notes");
     eventually("downloaded", || holds(&missing.join("a.md"), "there"));
 
-    // A third one has its own content of a file, which it chooses to send
     let third = Pc::new("dynabook", &server.url());
     let c = third.root("notes");
     fs::write(c.join("a.md"), "here").unwrap();
@@ -1538,7 +1494,6 @@ fn apps_of(pc: &Pc, settings: &str) -> PathBuf {
     file
 }
 
-/// The files 「アプリの設定」 has on the server.
 fn app_settings_on(server: &Arc<dyn TestServer>) -> Vec<(String, String)> {
     let client = Client::builder().no_proxy().build().unwrap();
     let remote = HttpRemote::app_settings(&server.url(), "observer", client);
@@ -1559,7 +1514,6 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     assert!(first.host().start_app_settings(None).unwrap());
     let folder = first.until("started", |f| f.state == State::UpToDate);
     assert!(folder.app_settings && folder.name == "アプリの設定");
-    // only the settings, and in no folder of the share
     assert!(server.remote("observer").folders().unwrap().is_empty());
     assert_eq!(
         app_settings_on(&server),
@@ -1583,12 +1537,10 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     eventually("the server's", || holds(&own, HERE));
     assert!(holds(&theirs, HERE));
 
-    // it has no way out, and its lists are fixed
     assert!(second.host().remove(&id).is_err());
     assert!(second.host().remove_all(&id).is_err());
     assert!(second.host().set_excludes(&id, &[], &[]).is_err());
 
-    // what was replaced is a version of the file, and can be put back
     let page = second.host().versions(&id, SETTINGS, None).unwrap();
     let versions = page.versions;
     let replaced = versions
@@ -1604,7 +1556,6 @@ fn a_second_device_takes_the_app_settings_and_can_put_its_own_back() {
     second.host().sync_now(None);
     eventually("put back", || holds(&own, THERE));
 
-    // one which is to keep its own puts them over the others'
     let third = Pc::made("Desk", &server.url(), true);
     let mine = "{\"version\":1,\"places\":[]}";
     apps_of(&third, mine);
@@ -1666,7 +1617,6 @@ fn a_phone_takes_the_settings_of_its_apps_and_names_one_to_be_updated() {
     let both = [(disnans, THERE), (SETTINGS, HERE)].map(|(p, c)| (p.to_owned(), c.to_owned()));
     assert_eq!(app_settings_on(&server), both);
 
-    // Widfull is updated: its settings go, and the PC's apps are not touched
     *says.lock().unwrap() = (vec!["fixplor", "widfull"], Vec::new());
     phone.host().sync_now(None);
     eventually("sent", || app_settings_on(&server).len() == 3);
@@ -1692,11 +1642,9 @@ fn app_settings_are_kept_apart_and_can_be_started_anew() {
     pc.until("back", |f| f.state == State::UpToDate && f.app_settings);
     assert_eq!(pc.host().view().folders.len(), 1);
 
-    // a folder of the share may have the same name
     let notes = pc.root("apps");
     assert!(!pc.host().check(text(&notes), "apps").unwrap().exists);
 
-    // another server: what was synchronised is not there, and 「開始」 is taken again
     let other = HttpMemoryServer::start();
     *lock(&pc.address.0) = other.url();
     pc.host().sync_now(None);

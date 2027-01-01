@@ -14,11 +14,6 @@ import java.util.Date
 import java.util.Locale
 import java.util.TimeZone
 
-/**
- * What the device says about its connection, for the report: settings that can stop traffic by
- * themselves (airplane mode, a global proxy, data saver, private DNS, a wrong clock), and every
- * network with its transport, capabilities, DNS servers and routes.
- */
 object NetState {
     private val TRANSPORTS = listOf(
         NetworkCapabilities.TRANSPORT_WIFI to "WIFI",
@@ -39,7 +34,7 @@ object NetState {
         NetworkCapabilities.NET_CAPABILITY_NOT_ROAMING to "NOT_ROAMING",
     )
 
-    /** The name of an app standby bucket (`UsageStatsManager.STANDBY_BUCKET_*`). */
+    /** `UsageStatsManager.STANDBY_BUCKET_*` */
     fun bucketName(bucket: Int): String = when (bucket) {
         5 -> "exempted"
         10 -> "active"
@@ -51,7 +46,7 @@ object NetState {
         else -> "unknown ($bucket)"
     }
 
-    /** The name of `ConnectivityManager.RESTRICT_BACKGROUND_STATUS_*`. */
+    /** `ConnectivityManager.RESTRICT_BACKGROUND_STATUS_*` */
     fun dataSaverName(status: Int): String = when (status) {
         ConnectivityManager.RESTRICT_BACKGROUND_STATUS_DISABLED -> "off"
         ConnectivityManager.RESTRICT_BACKGROUND_STATUS_WHITELISTED -> "on, this app is allowed"
@@ -65,7 +60,7 @@ object NetState {
     private fun global(ctx: Context, key: String): String? =
         runCatching { Settings.Global.getString(ctx.contentResolver, key) }.getOrNull()
 
-    /** The settings and the networks, one line each. Every item is read on its own: one that fails shows "?". */
+    /** Every item is read on its own: one that fails shows "?". */
     fun describe(ctx: Context): String {
         val sb = StringBuilder()
         fun line(name: String, read: () -> Any?) {

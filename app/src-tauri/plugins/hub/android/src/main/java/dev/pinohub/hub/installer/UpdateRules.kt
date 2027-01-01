@@ -1,8 +1,7 @@
 package dev.pinohub.hub.installer
 
-/** Whether pinohub takes an app's request to update itself ([AppUpdates]). No Android API, so it is tested on the JVM. */
+/** No Android API, so it is tested on the JVM. */
 object UpdateRules {
-    /** Pinohub's own entry of the catalog. */
     const val SELF = "pinohub"
 
     /** Why the request is refused (`bad_tag`, `not_newer`, `self`); null when pinohub takes it. */

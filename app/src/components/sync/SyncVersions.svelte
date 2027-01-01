@@ -1,4 +1,3 @@
-<!-- The versions of one file, the newest first; 「戻す」 makes an earlier one current. -->
 <script lang="ts">
   import { onMount } from 'svelte';
   import Button from '@3pino/ui-kit-web/Button.svelte';
@@ -14,11 +13,9 @@
   let { folder, path }: { folder: SyncFolder; path: string } = $props();
 
   let versions = $state<SyncVersion[] | null>(null);
-  /** What to ask the older ones with. */
   let next = $state<string | null>(null);
   let older = $state(false);
   let error = $state<string | null>(null);
-  /** The version which is being made current. */
   let busy = $state<string | null>(null);
 
   async function load() {
@@ -49,7 +46,7 @@
 
   async function restore(version: SyncVersion) {
     busy = version.version;
-    // The current file as it is shown; none: it is deleted
+    // null: the file is deleted
     const current = versions?.find((v) => v.current && v.size !== null)?.version ?? null;
     try {
       await native.syncRestore(folder.id, path, version.version, current);

@@ -11,12 +11,10 @@ object Catalog {
         val id: String,
         val name: String,
         val pkg: String,
-        /** owner/name on GitHub. */
         val repo: String,
         /** The signing certificate's SHA-256 (lower-case hex, no separators). */
         val certSha256: String,
         val description: String,
-        /** Shown in the app list only when the beta channel is enabled. */
         val betaOnly: Boolean = false,
     ) {
         /** The APK of a release, as the shared `android-apk` action names it (3pino/works). */
@@ -35,7 +33,6 @@ object Catalog {
 
     fun byId(id: String): Entry? = ENTRIES.find { it.id == id }
 
-    /** `v1.2.3` -> `1.2.3`. */
     fun versionOf(tag: String): String = tag.removePrefix("v")
 
     /**
@@ -50,7 +47,6 @@ object Catalog {
         return tag.takeIf { TAG.matches(it) }
     }
 
-    /** Looks like a release tag (`v1.2.3`, `v0.2.0-beta.1`). */
     fun isTag(tag: String): Boolean = TAG.matches(tag)
 
     private val TAG = Regex("""v?\d+(\.\d+){1,3}([-+][0-9A-Za-z.\-]+)?""")
@@ -107,6 +103,5 @@ object Catalog {
             .toList()
     }
 
-    /** `AB:cd:...` or `abcd...` -> `abcd...`. */
     fun normalizeCert(hex: String): String = hex.replace(":", "").lowercase()
 }

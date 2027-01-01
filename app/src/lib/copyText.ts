@@ -1,5 +1,5 @@
-// Puts a text on the clipboard (from a tap: the webview allows it then). Falls back to a hidden field when the
-// clipboard API is missing or refused (a webview without a secure context).
+// Must run from a tap: the webview allows it only then. Falls back to a hidden field when the clipboard API is missing
+// or refused (a webview without a secure context).
 export async function copyText(text: string): Promise<void> {
   try {
     await navigator.clipboard.writeText(text);

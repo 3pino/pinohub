@@ -1,5 +1,5 @@
-//! The server in memory. It decides with the protocol's rules, so it is also the reference for how
-//! the real server answers. "The share" is the current files of each folder.
+//! Decides with the protocol's rules, so it is also the reference for how the real server answers.
+//! "The share" is the current files of each folder.
 
 use std::any::Any;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
@@ -66,7 +66,7 @@ fn check_settings(settings: &FolderSettings) -> RemoteResult<()> {
     }
 }
 
-/// The settings to keep for those sent: a list which is not sent stays.
+/// A list which is not sent stays.
 fn settings_of(old: Option<&FolderSettings>, sent: &FolderSettings) -> FolderSettings {
     let ignore = sent
         .ignore
@@ -87,7 +87,6 @@ fn settings_of(old: Option<&FolderSettings>, sent: &FolderSettings) -> FolderSet
     }
 }
 
-/// One entry of the history.
 #[derive(Clone)]
 struct Record {
     id: String,
@@ -106,7 +105,7 @@ impl Record {
         self.items.values().cloned().collect()
     }
 
-    /// A new state of a path. `was`: what was there.
+    /// `was`: what was there.
     fn add(&mut self, was: Option<Entry>, entry: &Entry) {
         match self.items.get_mut(&entry.path) {
             Some(item) => item.then(entry.clone()),
@@ -145,7 +144,6 @@ struct Open {
     at: Option<usize>,
 }
 
-/// What a device last said.
 #[derive(Clone)]
 struct Reported {
     report: DeviceReport,
@@ -159,7 +157,6 @@ struct Reported {
 struct Folder {
     path: String,
     settings: FolderSettings,
-    /// The newest state of each path.
     entries: BTreeMap<String, Entry>,
     /// The nonce of each position; the index is the `seq`.
     nonces: Vec<String>,
@@ -180,7 +177,6 @@ struct Folder {
     raised: Option<BTreeSet<(String, String)>>,
     /// As a server of before it said the apps whose files it takes.
     apps_unsaid: bool,
-    /// The lines of the journals, by path.
     journals: BTreeMap<String, Vec<u8>>,
 }
 
@@ -217,7 +213,6 @@ impl Folder {
             .any(|(p, e)| e.is_live() && names::is_under(p, path))
     }
 
-    /// Whether a name differing only by case is there, at the path or above it.
     fn clashes(&self, path: &str) -> bool {
         names::ancestors(path).chain([path]).any(|wanted| {
             let key = names::path_key(wanted);
@@ -276,7 +271,6 @@ impl Folder {
         self.begin(ChangeKind::Share, "", author("", Via::Share));
     }
 
-    /// Adds a new state of a path to the history.
     fn note(&mut self, was: Option<Entry>, entry: &Entry) {
         let Some(mut open) = self.open.take() else {
             return;
@@ -415,7 +409,7 @@ impl Folder {
         Ok(())
     }
 
-    /// Records the deletion of a path and of everything below it, the deepest first.
+    /// The deepest first.
     fn delete_tree(&mut self, path: &str, by: &Author) {
         let mut gone: Vec<String> = self
             .entries
@@ -429,7 +423,7 @@ impl Folder {
         }
     }
 
-    /// Records the folders above a path. False: a file is in the way.
+    /// False: a file is in the way.
     fn make_parents(&mut self, path: &str, by: &Author) -> bool {
         for dir in names::ancestors(path) {
             match self.live(dir) {
@@ -474,7 +468,7 @@ impl Folder {
         }
     }
 
-    /// Makes content current at a path where no folder is. False: it cannot be.
+    /// False: the content cannot be made current.
     fn put_file(&mut self, path: &str, content: Content, by: Author) -> bool {
         let possible = !self.is_dir(path) && self.make_parents(path, &by);
         if possible {
@@ -584,7 +578,6 @@ impl Folder {
         empties.then_some(counts)
     }
 
-    /// What taking an entry of the history back does, or would do.
     fn revert(
         &mut self,
         change: &str,
@@ -700,7 +693,6 @@ impl State {
         self.folders.get_mut(id).ok_or(RemoteError::FolderNotFound)
     }
 
-    /// The content of a file which is written to the share now.
     fn written(&mut self, bytes: &[u8]) -> Content {
         let content = Content {
             hash: hash::hash_bytes(bytes),
@@ -936,7 +928,6 @@ impl MemoryServer {
         }
     }
 
-    /// The server as one device reaches it, in this process.
     pub fn connect(&self, device: &str) -> MemoryRemote {
         MemoryRemote {
             state: self.state.clone(),
@@ -1041,7 +1032,6 @@ impl MemoryServer {
         folder.delete_tree(path, &author("", Via::Share));
     }
 
-    /// Makes the history older, as if so long had passed.
     pub fn age_history(&self, folder: &str, by_ms: i64) {
         let mut state = lock(&self.state);
         let folder = state.folder(folder).expect("folder");

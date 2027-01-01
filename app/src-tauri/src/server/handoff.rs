@@ -1,6 +1,4 @@
-//! PC: the running 3pino Works apps connect to pinohub here, to get their messages from the server and
-//! to send theirs (`up`) on pinohub's connection. The Android side is `link/LinkProvider.kt` and the
-//! broadcasts; the rules are in development/link.md ("PC").
+//! The running 3pino Works apps connect to pinohub here (development/link.md, "PC").
 //!
 //! - Linux: a Unix domain socket, `<runtime folder>/pinohub/link.sock` (`$XDG_RUNTIME_DIR`; without
 //!   one, the config folder). The folder is the user's own (0700)
@@ -35,7 +33,6 @@ pub const VERSION: i64 = 1;
 /// The longest line either side sends.
 pub const MAX_LINE: usize = 256 * 1024;
 
-/// The apps connected now.
 #[derive(Default)]
 pub struct Handoff {
     clients: Mutex<Vec<Client>>,
@@ -49,7 +46,7 @@ struct Client {
 }
 
 impl Handoff {
-    /// Hands a message to every running copy of [app]; how many got it.
+    /// Returns how many running copies of `app` got it.
     pub fn deliver(&self, app: &str, seq: i64, at: i64, data: &Value) -> usize {
         let line = json!({"type": "push", "v": VERSION, "app": app, "seq": seq, "at": at, "data": data})
             .to_string();
@@ -73,8 +70,8 @@ impl Handoff {
         }
     }
 
-    /// Adds a connected app, [first] being the first line it gets (read as in [`Handoff::server_changed`]: a
-    /// change after it is told to the app too).
+    /// `first`, the app's first line, is read as in [`Handoff::server_changed`]: a change after it is told to the app
+    /// too.
     fn add(
         &self,
         app: &str,
@@ -117,7 +114,7 @@ pub(super) fn server_line(
     .to_string()
 }
 
-/// An app's name as the server knows it: `a-z`, `0-9` and `-`, up to 32. Not pinohub's own.
+/// `a-z`, `0-9` and `-`, up to 32; not pinohub's own.
 fn app_name(v: &Value) -> Option<String> {
     let name = v.get("app")?.as_str()?;
     let ok = !name.is_empty()
@@ -129,7 +126,7 @@ fn app_name(v: &Value) -> Option<String> {
     ok.then(|| name.to_owned())
 }
 
-/// Reads one line (without the newline). None: the end, or a line too long.
+/// None: the end, or a line too long.
 async fn read_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>, buf: &mut Vec<u8>) -> Option<()> {
     buf.clear();
     let n = (&mut *r)
@@ -146,7 +143,6 @@ async fn read_line<R: AsyncRead + Unpin>(r: &mut BufReader<R>, buf: &mut Vec<u8>
     Some(())
 }
 
-/// One app's connection, until it closes.
 async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(link: ServerLink, stream: S) {
     let (r, mut w) = tokio::io::split(stream);
     let mut r = BufReader::new(r);
@@ -200,7 +196,7 @@ async fn serve<S: AsyncRead + AsyncWrite + Send + 'static>(link: ServerLink, str
     writer.abort();
 }
 
-/// Starts listening (in the background). A failure is logged: pinohub works on without it.
+/// A failure is only logged: pinohub works on without it.
 pub fn listen(link: ServerLink) {
     tauri::async_runtime::spawn(async move {
         if let Err(e) = imp::listen(link).await {
@@ -219,7 +215,6 @@ mod imp {
     use std::path::PathBuf;
     use tokio::net::{UnixListener, UnixStream};
 
-    /// `<runtime folder>/pinohub/link.sock`.
     pub fn socket_path() -> Option<PathBuf> {
         let base = dirs::runtime_dir().or_else(dirs::config_dir)?;
         Some(base.join("pinohub").join("link.sock"))
@@ -401,7 +396,6 @@ mod tests {
         let (b, mut b_rx) = mpsc::unbounded_channel();
         let a_id = h.add("offsave", a, || "ready a".into());
         h.add("disnans", b, || "ready b".into());
-        // Each app's first line, then the changes
         h.server_changed(|| "changed".into());
         for (rx, ready) in [(&mut a_rx, "ready a"), (&mut b_rx, "ready b")] {
             assert_eq!(rx.try_recv().unwrap(), ready);

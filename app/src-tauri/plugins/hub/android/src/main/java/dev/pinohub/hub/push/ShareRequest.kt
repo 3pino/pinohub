@@ -55,13 +55,11 @@ object ShareRequest {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().putString(KEY, pending.toJson().toString()).apply()
     }
 
-    /** Forgets what waits and its copies. */
     fun clear(ctx: Context) {
         ctx.getSharedPreferences(PREFS, Context.MODE_PRIVATE).edit().remove(KEY).apply()
         dir(ctx).deleteRecursively()
     }
 
-    /** The text and the files of a share intent (`SEND` or `SEND_MULTIPLE`). */
     fun read(intent: Intent): Pair<String?, List<Uri>> {
         val text = intent.getStringExtra(Intent.EXTRA_TEXT)?.takeIf { it.isNotEmpty() }
         val uris: List<Uri> = when (intent.action) {
@@ -82,7 +80,6 @@ object ShareRequest {
         (if (Build.VERSION.SDK_INT >= 33) intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM, Uri::class.java)
         else intent.getParcelableArrayListExtra(Intent.EXTRA_STREAM)) ?: emptyList()
 
-    /** Copies a shared file into the cache. */
     fun copy(ctx: Context, uri: Uri, into: File, index: Int): Item {
         val resolver = ctx.contentResolver
         var name = ""
@@ -96,16 +93,15 @@ object ShareRequest {
     }
 }
 
-/** Names of shared files (no Android API, so it is tested on the JVM). */
+/** No Android API, so it is tested on the JVM. */
 object ShareNames {
-    /** The name to send: the shared one without folders, or `file-<n>` when there is none. */
+    /** The name to send, without folders. */
     fun safe(name: String, index: Int): String {
         val base = name.substringAfterLast('/').substringAfterLast('\\').trim()
         return base.takeIf { it.isNotEmpty() && it != "." && it != ".." } ?: "file-${index + 1}"
     }
 }
 
-/** Receives another app's share, keeps it for the clips screen and opens pinohub there. */
 class ShareActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)

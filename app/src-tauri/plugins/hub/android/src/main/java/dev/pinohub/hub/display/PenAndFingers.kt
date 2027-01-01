@@ -14,7 +14,6 @@ class PenAndFingers(private val send: (ByteArray) -> Unit) {
     /** The contacts that are down and are no fingers because of the pen. */
     private val hand = HashSet<Int>()
 
-    /** The pen is on the screen. */
     private var down = false
 
     /** What was told last of the pen, while the PC has it near. */
@@ -80,7 +79,6 @@ class PenAndFingers(private val send: (ByteArray) -> Unit) {
         near = null
     }
 
-    /** Nothing of it stays on the PC. */
     fun reset() {
         cancel()
         gone()

@@ -4,7 +4,6 @@ import type { AppWork, InstallOptions } from './native';
 
 const disnans: AppWork = { id: 'disnans', name: 'Disnans', work: ['通話中'], mark: 'd:2' };
 
-/** The core: answers each call with the next step, and keeps what it was called with. */
 function core(...steps: InstallStep[]) {
   const calls: InstallCall[] = [];
   const discard = vi.fn(async () => {});

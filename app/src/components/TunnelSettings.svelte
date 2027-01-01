@@ -17,8 +17,7 @@
 
   let { onback }: { onback: () => void } = $props();
 
-  // The form edits a copy; ports are edited as text and checked on save.
-  // The device name is asked at login (LoginDialog); no auth key: the login is always in the browser.
+  // No fields for the device name and an auth key: the name is asked at login, which is always in the browser.
   let draft = $state<HubSettings | null>(null);
   let proxyPort = $state('');
   let exitPort = $state('');
@@ -35,7 +34,6 @@
     if (settings.value) fill(settings.value);
   });
 
-  // The settings file was changed outside the screen: the form takes the new values
   let revision = settings.revision;
   $effect(() => {
     if (settings.revision === revision) return;

@@ -6,13 +6,6 @@ import android.content.pm.PackageManager
 import android.net.Uri
 import android.os.Build
 
-/**
- * The apps pinohub works with but does not replace: AdGuard (the VPN that filters and points
- * at pinohub's proxy) and AdGuard VPN (the exit). Both are optional (TunnelOptions.effective).
- * Their settings stay in their own apps, so
- * pinohub only tells whether they are there, opens them, and installs and updates them.
- * Shizuku, which the installs go through, is updated too ([UPDATABLE]).
- */
 object Companions {
     const val ADGUARD = "com.adguard.android"
     const val ADGUARD_VPN = "com.adguard.vpn"
@@ -21,8 +14,8 @@ object Companions {
     const val TAILSCALE = "com.tailscale.ipn"
 
     /**
-     * [apkUrl]: the official APK (the links on adguard.com / adguard-vpn.com), installed and
-     * updated through Shizuku. It redirects to [apkHosts]; the APK must be signed with [certSha256].
+     * [apkUrl]: the official link on adguard.com / adguard-vpn.com. It redirects to [apkHosts]; the APK must be
+     * signed with [certSha256].
      */
     data class App(
         val id: String,
@@ -49,9 +42,8 @@ object Companions {
 
     fun byId(id: String): App? = APPS.find { it.id == id }
 
-    /** Where a newer version comes from: the vendor's own distribution. */
     sealed class Source {
-        /** The official download link ([App.apkUrl]). It publishes no version: the APK's manifest is read. */
+        /** It publishes no version: the APK's manifest is read. */
         data class Link(val url: String, val hosts: Set<String>) : Source()
 
         /** The GitHub releases of [repo]: the latest one's tag, and its `-release.apk`. */
@@ -61,8 +53,8 @@ object Companions {
     data class Updatable(val id: String, val pkg: String, val name: String, val certSha256: String, val source: Source)
 
     /**
-     * What the apps screen updates (installer/CompanionUpdates.kt). An installed app with another signer (another
-     * store's build, or a fork such as Shizuku-Next) cannot be replaced by these, and is offered nothing.
+     * An installed app with another signer (another store's build, or a fork such as Shizuku-Next) cannot be replaced
+     * by these, and is offered nothing.
      */
     val UPDATABLE: List<Updatable> = listOf(
         Updatable(
@@ -75,7 +67,6 @@ object Companions {
 
     fun installed(ctx: Context, pkg: String): Boolean = versionName(ctx, pkg) != null
 
-    /** The installed version, or null when the app is not installed. */
     fun versionName(ctx: Context, pkg: String): String? = runCatching {
         val info = if (Build.VERSION.SDK_INT >= 33) {
             ctx.packageManager.getPackageInfo(pkg, PackageManager.PackageInfoFlags.of(0))
@@ -86,7 +77,6 @@ object Companions {
         info.versionName ?: "?"
     }.getOrNull()
 
-    /** Opens the app; false when it is not installed. */
     fun open(ctx: Context, pkg: String): Boolean {
         val intent = ctx.packageManager.getLaunchIntentForPackage(pkg) ?: return false
         ctx.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

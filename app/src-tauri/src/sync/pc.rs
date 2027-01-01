@@ -1,5 +1,4 @@
-//! Pinohub Sync on a PC (development/sync.md, 「PC の Pinohub」): joins `host` to the app: the screen's commands and
-//! event, the tray, notifications, the connection to the server and its pushes, and `3pino-works sync` (`cli`).
+//! See development/sync.md, 「PC の Pinohub」.
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
@@ -26,11 +25,9 @@ use crate::server::ServerLink;
 use crate::tunnel::{proxy_url, Route};
 use crate::UPDATE_GRACE;
 
-/// The event the screen hears when something of the sync changed: it reads `sync_status` again.
+/// Something of the sync changed: `sync_status` is to be read again.
 pub(crate) const EVENT: &str = "pinohub://sync";
 
-/// The server as the sync reaches it: the saved address, through the tailnet core's proxy while that carries the
-/// traffic.
 struct LinkServer {
     link: ServerLink,
     clients: Clients,
@@ -58,7 +55,6 @@ impl Server for LinkServer {
 pub(crate) struct SyncApp {
     app: AppHandle,
     host: SyncHost,
-    /// What the user was told.
     told: Mutex<Told>,
     picked: Picked,
 }
@@ -77,7 +73,7 @@ pub(super) fn private_dirs(layout: &crate::data::Layout, home: Option<&Path>) ->
 }
 
 impl SyncApp {
-    /// Something the view shows may have changed. Called from the engines' threads.
+    /// Called from the engines' threads.
     fn changed(&self) {
         let mut told = lock(&self.told);
         let view = self.host.view();
@@ -109,7 +105,6 @@ impl SyncApp {
     }
 }
 
-/// Starts the folders (a sync at start). Nothing runs while there is none.
 pub(crate) fn start(app: &AppHandle, link: &ServerLink) {
     let Some(layout) = crate::data::layout() else {
         crate::diag::warn("sync", "no data folder: the sync does not run");
@@ -199,7 +194,6 @@ fn follow(app: AppHandle, link: ServerLink, host: SyncHost) {
     });
 }
 
-/// A push of the server: a folder changed.
 pub(crate) fn pushed(app: &AppHandle, data: &serde_json::Value) {
     let Some(folder) = data.get("folder").and_then(|v| v.as_str()) else {
         return;
@@ -210,7 +204,6 @@ pub(crate) fn pushed(app: &AppHandle, data: &serde_json::Value) {
     }
 }
 
-/// Before Pinohub ends.
 pub(crate) fn shutdown(app: &AppHandle) {
     if let Some(sync) = app.try_state::<SyncApp>() {
         sync.host.shutdown();
@@ -230,13 +223,12 @@ pub(crate) fn before_update(app: &AppHandle) {
     });
 }
 
-/// The diagnostic report's section: states and counts.
 pub(crate) fn diagnose(app: &AppHandle) -> String {
     app.try_state::<SyncApp>()
         .map_or_else(|| "not started\n".into(), |sync| sync.host.diagnose())
 }
 
-/// Runs a call of the host, which may block, away from the async runtime.
+/// The host's calls may block.
 async fn blocking<T: Send + 'static>(
     sync: State<'_, SyncApp>,
     call: impl FnOnce(&SyncHost) -> Result<T, String> + Send + 'static,
@@ -269,7 +261,6 @@ fn place(sync: &SyncApp, root: String) -> Place {
     sync.picked.place(root, dirs::home_dir().as_deref())
 }
 
-/// Where a sync folder is downloaded to unless another place is picked: in the documents.
 #[tauri::command]
 pub async fn sync_default_folder(
     sync: State<'_, SyncApp>,
@@ -281,7 +272,7 @@ pub async fn sync_default_folder(
     Ok(dirs::document_dir().map(|dir| place(&sync, dir.join(name).display().to_string())))
 }
 
-/// The folder picker; None when it was cancelled.
+/// None: cancelled.
 #[tauri::command]
 pub async fn sync_pick_folder(
     app: AppHandle,
@@ -420,13 +411,11 @@ pub async fn sync_cancel_add(sync: State<'_, SyncApp>) -> Result<(), String> {
     .await
 }
 
-/// What 「開始」 of 「アプリの設定」 would do.
 #[tauri::command]
 pub async fn sync_app_settings_check(sync: State<'_, SyncApp>) -> Result<AppSettingsCheck, String> {
     blocking(sync, |host| host.check_app_settings()).await
 }
 
-/// 「開始」 of 「アプリの設定」.
 #[tauri::command]
 pub async fn sync_app_settings_start(
     sync: State<'_, SyncApp>,
@@ -608,7 +597,6 @@ pub async fn sync_versions(
     .await
 }
 
-/// The files of the large change which waits.
 #[tauri::command]
 pub async fn sync_affected(
     sync: State<'_, SyncApp>,

@@ -1,4 +1,3 @@
-<!-- The conflicts of a folder; with one only, it is shown at once. -->
 <script lang="ts">
   import FileText from '@lucide/svelte/icons/file-text';
   import { untrack } from 'svelte';
@@ -31,7 +30,7 @@
     }
   }
 
-  // Read again when the number of the folder changes (also after listing them, which tells it)
+  // Listing them also updates the folder's number, so this can read them once more
   const count = $derived(folder.conflicts);
   $effect(() => {
     void count;

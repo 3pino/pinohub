@@ -1,5 +1,3 @@
-//! Where a PC's pinohub keeps its files (development/data.md).
-//!
 //! The unified folder of the 3pino Works apps: `~/.3pino-works/pinohub/` (Windows `%USERPROFILE%\.3pino-works\pinohub\`;
 //! `$THREEPINO_WORKS_HOME/pinohub/`). The versions before used `<config>/pinohub/`, `<cache>/pinohub/` and
 //! `<local data>/pinohub/`: their settings and the tailnet's state are copied once (`migrate.rs`) and are not removed.
@@ -21,16 +19,14 @@ const APP_ID: &str = "pinohub";
 const IDENTIFIER: &str = "dev.pinohub.app";
 const OVERRIDE_ENV: &str = "PINOHUB_CONFIG_DIR";
 
-/// The folders of this PC: the old ones and the unified one.
+/// All but `unified` are of the versions before.
 #[derive(Debug, Clone)]
 pub(crate) struct Roots {
-    /// The unified app folder; `None` when it cannot be resolved.
+    /// None: it cannot be resolved.
     pub unified: Option<PathBuf>,
-    /// The old settings folder, `<config>/pinohub` (`config.json`, `tunnel/`).
+    /// `<config>/pinohub` (`config.json`, `tunnel/`).
     pub config: PathBuf,
-    /// The old cache folder (`downloads/`).
     pub cache: PathBuf,
-    /// The old local data folder (`display/`).
     pub local_data: PathBuf,
 }
 
@@ -62,17 +58,16 @@ impl Roots {
         })
     }
 
-    /// The paths in the unified folder, whether it is in use or not.
+    /// Whether the unified folder is in use or not.
     fn unified_paths(&self) -> Option<AppPaths> {
         AppPaths::from_root(self.unified.as_ref()?).ok()
     }
 }
 
-/// Which folders are in use.
 #[derive(Debug, Clone)]
 pub(crate) struct Layout {
     pub roots: Roots,
-    /// The unified folder, when it is in use; `None`: the old folders are.
+    /// None: the old folders are in use.
     unified: Option<AppPaths>,
     /// Why the old folders are in use.
     fallback: Option<String>,
@@ -99,7 +94,6 @@ impl Layout {
         self.unified.as_ref()
     }
 
-    /// One line for the report.
     pub fn describe(&self) -> String {
         match &self.unified {
             Some(app) => app.root().display().to_string(),
@@ -111,8 +105,7 @@ impl Layout {
         }
     }
 
-    /// Where the diagnostic log is written (`app.log`, `crash.log`): the unified folder's `logs/`, also while the old
-    /// folders are in use and that folder can be made; else beside the old settings.
+    /// In the unified folder also while the old ones are in use, when it can be made.
     pub fn diag_logs_dir(&self) -> PathBuf {
         if let Some(app) = &self.unified {
             return app.logs_dir();
@@ -135,7 +128,6 @@ impl Layout {
         }
     }
 
-    /// Where the apps' installers are downloaded to.
     pub fn downloads_dir(&self) -> PathBuf {
         match &self.unified {
             Some(app) => app.cache_dir().join("downloads"),
@@ -143,7 +135,6 @@ impl Layout {
         }
     }
 
-    /// adb and ffmpeg of the extra screen.
     pub fn display_tools_dir(&self) -> PathBuf {
         match &self.unified {
             Some(app) => app.tools_dir().join("display"),
@@ -158,7 +149,6 @@ impl Layout {
         }
     }
 
-    /// The last measurement of the extra screen's delay.
     pub fn display_measure_log(&self) -> PathBuf {
         self.display_log().with_file_name("display-measure.log")
     }
@@ -172,9 +162,9 @@ impl Layout {
     }
 }
 
-/// Moves what Pinohub manages into `app/` of the unified folder ([`app_paths::layout::move_into_app`]), when no
-/// other process uses it. For the start, before [`hold`] and before any path of the folder is kept. What cannot be
-/// moved is used where it is, and a later start tries again: then this returns a line for the diagnostic log.
+/// Moves only when no other process uses the folder. For the start, before [`hold`] and before any path of the folder
+/// is kept. What cannot be moved is used where it is, and a later start tries again: then this returns a line for the
+/// diagnostic log.
 pub(crate) fn move_into_app() -> Option<String> {
     let app = Roots::from_env()?.unified_paths()?;
     let stop = || {
@@ -202,15 +192,14 @@ pub(crate) fn hold() -> Option<app_paths::layout::InUse> {
 
 static CURRENT: RwLock<Option<Layout>> = RwLock::new(None);
 
-/// Moves the old data (once) and settles which folders this run uses. For the app's start, after the single-instance
-/// check: no other pinohub writes the old files then.
+/// For the app's start, after the single-instance check: no other pinohub writes the old files then.
 pub(crate) fn init() -> Option<Layout> {
     let layout = Roots::from_env().map(migrate::run);
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = layout.clone();
     layout
 }
 
-/// The folders in use. Before [`init`] (tests): as they are now, without writing anything.
+/// Before [`init`] (tests): the folders as they are now, without writing anything.
 pub(crate) fn layout() -> Option<Layout> {
     if let Some(layout) = CURRENT.read().unwrap_or_else(|e| e.into_inner()).clone() {
         return Some(layout);
@@ -218,7 +207,6 @@ pub(crate) fn layout() -> Option<Layout> {
     Roots::from_env().map(migrate::look)
 }
 
-/// A PC whose folders are all under `dir`, started once (for the tests of other modules).
 #[cfg(test)]
 pub(crate) fn layout_under(dir: &Path) -> Layout {
     migrate::run(Roots {
@@ -229,14 +217,13 @@ pub(crate) fn layout_under(dir: &Path) -> Layout {
     })
 }
 
-/// See [`Layout::diag_logs_dir`]; `None` when there is no folder at all.
+/// None: there is no folder at all.
 pub(crate) fn diag_logs_dir() -> Option<PathBuf> {
     layout().map(|layout| layout.diag_logs_dir())
 }
 
-/// Where the window's place is kept: `<app>/local/window-state.json`. The window-state plugin reads it as it starts,
-/// so this runs while the app is built (it only makes a file that is not there, which is harmless when another pinohub
-/// runs). `None`: the plugin keeps its own place, the old one.
+/// The window-state plugin reads the file as it starts, so this runs while the app is built (it only makes a file that
+/// is not there, which is harmless when another pinohub runs). `None`: the plugin keeps its own place, the old one.
 pub(crate) fn window_state_path() -> Option<String> {
     let app = AppPaths::from_root(Roots::from_env()?.unified?).ok()?;
     let old = dirs::config_dir()?

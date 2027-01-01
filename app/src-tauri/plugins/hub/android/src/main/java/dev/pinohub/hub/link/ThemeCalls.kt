@@ -12,10 +12,7 @@ import org.json.JSONObject
 import java.io.File
 import java.io.FileNotFoundException
 
-/**
- * The themes for [LinkProvider]'s callers (development/link.md, "テーマ"): `theme` and `theme_change`, and a theme's
- * CSS as a file. They are in the shared storage, which pinohub reads with "all files access" (Android 11).
- */
+/** The themes are in the shared storage, which pinohub reads with "all files access" (Android 11). */
 internal object ThemeCalls {
     private const val UNSAVED = "テーマを保存できません"
 

@@ -67,14 +67,13 @@ object DisplayProtocol {
     const val PEN_UP = 2
     const val PEN_CANCEL = 3
 
-    /** Near the screen, not on it. */
     const val PEN_HOVER = 4
 
     /** Out of the screen's reach. */
     const val PEN_LEAVE = 5
 
     /**
-     * What the screen says of the pen. [x] and [y]: 0..65535 over the picture; [pressure] 0..1; [tilt] from upright
+     * [x] and [y]: 0..65535 over the picture; [pressure] 0..1; [tilt] from upright
      * and [orientation] (where the tip points: 0 up the screen, positive clockwise) in radians.
      */
     data class PenSample(
@@ -85,7 +84,6 @@ object DisplayProtocol {
         val orientation: Float = 0f,
         /** The other end of the pen (or what the device takes as that). */
         val eraser: Boolean = false,
-        /** The side buttons. */
         val button: Boolean = false,
         val button2: Boolean = false,
     )
@@ -93,7 +91,6 @@ object DisplayProtocol {
     /** The tool of a tap that the measurement asked for. */
     const val TOOL_TAP = 255
 
-    /** What the PC asks in MEASURE: how to do from the next CONFIG on, or a tap. */
     sealed class Measure {
         data class Tune(val flags: Int, val generation: Int) : Measure() {
             val measuring get() = flags and 1 != 0
@@ -104,7 +101,6 @@ object DisplayProtocol {
         data class Tap(val x: Int, val y: Int) : Measure()
     }
 
-    /** The times of one picture, for REPORT. */
     class PictureTimes(val seq: Int, val receivedNs: Long) {
         var queuedNs = 0L
         var outputNs = 0L
@@ -114,7 +110,6 @@ object DisplayProtocol {
         var held = 0
     }
 
-    /** How often a ping is sent, and how long the PC may say nothing before the connection is taken as gone. */
     const val PING_EVERY_MS = 2_000L
     const val SILENCE_MS = 8_000
 
@@ -146,7 +141,6 @@ object DisplayProtocol {
 
     fun info(text: String): ByteArray = frame(INFO, text.toByteArray(Charsets.UTF_8))
 
-    /** The answer to SYNC: what it carried (the PC's time), when it came and when it is answered. */
     fun pong(sent: ByteArray, gotNs: Long, answeredNs: Long): ByteArray =
         frame(PONG, ByteBuffer.allocate(24).put(sent, 0, 8).putLong(gotNs).putLong(answeredNs).array())
 
@@ -175,7 +169,7 @@ object DisplayProtocol {
     fun bulkReport(bytes: Long, firstNs: Long, lastNs: Long): ByteArray =
         frame(REPORT, ByteBuffer.allocate(25).put(2).putLong(bytes).putLong(firstNs).putLong(lastNs).array())
 
-    /** A touch with what the measurement wants to know of it. [pressure] 0..1, [tilt] in radians. */
+    /** [pressure] 0..1, [tilt] in radians. */
     fun measuredTouch(
         action: Int,
         pointer: Int,
@@ -227,7 +221,7 @@ object DisplayProtocol {
         return degrees(-lean * sin(orientation)) to degrees(lean * cos(orientation))
     }
 
-    /** The pen at [action] (PEN_DOWN..PEN_LEAVE). Only a pen that is on the screen presses. */
+    /** Only a pen that is on the screen presses. */
     fun pen(action: Int, sample: PenSample): ByteArray {
         val pressed = action == PEN_DOWN || action == PEN_MOVE
         val pressure = if (pressed) Math.round(sample.pressure.coerceIn(0f, 1f) * 65535f) else 0
@@ -240,14 +234,13 @@ object DisplayProtocol {
         return frame(PEN, buffer.array())
     }
 
-    /** A position inside a view of [size] pixels as 0..65535 (a touch that slides out of the view stays on its edge). */
+    /** 0..65535. A touch that slides out of the view stays on its edge. */
     fun normalize(position: Float, size: Int): Int {
         if (size <= 0) return 0
         val unit = (position / size).coerceIn(0f, 1f)
         return Math.round(unit * 65535f)
     }
 
-    /** The next frame, or null at the end of the stream. */
     fun read(input: DataInputStream): Frame? {
         val type = input.read()
         if (type < 0) return null
@@ -271,21 +264,19 @@ object DisplayProtocol {
         out.flush()
     }
 
-    /** What CONFIG says; null for an unknown version or a payload that is too short. */
+    /** Null for an unknown version or a payload that is too short. */
     fun parseConfig(payload: ByteArray): Config? {
         if (payload.size < 6 || (payload[0].toInt() and 0xff) != VERSION) return null
         val width = ((payload[1].toInt() and 0xff) shl 8) or (payload[2].toInt() and 0xff)
         val height = ((payload[3].toInt() and 0xff) shl 8) or (payload[4].toInt() and 0xff)
         val fps = payload[5].toInt() and 0xff
         if (width <= 0 || height <= 0) return null
-        // A PC of before says nothing: it ends the use when the screen is hidden, and takes the pen as a finger,
-        // as before
+        // An older PC sends no flags: it ends the use when the screen is hidden, and takes the pen as a finger
         val flags = if (payload.size > 6) payload[6].toInt() else 0
         val keepsHidden = (flags and KEEPS_HIDDEN) != 0
         return Config(width, height, if (fps == 0) 60 else fps, keepsHidden, (flags and TAKES_PEN) != 0)
     }
 
-    /** The NAL unit types in an Annex B access unit, in order. */
     fun nalTypes(data: ByteArray): List<Int> {
         val types = ArrayList<Int>()
         var i = 0
@@ -300,6 +291,6 @@ object DisplayProtocol {
         return types
     }
 
-    /** A picture the decoder can start from: it holds an IDR slice (type 5). */
+    /** A decoder can start from a picture which holds an IDR slice (type 5). */
     fun isKeyFrame(data: ByteArray): Boolean = nalTypes(data).contains(5)
 }

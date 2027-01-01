@@ -2,13 +2,10 @@ package dev.pinohub.hub.installer
 
 import dev.threepino.updaterestart.UpdateRestartClient.Answer
 
-/** The work in progress of one app, which updating it would interrupt. [mark] confirms it and nothing that starts later. */
+/** [mark] confirms this work, and nothing that starts later. */
 data class AppWork(val id: String, val name: String, val work: List<String>, val mark: String)
 
-/**
- * What the apps screen asks about before it installs, and what an app's answer means (the same rules as a PC's,
- * `src-tauri/src/apps/running.rs`). No Android API, so it is tested on the JVM.
- */
+/** The same rules as a PC's (`src-tauri/src/apps/running.rs`). No Android API, so it is tested on the JVM. */
 object Survey {
     /** The kinds of work that go over pinohub's tailnet: they are cut when pinohub is replaced. */
     private val OVER_PINOHUB = setOf("call", "send", "transfer")
@@ -39,15 +36,13 @@ object Survey {
         return AppWork(entry.id, entry.name, status.work.filter { kind(it.kind) }.map { it.label }, status.mark)
     }
 
-    /** The work of [found] that the user has not agreed to interrupt ([confirmed]: app id to mark). */
+    /** [confirmed]: app id to mark. */
     fun unconfirmed(found: List<AppWork>, confirmed: Map<String, String>): List<AppWork> =
         found.filter { confirmed[it.id] != it.mark }
 
-    /** Whether an install may go on after the app was told to save and interrupt. */
     sealed class Gate {
         object Go : Gate()
 
-        /** Work that was not confirmed is in progress. */
         data class Ask(val work: AppWork) : Gate()
 
         /** It did not save: nothing is installed. [detail] is why, for the log. */
@@ -62,7 +57,7 @@ object Survey {
     private fun notSaved(detail: String) = Gate.Stop(SAVE_FAILED, NOT_SAVED, detail)
 
     fun gate(entry: Catalog.Entry, answer: Answer): Gate = when (answer) {
-        // Not running, or a version without the mechanism: installed as before
+        // Unsupported: a version without the mechanism
         Answer.Ready, Answer.NotRunning, Answer.Unsupported -> Gate.Go
         is Answer.Confirm -> Gate.Ask(
             AppWork(entry.id, entry.name, answer.status.work.map { it.label }, answer.status.mark),

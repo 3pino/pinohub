@@ -13,14 +13,11 @@ import dev.pinohub.hub.sync.SyncCore
 import java.io.File
 
 /**
- * Process-wide state of the hub. The plugin lives in a library, so there is no Application
- * class of our own: whoever runs first (the plugin, the service, the boot receiver) calls [init].
+ * The plugin lives in a library, so there is no Application class of our own: whoever runs first (the plugin, the
+ * service, the boot receiver) calls [init].
  *
- * Pinohub runs in up to three processes (development/tunnel.md, "プロセス"): the app's own process is the core
- * (the service, the server connection, the providers and receivers), the screen (Tauri's
- * WebView and Rust) has a process of its own, `:ui`, that Android may end once it is closed, and
- * Pinohub Sync's engine has one, `:sync`, while there is a sync folder ([dev.pinohub.hub.sync.SyncEngine]).
- * The screen reaches the core only through [dev.pinohub.hub.core.CoreProvider].
+ * The state here is per process (development/tunnel.md, "プロセス"): the screen reaches the core only through
+ * [dev.pinohub.hub.core.CoreProvider].
  */
 object Hub {
     @Volatile
@@ -53,9 +50,7 @@ object Hub {
             runCatching { DataFolder.start(app) }
                 .onFailure { AppLog.e("Hub", "the data folder is not ready", it, change = true) }
         }
-        // tauri-kit's Shizuku library writes its warnings to pinohub's log
         dev.threepino.shizuku.ShizukuShell.warn = { msg, t -> AppLog.w("ShizukuShell", msg, t) }
-        // Why the core's process before this one ended (once per exit), beside the service's own lines
         if (isCore(app)) {
             runCatching { dev.pinohub.hub.tunnel.ExitReasons.logNew(app) }
             dev.pinohub.hub.tunnel.ExitTrace.install()
@@ -70,12 +65,10 @@ object Hub {
             // Permissions taken away while the core was not running (Android ends the process for some of them)
             PermissionNotices.schedule(app)
             PermissionNotices.check(app)
-            // Pinohub Sync, when this device has sync folders
             runCatching { SyncCore.resume(app) }.onFailure { AppLog.w("Sync", "could not start", it) }
         }
     }
 
-    /** This process's name: the package for the core, `<package>:ui` for the screen. */
     val processName: String by lazy {
         if (Build.VERSION.SDK_INT >= 28) {
             Application.getProcessName()
@@ -84,14 +77,12 @@ object Hub {
         }
     }
 
-    /** Whether this is the core's process (the app's own, where the service runs). */
     fun isCore(context: Context): Boolean = processName.isEmpty() || processName == context.packageName
 
     val connectivity: ConnectivityManager by lazy {
         context.getSystemService(ConnectivityManager::class.java)
     }
 
-    /** The app's launcher activity (the notification opens the app with it). */
     fun launchIntent() = context.packageManager.getLaunchIntentForPackage(context.packageName)
 
     fun versionName(): String = runCatching {

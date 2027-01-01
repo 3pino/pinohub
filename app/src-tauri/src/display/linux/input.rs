@@ -1,6 +1,3 @@
-//! The touches and the pen of the device, as the input of the PC: the touches through KWin as a touch screen's
-//! (`org_kde_kwin_fake_input`), the pen as a pen tablet's (`tablet`), both on the virtual monitor.
-//!
 //! The pen is a pen only with the user's permission; the tablet is made when the use starts with it, or when it is
 //! given while the use goes (the use then tells the device to send the pen as one).
 
@@ -14,7 +11,6 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError, Weak};
 use std::time::Duration;
 
-/// How often it is looked whether the pen is allowed now.
 const LOOK: Duration = Duration::from_secs(1);
 
 /// Failures of the pen that are written down (the rest are the same).
@@ -54,7 +50,7 @@ fn on_desktop(x: u16, y: u16, monitor: (f64, f64, f64, f64)) -> (f64, f64) {
 }
 
 impl Input {
-    /// The input of the monitor that `kwin` has. Blocks while the pen tablet is made.
+    /// Blocks while the pen tablet is made.
     pub fn new(kwin: Arc<Kwin>) -> Arc<Self> {
         let input = Arc::new(Self {
             kwin,
@@ -67,7 +63,6 @@ impl Input {
         input
     }
 
-    /// Makes the tablet when the user allows it and it is not there yet.
     fn make_tablet(&self) {
         if self.ready.load(Ordering::SeqCst) || !tablet::allowed() {
             return;
@@ -126,7 +121,7 @@ impl Input {
         self.kwin.touch_frame();
     }
 
-    /// Whether the pen is a pen on this PC (else the device is to send it as a finger).
+    /// False: the device is to send the pen as a finger.
     pub fn takes_pen(&self) -> bool {
         self.ready.load(Ordering::SeqCst)
     }
@@ -142,7 +137,7 @@ impl Input {
         stylus.tell(&frames);
     }
 
-    /// The monitor is another one now (the device turned): the pen is put on it. The touches look for it each time.
+    /// The touches look for the monitor each time; only the pen has to be put on it.
     pub fn follow(&self) {
         let mut stylus = lock(&self.pen);
         let frames = stylus.state.release();
@@ -199,7 +194,6 @@ impl Stylus {
                     u32::from(frame.x) * 100 / 65535,
                     u32::from(frame.y) * 100 / 65535
                 ));
-                // Where KWin has the tablet now that the pen is used
                 tablet::log_kwin(tablet.sysname());
             }
         }
@@ -213,7 +207,7 @@ impl Stylus {
     }
 }
 
-/// Makes the tablet when the user allows the pen while the use goes; ends with the input.
+/// Ends with the input.
 fn watch(input: Weak<Input>) {
     let _ = std::thread::Builder::new()
         .name("pinohub-pen".into())

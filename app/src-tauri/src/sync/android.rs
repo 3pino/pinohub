@@ -1,9 +1,6 @@
-//! Pinohub Sync on Android (development/sync.md, 「Android の Pinohub」): `host` runs in a process of its own
-//! (`dev.pinohub.app:sync`), so that what Android does to it (it ends a process which holds a file of a card that is
-//! taken out) leaves the VPN and the connection to the server alone. Kotlin (`plugins/hub`, `sync/`) loads this
-//! library there, calls in through JNI (`SyncNative`) and is asked for what only Android knows: the route to the
-//! server (from the core's process), the permission, the network, the storages and the notifications. The screen
-//! reaches it through the core's provider.
+//! `host` runs in a process of its own (`dev.pinohub.app:sync`), so that what Android does to it (it ends a process
+//! which holds a file of a card that is taken out) leaves the VPN and the connection to the server alone
+//! (development/sync.md, 「Android の Pinohub」).
 
 use std::fs;
 use std::panic::{catch_unwind, AssertUnwindSafe};
@@ -37,7 +34,6 @@ const TRIGGERS: Triggers = Triggers {
 /// What was told of the folders, so that it is not told again after the process starts anew.
 const TOLD_FILE: &str = "told.json";
 
-/// The Kotlin object which answers for the system (`SyncBridge`).
 struct Bridge {
     vm: JavaVM,
     object: GlobalRef,
@@ -57,7 +53,7 @@ impl Bridge {
         answer.ok()
     }
 
-    /// The apps of 「アプリの設定」 by the versions installed. Without an answer none is synchronised.
+    /// Without an answer no app of 「アプリの設定」 is synchronised.
     fn apps(&self) -> PhoneApps {
         self.ask(|env, object| {
             let value = env
@@ -71,7 +67,6 @@ impl Bridge {
         .unwrap_or_default()
     }
 
-    /// The server's address and the proxy to reach it through.
     fn route(&self) -> Route {
         self.ask(|env, object| {
             let value = env
@@ -170,7 +165,6 @@ impl Server for AndroidServer {
     }
 }
 
-/// What Kotlin knows of the device when the sync starts.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Config {
@@ -181,13 +175,11 @@ struct Config {
     device_id: String,
     /// The shared storage, from which folders are named.
     home: PathBuf,
-    /// Where a folder is downloaded to unless another place is picked.
     documents: PathBuf,
     /// Nothing in or around these is synchronised: the app's own folders, and each storage's `Android`.
     private: Vec<PathBuf>,
 }
 
-/// The sync of this process.
 struct App {
     host: SyncHost,
     bridge: Arc<Bridge>,
@@ -201,7 +193,6 @@ struct App {
 static BRIDGE: OnceLock<Arc<Bridge>> = OnceLock::new();
 static APP: OnceLock<App> = OnceLock::new();
 
-/// A line for the core's log.
 pub(crate) fn log(warn: bool, scope: &str, message: &str) {
     if let Some(bridge) = BRIDGE.get() {
         bridge.log(warn, &format!("{scope}: {message}"));
@@ -266,7 +257,7 @@ fn arg<T: DeserializeOwned>(args: &Value, name: &str) -> Result<T, String> {
 }
 
 impl App {
-    /// Something the view shows may have changed. Called from the engines' threads.
+    /// Called from the engines' threads.
     fn changed(&self) {
         let mut told = lock(&self.told);
         let view = self.host.view();
@@ -296,7 +287,7 @@ impl App {
         }
     }
 
-    /// The screen's commands (the names are the PC's, pc.rs), and what Kotlin asks by itself.
+    /// The screen's commands have the names they have on a PC (pc.rs).
     fn call(&self, method: &str, args: &Value) -> Result<Value, String> {
         let host = &self.host;
         let id = || arg::<String>(args, "id");
@@ -451,7 +442,6 @@ impl App {
                 &arg::<String>(args, "version")?,
                 arg(args, "currentVersion")?,
             )?),
-            // for the diagnostic report: states and counts
             "diagnose" => Ok(json!(host.diagnose())),
             _ => Err(format!("unknown method: {method}")),
         }
@@ -462,7 +452,7 @@ fn text(env: &mut JNIEnv, value: &JString) -> Option<String> {
     env.get_string(value).ok().map(String::from)
 }
 
-/// `SyncNative.start(config, bridge)`: the folders start (a sync at start). Once in a process.
+/// Once in a process.
 #[no_mangle]
 pub extern "system" fn Java_dev_pinohub_hub_sync_SyncNative_start(
     mut env: JNIEnv,
@@ -487,7 +477,7 @@ pub extern "system" fn Java_dev_pinohub_hub_sync_SyncNative_start(
     }
 }
 
-/// `SyncNative.call(method, args)`: `{"ok": value}` or `{"error": message}`.
+/// Returns `{"ok": value}` or `{"error": message}`.
 #[no_mangle]
 pub extern "system" fn Java_dev_pinohub_hub_sync_SyncNative_call(
     mut env: JNIEnv,

@@ -9,8 +9,7 @@ import java.io.File
 import java.util.UUID
 
 /**
- * The screen's side of [CoreProvider]: asks the core's process and waits for its answer. Blocks
- * (a call may take as long as the work, an install or the report): never on the main thread.
+ * Blocks (a call may take as long as the work, an install or the report): never on the main thread.
  *
  * The screen must not touch the core's objects (TunnelService's state, PushClient, TunnelSettings,
  * the libbox classes) itself: in its process they are other copies, empty or out of date.
@@ -29,7 +28,6 @@ object Core {
 
     fun authority(ctx: Context) = "${ctx.packageName}.core"
 
-    /** The sync's process (sync/SyncProvider.kt). */
     fun syncAuthority(ctx: Context) = "${ctx.packageName}.sync"
 
     /** Characters (UTF-16) kept in a binder answer: well under its 1 MB. */
@@ -37,7 +35,7 @@ object Core {
 
     private const val NO_ANSWER = "Pinohub の常駐部分が応答しません"
 
-    /** Runs [method] in the core; throws with the core's message when it failed. */
+    /** Throws with the core's message when it failed. */
     fun call(ctx: Context, method: String, args: JSONObject = JSONObject()): JSONObject {
         val uri = Uri.parse("content://${authority(ctx)}")
         return read(ctx.contentResolver.call(uri, method, args.toString(), null))
@@ -56,7 +54,6 @@ object Core {
         }
     }
 
-    /** Puts a provider's answer into [out]; a large one goes through a file in the cache instead of the binder. */
     fun put(ctx: Context, out: Bundle, json: String) {
         if (json.length <= INLINE_CHARS) {
             out.putString(KEY_JSON, json)
@@ -81,7 +78,7 @@ object Core {
         }
     }
 
-    // The service's intents (TunnelService.start / restart / stop, without loading TunnelService here)
+    // TunnelService.start / restart / stop, without loading TunnelService here
 
     fun startService(ctx: Context, allowVpn: Boolean = true) {
         ctx.startForegroundService(service(ctx).putExtra(EXTRA_ALLOW_VPN, allowVpn))

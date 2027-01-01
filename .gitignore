@@ -34,7 +34,6 @@ local.properties
 /app/src-tauri/gen/android/app/tauri.build.gradle.kts
 /app/src-tauri/gen/android/local.properties
 
-# Local only (not in the repository)
 /AGENTS.md
 /FEEDBACKS.md
 /PLAN.md

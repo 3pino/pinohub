@@ -17,7 +17,7 @@ fn stopped_text(state: State) -> &'static str {
     }
 }
 
-/// What was told. Android keeps it: the core's process starts again far more often than a PC's Pinohub.
+/// Android keeps it: its sync process starts again far more often than a PC's Pinohub.
 #[derive(Default, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub(crate) struct Told {
@@ -27,7 +27,7 @@ pub(crate) struct Told {
 }
 
 impl Told {
-    /// The bodies of the notifications for what is new in `view`.
+    /// Returns the notifications' bodies.
     pub fn news(&mut self, view: &SyncView) -> Vec<String> {
         let mut news = Vec::new();
         for folder in &view.folders {
@@ -105,7 +105,6 @@ mod tests {
         assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
         assert_eq!(told.news(&folder(State::UpToDate, 2)), ["notes: 競合 2 件"]);
         assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
-        // before the first cycle after a start, nothing is known of the conflicts
         assert!(told.news(&folder(State::Syncing, 0)).is_empty());
         assert!(told.news(&folder(State::UpToDate, 1)).is_empty());
 
