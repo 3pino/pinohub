@@ -161,7 +161,7 @@
     {#each outdated as text (text)}
       <SettingRow name={text} icon={CircleAlert} class="check-warn" />
     {/each}
-    <!-- Android: its interval is not shown -->
+    <!-- Not on Android: the 10 minutes are a PC's interval -->
     {#if folder.watchFailed && !isAndroid}
       <SettingRow name="変更の送信に最大 10 分" icon={CircleAlert} class="check-warn" />
     {/if}

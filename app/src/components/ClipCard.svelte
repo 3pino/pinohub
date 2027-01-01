@@ -205,7 +205,7 @@
     display: block;
     max-width: 100%;
     max-height: 140px;
-    /* A transparent image (an SVG) on a checkerboard, as in Fixplor's preview */
+    /* A transparent image (an SVG) on a checkerboard */
     background-color: #fff;
     background-image:
       linear-gradient(45deg, #ccc 25%, transparent 25%, transparent 75%, #ccc 75%),

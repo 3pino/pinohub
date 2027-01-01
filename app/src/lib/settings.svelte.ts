@@ -1,4 +1,4 @@
-// The stored settings of the hub, loaded once and saved as a whole (both settings pages edit parts of it).
+// The stored settings of the hub, loaded once and saved as a whole.
 import { errorText } from './errors';
 import { hub } from './hub.svelte';
 import { isAndroid, native, type HubSettings } from './native';

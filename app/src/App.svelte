@@ -102,8 +102,6 @@
     void native.setUpdateBadge(catalog.updates).catch(() => {});
   });
 
-  // Viewport, zoom, context menu, update watch, external links (a failure shows a toast), developer tools (Ctrl+Shift+I / F12),
-  // back (Alt+Left and Android's back: close sub-pages one by one, then go home), and back cancelling a confirmation.
   startAppShell({
     nav: ui,
     depthKey: 'pinohubDepth',

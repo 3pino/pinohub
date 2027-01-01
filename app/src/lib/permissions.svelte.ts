@@ -1,5 +1,5 @@
-// Android: the permissions the features in use need, and those missing (the Settings tab's mark and the settings' list).
-// The core also tells them with notices while the screen is away (development/permissions.md).
+// Android: the permissions the features in use need, and those missing. The core also tells them with notices while
+// the screen is away (development/permissions.md).
 import type { NamedSetting } from '@3pino/app-kit-web/android';
 import { onForeground } from '@3pino/app-kit-web/core/foreground';
 import { native } from './native';

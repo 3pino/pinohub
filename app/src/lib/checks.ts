@@ -1,4 +1,4 @@
-// Small pure helpers for the status screen (tested in checks.test.ts).
+// Small pure helpers for the status screen.
 import type {
   CheckItem,
   CheckLevel,

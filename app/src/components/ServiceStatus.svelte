@@ -14,8 +14,7 @@
   import { showError } from '../lib/showError';
   import { ui } from '../lib/ui.svelte';
 
-  // The resident service: its state with start/stop, the problems under it, and the route
-  // (home, and the last step of the first-run setup).
+  // The resident service: its state with start/stop, the problems under it, and the route.
   let { status }: { status: HubStatus } = $props();
 
   const running = $derived(status.state === 'running');
