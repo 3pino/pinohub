@@ -38,6 +38,7 @@ pub enum DevApp {
     Fixplor,
     Offsave,
     Kakiume,
+    Hastrok,
 }
 
 impl DevApp {
@@ -48,6 +49,7 @@ impl DevApp {
             Self::Fixplor => "fixplor",
             Self::Offsave => "offsave",
             Self::Kakiume => "kakiume",
+            Self::Hastrok => "hastrok",
         }
     }
 
@@ -58,6 +60,7 @@ impl DevApp {
             Self::Fixplor => "Fixplor",
             Self::Offsave => "Offsave",
             Self::Kakiume => "Kakiume",
+            Self::Hastrok => "Hastrok",
         }
     }
 }
@@ -82,6 +85,15 @@ pub enum DevAction {
     Dom(DomArgs),
     /// Run JavaScript.
     Eval(EvalArgs),
+    /// Show the app's recent warnings and errors.
+    Logs(LogsArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct LogsArgs {
+    /// Print JSON.
+    #[arg(long)]
+    pub json: bool,
 }
 
 #[derive(Debug, Args)]
@@ -254,6 +266,7 @@ mod tests {
             ("fixplor", DevApp::Fixplor),
             ("offsave", DevApp::Offsave),
             ("kakiume", DevApp::Kakiume),
+            ("hastrok", DevApp::Hastrok),
         ] {
             let parsed = dev(&[name, "mobile"]).unwrap();
             assert_eq!(parsed.app, expected);
