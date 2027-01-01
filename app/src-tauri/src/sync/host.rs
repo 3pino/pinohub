@@ -128,6 +128,8 @@ struct Inner {
     folders: Mutex<Vec<Arc<Folder>>>,
     /// Adding, one at a time.
     editing: Mutex<()>,
+    /// Saving what is left out, one at a time: each save goes back to the lines which it found when it fails.
+    excluding: Mutex<()>,
     /// Folders which the add dialog registered on the server and has not added: (id, path).
     registered: Mutex<Vec<(String, String)>>,
     /// The list of folders is there and could not be read: nothing is added and it is not written over.
@@ -1158,6 +1160,7 @@ impl SyncHost {
             store,
             folders: Mutex::default(),
             editing: Mutex::default(),
+            excluding: Mutex::default(),
             registered: Mutex::default(),
             unreadable: AtomicBool::new(false),
             saving: Mutex::default(),
@@ -2137,6 +2140,7 @@ impl SyncHost {
         let (all, here) = tree::parted(list);
         let (base, _) = tree::parted(base);
         excludes_of(&all, &here, &lock(&self.inner.names))?;
+        let _excluding = lock(&self.inner.excluding);
         let before = lock(&folder.record).ignore.clone();
         if all != base {
             let info = folder
@@ -2153,6 +2157,9 @@ impl SyncHost {
             }
             if let Err(e) = write_list(&folder.remote, &info, &all, &base) {
                 self.keep_here(&folder, before)?;
+                // Keeping the lines of both ends a running cycle, and the one which goes on may have ended
+                // with them: what they left out would wait for the next trigger
+                self.sync_now(Some(id));
                 return Err(e);
             }
         }
