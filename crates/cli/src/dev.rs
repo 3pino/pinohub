@@ -6,10 +6,10 @@ use std::time::Duration;
 use base64::Engine as _;
 use dev_ipc::{
     default_endpoint, request_at, DevError, DevPayload, DevRequest, DomMode, DomResult, Endpoint,
-    EvalResult, MobileAction, MobileResult, ScreenshotResult, DOM_TIMEOUT, MAX_EVAL_CODE_BYTES,
-    WINDOW_TIMEOUT,
+    EvalResult, MobileAction, MobileResult, ScreenshotResult, DEFAULT_EVAL_TIMEOUT_MS,
+    DOM_TIMEOUT, MAX_EVAL_CODE_BYTES, WINDOW_TIMEOUT,
 };
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 
 use crate::args::{DevAction, DevApp, DevArgs, EvalArgs, MobileArgs, ScreenshotArgs, Switch};
 use crate::output;
@@ -18,11 +18,30 @@ use crate::output;
 const MARGIN: Duration = Duration::from_secs(3);
 const PNG_SIGNATURE: &[u8] = b"\x89PNG\r\n\x1a\n";
 
+/// What the window keeps (app-kit-web's `dev/devLog.ts`, and Disnans's own); null where the app's version keeps
+/// nothing. One expression, so that it parses the first time.
+const LOGS_CODE: &str = "window.__3PINO_DEV_LOGS__?.() ?? null";
+
+#[derive(Debug, Deserialize, Serialize)]
+struct Logs {
+    entries: Vec<LogEntry>,
+    dropped: u64,
+}
+
+#[derive(Debug, Deserialize, Serialize)]
+struct LogEntry {
+    time: String,
+    level: String,
+    source: String,
+    text: String,
+}
+
 #[derive(Debug)]
 enum Error {
     Dev(DevError),
     Usage(String),
     Io(io::Error),
+    NoLogs,
 }
 
 impl From<DevError> for Error {
@@ -41,6 +60,8 @@ impl Error {
         match self {
             Self::Usage(_) => 2,
             Self::Io(_) => 1,
+            // The same as other things the app's version does not support
+            Self::NoLogs => 3,
             Self::Dev(e) => match e.code() {
                 "invalid_selector" | "invalid_request" => 2,
                 "app_not_running" | "timeout" | "busy" => 3,
@@ -54,6 +75,7 @@ impl Error {
         let error = match self {
             Self::Usage(message) => return message.clone(),
             Self::Io(e) => return format!("cannot read or write: {e}"),
+            Self::NoLogs => return format!("this version of {name} keeps no logs"),
             Self::Dev(e) => e,
         };
         let detail = match error {
@@ -334,6 +356,39 @@ fn write_eval(
     Ok(())
 }
 
+fn write_logs(
+    json: bool,
+    result: EvalResult,
+    stdout: &mut impl Write,
+    stderr: &mut impl Write,
+) -> Result<(), Error> {
+    if result.value.is_null() {
+        return Err(Error::NoLogs);
+    }
+    let logs: Logs = serde_json::from_value(result.value).map_err(|_| unexpected())?;
+    if json {
+        return write_json(&logs, stdout);
+    }
+    if logs.dropped > 0 {
+        writeln!(stderr, "note: {} older lines are not kept", logs.dropped)?;
+    }
+    if logs.entries.is_empty() {
+        writeln!(stdout, "nothing logged")?;
+    }
+    for entry in &logs.entries {
+        // The following lines of an entry are indented, so that entries stay apart
+        let text = output::escape_human_multiline(&entry.text).replace('\n', "\n  ");
+        writeln!(
+            stdout,
+            "{} {} {}: {text}",
+            output::escape_human(&entry.time),
+            output::escape_human(&entry.level),
+            output::escape_human(&entry.source),
+        )?;
+    }
+    Ok(())
+}
+
 async fn execute(
     action: &DevAction,
     context: &Context<'_>,
@@ -384,6 +439,17 @@ async fn execute(
             let timeout = Duration::from_millis(args.timeout_ms);
             match send(context, &request, timeout).await? {
                 DevPayload::Eval(result) => write_eval(args, &result, stdout, stderr),
+                _ => Err(unexpected()),
+            }
+        }
+        DevAction::Logs(args) => {
+            let request = DevRequest::Eval {
+                code: LOGS_CODE.to_owned(),
+                timeout_ms: DEFAULT_EVAL_TIMEOUT_MS,
+            };
+            let timeout = Duration::from_millis(DEFAULT_EVAL_TIMEOUT_MS);
+            match send(context, &request, timeout).await? {
+                DevPayload::Eval(result) => write_logs(args.json, result, stdout, stderr),
                 _ => Err(unexpected()),
             }
         }
@@ -522,6 +588,21 @@ mod tests {
                     }))
                 }
                 DevRequest::Eval { code, timeout_ms } => match code.as_str() {
+                    LOGS_CODE => DevResponse::success(DevPayload::Eval(EvalResult {
+                        value_type: "object".into(),
+                        json_serializable: true,
+                        value: serde_json::json!({
+                            "entries": [{
+                                "time": "12:00:00",
+                                "level": "error",
+                                "source": "app",
+                                "text": "boom\nat a\u{1b}",
+                            }],
+                            "dropped": 2,
+                        }),
+                        display: String::new(),
+                        truncated: false,
+                    })),
                     "boom" => DevResponse::eval_error("Error: boom", Some("at boom:1".into())),
                     "long" => DevResponse {
                         error_truncated: true,
@@ -587,6 +668,31 @@ mod tests {
 
     fn json(text: &str) -> serde_json::Value {
         serde_json::from_str(text).unwrap()
+    }
+
+    #[tokio::test]
+    async fn logs_keep_entries_apart_and_tell_an_app_which_keeps_none() {
+        let test = setup();
+        let _server = test.serve().await;
+
+        let (code, out, err) = test.run(&["pinohub", "logs"], "").await;
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(out, "12:00:00 error app: boom\n  at a\\u{1B}\n");
+        assert_eq!(err, "note: 2 older lines are not kept\n");
+        let (_, out, _) = test.run(&["pinohub", "logs", "--json"], "").await;
+        assert_eq!(json(&out)["dropped"], 2);
+
+        let null = EvalResult {
+            value_type: "null".into(),
+            json_serializable: true,
+            value: serde_json::Value::Null,
+            display: "null".into(),
+            truncated: false,
+        };
+        let (mut out, mut err) = (Vec::new(), Vec::new());
+        let failed = write_logs(false, null, &mut out, &mut err).unwrap_err();
+        assert_eq!(failed.exit_code(), 3);
+        assert_eq!(failed.message(DevApp::Offsave), "this version of Offsave keeps no logs");
     }
 
     #[tokio::test]

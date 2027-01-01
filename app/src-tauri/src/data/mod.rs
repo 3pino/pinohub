@@ -1,18 +1,19 @@
 //! The unified folder of the 3pino Works apps: `~/.3pino-works/pinohub/` (Windows `%USERPROFILE%\.3pino-works\pinohub\`;
 //! `$THREEPINO_WORKS_HOME/pinohub/`). The versions before used `<config>/pinohub/`, `<cache>/pinohub/` and
-//! `<local data>/pinohub/`: their settings and the tailnet's state are copied once (`migrate.rs`) and are not removed.
-//! When that does not work, the old folders stay in use for this run.
+//! `<local data>/pinohub/`: their settings and the tailnet's state are copied once (`migrate.rs`), and a later start
+//! removes the old files (`cleanup.rs`). When the copy does not work, the old folders stay in use for this run.
 //!
 //! `PINOHUB_CONFIG_DIR` (an absolute path) replaces both settings folders, as in the other apps' reader
 //! (`tauri-plugin-pinohub`).
 
+mod cleanup;
 mod migrate;
 pub(crate) mod store;
 pub(crate) mod watch;
 
 use std::path::{Path, PathBuf};
 use std::sync::RwLock;
-use tauri_kit::app_paths::{self, AppPaths, WorksHome};
+use tauri_kit::app_paths::{self, old::Earlier, AppPaths, WorksHome};
 
 const APP_ID: &str = "pinohub";
 /// `identifier` of tauri.conf.json: the old window state is in its folder.
@@ -194,8 +195,21 @@ static CURRENT: RwLock<Option<Layout>> = RwLock::new(None);
 
 /// For the app's start, after the single-instance check: no other pinohub writes the old files then.
 pub(crate) fn init() -> Option<Layout> {
-    let layout = Roots::from_env().map(migrate::run);
+    let layout = Roots::from_env().map(|roots| start(roots, cleanup::run));
     *CURRENT.write().unwrap_or_else(|e| e.into_inner()) = layout.clone();
+    layout
+}
+
+/// The move; then `remove` for the old places, once nothing there is left to take over.
+fn start(roots: Roots, remove: impl FnOnce(&Layout, Earlier)) -> Layout {
+    // Before the move: what this start moves is removed by a later one
+    let earlier = roots
+        .unified_paths()
+        .map(|app| Earlier::read(&app, migrate::SETTINGS_ID));
+    let (layout, taken_over) = migrate::run(roots);
+    if let (true, Some(earlier)) = (taken_over, earlier) {
+        remove(&layout, earlier);
+    }
     layout
 }
 
@@ -215,6 +229,7 @@ pub(crate) fn layout_under(dir: &Path) -> Layout {
         cache: dir.join("cache"),
         local_data: dir.join("local-data"),
     })
+    .0
 }
 
 /// None: there is no folder at all.

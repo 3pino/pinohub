@@ -50,6 +50,8 @@ const REFUSED_FOLDER: &str = "このフォルダは同期できません";
 const BAD_PATTERN: &str = "指定が正しくありません";
 const OLD_SERVER: &str = "サーバーが未対応です";
 const LIST_CHANGED: &str = "他のデバイスで指定が変わりました";
+const HERE_CHANGED: &str = "このデバイスの指定が変わりました";
+const BOTH_KEPT: &str = "保存を確認できないため、このデバイスには前と後の指定を両方残しています";
 const STOPPED: &str = "同期停止中";
 const GONE: &str = "同期フォルダがありません";
 const NO_ACCESS: &str = "権限が必要";
@@ -546,7 +548,7 @@ fn excludes_of(all: &[String], here: &[String], names: &Names) -> Result<Exclude
 
 /// Both lists as one which leaves out all that either does: without their `!` lines.
 fn either(a: &[String], b: &[String]) -> Vec<String> {
-    let lines = a.iter().chain(b);
+    let lines = a.iter().chain(b.iter().filter(|l| !a.contains(l)));
     lines.filter(|l| !l.starts_with('!')).cloned().collect()
 }
 
@@ -619,6 +621,22 @@ pub(crate) fn turn(
     turned.map_err(|_| BAD_PATTERN.into())
 }
 
+/// Why a list is not known to be written.
+enum WriteError {
+    /// The server did not write it.
+    Refused(String),
+    /// It may have been written, or may still be.
+    Unknown(String),
+}
+
+impl From<WriteError> for String {
+    fn from(e: WriteError) -> Self {
+        match e {
+            WriteError::Refused(text) | WriteError::Unknown(text) => text,
+        }
+    }
+}
+
 /// Writes a folder's list, only while the folder still has `base`. A server which does not keep such a list, or
 /// does not know its conditions, is said to be too old.
 fn write_list(
@@ -626,9 +644,9 @@ fn write_list(
     info: &FolderInfo,
     all: &[String],
     base: &[String],
-) -> Result<FolderInfo, String> {
+) -> Result<FolderInfo, WriteError> {
     if conditions::has_conditions(all) && !info.conditions {
-        return Err(OLD_SERVER.into());
+        return Err(WriteError::Refused(OLD_SERVER.into()));
     }
     let request = UpdateFolder {
         settings: FolderSettings {
@@ -640,13 +658,30 @@ fn write_list(
     let written = remote
         .update_folder(&info.id, &request)
         .map_err(|e| match e {
-            RemoteError::Stale => LIST_CHANGED.into(),
-            e => error_text(&e),
+            RemoteError::Stale => WriteError::Refused(LIST_CHANGED.into()),
+            RemoteError::FolderNotFound
+            | RemoteError::UpgradeRequired
+            | RemoteError::Api {
+                status: 400..=499, ..
+            } => WriteError::Refused(error_text(&e)),
+            e => WriteError::Unknown(error_text(&e)),
         })?;
     if patterns(&written.settings) != all {
-        return Err(OLD_SERVER.into());
+        return Err(match written.settings.ignore {
+            // a server which does not keep such a list
+            None => WriteError::Refused(OLD_SERVER.into()),
+            // another device wrote it between ours and the answer
+            Some(_) => WriteError::Unknown(LIST_CHANGED.into()),
+        });
     }
     Ok(written)
+}
+
+/// A folder's list as the server has it now; None: it cannot be asked.
+fn shared_list(folder: &Folder) -> Option<Vec<String>> {
+    let found = folder.remote.folders().ok()?;
+    let found = found.into_iter().find(|f| f.id == folder.id)?;
+    Some(patterns(&found.settings))
 }
 
 fn server_files(remote: &dyn Remote, id: &str, listing: &mut Listing) -> Result<(), String> {
@@ -2055,6 +2090,9 @@ impl SyncHost {
             || patterns(&FolderSettings::default()),
             |i| patterns(&i.settings),
         );
+        // Lines of `this:` written into the folder's list hold on every device, as of any condition which cannot be
+        // told. Not shown all the same: as this device's own, they would make every save from the screen look stale
+        all = tree::parted(&all).0;
         if let Some(chosen) = chosen {
             all = chosen.all.unwrap_or(all);
             here = chosen.here;
@@ -2132,17 +2170,21 @@ impl SyncHost {
 
     /// `list`: as the screen has it, `base`: as it was shown. The folder's list and this device's own lines are kept
     /// apart ([`tree::parted`]); the folder's is written only when it changed, and not once the server has another one
-    /// than `base`.
+    /// than `base`. Nothing is saved once this device's lines are others than `base` has.
     pub fn set_excludes(&self, id: &str, list: &[String], base: &[String]) -> Result<(), String> {
         let folder = self.folder(id)?;
         if folder.app_settings {
             return Err(FIXED.into());
         }
         let (all, here) = tree::parted(list);
-        let (base, _) = tree::parted(base);
+        let (base, shown) = tree::parted(base);
         excludes_of(&all, &here, &lock(&self.inner.names))?;
         let _excluding = lock(&folder.excluding);
         let before = lock(&folder.record).ignore.clone();
+        // Another save added or took away lines since these were shown: this one would undo that
+        if shown != tree::parted(&tree::joined(&[], &before)).1 {
+            return Err(HERE_CHANGED.into());
+        }
         if all != base {
             let info = folder
                 .remote
@@ -2156,12 +2198,26 @@ impl SyncHost {
             if here != before {
                 self.keep_here(&folder, either(&before, &here))?;
             }
-            if let Err(e) = write_list(&folder.remote, &info, &all, &base) {
-                self.keep_here(&folder, before)?;
-                // Keeping the lines of both ends a running cycle, and the one which goes on may have ended
-                // with them: what they left out would wait for the next trigger
-                self.sync_now(Some(id));
-                return Err(e);
+            match write_list(&folder.remote, &info, &all, &base) {
+                Ok(_) => {}
+                Err(WriteError::Refused(e)) => {
+                    self.keep_here(&folder, before)?;
+                    // Keeping the lines of both ends a running cycle, and the one which goes on may have ended
+                    // with them: what they left out would wait for the next trigger
+                    self.sync_now(Some(id));
+                    return Err(e);
+                }
+                // The server may still write the list after the client gave up: lines taken back now could
+                // leave one which moved to them in neither list
+                Err(WriteError::Unknown(e)) => {
+                    if shared_list(&folder).is_none_or(|now| now != all) {
+                        let left = lock(&folder.record).ignore != before;
+                        self.inner.changed();
+                        self.sync_now(Some(id));
+                        // said, as the lines on the screen alone would not be noticed
+                        return Err(if left { BOTH_KEPT.into() } else { e });
+                    }
+                }
             }
         }
         if lock(&folder.record).ignore != here {

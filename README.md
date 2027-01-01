@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.24-beta.2
+最終更新: v0.3.27
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -76,7 +76,7 @@ Linux は KDE Plasma 6（Wayland）のみに対応します。デバイスで US
 
 ### 開発者 CLI（Windows・Linux）
 
-起動中のデスクトップ版 Pinohub・Disnans・Fixplor・Offsave と Kakiume ツールを操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。Windows では、インストールの後に開いたターミナルで `3pino-works` が使えます。
+起動中のデスクトップ版 Pinohub・Disnans・Fixplor・Offsave・Hastrok と Kakiume ツールを操作できます。詳細は [docs/dev-cli.md](docs/dev-cli.md)。Windows では、インストールの後に開いたターミナルで `3pino-works` が使えます。
 
 ```sh
 3pino-works dev pinohub screenshot
