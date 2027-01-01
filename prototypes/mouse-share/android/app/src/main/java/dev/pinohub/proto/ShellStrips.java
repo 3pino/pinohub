@@ -70,7 +70,7 @@ final class ShellStrips {
             try {
                 task.run();
             } catch (RuntimeException e) {
-                report("failed: " + e);
+                report("failed: " + Log.getStackTraceString(e));
             }
         });
     }
