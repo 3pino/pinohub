@@ -1,4 +1,3 @@
-; Runtime harness for NSIS_HOOK_PREINSTALL (invoked by test-preinstall.ps1 with /D=<dir>).
 Unicode true
 Name "cli-preinstall harness"
 OutFile "cli-preinstall-harness.exe"
@@ -11,8 +10,8 @@ Var UpdateMode
 !define PRODUCTNAME "pinohub"
 !include "${__FILEDIR__}\..\..\app\src-tauri\windows\hooks.nsh"
 
-; The Tauri template's macro, which ends the app. Here it writes down what it was asked to end, and whether the core
-; was still running then.
+; Stands in for the Tauri template's macro, which ends the app: writes down what it was asked to end, and whether
+; the core was still running then.
 !macro CheckIfAppIsRunning executablePath productName
   StrCpy $8 "core-running"
   ClearErrors
@@ -30,7 +29,7 @@ Var UpdateMode
 Function .onInit
   ClearErrors
   !insertmacro NSIS_HOOK_PREINSTALL
-  ; The part of the post-install hook that deletes the old CLI name (the rest runs the new CLI).
+  ; Not the whole post-install hook: the rest of it runs the new CLI.
   !insertmacro PINOHUB_REMOVE_OLD_CLI
   ${If} ${Errors}
     StrCpy $1 "1"

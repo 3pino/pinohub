@@ -1,21 +1,11 @@
-//! The tailnet on a PC (Linux and Windows): pinohub runs the core (sing-box with the tailscale endpoint, the same as
-//! Android's, built by core/build.sh) as a child process while it lives, in the tray included. The PC needs no
-//! Tailscale of its own: the core is the tailnet node (development/tunnel.md, "PC").
+//! The tailnet on a PC (Linux and Windows): pinohub runs the core (sing-box with the tailscale endpoint) while it
+//! lives, in the tray included. The PC needs no Tailscale of its own: the core is the tailnet node
+//! (development/tunnel.md, "PC").
 //!
-//! It is a local proxy: SOCKS5/HTTP on `127.0.0.1:<port>`, which needs no privilege. pinohub's own connection to the
-//! server goes through it (`server/link.rs`, by [`Route`]).
-//!
-//! The tailnet's addresses are also routed into a tun device, so any program (ssh, SMB, ...) reaches the tailnet (the
-//! other apps use the OS network). That needs a privilege: on Linux the core has CAP_NET_ADMIN (the .deb's postinst
-//! gives it; Pinohub is shipped as a .deb only), and the core is a child process; on Windows the core runs elevated as
-//! a scheduled task that the user approved once (`elevated.rs`). Without the privilege the core runs as the proxy
-//! only, and the status says why.
-//!
-//! The state comes from the core's own command `sing-box api tailscale status`, asked of the `api` service the
-//! config has on a local port (the secret and the ports are made at each start).
-//!
-//! When the core is not there (a development build without `scripts/fetch-core.sh --desktop`) or switched off, the
-//! route is [`Route::Direct`]: the OS's own network, so an OS's Tailscale still works as before.
+//! The core is a local proxy (SOCKS5/HTTP on `127.0.0.1:<port>`), which needs no privilege. Other programs use the
+//! OS's network, so the tailnet's addresses are also routed into a tun device. That needs a privilege: on Linux
+//! CAP_NET_ADMIN on the core (the .deb's postinst gives it; Pinohub is shipped as a .deb only), on Windows a
+//! scheduled task that runs elevated, approved once (`elevated.rs`). Without it the core is the proxy only.
 
 mod config;
 mod elevated;
@@ -39,39 +29,35 @@ use tokio::sync::watch;
 
 const MIN_BACKOFF: Duration = Duration::from_secs(2);
 const MAX_BACKOFF: Duration = Duration::from_secs(60);
-/// A run this long was a good one: the next failure starts the waiting over.
+/// After a run this long, the waiting between starts begins over.
 const GOOD_RUN: Duration = Duration::from_secs(60);
-/// How often the state is asked: quickly while the node is coming up or needs the user, slowly while it runs.
 const POLL_STARTING: Duration = Duration::from_secs(1);
 const POLL_LOGIN: Duration = Duration::from_secs(2);
 const POLL_RUNNING: Duration = Duration::from_secs(15);
 const POLL_TIMEOUT: Duration = Duration::from_secs(8);
 const SECTION: &str = "tunnel";
 
-/// How the PC's own network traffic of pinohub (the server) goes out.
+/// How pinohub's own connection to the server goes out.
 #[derive(Debug, Clone, PartialEq)]
 pub enum Route {
-    /// The OS's network.
     Direct,
-    /// Through the core's SOCKS5 proxy on `127.0.0.1:<port>`.
     Proxy(u16),
-    /// The core is meant to carry it but cannot yet: why.
+    /// The core is meant to carry it but cannot yet, and nothing goes direct meanwhile: why.
     Waiting(String),
 }
 
-/// What the user chooses (the settings file's `tunnel`; the same words as the screen's).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase", default)]
 pub struct Options {
-    /// Use the core. Always on for the user (no switch, not stored: an old `enabled: false` in the file is
-    /// ignored); the tests turn it off to keep the loop idle.
+    /// Always true for the user, who has no switch (an `enabled: false` that an older version stored is ignored); the
+    /// tests turn it off to keep the loop idle.
     #[serde(skip)]
     pub enabled: bool,
-    /// The node's name on the tailnet. Empty: `pinohub-<this PC's name>`.
+    /// Empty: `pinohub-<this PC's name>`.
     pub hostname: String,
-    /// A Tailscale auth key (`tskey-…`). Empty: sign in at the link the core gives.
+    /// Empty: sign in at the link the core gives.
     pub auth_key: String,
-    /// Another control server (Headscale). Empty: Tailscale's.
+    /// Empty: Tailscale's.
     pub control_url: String,
 }
 
@@ -87,8 +73,8 @@ impl Default for Options {
 }
 
 impl Options {
-    /// What is saved, tidied as the screen saves it: a value written by hand is the same at a start (and to the
-    /// approval of the elevated core) as after an edit. One that cannot be tidied is read as it is.
+    /// Cleaned here too, so that a value written by hand does not differ at a start (and to the approval of the
+    /// elevated core) from what an edit would store.
     fn read() -> Self {
         let saved: Self = store::section(SECTION)
             .and_then(|v| serde_json::from_value(v).ok())
@@ -122,55 +108,41 @@ impl Options {
     }
 }
 
-/// The state as the screen reads it (native.ts `TunnelStatus`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct TunnelStatus {
     pub enabled: bool,
-    /// `off` (switched off), `missing` (no core in this build), `starting`, `login` (the user must sign in),
-    /// `approval` (the tailnet's admin must approve), `running`, `error` (the core stopped; it is started again),
-    /// `conflict` (the OS's Tailscale is running: the core waits until it stops, the OS's network is used).
-    /// `starting` etc. are the core's own.
+    /// `off`, `missing` (no core in this build), `starting`, `login`, `approval` (the tailnet's admin must approve),
+    /// `running`, `error` (the core stopped; it is started again), `conflict` (the OS's Tailscale is running: the
+    /// core waits until it stops).
     pub state: &'static str,
-    /// The node's name on the tailnet.
     pub hostname: String,
-    /// The tailnet's name, once known.
     pub network: String,
-    /// Where to sign in (state `login`).
     pub auth_url: String,
-    /// Why the core stopped (state `error`).
     pub error: String,
-    /// The tun device (the other applications): `off` (no core to make it), `on`, `setup` (Windows: administrator
-    /// rights are needed), `outdated` (Windows: the core set up before runs, administrator rights are needed to
-    /// update it), `unavailable` (see `tun_note`). Empty until it is decided.
+    /// The tun device: `off` (no core to make it), `on`, `setup` (Windows: administrator rights are needed),
+    /// `outdated` (Windows: the core set up before runs; updating it needs administrator rights), `unavailable` (see
+    /// `tun_note`). Empty until it is decided.
     pub tun: &'static str,
     pub tun_note: String,
-    /// This device's address on the tailnet and the other devices (state `running`).
     pub self_ip: String,
-    /// Its full name on the tailnet (`host.tail1234.ts.net`).
     pub self_dns: String,
     pub peers: Vec<Peer>,
 }
 
-/// What the status says of the tun device.
 struct Tun {
     state: &'static str,
     note: String,
 }
 
-/// How the core is run this time.
 #[derive(Debug, Clone, PartialEq)]
 enum Plan {
-    /// A child process, the proxy only (no privilege).
     Proxy,
-    /// A child process with the tun device (Linux, the core has the capability).
     ChildTun,
-    /// Windows: the elevated task that the approval set up.
     #[cfg_attr(not(windows), allow(dead_code))]
     Elevated(elevated::Installed),
 }
 
-/// The core and what is known of it (cheap to clone).
 #[derive(Clone)]
 pub struct Tunnel {
     inner: Arc<Inner>,
@@ -182,17 +154,14 @@ struct Inner {
     approval_needed: watch::Sender<bool>,
     options: watch::Sender<Options>,
     route: watch::Sender<Route>,
-    /// Marked whenever the status was written.
     changes: watch::Sender<()>,
-    /// The running core's process ID, to end it when pinohub exits.
     pid: Mutex<Option<u32>>,
-    /// The core runs as the elevated task (Windows), not as a child.
     elevated: AtomicBool,
     /// An update is about to replace the core's program: until then the core is not started. Pinohub that still runs
     /// then was not replaced.
     held: watch::Sender<Option<Instant>>,
-    /// Why the tun device could not be made (the core ended at once with it): not tried again until `TUN_RETRY`
-    /// has passed, the options change or the administrator rights are given.
+    /// While set, the tun device is not tried again: until `retry_at`, a change of the options, or the administrator
+    /// rights being given.
     tun_failed: Mutex<Option<TunFailure>>,
     /// A tun device that was given up is being tried again: until the core is up with it, or it is given up again,
     /// the status goes on saying of it what it said, so that the screen's row does not go and come back.
@@ -202,7 +171,7 @@ struct Inner {
 #[derive(Debug, Clone)]
 struct TunFailure {
     why: String,
-    /// When to try again; `None` when trying would not help (no privilege).
+    /// `None` when trying again would not help (no privilege).
     retry_at: Option<Instant>,
 }
 
@@ -264,7 +233,6 @@ impl Tunnel {
         self.inner.approval_needed.subscribe()
     }
 
-    /// How the server is reached now, and when that changes.
     pub fn route(&self) -> watch::Receiver<Route> {
         self.inner.route.subscribe()
     }
@@ -297,7 +265,6 @@ impl Tunnel {
         });
     }
 
-    /// settings.jsonc changed: the core starts again when its options differ.
     pub fn follow_settings(&self) {
         let Ok(mut options) = Options::read().cleaned() else {
             return;
@@ -312,14 +279,13 @@ impl Tunnel {
         }
     }
 
-    /// Makes the loop look again (the privilege was approved or taken away).
     fn kick(&self) {
         self.forget_tun_failure();
         self.inner.options.send_modify(|_| {});
     }
 
-    /// The user did something about it (the options, the approval): the tun device is tried, and what is decided
-    /// of it is said at once.
+    /// For when the user did something about it: what is then decided of the device is said at once, not held back
+    /// as during a retry.
     fn forget_tun_failure(&self) {
         if let Ok(mut failed) = self.inner.tun_failed.lock() {
             *failed = None;
@@ -327,17 +293,17 @@ impl Tunnel {
         self.inner.tun_retrying.store(false, Ordering::Relaxed);
     }
 
-    /// The screen still offers the approval while a given-up tun device is tried again (`tun_retrying`).
     fn approval_offered_while_retrying(&self) -> bool {
         self.inner.tun_retrying.load(Ordering::Relaxed) && needs_approval(self.status().tun)
     }
 
-    /// Ends the core now (pinohub is exiting; the child would not outlive it for long, but not on its own).
+    /// For pinohub's exit: the core does not end with it by itself.
     pub fn stop_now(&self) {
         self.end_core(self.take_core());
     }
 
-    /// The running core, for the one caller that ends it: whether it is the elevated task, and its child process.
+    /// Whether the running core is the elevated task, and the child's process ID. Taken, so that only one caller
+    /// ends it.
     fn take_core(&self) -> (bool, Option<u32>) {
         forget_dns_suffix();
         let elevated = self.inner.elevated.swap(false, Ordering::Relaxed);
@@ -363,8 +329,7 @@ impl Tunnel {
         }
     }
 
-    /// Ends the core for an update that is about to replace its program. It starts again only when Pinohub still runs
-    /// after `grace`: the update did not end it.
+    /// The core starts again only when Pinohub still runs after `grace`: the update did not end it.
     pub fn stop_for_update(&self, grace: Duration) {
         // Taken before `held` wakes the loop, which then finds nothing to end: this call returns only once the core
         // has ended, and the installer is started after it
@@ -401,18 +366,15 @@ pub fn proxy_url(port: u16) -> String {
     format!("socks5h://127.0.0.1:{port}")
 }
 
-/// For `session_end_test.rs`: the ways of the tunnel that start a process, after Windows asked whether the session may
-/// end.
+/// Every way of the tunnel that starts a process, for the test of an ending Windows session
+/// (`session_end_test.rs`).
 #[cfg(all(test, windows))]
 pub(crate) fn everything_that_starts_a_process() {
-    // The loop waits, and starts no core
     let tunnel = Tunnel::start(|| {});
     std::thread::sleep(Duration::from_secs(2));
-    // The end of Pinohub, with the elevated core and a child of its own
     tunnel.inner.elevated.store(true, Ordering::Relaxed);
     *tunnel.inner.pid.lock().unwrap() = Some(std::process::id());
     tunnel.stop_now();
-    // The checks and what follows them
     assert!(!os_tailscale());
     assert_eq!(elevated::state(), "");
     assert!(elevated::start().is_err());
@@ -474,8 +436,8 @@ pub fn set_tunnel_options(tunnel: State<'_, Tunnel>, options: Options) -> Result
     tunnel.set_options(options)
 }
 
-/// Windows: sets the elevated core up (administrator rights, asked once) for the app's core and the options as they
-/// are now. Nothing is asked when it is set up for them already, or when the rights would not help.
+/// Asks for nothing when the core is set up for the app's core and the options already, or when the rights would not
+/// help.
 #[tauri::command]
 pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
@@ -501,8 +463,7 @@ pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     result
 }
 
-/// Stops the OS's Tailscale (administrator rights are asked). It is not disabled: it starts again at the next boot,
-/// and the core waits for it to stop again.
+/// Not disabled: the OS's Tailscale starts again at the next boot, and the core then waits for it to stop again.
 #[tauri::command]
 pub async fn tunnel_stop_os_tailscale(tunnel: State<'_, Tunnel>) -> Result<(), String> {
     let t = tunnel.inner().clone();
@@ -518,7 +479,7 @@ fn stop_os_tailscale() -> Result<(), String> {
     elevated::run_elevated(&elevated::stop_os_tailscale_script())
 }
 
-/// Linux: `pkexec` asks for the administrator's password in a dialog. The .deb's service, or the snap.
+/// The .deb's service, or the snap.
 #[cfg(target_os = "linux")]
 fn stop_os_tailscale() -> Result<(), String> {
     let unit = [
@@ -558,7 +519,6 @@ fn setup(o: &Options) -> Result<(), String> {
     elevated::run_elevated(&setup_script(o, &user, &sid)?)
 }
 
-/// The script that runs elevated, for the app's core and the options.
 #[cfg(windows)]
 fn setup_script(o: &Options, user: &str, sid: &str) -> Result<String, String> {
     let core = core_path().ok_or("この版は未対応")?;
@@ -566,7 +526,6 @@ fn setup_script(o: &Options, user: &str, sid: &str) -> Result<String, String> {
     setup_script_in(o, user, sid, &core, &layout, &Paths::new()?)
 }
 
-/// [`setup_script`] for these folders: the node's state the user's core has is copied from `paths`.
 #[cfg(any(windows, test))]
 fn setup_script_in(
     o: &Options,
@@ -614,7 +573,7 @@ fn setup(_: &Options) -> Result<(), String> {
     Err("Windows のみ対応しています".into())
 }
 
-/// Where the core is: next to pinohub (Tauri puts the `externalBin` there). `PINOHUB_CORE` replaces it (a path).
+/// Next to pinohub: Tauri puts the `externalBin` there.
 fn core_path() -> Option<PathBuf> {
     if let Some(p) = std::env::var_os("PINOHUB_CORE").map(PathBuf::from) {
         return p.is_file().then_some(p);
@@ -642,7 +601,6 @@ fn session_core(core: &Path, plan: &Plan) -> PathBuf {
 /// The core's files (development/data.md). Unified folder: the config with the auth key in it and the node's state
 /// among the secrets, the logs in `logs/`. Old folder: all of them in `<config dir>/pinohub/tunnel/`.
 struct Paths {
-    /// The core's working folder.
     dir: PathBuf,
     config: PathBuf,
     log: PathBuf,
@@ -650,7 +608,6 @@ struct Paths {
     stderr: PathBuf,
     pid: PathBuf,
     state: PathBuf,
-    /// The config and the state are among the unified folder's secrets.
     secret: bool,
 }
 
@@ -695,7 +652,6 @@ impl Paths {
         let _ = std::fs::remove_file(&self.pid);
     }
 
-    /// Makes the folders; the ones with secrets are the user's only.
     fn make_folders(&self) -> std::io::Result<()> {
         use tauri_kit::app_paths::fs::{ensure_dir, ensure_secret_dir};
         if self.secret {
@@ -719,8 +675,7 @@ impl Paths {
     }
 }
 
-/// The core's logs for the diagnostic report: the user's core (the proxy) and, on Windows, the elevated one (the tun
-/// device). Each with how much of its end the report takes. Only the ones that are there.
+/// The `usize` is how much of the file's end the diagnostic report takes.
 pub fn log_files() -> Vec<(&'static str, PathBuf, usize)> {
     const KB: usize = 1024;
     let mut files = Vec::new();
@@ -769,7 +724,7 @@ fn is_reserved(e: &std::io::Error) -> bool {
     e.kind() == std::io::ErrorKind::PermissionDenied
 }
 
-/// Whether the port cannot be listened on: reserved by Windows, or (`any`) for whatever reason.
+/// With `any`, taken for whatever reason; without it, only when Windows reserves it.
 #[cfg(windows)]
 fn port_is_taken(port: u16, any: bool) -> bool {
     matches!(std::net::TcpListener::bind(("127.0.0.1", port)), Err(e) if any || is_reserved(&e))
@@ -810,8 +765,7 @@ fn read_pid(pid_file: &Path) -> Option<u32> {
     std::fs::read_to_string(pid_file).ok()?.trim().parse().ok()
 }
 
-/// Ends the core an earlier pinohub left behind, and waits until it is gone: the node's state is copied after it, and
-/// the core writes it while it runs.
+/// Waits until it is gone: the node's state is copied after this, and the core writes it while it runs.
 pub(crate) fn stop_left_core(pid_file: &Path) -> Result<(), String> {
     let Some(pid) = read_pid(pid_file) else {
         return Ok(());
@@ -919,7 +873,6 @@ async fn run(
     mut setup_notice: Option<(Options, impl FnOnce() + Send + 'static)>,
 ) {
     let mut backoff = MIN_BACKOFF;
-    // Runs with the tun device that ended at once, one after another
     let mut quick_ends = 0;
     let mut held = tunnel.inner.held.subscribe();
     loop {
@@ -986,7 +939,6 @@ async fn run(
         }
         let retrying = tunnel.inner.tun_retrying.load(Ordering::Relaxed);
         tunnel.set_status(|s| {
-            // Tried again: what was said of the given-up device stays until `apply` finds the core up
             let (shown, note) = if retrying && matches!(s.tun, "setup" | "unavailable") {
                 (s.tun, std::mem::take(&mut s.tun_note))
             } else {
@@ -1050,12 +1002,11 @@ async fn run(
         } else if let Some(tries) = tries {
             quick_ends += 1;
             if quick_ends >= tries {
-                // It ends at once with the tun device: no privilege (or no device). Decide again without it.
+                // It ends at once with the tun device: no privilege (or no device)
                 quick_ends = 0;
                 if let Ok(mut failed) = tunnel.inner.tun_failed.lock() {
                     *failed = Some(TunFailure::new(why));
                 }
-                // Given up (again): what is decided now is said
                 tunnel.inner.tun_retrying.store(false, Ordering::Relaxed);
                 continue;
             }
@@ -1086,15 +1037,13 @@ async fn run(
     }
 }
 
-/// Whether the OS's own Tailscale is running (a tun device of ours would take the same addresses). The tests set
-/// `PINOHUB_OS_TAILSCALE` (`1` or `0`).
 fn os_tailscale() -> bool {
     if let Ok(v) = std::env::var("PINOHUB_OS_TAILSCALE") {
         return v == "1";
     }
     #[cfg(target_os = "linux")]
     {
-        // tailscaled's device (the .deb's and the snap's alike)
+        // The .deb's tailscaled and the snap's alike make this device
         Path::new("/sys/class/net/tailscale0").exists()
     }
     #[cfg(windows)]
@@ -1107,7 +1056,6 @@ fn os_tailscale() -> bool {
     }
 }
 
-/// Returns when the OS's Tailscale is no longer as it was (`before`).
 async fn os_tailscale_changes(before: bool) {
     loop {
         tokio::time::sleep(Duration::from_secs(5)).await;
@@ -1122,17 +1070,15 @@ async fn os_tailscale_changes(before: bool) {
 
 /// A core that ends this soon after it started with the tun device had none to use.
 const TUN_GRACE: Duration = Duration::from_secs(20);
-/// How many times in a row the elevated core may end at once before it is given up.
 const ELEVATED_TRIES: u32 = 3;
-/// A tun device that was given up is tried again this much later: what was in the way may have passed (a device
-/// that was not ready after a sleep, a port another program held).
+/// By then what was in the way may have passed (a device that was not ready after a sleep, a port another program
+/// held).
 const TUN_RETRY: Duration = if cfg!(all(test, target_os = "linux")) {
     Duration::from_secs(5)
 } else {
     Duration::from_secs(600)
 };
 
-/// Returns once an update holds the core down.
 async fn update_asked(held: &mut watch::Receiver<Option<Instant>>) {
     // Fails only without the sender, which the loop's tunnel holds
     let _ = held
@@ -1140,7 +1086,7 @@ async fn update_asked(held: &mut watch::Receiver<Option<Instant>>) {
         .await;
 }
 
-/// Returns once no update holds the core down: at once unless one was asked for.
+/// Returns at once when no update was asked for.
 async fn update_given_up(held: &mut watch::Receiver<Option<Instant>>) {
     loop {
         let until = *held.borrow_and_update();
@@ -1154,7 +1100,7 @@ async fn update_given_up(held: &mut watch::Receiver<Option<Instant>>) {
     }
 }
 
-/// Returns when the tun device that was given up is to be tried again (never when there is none).
+/// Never returns when there is nothing to try again.
 async fn tun_retry_due(tunnel: &Tunnel) {
     let due = tunnel
         .inner
@@ -1172,12 +1118,11 @@ async fn tun_retry_due(tunnel: &Tunnel) {
     tunnel.inner.tun_retrying.store(true, Ordering::Relaxed);
 }
 
-/// Whether the state of the tun device is one the administrator rights would change.
 pub(crate) fn needs_approval(tun: &str) -> bool {
     matches!(tun, "setup" | "outdated")
 }
 
-/// Whether to notify that administrator rights are needed: once for each thing to approve, not at every start.
+/// Once for each thing to approve, not at every start.
 #[cfg(any(windows, test))]
 fn first_notice(what: &str) -> bool {
     if store::notice().as_deref() == Some(what) {
@@ -1189,14 +1134,13 @@ fn first_notice(what: &str) -> bool {
 
 const NOTE_UNAVAILABLE: &str = "他のアプリケーションは tailnet に接続できません";
 
-/// Whether the core said it was not allowed (Linux: no capability on it, or the user may not run it).
 fn no_privilege(why: &str) -> bool {
     let lower = why.to_lowercase();
     cfg!(target_os = "linux")
         && (lower.contains("permission denied") || lower.contains("not permitted"))
 }
 
-/// Linux: one sentence on why the other applications cannot use the tailnet (the core's own words are in the log).
+/// Without the core's own words, which are in the log.
 #[cfg(any(target_os = "linux", test))]
 fn unavailable_note(why: &str) -> &'static str {
     if no_privilege(why) {
@@ -1290,7 +1234,6 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
     }
 }
 
-/// The elevated core that an earlier run left (Windows) ends when the core runs another way.
 async fn end_leftover_task() {
     #[cfg(windows)]
     if elevated::Layout::current().is_some_and(|l| elevated::installed(&l).is_some()) {
@@ -1298,7 +1241,6 @@ async fn end_leftover_task() {
     }
 }
 
-/// Starts the task before the cancellable part of the session, if the core runs elevated.
 async fn start_session(tunnel: &Tunnel, plan: &Plan) -> Result<(), String> {
     #[cfg(windows)]
     if matches!(plan, Plan::Elevated(_)) {
@@ -1313,7 +1255,7 @@ async fn start_session(tunnel: &Tunnel, plan: &Plan) -> Result<(), String> {
     Ok(())
 }
 
-/// One run of the core, until it ends; returns why. `tun` is what this run was decided to be.
+/// Returns why the core ended.
 async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &Tun) -> String {
     if let Plan::Elevated(installed) = plan {
         return session_elevated(tunnel, core, installed, tun).await;
@@ -1387,7 +1329,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &T
     }
 }
 
-/// Watches the elevated core (Windows) through its API and the task's state.
+/// The elevated core is not a child to wait for: its end is seen from the task's state.
 #[cfg(windows)]
 async fn session_elevated(
     tunnel: &Tunnel,
@@ -1438,7 +1380,6 @@ async fn session_elevated(_: &Tunnel, _: &Path, _: &elevated::Installed, _: &Tun
     "この OS は未対応".into()
 }
 
-/// Makes the folder and the config, and moves the last run's log aside.
 fn prepare(
     paths: &Paths,
     o: &Options,
@@ -1466,7 +1407,7 @@ fn prepare(
     write_private(&paths.config, &body).map_err(|e| e.to_string())
 }
 
-/// Takes what the core said of the tailnet; returns how long to wait before asking again.
+/// Returns how long to wait before asking again.
 fn apply(
     tunnel: &Tunnel,
     backend: Result<Backend, String>,
@@ -1520,10 +1461,8 @@ fn apply(
     }
 }
 
-/// The tailnet's DNS suffix becomes a search domain of the tun device, so that `host` finds `host.<tailnet>`.
-///
-/// Linux: best effort, in the background; without the device (no tun) or without `resolvectl` it does nothing.
-/// The core's own setting of the device (`~.`, the DNS) is kept.
+/// So that `host` finds `host.<tailnet>`. Best effort: without the tun device or `resolvectl` it does nothing. The
+/// core's own setting of the device (`~.`, the DNS) is kept.
 #[cfg(target_os = "linux")]
 fn search_domain(tunnel: &Tunnel, suffix: &str) {
     if tunnel.status().tun != "on" || !is_domain(suffix) {
@@ -1577,7 +1516,6 @@ fn forget_dns_suffix() {
 #[cfg(not(any(windows, target_os = "linux")))]
 fn search_domain(_: &Tunnel, _: &str) {}
 
-/// A DNS name the tailnet could have (what `Network:` says; `-` before the login).
 fn is_domain(name: &str) -> bool {
     !name.is_empty()
         && name.len() <= 253
@@ -1587,8 +1525,7 @@ fn is_domain(name: &str) -> bool {
             .all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '.')
 }
 
-/// The device's domains (`resolvectl domain <device>` prints `Link 9 (pinohub): ~.`) with [network] added; None
-/// when it is there already.
+/// `resolvectl domain <device>` prints `Link 9 (pinohub): ~.`. None when [network] is there already.
 #[cfg(any(target_os = "linux", test))]
 fn with_domain(printed: &str, network: &str) -> Option<Vec<String>> {
     let list = printed.split_once(':').map_or("", |(_, d)| d);
@@ -1600,20 +1537,17 @@ fn with_domain(printed: &str, network: &str) -> Option<Vec<String>> {
     Some(domains)
 }
 
-/// What `sing-box api tailscale status` says of the endpoint.
 #[derive(Debug, Default, PartialEq)]
 struct Backend {
-    /// Tailscale's backend state: `Running`, `NeedsLogin`, `NeedsMachineAuth`, `Starting`, ...
+    /// `Running`, `NeedsLogin`, `NeedsMachineAuth`, `Starting`, ...
     state: String,
     network: String,
     auth_url: String,
-    /// The other devices and this one's address, when running.
     peers: Vec<Peer>,
     self_ip: String,
     self_dns: String,
 }
 
-/// Another device of the tailnet (native.ts `Peer`).
 #[derive(Debug, Clone, Default, PartialEq, Serialize)]
 pub struct Peer {
     pub name: String,
@@ -1621,9 +1555,9 @@ pub struct Peer {
     /// `direct`, `derp`, ... (empty when there is no path).
     pub path: String,
     pub ip: String,
-    /// The full name (`host.tail1234.ts.net`); empty when the list does not have it.
+    /// Empty when the list does not have it.
     pub dns: String,
-    /// What the device runs, as Tailscale says it (`android`, `windows`, ...); empty when it is not known (yet).
+    /// As Tailscale says it (`android`, `windows`, ...); empty when it is not known (yet).
     pub os: String,
 }
 
@@ -1651,7 +1585,7 @@ fn parse_peers(text: &str) -> Vec<Peer> {
         .collect()
 }
 
-/// What the core said of a device's OS: the answer (empty when it has none), or how many times asking failed.
+/// `Is` is empty when the core has no OS for the device; `Failed` counts the tries.
 #[derive(Debug, Clone, PartialEq, Eq)]
 enum OsAnswer {
     Is(String),
@@ -1668,7 +1602,7 @@ fn known_os() -> &'static Mutex<std::collections::HashMap<String, OsAnswer>> {
     KNOWN.get_or_init(Default::default)
 }
 
-/// `OS:` in what `api tailscale peer show` prints (`-` for none), in lower case.
+/// `peer show` prints `-` for none.
 fn parse_os(text: &str) -> String {
     text.lines()
         .find_map(|line| line.trim().strip_prefix("OS:"))
@@ -1678,7 +1612,6 @@ fn parse_os(text: &str) -> String {
         .to_lowercase()
 }
 
-/// Puts what each device runs in the list (`peer show` is asked for the devices that were not asked about yet).
 async fn fill_os(core: &Path, api_port: u16, secret: &str, backend: &mut Backend) {
     let asked: Vec<(String, String)> = {
         let known = known_os().lock().unwrap();
@@ -1784,7 +1717,6 @@ fn merge_peer_list(list: &str, backend: &mut Backend) {
     backend.peers.extend(missing);
 }
 
-/// What the core prints for `api tailscale <args>`; None when it fails.
 async fn api_text(core: &Path, api_port: u16, secret: &str, args: &[&str]) -> Option<String> {
     let mut cmd = Command::new(core);
     cmd.args(["api", "tailscale"])
@@ -1860,8 +1792,8 @@ fn parse_status(text: &str) -> Backend {
     backend
 }
 
-/// The screen's state and the route for what the core said. Once the traffic goes through the proxy it stays
-/// there while the node only reconnects (`Starting`); it leaves when the user must act again.
+/// Once the traffic goes through the proxy it stays there while the node only reconnects (`Starting`); it leaves
+/// when the user must act again.
 fn classify(backend: &Backend, before: &Route, proxy_port: u16) -> (&'static str, Route) {
     match backend.state.as_str() {
         "Running" => ("running", Route::Proxy(proxy_port)),
@@ -2053,8 +1985,6 @@ mod tests {
         assert_eq!(session_core(developer, &Plan::ChildTun), developer);
     }
 
-    /// The whole loop with a stand-in for the core (a script that answers like it): the route follows what the
-    /// core says, and switching it off ends the process and goes back to the OS's network.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_route_follows_the_core_and_the_switch() {
@@ -2098,12 +2028,12 @@ mod tests {
         let pid = tunnel.inner.pid.lock().unwrap().unwrap();
         assert_eq!(std::fs::read_to_string(&pid_file).unwrap(), pid.to_string());
 
-        // The config the core got: the proxy's port, and no one else can read it (it holds the auth key)
         let config_path = dir.join("config/secrets/core.json");
         let config: Value = serde_json::from_slice(&std::fs::read(&config_path).unwrap()).unwrap();
         assert_eq!(config["inbounds"][0]["listen_port"], port);
         assert_eq!(config["inbounds"][1]["type"], "tun");
         assert_eq!(status.tun, "on");
+        // The config holds the auth key
         let mode = std::fs::metadata(&config_path)
             .unwrap()
             .permissions()
@@ -2132,8 +2062,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// An update that is about to replace the core's program ends the core, and the loop does not start it again. When
-    /// Pinohub is still running after the wait, the update did not come: the core runs again.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_core_stays_down_for_an_update() {
@@ -2173,7 +2101,6 @@ mod tests {
         // Longer than the loop waits before it starts a core that ended again
         tokio::time::sleep(MIN_BACKOFF * 2).await;
         assert_eq!(starts(), 1, "the core started during the update");
-        // The update did not come
         started(2).await;
         // (Switched off, so that this tunnel's loop goes idle and does not touch the next test's folders)
         tunnel
@@ -2185,7 +2112,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A core that cannot make the tun device ends at once: the proxy only follows, and the status says why.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_core_without_the_privilege_falls_back_to_the_proxy() {
@@ -2194,7 +2120,7 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("pinohub-tun-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let core = dir.join("fake-core");
-        // The config is the argument after `-c`; with a tun inbound the core says it is not permitted
+        // The config is the argument after `-c`
         std::fs::write(
             &core,
             "#!/bin/sh\ncase \"$1\" in\n run) if grep -q '\"tun\"' \"$3\"; then echo 'configure tun interface: operation not permitted' >&2; exit 1; fi; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
@@ -2225,9 +2151,7 @@ mod tests {
             "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
         );
         assert_eq!(status.state, "running");
-        // Asking again (the options saved) tries the device again
         assert!(tunnel.inner.tun_failed.lock().unwrap().is_some());
-        // Waiting would not give the privilege: it is not tried again by itself
         assert!(tunnel
             .inner
             .tun_failed
@@ -2246,9 +2170,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The OS's Tailscale is running: the core is not started (it would take the same addresses and the DNS), and
-    /// the traffic goes through the OS's network; the core starts by itself when the OS's Tailscale stops, and ends
-    /// when it starts.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn the_core_waits_while_the_os_tailscale_runs() {
@@ -2282,7 +2203,6 @@ mod tests {
                 .unwrap_or_else(|_| panic!("{what}"));
             }
         };
-        // The OS's Tailscale is there from the start: no core, the OS's network
         until(
             "conflict at start",
             Box::new(|t| t.status().state == "conflict"),
@@ -2290,14 +2210,12 @@ mod tests {
         .await;
         assert!(matches!(*tunnel.route().borrow(), Route::Direct));
         assert!(tunnel.inner.pid.lock().unwrap().is_none());
-        // It stops: the core starts by itself
         std::env::set_var("PINOHUB_OS_TAILSCALE", "0");
         until(
             "the core after the OS's Tailscale stopped",
             Box::new(|t| matches!(*t.route().borrow(), Route::Proxy(_))),
         )
         .await;
-        // It starts again: the core ends
         std::env::set_var("PINOHUB_OS_TAILSCALE", "1");
         until(
             "conflict again",
@@ -2356,7 +2274,6 @@ mod tests {
         assert_eq!(backend.self_dns, "me.t.ts.net");
         assert_eq!(backend.peers[0].dns, "pixei9.t.ts.net");
         assert_eq!(backend.peers[0].path, "derp");
-        // `peer list` still provides the addresses and names when path diagnostics cannot be read.
         let mut backend = Backend::default();
         merge_peer_list(list, &mut backend);
         assert_eq!(backend.self_ip, "100.107.1.255");
@@ -2389,7 +2306,6 @@ mod tests {
             with_domain("Link 9 (pinohub): ~. t.ts.net\n", "t.ts.net"),
             None
         );
-        // Nothing printed yet: only the tailnet
         assert_eq!(
             with_domain("Link 9 (pinohub):\n", "t.ts.net"),
             Some(vec!["t.ts.net".to_string()])
@@ -2401,11 +2317,10 @@ mod tests {
         let v = serde_json::to_value(Options::default()).unwrap();
         assert_eq!(v["authKey"], "");
         assert_eq!(v["controlUrl"], "");
-        // A file without the section, or with part of it, reads as the defaults
         let part: Options = serde_json::from_str(r#"{"hostname":"x"}"#).unwrap();
         assert!(part.enabled);
         assert_eq!(part.hostname, "x");
-        // There are no switches any more: what an older version stored is ignored, and not written again
+        // What an older version stored
         let old: Options = serde_json::from_str(r#"{"enabled":false,"tun":false}"#).unwrap();
         assert_eq!(old, Options::default());
         let written = serde_json::to_value(&old).unwrap();
@@ -2424,7 +2339,6 @@ mod tests {
                 "管理者権限がないため、他のアプリケーションは tailnet に接続できません"
             );
         }
-        // Anything else: the same sentence without the core's own words, and it is tried again later
         assert_eq!(
             unavailable_note("no such device"),
             "他のアプリケーションは tailnet に接続できません"
@@ -2436,8 +2350,6 @@ mod tests {
             .is_none());
     }
 
-    /// A tun device that cannot be made for a passing reason is given up for a while, then tried again: the whole
-    /// loop (`run`, `decide`) with a stand-in whose first run with the device fails.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_tun_device_that_failed_once_is_tried_again() {
@@ -2475,7 +2387,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// Tried again and failing again: the status says `unavailable` all along, so the screen's row stays.
     #[cfg(target_os = "linux")]
     #[tokio::test]
     async fn a_tun_device_tried_again_stays_unavailable_until_the_core_is_up_with_it() {
@@ -2485,7 +2396,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         let core = dir.join("fake-core");
-        // With the device it fails a moment after its start (the retry lasts long enough to be seen)
+        // Fails only a moment after its start, so that the retry lasts long enough to be seen
         std::fs::write(
             &core,
             "#!/bin/sh\ncase \"$1\" in\n run) if grep -q '\"tun\"' \"$3\"; then echo x >> \"$0.tries\"; sleep 0.3; echo 'device or resource busy' >&2; exit 1; fi; exec sleep 600;;\n api) printf 'ts\\n  State:    Running\\n';;\nesac\n",
@@ -2540,8 +2451,7 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The administrator's part on a real Windows, without the UAC question: an elevated CI runner only (it registers
-    /// tasks and writes `%ProgramData%\Pinohub`). `PINOHUB_CORE` is the real core.
+    /// Needs an elevated shell (no UAC question is answered), and the real core in `PINOHUB_CORE`.
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "changes the machine: run by CI"]
@@ -2554,7 +2464,6 @@ mod tests {
         let layout = elevated::Layout::current().unwrap();
         assert!(elevated::administrator());
 
-        // The approval, then the app with the same core
         setup(&Options::default()).unwrap();
         let first = elevated::installed(&layout).unwrap();
         let tunnel = Tunnel::start(|| {});
@@ -2562,7 +2471,7 @@ mod tests {
         let adapter = elevated_powershell("(Get-NetAdapter -Name 'pinohub').Status");
         assert!(adapter.contains("Up"), "{adapter}");
 
-        // An update: another core in the app's folder (bytes after an .exe do not change what it does)
+        // Bytes after an .exe do not change what it does: another core by its hash
         let newer = dir.join("pinohub-core.exe");
         let mut bytes = std::fs::read(&real).unwrap();
         bytes.push(0);
@@ -2572,7 +2481,6 @@ mod tests {
         wait_for_tun(&tunnel, "outdated").await;
         assert_eq!(elevated::installed(&layout).unwrap(), first);
 
-        // Approved: the new core replaces the old one while Pinohub runs
         setup(&Options::default()).unwrap();
         tunnel.kick();
         wait_for_tun(&tunnel, "on").await;
@@ -2610,8 +2518,6 @@ mod tests {
         std::thread::sleep(Duration::from_secs(3));
     }
 
-    /// The app's loop on a real Windows with what goes wrong: the task deleted, a port held by another program, the
-    /// setup of another user. Each goes through `run` and `decide`.
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "changes the machine: run by CI"]
@@ -2627,7 +2533,6 @@ mod tests {
         let tunnel = Tunnel::start(|| {});
         wait_for_tun(&tunnel, "on").await;
 
-        // The task is deleted: the proxy, and the button that makes it again
         elevated::stop();
         elevated_powershell("Unregister-ScheduledTask -TaskName 'Pinohub Core' -Confirm:$false");
         tunnel.kick();
@@ -2636,7 +2541,6 @@ mod tests {
         tunnel.kick();
         wait_for_tun(&tunnel, "on").await;
 
-        // Another program holds the core's port: new ports by the approval
         let port = elevated::installed(&layout).unwrap().proxy_port;
         elevated::stop();
         let held = std::net::TcpListener::bind(("127.0.0.1", port)).unwrap();
@@ -2647,7 +2551,6 @@ mod tests {
         tunnel.kick();
         wait_for_tun(&tunnel, "on").await;
 
-        // A setup this user may not read is another's: the reason, and nothing to approve
         let user = elevated::identity().unwrap().0;
         let file = layout.setup.display().to_string();
         elevated_powershell(&format!("icacls.exe '{file}' /deny '{user}:(RD)'"));
@@ -2661,7 +2564,6 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// A newer core whose setup fails, early or half way, leaves the old elevated core as it was.
     #[cfg(windows)]
     #[tokio::test]
     #[ignore = "changes the machine: run by CI"]
@@ -2687,7 +2589,7 @@ mod tests {
         std::fs::write(&newer, &bytes).unwrap();
         let error = elevated::run_elevated(&script).unwrap_err();
         assert!(error.contains("changed"), "{error}");
-        // A failure after the core was replaced: the tasks cannot be registered for a user there is not
+        // The tasks cannot be registered for a user there is not: a failure after the core was replaced
         let script = setup_script(&Options::default(), r"NOSUCH\nobody", &sid).unwrap();
         elevated::run_elevated(&script).unwrap_err();
 
@@ -2710,8 +2612,8 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
     }
 
-    /// The extra monitor's folder is there first, with the permissions `%ProgramData%` gives (every user may write),
-    /// as older versions left it: the tailnet's approval still works, and the monitor's works too.
+    /// Older versions left the extra monitor's folder with the permissions `%ProgramData%` gives (every user may
+    /// write).
     #[cfg(windows)]
     #[test]
     #[ignore = "changes the machine: run by CI"]
@@ -2729,14 +2631,12 @@ mod tests {
         ));
         setup(&Options::default()).unwrap();
         assert!(elevated::installed(&layout).is_some());
-        // Only reading is left to the users
         let access = elevated_powershell(&format!(
             "(Get-Acl -LiteralPath '{}').Access | Where-Object {{ $_.IdentityReference.Value -eq 'BUILTIN\\Users' }} | ForEach-Object {{ $_.FileSystemRights.ToString() }}",
             parent.display()
         ));
         assert_eq!(access.trim(), "ReadAndExecute, Synchronize");
 
-        // The monitor's approval with its own folder there, and again
         for _ in 0..2 {
             crate::display::vdd::install().unwrap();
         }

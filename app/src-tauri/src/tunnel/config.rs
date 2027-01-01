@@ -1,12 +1,3 @@
-//! The sing-box config of the core on a PC. The same node as Android's (`ConfigBuilder.kt`, development/tunnel.md), without
-//! what a PC does not have: no AdGuard, no exit. A local SOCKS5/HTTP proxy (`mixed`) is the way in; what is for the
-//! tailnet goes to the tailscale endpoint, the rest goes out directly. The `api` service on a local port lets
-//! pinohub ask the core for the tailnet's state (`sing-box api tailscale status`).
-//!
-//! With `tun` (always, unless there is no privilege for it), the tailnet's addresses (only those: the rest of the network is not touched) are routed into a tun
-//! device too, so any program of the OS (ssh, SMB, a browser) reaches the tailnet without the proxy. Making the
-//! device needs a privilege (Linux: CAP_NET_ADMIN on the core; Windows: the elevated task, `elevated.rs`).
-//!
 //! `core/desktop-sample.json` and `core/desktop-sample-tun.json` are this config for fixed inputs: the tests below
 //! keep them equal, and core.yml runs `sing-box check` on them, so a change that the core would refuse is found
 //! in CI.
@@ -21,16 +12,14 @@ pub const TAG_DIRECT: &str = "direct";
 pub const TAG_API: &str = "api";
 pub const TAG_TUN: &str = "tun";
 
-/// The tun device's own addresses (nothing is routed to them but the DNS queries the OS may send there). Not
-/// 172.16/12, which Docker's networks use.
+/// Not in 172.16/12, which Docker's networks use.
 const TUN_ADDRESSES: [&str; 2] = ["198.19.0.1/30", "fdfe:dcba:9876::1/126"];
 pub const TUN_NAME: &str = "pinohub";
 
 const TAILNET_CIDRS: [&str; 2] = ["100.64.0.0/10", "fd7a:115c:a1e0::/48"];
-/// The device's own subnets: routed into it so the OS's DNS queries to its address arrive.
+/// Routed into the device, so that the OS's DNS queries to its address arrive.
 const TUN_SUBNETS: [&str; 2] = ["198.19.0.0/30", "fdfe:dcba:9876::/126"];
 
-/// What the config is made from.
 pub struct Input<'a> {
     pub log: &'a Path,
     pub state_dir: &'a Path,
@@ -40,7 +29,6 @@ pub struct Input<'a> {
     pub proxy_port: u16,
     pub api_port: u16,
     pub api_secret: &'a str,
-    /// Route the tailnet's addresses into a tun device as well.
     pub tun: bool,
 }
 
@@ -82,7 +70,7 @@ pub fn build(i: &Input) -> Value {
             "auto_route": true,
             // Only the tailnet: the internet keeps the OS's route.
             "route_address": TAILNET_CIDRS.iter().chain(TUN_SUBNETS.iter()).collect::<Vec<_>>(),
-            // As on Android: the stack answers inside the core, with no socket of its own.
+            // The stack answers inside the core, with no socket of its own.
             "stack": "gvisor",
         }));
         // A DNS query the OS sends to the device's address is answered by the core (the rules of `dns`)
@@ -90,11 +78,10 @@ pub fn build(i: &Input) -> Value {
         rules.push(json!({ "inbound": [TAG_TUN], "protocol": "dns", "action": "hijack-dns" }));
     }
     rules.extend([
-        // Tailnet: the names and addresses the node claims (machines, subnets).
+        // `preferred_by`: the names and addresses the node claims (machines, subnets).
         json!({ "preferred_by": [TAG_TS], "action": "resolve", "server": TAG_TS_DNS }),
         json!({ "preferred_by": [TAG_TS], "action": "route", "outbound": TAG_TS }),
         json!({ "ip_cidr": TAILNET_CIDRS, "action": "route", "outbound": TAG_TS }),
-        // The LAN and loopback stay local.
         json!({ "ip_is_private": true, "action": "route", "outbound": TAG_DIRECT }),
     ]);
     json!({
@@ -133,7 +120,7 @@ pub fn build(i: &Input) -> Value {
     })
 }
 
-/// The node's name on the tailnet when none is chosen: `pinohub-` and the PC's name (a DNS label).
+/// A DNS label.
 pub fn default_hostname(device: &str) -> String {
     let mut name = String::new();
     for c in device.to_lowercase().chars() {
@@ -211,7 +198,6 @@ mod tests {
         let tun = &c["inbounds"][1];
         assert_eq!(tun["type"], "tun");
         let routes = tun["route_address"].as_array().unwrap();
-        // No default route: the internet is the OS's
         assert!(routes.iter().all(|r| r != "0.0.0.0/0" && r != "::/0"));
         assert!(routes.iter().any(|r| r == "100.64.0.0/10"));
         let rules = c["route"]["rules"].as_array().unwrap();

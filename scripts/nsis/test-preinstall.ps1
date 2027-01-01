@@ -1,13 +1,3 @@
-# Verifies NSIS_HOOK_PREINSTALL and PINOHUB_REMOVE_OLD_CLI on Windows:
-# 1. Unlocked 3pino-works.exe stays intact and stale .old files are removed.
-# 2. Running 3pino-works.exe stays intact after PREINSTALL (cancel keeps CLI) without reboot flag.
-# 3. Overwriting 3pino-works.exe succeeds while the old process is still running.
-# 4. A second update while .old is locked uses the fallback rename and still restores 3pino-works.exe.
-# 5. Once processes exit, stale .old files are cleaned up on the next run.
-# 6. pinohub.exe (the old name) and its .old files are deleted.
-# 7. A running pinohub.exe is moved aside without an error, and deleted by a later run.
-# 8. The app is ended before its core, and every core run from the install folder is ended and can be overwritten.
-#    A core run from another folder goes on.
 $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -74,7 +64,6 @@ try {
   $oldPath = Join-Path $dir '3pino-works.exe.old'
   $sleeperHash = (Get-FileHash -LiteralPath $sleeper -Algorithm SHA256).Hash
 
-  # 1. Unlocked 3pino-works.exe + stale .old files
   [System.IO.File]::WriteAllBytes($cliPath, [System.Text.Encoding]::ASCII.GetBytes('cli-v1'))
   $v1Hash = (Get-FileHash -LiteralPath $cliPath -Algorithm SHA256).Hash
   [System.IO.File]::WriteAllBytes($oldPath, [System.Text.Encoding]::ASCII.GetBytes('stale-old'))
@@ -87,7 +76,6 @@ try {
   }
   Write-Host 'case 1 (unlocked + stale cleanup): passed'
 
-  # 2. Running 3pino-works.exe (cancel scenario)
   Copy-Item -LiteralPath $sleeper -Destination $cliPath -Force
   $p1 = Start-Process -FilePath $cliPath -WindowStyle Hidden -PassThru
   $procs += $p1
@@ -101,7 +89,6 @@ try {
   }
   Write-Host 'case 2 (running cancel keeps 3pino-works.exe, no reboot flag): passed'
 
-  # 3. Overwrite while old process is still running (update scenario)
   $v2Bytes = [System.Text.Encoding]::ASCII.GetBytes('cli-v2-replacement')
   [System.IO.File]::WriteAllBytes($cliPath, $v2Bytes)
   $v2Hash = (Get-FileHash -LiteralPath $cliPath -Algorithm SHA256).Hash
@@ -109,7 +96,6 @@ try {
   Assert-Hash $cliPath $v2Hash 'case3-overwrite'
   Write-Host 'case 3 (overwrite while running): passed'
 
-  # 4. Second running update while 3pino-works.exe.old is still locked (fallback rename)
   Copy-Item -LiteralPath $sleeper -Destination $cliPath -Force
   $p2 = Start-Process -FilePath $cliPath -WindowStyle Hidden -PassThru
   $procs += $p2
@@ -126,7 +112,6 @@ try {
   Assert-Hash $cliPath $v2Hash 'case4-fallback-overwrite'
   Write-Host 'case 4 (fallback rename while .old locked): passed'
 
-  # 5. Cleanup after all running CLI processes exit
   foreach ($p in $procs) {
     if (-not $p.HasExited) {
       Stop-Process -Id $p.Id -Force
@@ -143,7 +128,6 @@ try {
   }
   Write-Host 'case 5 (cleanup after exit): passed'
 
-  # 6. The old name, not running
   $legacy = Join-Path $dir 'pinohub.exe'
   foreach ($name in @('pinohub.exe', 'pinohub.exe.old', 'pinohub.exe.old.999.1')) {
     [System.IO.File]::WriteAllBytes((Join-Path $dir $name), [System.Text.Encoding]::ASCII.GetBytes('legacy'))
@@ -156,7 +140,6 @@ try {
   Assert-Hash $cliPath $v2Hash 'case6-legacy-keeps-cli'
   Write-Host 'case 6 (old name deleted): passed'
 
-  # 7. The old name, running
   Copy-Item -LiteralPath $sleeper -Destination $legacy
   $p3 = Start-Process -FilePath $legacy -WindowStyle Hidden -PassThru
   $procs += $p3
@@ -175,7 +158,7 @@ try {
   }
   Write-Host 'case 7 (running old name moved aside, then deleted): passed'
 
-  # 8. The core, started as the app starts it: with no window
+  # As the app starts the core: with no window
   function Start-NoWindow($path) {
     $info = [System.Diagnostics.ProcessStartInfo]::new($path)
     $info.UseShellExecute = $false
