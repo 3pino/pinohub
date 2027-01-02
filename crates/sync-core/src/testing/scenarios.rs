@@ -3298,10 +3298,15 @@ pub fn permissions_are_kept(server: Server) {
     set_mode(&b.path("private.md"), 0o600);
     a.write("private.md", "v2");
     a.sync_ok();
+    // what was set here stays on the new content, and is sent next
+    b.sync();
     b.sync_ok();
     assert_eq!(b.read("private.md").as_deref(), Some("v2"));
     #[cfg(unix)]
     assert_eq!(mode(&b.path("private.md")), 0o600);
+    a.sync_ok();
+    #[cfg(unix)]
+    assert_eq!(mode(&a.path("private.md")), 0o600);
 }
 
 pub fn a_storage_without_permissions_sends_none(server: Server) {

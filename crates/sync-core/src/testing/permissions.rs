@@ -423,10 +423,15 @@ mod unix {
             limited.write("shared", "edited on a limited one");
             limited.sync_ok();
             unchanged(&rig, &mut limited);
-            write(&a, "shared", "and here again", 0o666);
-            a.sync_ok();
+        }
+        a.sync_ok();
+        write(&a, "shared", "and here again", 0o666);
+        a.sync_ok();
+        {
+            let _storage = on_a_storage_without_shared_write();
             limited.sync_ok();
             unchanged(&rig, &mut limited);
+            assert_eq!(limited.read("shared").as_deref(), Some("and here again"));
         }
         permissions_stay(&rig);
         a.sync_ok();
