@@ -347,15 +347,19 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     input.cross();
     capture.nothing();
 
-    // An edge which opens under a pointer resting there takes nothing; crossing it does
-    input.cross();
-    capture.command("sides right");
-    capture.nothing();
-    assert!(input.typed_here(), "the keyboard did not come back");
-    input.cross();
-    capture.expect("enter right");
-    capture.expect("layout us");
-    capture.command("release");
+    // An edge which opens under a pointer resting there takes nothing; leaving and crossing it does. A few times:
+    // the look for the pointer counts on the compositor's order
+    for _ in 0..3 {
+        capture.command("sides ");
+        input.cross();
+        capture.command("sides right");
+        capture.nothing();
+        assert!(input.typed_here(), "the keyboard did not come back");
+        input.cross();
+        capture.expect("enter right");
+        capture.expect("layout us");
+        capture.command("release");
+    }
 
     // Without its stdin it ends
     capture.stdin.lock().unwrap().take();

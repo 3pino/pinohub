@@ -30,9 +30,6 @@ const META_MASK: u32 = 0x40;
 const STUCK_AFTER: Duration = Duration::from_secs(3);
 /// The app says `alive` each second: one which is silent this long while it has the input is stuck.
 const ORPHANED_AFTER: Duration = Duration::from_secs(3);
-/// An edge's surface which appears under a pointer resting there gets it at once, without anyone moving it. A
-/// capture this soon after the surface was made is that, and is given back.
-const APPEARING: Duration = Duration::from_millis(300);
 const BEAT: Duration = Duration::from_millis(500);
 
 const SIDES: [(&str, Position); 4] = [
@@ -158,6 +155,31 @@ fn pointer_line(event: PointerEvent) -> Option<String> {
     }
 }
 
+/// Looks whether the pointer is on the edges which are wanted and not yet watched: they are watched when `clear`
+/// says that it is not ([`platform::when_clear`]). One look at a time: the surfaces of a second one would cover
+/// the first's where they cross.
+fn look(
+    wanted: &[bool; 4],
+    watched: &[bool; 4],
+    looking: &mut Vec<usize>,
+    clear: &mpsc::UnboundedSender<()>,
+) {
+    if !looking.is_empty() {
+        return;
+    }
+    *looking = (0..SIDES.len())
+        .filter(|&id| wanted[id] && !watched[id])
+        .collect();
+    if looking.is_empty() {
+        return;
+    }
+    let sides = looking.iter().map(|&id| SIDES[id].0).collect();
+    let clear = clear.clone();
+    platform::when_clear(sides, move || {
+        let _ = clear.send(());
+    });
+}
+
 async fn capture() -> Result<(), String> {
     let mut capture = InputCapture::new(None, Arc::new(Mutex::new(None)))
         .await
@@ -174,10 +196,12 @@ async fn capture() -> Result<(), String> {
     let beat = Arc::new(AtomicU64::new(0));
     watch(beat.clone(), start);
     let mut tick = tokio::time::interval(BEAT);
-    // Which of SIDES are watched: the capture's handle is the index
+    // Which of SIDES the app wants, and which are watched: the capture's handle is the index
+    let mut wanted = [false; 4];
     let mut watched = [false; 4];
-    // When each one's surfaces were made
-    let mut made = [start; 4];
+    // The ones which wait for the pointer to be off them
+    let mut looking = Vec::new();
+    let (clear, mut cleared) = mpsc::unbounded_channel::<()>();
     let mut keys = Keys::default();
     let mut jis = false;
     // The input is over there
@@ -204,20 +228,14 @@ async fn capture() -> Result<(), String> {
                 let (word, rest) = command.split_once(' ').unwrap_or((command.as_str(), ""));
                 match word {
                     "sides" => {
-                        for (id, (name, position)) in SIDES.into_iter().enumerate() {
-                            let wanted = rest.split(',').any(|side| side == name);
-                            if wanted == watched[id] {
-                                continue;
+                        for (id, (name, _)) in SIDES.into_iter().enumerate() {
+                            wanted[id] = rest.split(',').any(|side| side == name);
+                            if watched[id] && !wanted[id] {
+                                capture.destroy(id as u64).await.map_err(|e| e.to_string())?;
+                                watched[id] = false;
                             }
-                            let done = if wanted {
-                                capture.create(id as u64, position).await
-                            } else {
-                                capture.destroy(id as u64).await
-                            };
-                            done.map_err(|e| e.to_string())?;
-                            watched[id] = wanted;
-                            made[id] = Instant::now();
                         }
+                        look(&wanted, &watched, &mut looking, &clear);
                     }
                     "release" => {
                         if over {
@@ -230,6 +248,16 @@ async fn capture() -> Result<(), String> {
                     _ => {}
                 }
             }
+            Some(()) = cleared.recv() => {
+                for id in std::mem::take(&mut looking) {
+                    if wanted[id] && !watched[id] {
+                        capture.create(id as u64, SIDES[id].1).await.map_err(|e| e.to_string())?;
+                        watched[id] = true;
+                    }
+                }
+                // What was wanted since then
+                look(&wanted, &watched, &mut looking, &clear);
+            }
             event = capture.next() => {
                 let Some(event) = event else { break };
                 let (id, event) = event.map_err(|e| e.to_string())?;
@@ -237,9 +265,8 @@ async fn capture() -> Result<(), String> {
                     CaptureEvent::Begin => {
                         keys.clear();
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
-                        // A drag to the edge does not cross: the target never got the button down. Neither does
-                        // a pointer which was at the edge when the edge opened (the target's screen came on).
-                        if platform::button_held() || made[id as usize].elapsed() < APPEARING {
+                        // A drag to the edge does not cross: the target never got the button down
+                        if platform::button_held() {
                             give_back(&mut capture).await?;
                             continue;
                         }
