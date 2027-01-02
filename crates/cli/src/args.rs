@@ -30,10 +30,10 @@ pub enum Command {
     Theme(ThemeArgs),
     /// List the guides for AI agents.
     Guide,
-    /// Run Kakiume's commands: `kakiume-dict`, and `preview` for the picture of the candidate window.
+    /// Run Kakiume's commands: `guide`, `check`, `preview` for the picture of the candidate window, and others.
     #[command(disable_help_flag = true)]
     Kakiume(AppArgs),
-    /// Run Disnans's command, `disnans`.
+    /// Run the commands of Disnans's command line client.
     #[command(disable_help_flag = true)]
     Disnans(AppArgs),
 }
