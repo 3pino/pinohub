@@ -139,7 +139,8 @@
       </SettingRow>
     {/each}
     {#if sources.approved.length > 0 && sources.shizuku !== 'ready'}
-      <SettingRow name="Shizuku が停止中">
+      {@const denied = sources.shizuku === 'no_permission' || sources.shizuku === 'denied'}
+      <SettingRow name={denied ? 'Shizuku の許可がありません' : 'Shizuku が停止中'}>
         {#snippet control()}
           <Button onclick={() => act(() => native.runAction('shizuku_open'))}>開く</Button>
         {/snippet}

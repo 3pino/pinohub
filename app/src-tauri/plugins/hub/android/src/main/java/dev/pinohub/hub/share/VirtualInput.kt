@@ -5,6 +5,8 @@ import android.system.OsConstants
 import java.io.FileDescriptor
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
+import java.util.concurrent.CountDownLatch
+import java.util.concurrent.TimeUnit
 import kotlin.system.exitProcess
 
 /**
@@ -15,11 +17,15 @@ import kotlin.system.exitProcess
  */
 object VirtualInput {
     private const val UHID_DESTROY = 1
+    private const val UHID_OPEN = 4
     private const val UHID_CREATE2 = 11
     private const val UHID_INPUT2 = 12
     private const val BUS_USB = 3
     private const val VENDOR = 0x1209
     private const val EVENT_SIZE = 4 + 128 + 64 + 64 + 2 + 2 + 4 * 4 + 4096
+
+    /** A bound only: Android opens a new input device in a fraction of this. */
+    private const val OPEN_WAIT_S = 1L
 
     /** HID country codes: Android picks the layout from them. */
     private const val COUNTRY_JAPAN = 15
@@ -37,12 +43,15 @@ object VirtualInput {
     }
 
     private fun run() {
+        val opened = CountDownLatch(1)
         val devices = mapOf(
-            ShareInput.Device.MOUSE to create("Pinohub Mouse", 1, 0, MOUSE),
+            ShareInput.Device.MOUSE to create("Pinohub Mouse", 1, 0, MOUSE, opened),
             ShareInput.Device.KEYS_JIS to create("Pinohub Keyboard JIS", 2, COUNTRY_JAPAN, KEYBOARD),
             ShareInput.Device.KEYS_US to create("Pinohub Keyboard US", 3, COUNTRY_US, KEYBOARD),
         )
         val input = ShareInput()
+        // What is sent to a mouse which Android has not opened yet is lost, and with it the place of the cursor
+        opened.await(OPEN_WAIT_S, TimeUnit.SECONDS)
         println("ready")
         while (true) {
             val line = readlnOrNull() ?: break
@@ -53,7 +62,13 @@ object VirtualInput {
         for (fd in devices.values) destroy(fd)
     }
 
-    private fun create(name: String, product: Int, country: Int, descriptor: IntArray): FileDescriptor {
+    private fun create(
+        name: String,
+        product: Int,
+        country: Int,
+        descriptor: IntArray,
+        opened: CountDownLatch? = null,
+    ): FileDescriptor {
         val fd = Os.open("/dev/uhid", OsConstants.O_RDWR, 0)
         val event = ByteBuffer.allocate(EVENT_SIZE).order(ByteOrder.LITTLE_ENDIAN)
         event.putInt(UHID_CREATE2)
@@ -71,7 +86,12 @@ object VirtualInput {
         // The kernel queues what it has to say (start, open, LEDs): it is read so that the queue does not fill
         Thread {
             val queued = ByteArray(EVENT_SIZE + 16)
-            runCatching { while (Os.read(fd, queued, 0, queued.size) > 0) Unit }
+            val type = ByteBuffer.wrap(queued).order(ByteOrder.LITTLE_ENDIAN)
+            runCatching {
+                while (Os.read(fd, queued, 0, queued.size) > 0) {
+                    if (type.getInt(0) == UHID_OPEN) opened?.countDown()
+                }
+            }
         }.apply { isDaemon = true }.start()
         return fd
     }

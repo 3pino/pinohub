@@ -21,6 +21,7 @@ import java.util.Base64
 import java.util.concurrent.Executors
 import java.util.concurrent.ScheduledFuture
 import java.util.concurrent.TimeUnit
+import kotlin.concurrent.thread
 
 /**
  * This device as a target of mouse and keyboard sharing (development/share.md): answers the sources' requests,
@@ -98,7 +99,7 @@ object ShareHub {
                     approvals(ctx).approve(cert, request.add, request.node, request.name, request.device)
                     follow(ctx)
                     if (me != null) send(request.device, ShareSignal.Approved(me, own(), request.node))
-                    allowStrip(ctx)
+                    askForRights(ctx)
                 } else {
                     approvals(ctx).refuse(cert, request.add)
                     if (me != null) send(request.device, ShareSignal.Denied(me))
@@ -136,14 +137,19 @@ object ShareHub {
     }
 
     /**
-     * The way back at a screen edge is drawn over other apps. Shizuku, which the virtual devices need anyway,
-     * allows that; without it now, the permission notices say what is missing.
+     * What being controlled needs, asked for right after 「許可」: Shizuku's permission, which shows Shizuku's
+     * dialog when Pinohub has none yet, and to draw over other apps (the way back at a screen edge), which Shizuku
+     * can allow. Without Shizuku now, the permission notices say what is missing. Off the hub's thread: the
+     * dialog waits for the user.
      */
-    private fun allowStrip(ctx: Context) {
-        if (!Settings.canDrawOverlays(ctx) && ShizukuShell.state(ctx) == ShizukuShell.State.READY) {
-            SettingChecks.fix(ctx, listOf(CopyRules.OVERLAY_ITEM))
+    private fun askForRights(ctx: Context) {
+        thread(name = "pinohub-share-prepare") {
+            safely {
+                val ready = ShizukuShell.awaitPermission(ctx) == ShizukuShell.State.READY
+                if (ready && !Settings.canDrawOverlays(ctx)) SettingChecks.fix(ctx, listOf(CopyRules.OVERLAY_ITEM))
+                PermissionNotices.check(ctx)
+            }
         }
-        PermissionNotices.check(ctx)
     }
 
     private fun safely(work: () -> Unit) {

@@ -53,8 +53,8 @@ class ShareInputTest {
 
     @Test
     fun the_cursor_comes_in_just_inside_its_edge() {
-        assertEquals(listOf(mouse(0, -32767, 0), mouse(0, 40, 0)), ShareInput().line("enter left"))
-        assertEquals(listOf(mouse(0, 0, 32767), mouse(0, 0, -40)), ShareInput().line("enter bottom"))
+        assertEquals(listOf(mouse(0, -32767, 0), mouse(0, 8, 0)), ShareInput().line("enter left"))
+        assertEquals(listOf(mouse(0, 0, 32767), mouse(0, 0, -8)), ShareInput().line("enter bottom"))
     }
 
     @Test
