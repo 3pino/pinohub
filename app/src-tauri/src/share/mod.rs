@@ -734,7 +734,7 @@ async fn ask(
     .data();
     let devices = match target.device {
         Some(device) => vec![device],
-        None => connected_devices(&link.get_json("/pinohub/api/me").await?, link.device()),
+        None => connected_devices(&link.get_json("me").await?, link.device()),
     };
     for device in devices {
         link.send_peer(&device, &data)?;
