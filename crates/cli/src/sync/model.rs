@@ -27,6 +27,8 @@ pub struct Folder {
     pub paused: bool,
     pub conflicts: u64,
     pub problems: u64,
+    /// Only files which cannot be synchronised are left.
+    pub stalled: bool,
     pub confirm: Option<Confirm>,
     pub policy: Option<String>,
     pub last_synced_ms: Option<i64>,

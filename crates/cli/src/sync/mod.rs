@@ -1001,14 +1001,14 @@ impl Session<'_> {
         let asked = |folder: &&Folder| id.as_ref().is_none_or(|id| *id == folder.id);
         let mut value = self.call(Request::Now { id: id.clone() }).await?;
         // The app answers after one cycle. A file which was just written waits for the next: looked at until
-        // nothing is left over.
+        // nothing is left over but what cannot be synchronised, which would be waited for without end.
         let view = loop {
             let view: View = parsed(&value)?;
             let working = view
                 .folders
                 .iter()
                 .filter(asked)
-                .any(|f| !f.paused && WORKING.contains(&f.state.as_str()));
+                .any(|f| !f.paused && !f.stalled && WORKING.contains(&f.state.as_str()));
             if !working {
                 break view;
             }
@@ -1020,7 +1020,8 @@ impl Session<'_> {
         let mut any = false;
         for folder in view.folders.iter().filter(asked) {
             self.say_all(text::folder(folder))?;
-            synced &= folder.paused || !NOT_SYNCED.contains(&folder.state.as_str());
+            synced &=
+                folder.paused || !(folder.stalled || NOT_SYNCED.contains(&folder.state.as_str()));
             any = true;
         }
         if !any {

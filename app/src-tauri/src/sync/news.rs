@@ -86,6 +86,7 @@ mod tests {
                 removing: false,
                 conflicts,
                 problems: 0,
+                stalled: false,
                 transferred: 0,
                 confirm: None,
                 policy: None,
