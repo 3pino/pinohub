@@ -1,7 +1,9 @@
 3pino Works: guides for AI agents. Read the one for the task.
 
-  3pino-works theme guide   themes: colors, fonts and spacing of the apps
-  kakiume-dict guide        Kakiume, the Japanese input method: settings, key bindings, the candidate window
-  disnans plugin guide      plugins of Disnans, the chat
+  3pino-works theme guide            themes: colors, fonts and spacing of the apps
+  3pino-works kakiume guide          Kakiume, the Japanese input method: settings, key bindings, the candidate window
+  3pino-works disnans plugin guide   plugins of Disnans, the chat
 
+`3pino-works kakiume …` and `3pino-works disnans …` run the commands of the app, which has to be installed.
+When a command is missing, update the app on the アプリ page of Pinohub.
 A running app can be looked at with `3pino-works dev <app> screenshot`, `dom` and `eval` (`3pino-works dev --help`).
