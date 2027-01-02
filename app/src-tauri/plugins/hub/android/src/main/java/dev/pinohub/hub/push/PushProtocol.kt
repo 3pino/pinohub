@@ -12,6 +12,8 @@ import java.security.SecureRandom
  *   server  -> {"type":"msg","seq":12,"app":"disnans","data":{...},"at":1765400000000}
  *   pinohub -> {"type":"ack","seq":12}
  *   pinohub -> {"type":"up","app":"offsave","data":{...}}
+ *   pinohub -> {"type":"peer","to":"<id>","data":{...}}
+ *   server  -> {"type":"peer","from":"<id>","name":"Pixel","data":{...}}  (`name` is not used)
  */
 object PushProtocol {
     const val WS_PATH = "/pinohub/api/ws"
@@ -19,6 +21,8 @@ object PushProtocol {
     sealed class Incoming {
         data class Ready(val login: String, val name: String) : Incoming()
         data class Msg(val seq: Long, val app: String, val data: JSONObject, val at: Long) : Incoming()
+        /** From another device of the user, through the server; it is not stored and may be lost. */
+        data class Peer(val from: String, val data: JSONObject) : Incoming()
         data class Error(val message: String) : Incoming()
         object Unknown : Incoming()
     }
@@ -58,6 +62,9 @@ object PushProtocol {
     fun up(app: String, data: JSONObject): String =
         JSONObject().put("type", "up").put("app", app).put("data", data).toString()
 
+    fun peer(to: String, data: JSONObject): String =
+        JSONObject().put("type", "peer").put("to", to).put("data", data).toString()
+
     fun parse(text: String): Incoming {
         val o = runCatching { JSONObject(text) }.getOrNull() ?: return Incoming.Unknown
         return when (o.optString("type")) {
@@ -67,6 +74,11 @@ object PushProtocol {
                 val app = o.optString("app")
                 if (seq < 0 || app.isEmpty()) return Incoming.Unknown
                 Incoming.Msg(seq, app, o.optJSONObject("data") ?: JSONObject(), o.optLong("at"))
+            }
+            "peer" -> {
+                val from = o.optString("from")
+                val data = o.optJSONObject("data")
+                if (from.isEmpty() || data == null) Incoming.Unknown else Incoming.Peer(from, data)
             }
             "error" -> Incoming.Error(o.optString("message"))
             else -> Incoming.Unknown

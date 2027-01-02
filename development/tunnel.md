@@ -33,7 +33,7 @@ AdGuard がないときは、`TunnelService`（`VpnService`）が tun inbound �
              ├─ 除外するドメイン                   ──> direct
              └─ それ以外                           ──> socks 127.0.0.1:1080 = AdGuard VPN（SOCKS5 モード）
 
-tailnet の相手 ──> tailscale endpoint ──>（ルール 3）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
+tailnet の相手 ──> tailscale endpoint ──>（ルール 5）direct ──> 127.0.0.1:<port>（KDE Connect の 1716 など）
 ```
 
 - AdGuard VPN には、VpnService を使わない SOCKS5 モードがある（設定 → 高度な設定 → VPN モード → SOCKS5。既定は 127.0.0.1:1080、ユーザー名とパスワードが要る）。場所の選択は AdGuard VPN のアプリで行う
@@ -66,21 +66,23 @@ dns.rules:  tailnet の名前 -> ts-dns、inbound=in, tun -> remote、それ以�
 route.rules（この順）:
   1. inbound=tailscale, port=<port>            -> reject   # プロキシは、このデバイスの中のアプリのみが使う
   2. inbound=tailscale, udp, port=<OS の範囲>  -> reject   # 同じく、プロキシの UDP
-  3. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
-  4. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
+  3. inbound=tailscale, rule_set=pinohub-share -> direct   # マウスとキーボードの共有: 承認したデバイスのみ
+  4. inbound=tailscale, port=27824             -> reject   # その他からの、共有のポート
+  5. inbound=tailscale                         -> direct   # tailnet から来た接続を、デバイスの中のアプリへ
+  6. inbound=in, tun: sniff                               # AdGuard が IP で渡しても、ドメインの除外が効くように
      inbound=tun, protocol=dns: hijack-dns
-  5. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
-  6. プライベートなアドレス                      -> direct
-  7. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
-  8. 除外するドメイン                            -> direct
+  7. tailnet のアドレス・名前（100.64.0.0/10 など）-> tailscale
+  8. プライベートなアドレス                      -> direct
+  9. protocol=dns: hijack-dns                              # AdGuard の上流の DNS も pinohub が答える
+ 10. 除外するドメイン                            -> direct
   route.final                                  -> exit（AdGuard VPN を切っていれば direct）
 ```
 
-ルール 1〜3 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。ルール 3 が無いと `route.final`（exit）へ流れて、黙って失敗する。プロキシも `127.0.0.1` で待ち受けるので、その前のルール 1・2 で拒む。
+ルール 1〜5 が大事: 相手がこのデバイスの tailnet のアドレスにつなぐと、endpoint は宛先を `127.0.0.1` に書き換えてルーターに渡す。ルール 5 が無いと `route.final`（exit）へ流れて、黙って失敗する。プロキシも `127.0.0.1` で待ち受けるので、その前のルール 1・2 で拒む。ルール 3・4 は [share.md](share.md)（3 は、許可した IP のファイルがある場合のみ）。
 
 ルール 2 の範囲は、OS がソケットに自動で割り当てる番号（`/proc/sys/net/ipv4/ip_local_port_range`。読めないときは 32768〜60999。Android のアプリは SELinux の制限でこのファイルを読めないので、ふつうは後者。Android 15 のエミュレーターで確認）。プロキシの UDP のポートは OS が決めるので、範囲で拒む。そのため、**この範囲で待ち受けるアプリの UDP にも、tailnet からは届かない**（KDE Connect の 1716 などは範囲の外）。次にコアを更新するときに、コアの側で対象をプロキシに狭めて、このルールを外す。それまで、tailnet からこの範囲の UDP を受ける機能は作れない。
 
-ルール 7: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
+ルール 9: AdGuard は上流の DNS（暗号化なしの UDP）を、外向きのプロキシ経由で送る。AdGuard VPN の SOCKS5 は、続けて来た UDP の返事を落とすことが多い。返事が 1 つ落ちるたびに、AdGuard は 5 秒待つ。そのため Pinohub が答え、外へは DNS over HTTPS（TCP）で AdGuard VPN を通して問い合わせる。
 
 ## SOCKS5 の UDP（パッチ）
 

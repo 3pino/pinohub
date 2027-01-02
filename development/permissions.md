@@ -23,8 +23,8 @@ Pinohub に通知の許可が無いときは、通知は出ず、印のみです
 | Pinohub | 電池の最適化から除外 | 初期設定の後で、起動中か自動起動がオン | Settings |
 | Pinohub | すべてのファイルへのアクセス | 初期設定の後（Android 11 以降） | Settings |
 | Pinohub | VPN の利用 | AdGuard を使わず、起動中 | Settings |
-| Pinohub | 他のアプリの上に重ねて表示 | Pinohub Clip 送信がオン | Settings |
-| Pinohub | Shizuku の許可 | Pinohub Clip 送信がオン | Settings |
+| Pinohub | 他のアプリの上に重ねて表示 | Pinohub Clip 送信がオンか、マウスとキーボードの操作を許可したデバイスがある | Settings |
+| Pinohub | Shizuku の許可 | Pinohub Clip 送信がオンか、マウスとキーボードの操作を許可したデバイスがある | Settings |
 | Widfull | すべてのファイルへのアクセス | 常に（Android 11 以降） | Home |
 | Widfull | ユーザー補助サービス・他のアプリの上に重ねて表示・電池の最適化から除外 | カスタムロック画面がオン | Home |
 | Widfull | 通知へのアクセス | カスタムロック画面がオンで、通知リストを配置 | Home |

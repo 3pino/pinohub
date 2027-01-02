@@ -4,6 +4,7 @@
 //! - `settings.jsonc`: what the user may edit: `server_url`, `beta`, `onboarded`, `tunnel` (`hostname`, `controlUrl`)
 //!   and `display`. Comments stay. A file that cannot be read is not written over, and the values last read stay in use.
 //! - `secrets/tunnel-auth.json`: the tailnet auth key
+//! - `secrets/share.json`: the devices at the screen edges and their keys (mouse and keyboard sharing)
 //! - `local/device.json`: `device_id`, `started_version`, `autostart`, `tailnet_name` (`device_name.rs`)
 //! - `local/state.json`: the approval notice, the settings as last read, and a digest of the old node's state
 //!   (`migrate.rs`)
@@ -28,6 +29,7 @@ const SCHEMA_VERSION: u64 = 1;
 pub(crate) const TAILSCALE_STATE: &str = "tailscale-state";
 pub(super) const TAILNET: &str = "tailscaled.state";
 const AUTH_FILE: &str = "tunnel-auth.json";
+const SHARE_FILE: &str = "share.json";
 const SERVER: &str = "server_url";
 const TUNNEL: &str = "tunnel";
 const AUTH_KEY: &str = "authKey";
@@ -388,6 +390,34 @@ pub(crate) fn settings_problem_in(layout: &Layout) -> Option<String> {
     let problem = settings(layout.unified()?).problem?;
     crate::diag::warn("data", &format!("settings.jsonc: {problem}"));
     Some(UNREADABLE.into())
+}
+
+/// The devices placed at the edges of this PC and their keys (`share/`).
+pub fn share() -> Map<String, Value> {
+    let Ok(layout) = current() else {
+        return Map::new();
+    };
+    match read_object(&share_path(&layout)) {
+        Ok(map) => map.unwrap_or_default(),
+        Err(e) => {
+            crate::diag::warn("data", &e);
+            Map::new()
+        }
+    }
+}
+
+pub fn set_share(map: &Map<String, Value>) -> Result<(), String> {
+    let path = share_path(&current()?);
+    let _guard = lock();
+    app_paths::fs::atomic_write_secret(&path, &json_bytes(map))
+        .map_err(|e| format!("cannot write {}: {e}", path.display()))
+}
+
+fn share_path(layout: &Layout) -> PathBuf {
+    match layout.unified() {
+        Some(app) => app.secrets_dir().join(SHARE_FILE),
+        None => layout.roots.config.join(SHARE_FILE),
+    }
 }
 
 pub(super) fn auth_path(app: &AppPaths) -> PathBuf {

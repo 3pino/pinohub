@@ -166,6 +166,35 @@ struct Inner {
     /// A tun device that was given up is being tried again: until the core is up with it, or it is given up again,
     /// the status goes on saying of it what it said, so that the screen's row does not go and come back.
     tun_retrying: AtomicBool,
+    /// How to ask the core while it runs as a child of this process.
+    api: Mutex<Option<CoreApi>>,
+}
+
+/// The running core: where to ask it, and where its node's state is.
+#[derive(Clone)]
+pub(crate) struct CoreApi {
+    core: PathBuf,
+    port: u16,
+    secret: String,
+    pub state_dir: PathBuf,
+}
+
+impl CoreApi {
+    /// `api tailscale <args>`.
+    pub async fn ask(&self, args: &[&str]) -> Option<String> {
+        api_text(&self.core, self.port, &self.secret, args).await
+    }
+}
+
+/// Takes the running core's [`CoreApi`] back when its session ends, also when it is cancelled.
+struct ApiOpen<'a>(&'a Tunnel);
+
+impl Drop for ApiOpen<'_> {
+    fn drop(&mut self) {
+        if let Ok(mut api) = self.0.inner.api.lock() {
+            *api = None;
+        }
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -214,6 +243,7 @@ impl Tunnel {
                 held: watch::channel(None).0,
                 tun_failed: Mutex::new(None),
                 tun_retrying: AtomicBool::new(false),
+                api: Mutex::new(None),
             }),
         };
         tauri::async_runtime::spawn(run(tunnel.clone(), options_rx, setup_notice));
@@ -231,6 +261,11 @@ impl Tunnel {
     #[cfg(windows)]
     pub fn approval_needed(&self) -> watch::Receiver<bool> {
         self.inner.approval_needed.subscribe()
+    }
+
+    /// None while no core of this process runs (the OS's Tailscale, off, or the elevated core of Windows).
+    pub(crate) fn core_api(&self) -> Option<CoreApi> {
+        self.inner.api.lock().ok()?.clone()
     }
 
     pub fn route(&self) -> watch::Receiver<Route> {
@@ -1302,6 +1337,16 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &T
         "tunnel",
         &format!("the tailnet core runs (proxy 127.0.0.1:{proxy_port}, tun: {with_tun})"),
     );
+
+    if let Ok(mut api) = tunnel.inner.api.lock() {
+        *api = Some(CoreApi {
+            core: core.to_owned(),
+            port: api_port,
+            secret: secret.clone(),
+            state_dir: paths.state.clone(),
+        });
+    }
+    let _api = ApiOpen(tunnel);
 
     let mut wait = POLL_STARTING;
     loop {

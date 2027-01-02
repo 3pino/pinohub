@@ -6,6 +6,8 @@ mod data;
 mod device_name;
 #[cfg(any(windows, target_os = "linux"))]
 mod server;
+#[cfg(any(windows, target_os = "linux"))]
+mod share;
 #[cfg(any(windows, target_os = "linux", target_os = "android"))]
 mod clip_media;
 #[cfg(any(windows, target_os = "linux"))]
@@ -49,6 +51,11 @@ pub fn run() {
     // else of the app is started in it (display/linux/monitor.rs)
     #[cfg(target_os = "linux")]
     if let Some(code) = display::monitor_process() {
+        std::process::exit(code);
+    }
+    // The same for the mouse and keyboard's capture (share/capture)
+    #[cfg(any(windows, target_os = "linux"))]
+    if let Some(code) = share::capture::process() {
         std::process::exit(code);
     }
 
@@ -118,6 +125,7 @@ pub fn run() {
                 tunnel::notify_setup_needed(handle);
             });
             let link = server::ServerLink::start(app.handle(), &tunnel);
+            app.manage(share::start(tunnel.clone(), link.clone()));
             app.manage(tunnel);
             server::clipsync::start(link.clone());
             sync::start(app.handle(), &link);
@@ -181,6 +189,10 @@ pub fn run() {
             display::display_options,
             display::display_dialog_requested,
             display::display_pen_permit,
+            share::share_status,
+            share::share_candidates,
+            share::share_add,
+            share::share_remove,
             server::server_status,
             server::set_server,
             server::server_test,

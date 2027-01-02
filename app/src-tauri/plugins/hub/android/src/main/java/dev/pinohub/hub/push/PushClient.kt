@@ -10,6 +10,7 @@ import dev.pinohub.hub.Companions
 import dev.pinohub.hub.DeviceName
 import dev.pinohub.hub.installer.Catalog
 import dev.pinohub.hub.link.Link
+import dev.pinohub.hub.share.ShareHub
 import dev.pinohub.hub.sync.SyncCore
 import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.TunnelSettings
@@ -161,6 +162,13 @@ object PushClient {
         return if (ws.send(PushProtocol.up(app, data))) null else "not_connected"
     }
 
+    /** To another device of the user; false when it did not go out. Delivery is not guaranteed either way. */
+    @Synchronized
+    fun sendPeer(to: String, data: org.json.JSONObject): Boolean {
+        val ws = socket
+        return state == State.CONNECTED && ws != null && ws.send(PushProtocol.peer(to, data))
+    }
+
     /** Null while not running. */
     fun http(): Pair<OkHttpClient, String>? = synchronized(this) { api?.let { it to server } }
 
@@ -236,6 +244,7 @@ object PushClient {
                     }
                     webSocket.send(PushProtocol.ack(m.seq))
                 }
+                is PushProtocol.Incoming.Peer -> ShareHub.signal(ctx, m.from, m.data)
                 is PushProtocol.Incoming.Error -> {
                     AppLog.w(TAG, "server: ${m.message}")
                     error = m.message

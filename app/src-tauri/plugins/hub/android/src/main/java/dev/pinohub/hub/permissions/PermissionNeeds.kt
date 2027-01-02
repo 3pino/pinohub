@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Build
 import dev.pinohub.hub.copy.CopyRules
 import dev.pinohub.hub.copy.CopySettings
+import dev.pinohub.hub.share.ShareApprovals
 import dev.pinohub.hub.tunnel.TunnelSettings
 import dev.threepino.shizuku.PermissionWatch.Watched
 
@@ -17,6 +18,8 @@ object PermissionNeeds {
         val vpn: Boolean,
         val copy: Boolean,
         val sdk: Int,
+        /** Another device may control this one with its mouse and keyboard. */
+        val share: Boolean = false,
     )
 
     fun of(state: State): List<Watched> = buildList {
@@ -26,7 +29,7 @@ object PermissionNeeds {
         // The settings' copy in the shared storage (Android 11 and later)
         if (state.onboarded && state.sdk >= 30) add(Watched("all_files", "すべてのファイルへのアクセス"))
         if (state.vpn) add(Watched("vpn", "VPN の利用"))
-        if (state.copy) {
+        if (state.copy || state.share) {
             add(Watched(CopyRules.OVERLAY_ITEM, "他のアプリの上に重ねて表示"))
             add(Watched("shizuku", "Shizuku の許可"))
         }
@@ -42,6 +45,7 @@ object PermissionNeeds {
                 vpn = s.wantRunning && s.effectiveOptions.ownVpn,
                 copy = CopySettings(ctx).wanted,
                 sdk = Build.VERSION.SDK_INT,
+                share = ShareApprovals(ShareApprovals.file(ctx)).all().isNotEmpty(),
             ),
         )
     }

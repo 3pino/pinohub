@@ -6,6 +6,9 @@
 //! server  -> {"type":"ready","login":"alice@github","name":"alice"}
 //! server  -> {"type":"msg","seq":12,"app":"disnans","data":{...},"at":1765400000000}
 //! pinohub -> {"type":"ack","seq":12}
+//! pinohub -> {"type":"peer","to":"<id>","data":{...}}          (to another device of the user)
+//! server  -> {"type":"peer","from":"<id>","name":"Pixel","data":{...}}  (`name` is not used)
+//! server  -> {"type":"peer_gone","to":"<id>"}
 //! ```
 
 use crate::apps::versions::Versions;
@@ -15,8 +18,11 @@ pub const WS_PATH: &str = "/pinohub/api/ws";
 
 #[derive(Debug, PartialEq)]
 pub enum Incoming {
-    Ready { login: String },
+    /// `peer`: the server hands `peer` messages on.
+    Ready { login: String, peer: bool },
     Msg { seq: i64, app: String, at: i64, data: Value },
+    Peer { from: String, data: Value },
+    PeerGone { to: String },
     Error { message: String },
     Unknown,
 }
@@ -119,6 +125,11 @@ pub fn ack(seq: i64) -> String {
     json!({"type": "ack", "seq": seq}).to_string()
 }
 
+/// A message to another device of the user, handed on only while it is connected.
+pub fn peer(to: &str, data: &Value) -> String {
+    json!({"type": "peer", "to": to, "data": data}).to_string()
+}
+
 /// An app's message to its part of the server, sent on the app's behalf.
 pub fn up(app: &str, data: &Value) -> String {
     json!({"type": "up", "app": app, "data": data}).to_string()
@@ -132,7 +143,13 @@ pub fn parse(text: &str) -> Incoming {
     match v.get("type").and_then(Value::as_str) {
         Some("ready") => Incoming::Ready {
             login: str_of("login"),
+            peer: v.get("peer").and_then(Value::as_bool).unwrap_or(false),
         },
+        Some("peer") if !str_of("from").is_empty() => Incoming::Peer {
+            from: str_of("from"),
+            data: v.get("data").cloned().unwrap_or_default(),
+        },
+        Some("peer_gone") => Incoming::PeerGone { to: str_of("to") },
         Some("msg") => {
             let seq = v.get("seq").and_then(Value::as_i64).unwrap_or(-1);
             let app = str_of("app");
@@ -299,8 +316,27 @@ mod tests {
         assert_eq!(
             parse(r#"{"type":"ready","login":"alice@github","name":"alice","up":true}"#),
             Incoming::Ready {
-                login: "alice@github".into()
+                login: "alice@github".into(),
+                peer: false
             }
+        );
+        assert_eq!(
+            parse(r#"{"type":"ready","login":"a","peer":true}"#),
+            Incoming::Ready {
+                login: "a".into(),
+                peer: true
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"peer","from":"abc","name":"Pixel","data":{"t":"x"}}"#),
+            Incoming::Peer {
+                from: "abc".into(),
+                data: json!({"t": "x"})
+            }
+        );
+        assert_eq!(
+            parse(r#"{"type":"peer_gone","to":"abc"}"#),
+            Incoming::PeerGone { to: "abc".into() }
         );
         assert_eq!(
             parse(r#"{"type":"msg","seq":12,"app":"pinohub","data":{"type":"test"},"at":1}"#),

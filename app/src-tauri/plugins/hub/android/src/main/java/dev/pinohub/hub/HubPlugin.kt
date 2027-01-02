@@ -67,6 +67,12 @@ class ItemsArgs {
 }
 
 @InvokeArg
+class ShareAnswerArgs {
+    lateinit var cert: String
+    var allow: Boolean = false
+}
+
+@InvokeArg
 class FlagArgs {
     var value: Boolean = false
 }
@@ -286,6 +292,22 @@ class HubPlugin(private val activity: Activity) : Plugin(activity) {
 
     @Command
     fun clipsUsers(invoke: Invoke) = core(invoke, "clips_users")
+
+    /** Mouse and keyboard sharing: who may control this device, and who asks. */
+    @Command
+    fun shareStatus(invoke: Invoke) = core(invoke, "share_status")
+
+    @Command
+    fun shareAnswer(invoke: Invoke) {
+        val args = invoke.parseArgs(ShareAnswerArgs::class.java)
+        core(invoke, "share_answer", JSONObject().put("cert", args.cert).put("allow", args.allow))
+    }
+
+    @Command
+    fun shareRevoke(invoke: Invoke) {
+        val args = invoke.parseArgs(ShareAnswerArgs::class.java)
+        core(invoke, "share_revoke", JSONObject().put("cert", args.cert))
+    }
 
     @Command
     fun clipSendText(invoke: Invoke) {

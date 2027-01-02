@@ -12,6 +12,7 @@ import io.nekohasekai.libbox.OutboundGroupItemIterator
 import io.nekohasekai.libbox.OutboundGroupIterator
 import io.nekohasekai.libbox.StatusMessage
 import io.nekohasekai.libbox.StringIterator
+import dev.pinohub.hub.share.ShareNodes
 import io.nekohasekai.libbox.TailscalePeer
 import java.net.HttpURLConnection
 import java.net.InetSocketAddress
@@ -132,6 +133,23 @@ object Diagnostics {
             )
         }
     }
+
+    /** This node and the others, with the user of each (for mouse and keyboard sharing). Null: not said now. */
+    fun nodes(): Pair<ShareNodes.Raw, List<ShareNodes.Raw>>? = runCatching {
+        val st = ensureClient().getTailscaleStatus(ConfigBuilder.TAG_TS)
+        val self = st?.self
+        if (st == null || self == null || st.backendState.orEmpty() != "Running") return@runCatching null
+        fun raw(peer: TailscalePeer, login: String) =
+            ShareNodes.Raw(peer.stableID.orEmpty(), peer.dnsName.orEmpty(), ips(peer), login, peer.shareeNode)
+        val others = mutableListOf<ShareNodes.Raw>()
+        val groups = st.userGroups()
+        while (groups != null && groups.hasNext()) {
+            val group = groups.next()
+            val peers = group.peers()
+            while (peers != null && peers.hasNext()) others.add(raw(peers.next(), group.loginName.orEmpty()))
+        }
+        raw(self, "") to others.filter { it.id != self.stableID }
+    }.onFailure { close() }.getOrNull()
 
     /** Only meaningful while the core runs. */
     fun status(o: TunnelOptions): Status {

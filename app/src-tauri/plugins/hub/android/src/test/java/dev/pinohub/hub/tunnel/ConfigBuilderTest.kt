@@ -15,7 +15,11 @@ class ConfigBuilderTest {
 
     @Test
     fun tailnetInboundReachesLocalApps() {
-        val rule = build().getJSONObject("route").getJSONArray("rules").getJSONObject(2)
+        val rules = build().getJSONObject("route").getJSONArray("rules")
+        // With no file of allowed nodes, the port of sharing is closed to the tailnet
+        assertEquals("reject", rules.getJSONObject(2).getString("action"))
+        assertEquals(27824, rules.getJSONObject(2).getJSONArray("port").getInt(0))
+        val rule = rules.getJSONObject(3)
         assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
         assertEquals(ConfigBuilder.TAG_DIRECT, rule.getString("outbound"))
         assertFalse(rule.has("port"))
@@ -65,6 +69,19 @@ class ConfigBuilderTest {
         }
         file.delete()
         assertEquals(32768..60999, ConfigBuilder.localPorts(file))
+    }
+
+    @Test
+    fun theAllowedNodesComeBeforeTheRefusalOfTheSharePort() {
+        val own = TunnelPaths(File.createTempFile("share", "").apply { delete() })
+        own.shareRules.parentFile?.mkdirs()
+        own.shareRules.writeText("{}")
+        val route = JSONObject(ConfigBuilder.build(own, TunnelOptions(), null)).getJSONObject("route")
+        val rules = route.getJSONArray("rules")
+        assertEquals(ConfigBuilder.TAG_SHARE, rules.getJSONObject(2).getJSONArray("rule_set").getString(0))
+        assertEquals("reject", rules.getJSONObject(3).getString("action"))
+        assertEquals(own.shareRules.path, route.getJSONArray("rule_set").getJSONObject(0).getString("path"))
+        own.base.parentFile?.deleteRecursively()
     }
 
     @Test

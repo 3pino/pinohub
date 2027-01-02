@@ -18,6 +18,7 @@ import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.Hub
 import dev.pinohub.hub.R
 import dev.pinohub.hub.push.PushClient
+import dev.pinohub.hub.share.ShareHub
 import io.nekohasekai.libbox.CommandServer
 import io.nekohasekai.libbox.CommandServerHandler
 import io.nekohasekai.libbox.Libbox
@@ -120,6 +121,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             val options = TunnelSettings(this).effectiveOptions
             val useTun = options.ownVpn && allowVpn
             if (useTun && prepare(this) != null) error("VPN の許可がありません。アプリから起動してください")
+            ShareHub.prepare(paths.shareRules)
             val config = ConfigBuilder.build(paths, options, Build.MODEL, allowTun = allowVpn)
             // Keep the previous run's log for the report (apart, when that run ended unexpectedly)
             CoreLogs.archive(paths, ExitReasons.list(this).firstOrNull())
@@ -142,6 +144,7 @@ class TunnelService : VpnService(), CommandServerHandler {
             updateNotification()
             // Messages and clips from 3pino Works Server, through the proxy that just opened
             PushClient.start(applicationContext, options.proxyPort)
+            ShareHub.start(applicationContext)
         } catch (t: Throwable) {
             // The core's words say what is wrong with its config (the secrets are masked in them)
             AppLog.e(TAG, "start failed", t, withMessage = true, change = true)
@@ -181,6 +184,7 @@ class TunnelService : VpnService(), CommandServerHandler {
 
     private fun stopCoreInner() {
         runCatching { PushClient.stop() }
+        ShareHub.stop()
         runCatching { Diagnostics.close() }
         val cs = commandServer
         commandServer = null

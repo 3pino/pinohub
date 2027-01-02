@@ -13,6 +13,7 @@ Pinohub の開発・リリースの手順です。利用の説明は [README.md]
 - `development`: 開発者向けの設計の文書。[サーバー連携の分担と決めたこと](development/server-link.md)、[保存するファイルの置き場所と移行](development/data.md)、[診断ログ](development/diagnostics.md)（ログの書き方と秘密の扱い）。
 - `app/src-tauri/src/display`・`plugins/hub/.../display`: USB の Android デバイスを PC の拡張画面にする（PC 側は Windows と Linux の KDE Plasma。デバイス側は `DisplayActivity`）。[development/display.md](development/display.md)。
 - `app/src-tauri/src/tunnel`: PC の tailnet（コアを子プロセスで動かし、ローカルのプロキシにする）。[development/tunnel.md](development/tunnel.md#pc)。
+- `app/src-tauri/src/share`: マウスとキーボードの共有（PC の画面の端で取り込み、他のデバイスに送る）。[development/share.md](development/share.md)。
 - `core`: コア（Android の `libbox.aar`・PC の `pinohub-core-*`）のビルド。[development/tunnel.md](development/tunnel.md#コアlibboxaar)。
 - 戻る操作（Android の戻る・PC の Alt+←）: `ui.pushLayer` で、開いているサブ画面・ダイアログを積む（Offsave と同じ）。
 - Android のアプリ更新（APK を取ってインストーラーを開く）は、共通の [3pino/tauri-kit](https://github.com/3pino/tauri-kit) の `apk-updater`。

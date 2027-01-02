@@ -58,6 +58,25 @@ tauri-plugin-autostart = "2"
 tauri-plugin-window-state = "2"
 image = { version = "0.25", default-features = false, features = ["bmp", "gif", "ico", "jpeg", "png", "tiff", "webp"] }
 resvg = "0.51"
+# マウスとキーボードの共有の、画面の端の取り込み（src/share/capture）。公開された 0.5.0 には、取り込みが終わらない不具合の修正が無い
+input-capture = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
+input-event = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false }
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.rustls]
+# マウスとキーボードの共有の入力の接続（互いの証明書を固定した TLS）
+version = "0.23"
+default-features = false
+features = ["ring", "std", "tls12"]
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.tokio-rustls]
+version = "0.26"
+default-features = false
+features = ["ring", "tls12"]
+
+[target.'cfg(any(windows, target_os = "linux"))'.dependencies.rcgen]
+version = "0.14"
+default-features = false
+features = ["crypto", "ring"]
 
 # arboard: クリップボードに書く部品（tauri-plugin-clipboard-manager の中身）。書いた画像が同じ画素で読めることの試験
 [target.'cfg(any(windows, target_os = "linux"))'.dev-dependencies]
@@ -69,11 +88,14 @@ arboard = { version = "3", features = ["wayland-data-control"] }
 tauri-kit = { git = "https://github.com/3pino/tauri-kit", tag = "v0.25.5", features = ["session-end-test"] }
 
 [target.'cfg(target_os = "linux")'.dependencies]
+# Wayland の画面の端は layer-shell で見る
+input-capture = { git = "https://github.com/feschber/lan-mouse", rev = "df48bcecf95763f40e20892b29caecaf9db1a20c", default-features = false, features = ["layer_shell"] }
 libc = "0.2"
 notify = "8.2"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # ビルドには libgstreamer1.0-dev と libgstreamer-plugins-base1.0-dev が要る
 gstreamer = "0.24"
 gstreamer-app = "0.24"

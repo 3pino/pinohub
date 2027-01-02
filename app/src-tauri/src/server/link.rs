@@ -10,12 +10,13 @@ use crate::device_name;
 use crate::tunnel::{proxy_url, Route, Tunnel};
 use futures_util::{SinkExt, StreamExt};
 use serde_json::Value;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex};
 use std::time::Duration;
 use tauri::{AppHandle, Emitter};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::net::TcpStream;
-use tokio::sync::{mpsc, watch};
+use tokio::sync::{broadcast, mpsc, watch};
 use tokio_tungstenite::tungstenite::client::IntoClientRequest;
 use tokio_tungstenite::tungstenite::{self, Message};
 use tokio_tungstenite::{MaybeTlsStream, WebSocketStream};
@@ -30,6 +31,16 @@ const CLOSED: &str = "サーバーが接続を閉じました";
 
 /// `{ type, id }`: a clip came or went.
 pub const CLIPS_EVENT: &str = "pinohub://clips";
+
+/// What other devices of the user send to this one, through the server.
+#[derive(Debug, Clone)]
+pub enum PeerEvent {
+    /// A new connection to a server that hands `peer` on.
+    Ready,
+    Message { from: String, data: Value },
+    /// A message sent to `to` went nowhere: it is not connected.
+    Gone { to: String },
+}
 
 #[derive(Clone)]
 pub struct ServerLink {
@@ -52,6 +63,9 @@ struct Inner {
     outbox: Mutex<Option<mpsc::UnboundedSender<String>>>,
     /// Told when the address, the state or the login changes.
     changes: watch::Sender<()>,
+    peers: broadcast::Sender<PeerEvent>,
+    /// The server of the present connection hands `peer` on.
+    takes_peer: AtomicBool,
 }
 
 impl ServerLink {
@@ -85,6 +99,8 @@ impl ServerLink {
                 told: Mutex::default(),
                 outbox: Mutex::new(None),
                 changes: watch::channel(()).0,
+                peers: broadcast::channel(64).0,
+                takes_peer: AtomicBool::new(false),
             }),
         };
         super::handoff::listen(link.clone());
@@ -202,13 +218,32 @@ impl ServerLink {
 
     /// Err: `not_connected`.
     pub fn send_up(&self, app: &str, data: &Value) -> Result<(), &'static str> {
+        self.send(protocol::up(app, data))
+    }
+
+    /// Err: `not_connected`.
+    pub fn send_peer(&self, to: &str, data: &Value) -> Result<(), &'static str> {
+        if !self.takes_peer() {
+            return Err("not_connected");
+        }
+        self.send(protocol::peer(to, data))
+    }
+
+    pub fn peers(&self) -> broadcast::Receiver<PeerEvent> {
+        self.inner.peers.subscribe()
+    }
+
+    pub fn takes_peer(&self) -> bool {
+        self.inner.takes_peer.load(Ordering::Relaxed)
+    }
+
+    fn send(&self, text: String) -> Result<(), &'static str> {
         if self.status().state != "connected" {
             return Err("not_connected");
         }
         let outbox = self.inner.outbox.lock().map_err(|_| "not_connected")?;
         let tx = outbox.as_ref().ok_or("not_connected")?;
-        tx.send(protocol::up(app, data))
-            .map_err(|_| "not_connected")
+        tx.send(text).map_err(|_| "not_connected")
     }
 
     pub fn server(&self) -> Result<String, String> {
@@ -333,6 +368,7 @@ async fn run(
         if let Ok(mut o) = link.inner.outbox.lock() {
             *o = None;
         }
+        link.inner.takes_peer.store(false, Ordering::Relaxed);
         let Some(why) = why else {
             // The next loop uses the latest address and route, with no state from the old connection.
             link.update(|s| {
@@ -435,13 +471,23 @@ async fn session(
                     Ok(Some(Ok(_))) => continue,
                 };
                 match protocol::parse(&text) {
-                    Incoming::Ready { login } => {
+                    Incoming::Ready { login, peer } => {
                         crate::diag::info_change("server", &format!("connected as {login}"));
+                        link.inner.takes_peer.store(peer, Ordering::Relaxed);
                         link.update(|s| {
                             s.state = "connected";
                             s.login = login;
                             s.error.clear();
                         });
+                        if peer {
+                            let _ = link.inner.peers.send(PeerEvent::Ready);
+                        }
+                    }
+                    Incoming::Peer { from, data } => {
+                        let _ = link.inner.peers.send(PeerEvent::Message { from, data });
+                    }
+                    Incoming::PeerGone { to } => {
+                        let _ = link.inner.peers.send(PeerEvent::Gone { to });
                     }
                     Incoming::Msg { seq, app: to, at, data } => {
                         deliver(app, link, seq, &to, at, &data);

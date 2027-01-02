@@ -294,6 +294,31 @@ export interface AppWork {
   mark: string;
 }
 
+// Mouse and keyboard sharing (development/share.md)
+export type ShareSide = 'left' | 'right' | 'top' | 'bottom';
+export type ShareState = 'waiting' | 'refused' | 'offline' | 'connected' | 'shizuku' | 'screen';
+
+/** A PC: the devices at the edges of its screen. */
+export interface ShareEdges {
+  targets: { node: string; side: ShareSide; name: string; state: ShareState }[];
+  error: string;
+}
+
+/** A device of the user which can be put at an edge. */
+export interface ShareDevice {
+  id: string;
+  name: string;
+  /** As Tailscale says it, in lower case. */
+  os: string;
+}
+
+/** Android: who may control this device, and who asks. */
+export interface ShareSources {
+  approved: { cert: string; name: string }[];
+  asked: { cert: string; name: string }[];
+  shizuku: ShizukuState;
+}
+
 /**
  * An install: `confirmed` is the work the user agreed to interrupt (app id -> mark); `ask` is called about work that
  * starts later.
@@ -414,6 +439,13 @@ export const native = {
   /** Newest first; `before`: older than this clip. `login`: our own on the server. */
   clipsList: (before?: string) => call<{ clips: Clip[]; login: string }>('clips_list', { before: before ?? null }),
   clipsUsers: async () => (await call<{ users: ClipUser[] }>('clips_users')).users,
+  shareEdges: () => invoke<ShareEdges | null>('share_status'),
+  shareCandidates: () => invoke<ShareDevice[]>('share_candidates'),
+  shareAdd: (node: string, side: ShareSide) => invoke<void>('share_add', { node, side }),
+  shareRemove: (node: string) => invoke<void>('share_remove', { node }),
+  shareSources: () => invoke<ShareSources>('plugin:hub|share_status'),
+  shareAnswer: (cert: string, allow: boolean) => invoke<void>('plugin:hub|share_answer', { cert, allow }),
+  shareRevoke: (cert: string) => invoke<void>('plugin:hub|share_revoke', { cert }),
   /** `to`: login names; empty: only my own devices. */
   clipSendText: async (text: string, to: string[]) => (await call<{ clip: Clip }>('clip_send_text', { text, to })).clip,
   clipSendFile: (to: string[]) => call<{ cancelled: true } | { cancelled: false; clip: Clip }>('clip_send_file', { to }),

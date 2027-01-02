@@ -19,7 +19,7 @@ pub(super) const SHORT: Duration = Duration::from_secs(30);
 const GONE: &str = "サーバーにありません（30 日を過ぎたか、取り消されました）";
 
 impl ServerLink {
-    async fn get_json(&self, path: &str) -> Result<Value, String> {
+    pub(crate) async fn get_json(&self, path: &str) -> Result<Value, String> {
         let server = self.server()?;
         let res = self
             .http()

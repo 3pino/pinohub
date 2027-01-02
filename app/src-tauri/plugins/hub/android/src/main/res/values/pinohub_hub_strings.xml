@@ -15,6 +15,16 @@
     <string name="pinohub_display_pen_off">高リフレッシュレート設定中はペン使用不可</string>
     <string name="pinohub_display_pen_settings">設定を開く</string>
     <string name="pinohub_display_pen_close">閉じる</string>
+    <string name="pinohub_channel_share">マウスとキーボードの共有</string>
+    <string name="pinohub_share_controlled">「%1$s」が操作中</string>
+    <string name="pinohub_share_return_key">Meta + Shift + Esc で PC に戻る</string>
+    <string name="pinohub_share_revoke">許可を取り消す</string>
+    <string name="pinohub_channel_share_request">マウスとキーボードの許可の依頼</string>
+    <string name="pinohub_share_request">「%1$s」にマウスとキーボードの操作を許可しますか？</string>
+    <string name="pinohub_share_allow">許可</string>
+    <string name="pinohub_share_deny">許可しない</string>
+    <string name="pinohub_layout_jis">日本語 JIS</string>
+    <string name="pinohub_layout_us">英語 US</string>
     <string name="pinohub_test_title">pinohub</string>
     <string name="pinohub_test_text">サーバーからの通知を受け取りました</string>
     <string name="pinohub_clip_from">%1$s から</string>

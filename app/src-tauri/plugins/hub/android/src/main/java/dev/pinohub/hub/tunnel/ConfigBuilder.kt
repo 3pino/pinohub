@@ -1,6 +1,7 @@
 package dev.pinohub.hub.tunnel
 
 import dev.pinohub.hub.data.DataFolder
+import dev.pinohub.hub.share.ShareRules
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -26,6 +27,9 @@ class TunnelPaths private constructor(
     )
 
     val temp = File(base, "tmp")
+
+    /** The nodes which may reach the port of mouse and keyboard sharing (see [ShareRules]). */
+    val shareRules = File(base, "share-rules.json")
     val log = File(logs, "core.log")
     val prevLog = File(logs, "core.prev.log")
 
@@ -85,6 +89,7 @@ object ConfigBuilder {
     const val TAG_DIRECT = "direct"
     const val TAG_EXIT = "exit"
     const val TAG_REMOTE_DNS = "remote"
+    const val TAG_SHARE = "pinohub-share"
 
     /** AdGuard DNS without filtering (what AdGuard itself uses behind a proxy); AdGuard filters locally. */
     private const val REMOTE_DNS_IP = "94.140.14.140"
@@ -148,7 +153,7 @@ object ConfigBuilder {
             outbounds.put(exit)
         }
         root.put("outbounds", outbounds)
-        root.put("route", route(o, hasTun, localPorts))
+        root.put("route", route(paths, o, hasTun, localPorts))
         return root.toString(2)
     }
 
@@ -246,7 +251,7 @@ object ConfigBuilder {
             .put("final", "local")
     }
 
-    private fun route(o: TunnelOptions, hasTun: Boolean, localPorts: IntRange): JSONObject {
+    private fun route(paths: TunnelPaths, o: TunnelOptions, hasTun: Boolean, localPorts: IntRange): JSONObject {
         val rules = JSONArray()
 
         // The proxy is for the apps of this device, not for the tailnet. This has to come before the
@@ -264,6 +269,26 @@ object ConfigBuilder {
                 .put("inbound", JSONArray().put(TAG_TS))
                 .put("network", JSONArray().put("udp"))
                 .put("port_range", JSONArray().put("${localPorts.first}:${localPorts.last}"))
+                .put("action", "reject"),
+        )
+
+        // The port of mouse and keyboard sharing takes the approved nodes only: the core rewrites their
+        // destination to 127.0.0.1, so the listener cannot tell where a connection came from. Without the file of
+        // the allowed addresses nobody is let in (and a core would not start with a rule set which has no file).
+        val allow = paths.shareRules.isFile
+        if (allow) {
+            rules.put(
+                JSONObject()
+                    .put("inbound", JSONArray().put(TAG_TS))
+                    .put("rule_set", JSONArray().put(TAG_SHARE))
+                    .put("action", "route")
+                    .put("outbound", TAG_DIRECT),
+            )
+        }
+        rules.put(
+            JSONObject()
+                .put("inbound", JSONArray().put(TAG_TS))
+                .put("port", JSONArray().put(ShareRules.PORT))
                 .put("action", "reject"),
         )
 
@@ -345,10 +370,23 @@ object ConfigBuilder {
             )
         }
 
-        return JSONObject()
+        val route = JSONObject()
             .put("rules", rules)
             .put("final", if (o.exitEnabled) TAG_EXIT else TAG_DIRECT)
             .put("auto_detect_interface", true)
             .put("default_domain_resolver", "local")
+        if (allow) {
+            route.put(
+                "rule_set",
+                JSONArray().put(
+                    JSONObject()
+                        .put("type", "local")
+                        .put("tag", TAG_SHARE)
+                        .put("format", "source")
+                        .put("path", paths.shareRules.path),
+                ),
+            )
+        }
+        return route
     }
 }
