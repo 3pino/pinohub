@@ -43,7 +43,10 @@
   let edges = $state<ShareEdges | null>(null);
   let devices = $state<ShareDevice[]>([]);
   let sources = $state<ShareSources | null>(null);
+  /** Why the devices could not be listed, empty when they were. */
+  let failure = $state('');
   let listing = false;
+  let approving = $state(false);
 
   async function read() {
     if (document.visibilityState !== 'visible') return;
@@ -54,6 +57,8 @@
     } catch {
       return;
     }
+    // Asked again until it works: after the rights are given, the core takes a while to be connected
+    if (failure) void readDevices();
   }
 
   /** When the screen or a picker is shown, not by time: a core is asked once per node of the tailnet. */
@@ -62,8 +67,9 @@
     listing = true;
     try {
       devices = await native.shareCandidates();
-    } catch {
-      return;
+      failure = '';
+    } catch (error) {
+      failure = errorText(error);
     } finally {
       listing = false;
     }
@@ -76,6 +82,12 @@
       ui.toast(errorText(error), 'error');
     }
     await read();
+  }
+
+  async function approve() {
+    approving = true;
+    await act(() => native.shareApprove());
+    approving = false;
   }
 
   function choose(side: ShareSide, node: string) {
@@ -117,6 +129,15 @@
   <Section title="マウスとキーボードの共有">
     {#if edges.error}
       <SettingRow name={edges.error} icon={CircleAlert} class="check-warn" />
+    {/if}
+    {#if edges.approve}
+      <SettingRow name="管理者権限が必要です" icon={CircleAlert} class="check-warn">
+        {#snippet control()}
+          <Button variant="primary" busy={approving} onclick={approve}>許可</Button>
+        {/snippet}
+      </SettingRow>
+    {:else if failure}
+      <SettingRow name={failure} icon={CircleAlert} class="check-warn" />
     {/if}
     {#each SIDES as { side, name } (side)}
       {@const target = edges.targets.find((t) => t.side === side)}

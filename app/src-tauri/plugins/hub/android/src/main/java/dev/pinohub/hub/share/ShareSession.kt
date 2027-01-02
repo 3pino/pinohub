@@ -41,6 +41,9 @@ class ShareSession(
     /** The edge the cursor came in at, while the input is here. */
     private var side: String? = null
 
+    /** The source is a Windows PC, where the key of the way back has another name. */
+    private var windows = false
+
     /** The cursor is inside the screen: the strip may watch. */
     private var inside = false
     private val buttons = HashSet<String>()
@@ -63,6 +66,7 @@ class ShareSession(
         if (closed) return
         val words = line.split(' ')
         when (words[0]) {
+            "os" -> windows = words.getOrNull(1) == "windows"
             "enter" -> enter(words.getOrNull(1) ?: return, line)
             "leave" -> leave()
             "btn" -> {
@@ -178,7 +182,11 @@ class ShareSession(
             .setSmallIcon(R.drawable.pinohub_ic_stat)
             .setContentTitle(ctx.getString(R.string.pinohub_share_controlled, name))
             // The way back which works on every screen: the strip at the edge can be hidden by an app
-            .setContentText(ctx.getString(R.string.pinohub_share_return_key))
+            .setContentText(
+                ctx.getString(
+                    if (windows) R.string.pinohub_share_return_key_windows else R.string.pinohub_share_return_key,
+                ),
+            )
             .setOngoing(true)
         if (revoke != null) {
             builder.addAction(Notification.Action.Builder(null, ctx.getString(R.string.pinohub_share_revoke), revoke).build())

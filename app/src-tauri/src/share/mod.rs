@@ -131,6 +131,8 @@ pub struct Status {
     targets: Vec<Row>,
     /// Why the input cannot be captured, empty when it can.
     error: String,
+    /// The devices cannot be listed until the user gives the administrator rights again (Windows).
+    approve: bool,
 }
 
 enum Command {
@@ -175,9 +177,25 @@ pub fn start(tunnel: Tunnel, link: ServerLink) -> Share {
     }
 }
 
+/// Whether this PC is set up to control another device.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub fn controls_another() -> bool {
+    store::share()
+        .get("targets")
+        .and_then(Value::as_array)
+        .is_some_and(|targets| !targets.is_empty())
+}
+
 #[tauri::command]
 pub fn share_status(share: State<'_, Share>) -> Status {
-    share.status.lock().map(|s| s.clone()).unwrap_or_default()
+    let mut status = share.status.lock().map(|s| s.clone()).unwrap_or_default();
+    status.approve = share.tunnel.logins_unwritten();
+    status
+}
+
+#[tauri::command]
+pub async fn share_approve(share: State<'_, Share>) -> Result<(), String> {
+    crate::tunnel::approve(share.tunnel.clone(), true).await
 }
 
 /// The user's devices which can be put at an edge.
@@ -340,6 +358,9 @@ impl Manager {
             Command::Remove { node } => {
                 self.remove(&node);
                 self.save();
+                if self.targets.is_empty() {
+                    self.tunnel.sharing_ended();
+                }
             }
         }
     }
@@ -672,6 +693,10 @@ impl Manager {
                 match conn {
                     Some(conn) => {
                         conn.set_active(true);
+                        // Names the way back in the target's notification
+                        if cfg!(windows) {
+                            conn.send("os windows".into());
+                        }
                         let at = ratio.map(|r| format!(" {r:.3}")).unwrap_or_default();
                         conn.send(format!("enter {}{at}", side.opposite().name()));
                         self.active = node;
@@ -742,6 +767,7 @@ impl Manager {
                 })
                 .collect(),
             error: self.error.clone(),
+            approve: false,
         };
         if let Ok(mut status) = self.status.lock() {
             *status = now;

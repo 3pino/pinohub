@@ -133,6 +133,9 @@ pub struct TunnelStatus {
 struct Tun {
     state: &'static str,
     note: String,
+    /// The elevated core's setup writes who the user is (elevated.rs).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    logins: bool,
 }
 
 #[derive(Debug, Clone, PartialEq)]
@@ -166,7 +169,7 @@ struct Inner {
     /// A tun device that was given up is being tried again: until the core is up with it, or it is given up again,
     /// the status goes on saying of it what it said, so that the screen's row does not go and come back.
     tun_retrying: AtomicBool,
-    /// How to ask the core while it runs as a child of this process.
+    /// How to ask the core while it runs.
     api: Mutex<Option<CoreApi>>,
 }
 
@@ -188,6 +191,9 @@ pub(crate) enum UserSource {
     /// (elevated.rs).
     #[cfg_attr(not(windows), allow(dead_code))]
     Logins(PathBuf),
+    /// The same core as set up before it wrote that file: the approval makes one which does.
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Unwritten,
 }
 
 impl CoreApi {
@@ -274,9 +280,22 @@ impl Tunnel {
         self.inner.approval_needed.subscribe()
     }
 
-    /// None while no core of this process runs (the OS's Tailscale, off, or the elevated core of Windows).
+    /// None while no core of this app runs (the OS's Tailscale, or off).
     pub(crate) fn core_api(&self) -> Option<CoreApi> {
         self.inner.api.lock().ok()?.clone()
+    }
+
+    /// The elevated core runs as set up before it wrote who the user is.
+    pub(crate) fn logins_unwritten(&self) -> bool {
+        self.core_api()
+            .is_some_and(|api| matches!(api.user, UserSource::Unwritten))
+    }
+
+    /// No device is controlled any more: the rights which only that asked for are not asked.
+    pub(crate) fn sharing_ended(&self) {
+        if self.status().tun == "outdated" {
+            self.kick();
+        }
     }
 
     pub fn route(&self) -> watch::Receiver<Route> {
@@ -486,11 +505,15 @@ pub fn set_tunnel_options(tunnel: State<'_, Tunnel>, options: Options) -> Result
 /// help.
 #[tauri::command]
 pub async fn tunnel_setup(tunnel: State<'_, Tunnel>) -> Result<(), String> {
-    let t = tunnel.inner().clone();
+    approve(tunnel.inner().clone(), false).await
+}
+
+/// `again`: the setup is made even where the core runs as it should, for what only sharing needs (share/mod.rs).
+pub(crate) async fn approve(t: Tunnel, again: bool) -> Result<(), String> {
     let options = t.options();
     let inner = t.clone();
     let result = tauri::async_runtime::spawn_blocking(move || {
-        if let Some(core) = core_path() {
+        if let Some(core) = core_path().filter(|_| !again) {
             let node = options.node_name();
             if !inner.approval_offered_while_retrying()
                 && !needs_approval(decide(&inner, &options, &core, &node).1.state)
@@ -1204,6 +1227,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             Tun {
                 state: "unavailable",
                 note,
+                logins: false,
             },
         )
     };
@@ -1218,6 +1242,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
             Tun {
                 state: "on",
                 note: String::new(),
+                logins: false,
             },
         )
     }
@@ -1242,8 +1267,16 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         }
         let app_core = elevated::file_hash(core).unwrap_or_default();
         let elevated_core = elevated::file_hash(&layout.exe).ok();
+        // The setup of this version, which the file the approval put there still answers to
+        let logins = installed
+            .as_ref()
+            .zip(elevated_core.as_deref())
+            .is_some_and(|(installed, hash)| {
+                installed.fingerprint == elevated::fingerprint(hash, o, node)
+            });
         let choice = elevated::choose(elevated::Facts {
             administrator: elevated::administrator(),
+            logins_needed: crate::share::controls_another(),
             installed,
             app_core: &app_core,
             elevated_core: elevated_core.as_deref(),
@@ -1257,6 +1290,7 @@ fn decide(tunnel: &Tunnel, o: &Options, core: &Path, node: &str) -> (Plan, Tun) 
         let tun = |state| Tun {
             state,
             note: String::new(),
+            logins,
         };
         match choice {
             elevated::Choice::Current(installed) => (Plan::Elevated(installed), tun("on")),
@@ -1409,7 +1443,11 @@ async fn session_elevated(
             core: core.to_owned(),
             port: installed.api_port,
             secret: installed.secret.clone(),
-            user: UserSource::Logins(layout.logins.clone()),
+            user: if tun.logins {
+                UserSource::Logins(layout.logins.clone())
+            } else {
+                UserSource::Unwritten
+            },
         });
     }
     let _api = ApiOpen(tunnel);

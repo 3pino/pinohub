@@ -16,11 +16,12 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, ToUnicodeEx, MAPVK_VSC_TO_VK_EX,
-    VK_LBUTTON, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RSHIFT, VK_RWIN,
+    VIRTUAL_KEY, VK_CONTROL, VK_LBUTTON, VK_LWIN, VK_MBUTTON, VK_MENU, VK_RBUTTON, VK_RWIN,
+    VK_SHIFT, VK_XBUTTON1, VK_XBUTTON2,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
-    GetWindowThreadProcessId, GUITHREADINFO, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    GetWindowThreadProcessId, GUITHREADINFO, SM_CMONITORS, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
     SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
@@ -157,25 +158,33 @@ pub fn releases(key: u32, jis: bool) -> bool {
 }
 
 pub fn button_held() -> bool {
+    any_down(&[VK_LBUTTON, VK_RBUTTON, VK_MBUTTON, VK_XBUTTON1, VK_XBUTTON2])
+}
+
+/// Shift, Ctrl, Alt or the Windows key is down. The hooks hold its release back while the input is taken, so this
+/// PC would go on taking it as held. Not every key is asked for: those whose release never comes (`releases`) may
+/// read as down for good.
+pub fn modifier_held() -> bool {
+    any_down(&[VK_SHIFT, VK_CONTROL, VK_MENU, VK_LWIN, VK_RWIN])
+}
+
+fn any_down(keys: &[VIRTUAL_KEY]) -> bool {
     // SAFETY: a plain query
-    [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
-        .iter()
+    keys.iter()
         .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
 }
 
-/// The Shift and Meta keys which are down, as Linux's key codes.
-pub fn modifiers_down() -> Vec<u32> {
+/// The number of screens and the area they make: the capture goes on with the edges as they were when it started.
+pub fn screens() -> [i32; 5] {
     [
-        (VK_LSHIFT, 42),
-        (VK_RSHIFT, 54),
-        (VK_LWIN, 125),
-        (VK_RWIN, 126),
+        SM_CMONITORS,
+        SM_XVIRTUALSCREEN,
+        SM_YVIRTUALSCREEN,
+        SM_CXVIRTUALSCREEN,
+        SM_CYVIRTUALSCREEN,
     ]
-    .into_iter()
     // SAFETY: a plain query
-    .filter(|(key, _)| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
-    .map(|(_, code)| code)
-    .collect()
+    .map(|what| unsafe { GetSystemMetrics(what) })
 }
 
 /// The hooks only hold the events back: the keyboard never left the window which has it.

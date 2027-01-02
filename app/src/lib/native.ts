@@ -302,6 +302,8 @@ export type ShareState = 'waiting' | 'refused' | 'offline' | 'connected' | 'shiz
 export interface ShareEdges {
   targets: { node: string; side: ShareSide; name: string; state: ShareState }[];
   error: string;
+  /** Windows: the devices cannot be listed until the administrator rights are given again. */
+  approve: boolean;
 }
 
 /** A device of the user which can be put at an edge. */
@@ -441,6 +443,7 @@ export const native = {
   clipsUsers: async () => (await call<{ users: ClipUser[] }>('clips_users')).users,
   shareEdges: () => invoke<ShareEdges>('share_status'),
   shareCandidates: () => invoke<ShareDevice[]>('share_candidates'),
+  shareApprove: () => invoke<void>('share_approve'),
   shareAdd: (node: string, side: ShareSide) => invoke<void>('share_add', { node, side }),
   shareRemove: (node: string) => invoke<void>('share_remove', { node }),
   shareSources: () => invoke<ShareSources>('plugin:hub|share_status'),
