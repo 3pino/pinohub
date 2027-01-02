@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import X from '@lucide/svelte/icons/x';
+  import { osName } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import Select from '@3pino/ui-kit-web/Select.svelte';
@@ -35,6 +36,8 @@
   };
   /** How often the state is read while the screen is visible. */
   const READ_MS = 2000;
+  /** What the key with the OS's logo is called. */
+  const META = osName() === 'windows' ? 'Windows' : 'Meta';
 
   /** Null until read. */
   let edges = $state<ShareEdges | null>(null);
@@ -135,7 +138,7 @@
     {/each}
     <SettingRow name="手元に戻るキー">
       {#snippet control()}
-        <span>Meta + Shift + Esc</span>
+        <span>{META} + Shift + Esc</span>
       {/snippet}
     </SettingRow>
   </Section>
