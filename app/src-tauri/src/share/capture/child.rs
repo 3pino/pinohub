@@ -30,6 +30,9 @@ const META_MASK: u32 = 0x40;
 const STUCK_AFTER: Duration = Duration::from_secs(3);
 /// The app says `alive` each second: one which is silent this long while it has the input is stuck.
 const ORPHANED_AFTER: Duration = Duration::from_secs(3);
+/// An edge's surface which appears under a pointer resting there gets it at once, without anyone moving it. A
+/// capture this soon after the surface was made is that, and is given back.
+const APPEARING: Duration = Duration::from_millis(300);
 const BEAT: Duration = Duration::from_millis(500);
 
 const SIDES: [(&str, Position); 4] = [
@@ -173,6 +176,8 @@ async fn capture() -> Result<(), String> {
     let mut tick = tokio::time::interval(BEAT);
     // Which of SIDES are watched: the capture's handle is the index
     let mut watched = [false; 4];
+    // When each one's surfaces were made
+    let mut made = [start; 4];
     let mut keys = Keys::default();
     let mut jis = false;
     // The input is over there
@@ -211,6 +216,7 @@ async fn capture() -> Result<(), String> {
                             };
                             done.map_err(|e| e.to_string())?;
                             watched[id] = wanted;
+                            made[id] = Instant::now();
                         }
                     }
                     "release" => {
@@ -231,8 +237,9 @@ async fn capture() -> Result<(), String> {
                     CaptureEvent::Begin => {
                         keys.clear();
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
-                        // A drag to the edge does not cross: the target never got the button down
-                        if platform::button_held() {
+                        // A drag to the edge does not cross: the target never got the button down. Neither does
+                        // a pointer which was at the edge when the edge opened (the target's screen came on).
+                        if platform::button_held() || made[id as usize].elapsed() < APPEARING {
                             give_back(&mut capture).await?;
                             continue;
                         }
