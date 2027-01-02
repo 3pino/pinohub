@@ -31,8 +31,14 @@ use wire::{Side, TargetState};
 
 /// A request which got no answer is sent again.
 const ASK_AGAIN: Duration = Duration::from_secs(10);
-/// The waits between connections to a device which is not there grow to this.
+/// The waits between connections to a device which is not there, and between requests it does not answer, grow to
+/// this.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
+
+/// A PC is not controlled yet.
+fn controllable(node: &Node) -> bool {
+    node.os == "android"
+}
 
 /// A device at an edge, as kept in `secrets/share.json`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -55,6 +61,49 @@ struct Target {
     /// It did not approve, or took the approval back.
     #[serde(default)]
     refused: bool,
+}
+
+impl Target {
+    fn refuse(&mut self) {
+        self.refused = true;
+        self.cert = None;
+    }
+}
+
+/// What an answer of a target makes happen to its connection.
+#[derive(Debug, PartialEq)]
+enum Effect {
+    Connect,
+    /// It took the approval back.
+    Drop,
+}
+
+/// Takes an answer which came from the device `from` into the target it is about.
+fn answered(target: &mut Target, from: &str, signal: Signal) -> Option<Effect> {
+    // Answers count only for a request: a certificate once pinned is not replaced
+    let waiting = target.cert.is_none() && !target.refused;
+    match signal {
+        // It goes on being asked: a target which restarted shows the question again
+        Signal::Pending { .. } if waiting => target.device = Some(from.to_owned()),
+        Signal::Approved { cert, peer, .. } if waiting && BASE64.decode(&cert).is_ok() => {
+            target.device = Some(from.to_owned());
+            target.cert = Some(cert);
+            target.as_node = Some(peer);
+            return Some(Effect::Connect);
+        }
+        // Asked again from another node of this PC
+        Signal::Approved { cert, peer, .. } if target.cert.as_ref() == Some(&cert) => {
+            target.as_node = Some(peer);
+            return Some(Effect::Connect);
+        }
+        Signal::Denied { .. } if waiting => target.refused = true,
+        Signal::Removed { .. } if target.device.as_deref() == Some(from) => {
+            target.refuse();
+            return Some(Effect::Drop);
+        }
+        _ => {}
+    }
+    None
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Serialize)]
@@ -134,16 +183,18 @@ pub fn share_status(share: State<'_, Share>) -> Status {
 /// The user's devices which can be put at an edge.
 #[tauri::command]
 pub async fn share_candidates(share: State<'_, Share>) -> Result<Vec<Node>, String> {
-    Ok(devices::tailnet(&share.tunnel, None).await?.devices)
+    let devices = devices::tailnet(&share.tunnel, None).await?.devices;
+    Ok(devices.into_iter().filter(controllable).collect())
 }
 
 #[tauri::command]
 pub async fn share_add(share: State<'_, Share>, node: String, side: Side) -> Result<(), String> {
     let node = devices::own_device(&share.tunnel, &node)
         .await?
+        .filter(controllable)
         .ok_or("このデバイスは使えません")?;
     // A phone is left by its left and right edges only: its bars cover the top and the bottom
-    if node.os == "android" && matches!(side, Side::Top | Side::Bottom) {
+    if matches!(side, Side::Top | Side::Bottom) {
         return Err("Android は左右のみ".into());
     }
     let _ = share.commands.send(Command::Add { node, side });
@@ -165,8 +216,9 @@ struct Live {
     wait: Duration,
     /// When to connect next.
     due: Instant,
-    /// When to send the request next.
+    /// When to send the request next, and how long to wait after that.
     ask: Instant,
+    ask_wait: Duration,
 }
 
 impl Default for Live {
@@ -179,6 +231,7 @@ impl Default for Live {
             wait: Duration::from_secs(1),
             due: Instant::now(),
             ask: Instant::now(),
+            ask_wait: ASK_AGAIN,
         }
     }
 }
@@ -210,6 +263,7 @@ impl Manager {
         let (connections, mut connected) = mpsc::unbounded_channel::<ConnEvent>();
         let (captures, mut captured) = mpsc::unbounded_channel::<Captured>();
         let mut tick = tokio::time::interval(Duration::from_secs(1));
+        tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
         loop {
             tokio::select! {
                 command = commands.recv() => {
@@ -224,7 +278,12 @@ impl Manager {
                 Some((node, serial, event)) = connected.recv() => self.connection(&node, serial, event),
                 Some((serial, event)) = captured.recv() => {
                     if self.capture.as_ref().is_some_and(|(now, _)| *now == serial) {
+                        let input = matches!(event, capture::Event::Input(_));
                         self.captured(event);
+                        // A line of input changes nothing else, and a fast mouse sends a thousand a second
+                        if input {
+                            continue;
+                        }
                     }
                 }
                 changed = route.changed() => {
@@ -233,7 +292,13 @@ impl Manager {
                     }
                     self.soon();
                 }
-                _ = tick.tick() => {}
+                // Without a target there is nothing to do by time
+                _ = tick.tick(), if !self.targets.is_empty() => {
+                    // The capture lets the input go when this stops (capture/child.rs)
+                    if let Some((_, capture)) = &self.capture {
+                        capture.alive();
+                    }
+                }
             }
             self.connect_due(&connections);
             self.ask_due();
@@ -285,15 +350,20 @@ impl Manager {
             return;
         };
         let gone = self.targets.remove(at);
-        // The target forgets its approval too; best effort
         if let Some(device) = gone.device {
-            let (tunnel, link) = (self.tunnel.clone(), self.link.clone());
-            tauri::async_runtime::spawn(async move {
-                if let Ok(net) = devices::tailnet(&tunnel, Some(&gone.node)).await {
-                    let _ = link.send_peer(&device, &Signal::Removed { node: net.me }.data());
-                }
-            });
+            self.tell_removed(device, gone.node);
         }
+    }
+
+    /// Tells the target `node` that this PC no longer controls it, so that it forgets the approval and closes its
+    /// port to this PC. Best effort.
+    fn tell_removed(&self, device: String, node: String) {
+        let (tunnel, link) = (self.tunnel.clone(), self.link.clone());
+        tauri::async_runtime::spawn(async move {
+            if let Ok(net) = devices::tailnet(&tunnel, Some(&node)).await {
+                let _ = link.send_peer(&device, &Signal::Removed { node: net.me }.data());
+            }
+        });
     }
 
     /// Closes what is open to `node`.
@@ -332,6 +402,7 @@ impl Manager {
                 // Nothing is stored on the way: ask again what is not answered
                 for live in self.live.values_mut() {
                     live.ask = Instant::now();
+                    live.ask_wait = ASK_AGAIN;
                 }
                 self.soon();
             }
@@ -365,31 +436,21 @@ impl Manager {
         let Some(target) = self.targets.iter_mut().find(|t| t.node == node) else {
             return;
         };
-        // Answers count only for a request: a certificate once pinned is not replaced
-        let waiting = target.cert.is_none() && !target.refused;
-        match signal {
-            // It goes on being asked: a target which restarted shows the question again
-            Signal::Pending { .. } if waiting => target.device = Some(from),
-            Signal::Approved { cert, peer, .. } if waiting && BASE64.decode(&cert).is_ok() => {
-                target.device = Some(from);
-                target.cert = Some(cert);
-                target.as_node = Some(peer);
-                self.live.entry(node).or_default().due = Instant::now();
-            }
-            // Asked again from another node of this PC
-            Signal::Approved { cert, peer, .. } if target.cert.as_ref() == Some(&cert) => {
-                target.as_node = Some(peer);
-                self.live.entry(node).or_default().due = Instant::now();
-            }
-            Signal::Denied { .. } if waiting => target.refused = true,
-            Signal::Removed { .. } if target.device.as_deref() == Some(from.as_str()) => {
-                target.refused = true;
-                target.cert = None;
+        let before = target.clone();
+        let effect = answered(target, &from, signal);
+        let changed = *target != before;
+        match effect {
+            Some(Effect::Connect) => self.live.entry(node).or_default().due = Instant::now(),
+            Some(Effect::Drop) => {
                 self.drop_live(&node);
+                self.tell_removed(from, node);
             }
-            _ => return,
+            None => {}
         }
-        self.save();
+        // The same answer comes to every request: nothing to write then
+        if changed {
+            self.save();
+        }
     }
 
     fn connect_due(&mut self, events: &mpsc::UnboundedSender<ConnEvent>) {
@@ -461,8 +522,7 @@ impl Manager {
             }
             target::Event::Unapproved => {
                 if let Some(target) = self.targets.iter_mut().find(|t| t.node == node) {
-                    target.refused = true;
-                    target.cert = None;
+                    target.refuse();
                 }
                 self.drop_live(node);
                 self.save();
@@ -502,7 +562,9 @@ impl Manager {
             return;
         };
         for target in due {
-            self.live.entry(target.node.clone()).or_default().ask = now + ASK_AGAIN;
+            let live = self.live.entry(target.node.clone()).or_default();
+            live.ask = now + live.ask_wait;
+            live.ask_wait = (live.ask_wait * 2).min(LONGEST_WAIT);
             let (tunnel, link) = (self.tunnel.clone(), self.link.clone());
             let cert = BASE64.encode(&me.cert);
             tauri::async_runtime::spawn(async move {
@@ -553,6 +615,7 @@ impl Manager {
         if !any {
             self.capture = None;
             self.watched.clear();
+            self.error.clear();
             return;
         }
         if self.capture.is_none() {
@@ -589,7 +652,7 @@ impl Manager {
 
     fn capture_failed(&mut self, why: String) {
         crate::diag::warn("share", &format!("the capture ended: {why}"));
-        self.error = "マウスとキーボードを取り込めません".into();
+        self.error = "マウスとキーボードの共有を開始できません".into();
         self.capture_after = Instant::now() + ASK_AGAIN;
     }
 
@@ -775,6 +838,77 @@ mod tests {
         ]});
         assert_eq!(connected_devices(&me, "pc"), ["phone"]);
         assert!(connected_devices(&serde_json::json!({}), "pc").is_empty());
+    }
+
+    fn waiting() -> Target {
+        serde_json::from_value(
+            serde_json::json!({"node": "n1", "side": "right", "name": "pixel", "add": "0f"}),
+        )
+        .unwrap()
+    }
+
+    fn approved(cert: &str, peer: &str) -> Signal {
+        Signal::Approved {
+            node: "n1".into(),
+            cert: BASE64.encode(cert),
+            peer: peer.into(),
+        }
+    }
+
+    #[test]
+    fn a_pinned_certificate_is_not_replaced() {
+        let mut target = waiting();
+        assert_eq!(
+            answered(&mut target, "phone", approved("theirs", "pc1")),
+            Some(Effect::Connect)
+        );
+        let pinned = target.clone();
+        assert_eq!(
+            answered(&mut target, "other", approved("another", "pc1")),
+            None
+        );
+        let denied = Signal::Denied { node: "n1".into() };
+        assert_eq!(answered(&mut target, "other", denied), None);
+        assert_eq!(target, pinned);
+        // The same target, asked from another node of this PC
+        assert_eq!(
+            answered(&mut target, "phone", approved("theirs", "pc2")),
+            Some(Effect::Connect)
+        );
+        assert_eq!(target.as_node.as_deref(), Some("pc2"));
+    }
+
+    #[test]
+    fn an_approval_is_taken_back_by_its_device_only() {
+        let mut target = waiting();
+        answered(&mut target, "phone", approved("theirs", "pc1"));
+        let removed = || Signal::Removed { node: "n1".into() };
+        assert_eq!(answered(&mut target, "other", removed()), None);
+        assert!(!target.refused);
+        assert_eq!(
+            answered(&mut target, "phone", removed()),
+            Some(Effect::Drop)
+        );
+        assert!(target.refused && target.cert.is_none());
+        // Nothing but a new addition asks again
+        assert_eq!(
+            answered(&mut target, "phone", approved("theirs", "pc1")),
+            None
+        );
+        assert!(target.cert.is_none());
+    }
+
+    #[test]
+    fn only_a_phone_is_controlled() {
+        let node = |os: &str| Node {
+            id: "n".into(),
+            name: "n".into(),
+            ip: "100.64.0.2".parse().unwrap(),
+            online: true,
+            os: os.into(),
+        };
+        assert!(controllable(&node("android")));
+        assert!(!controllable(&node("linux")) && !controllable(&node("windows")));
     }
 
     #[test]

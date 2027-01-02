@@ -95,6 +95,7 @@ notify = "8.2"
 wayland-client = "0.31"
 wayland-protocols = { version = "0.32", features = ["client", "unstable"] }
 wayland-protocols-plasma = { version = "0.3", features = ["client"] }
+wayland-protocols-wlr = { version = "0.3", features = ["client"] }
 # ビルドには libgstreamer1.0-dev と libgstreamer-plugins-base1.0-dev が要る
 gstreamer = "0.24"
 gstreamer-app = "0.24"

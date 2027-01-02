@@ -36,6 +36,29 @@ class ShareApprovalsTest {
     }
 
     @Test
+    fun a_revoked_source_is_let_in_until_it_heard_it() {
+        val approvals = ShareApprovals(file())
+        approvals.approve("cert", "a1", "n1", "pc", "d1")
+        approvals.revoke("cert")
+        // Also after a restart: the PC may be off until later
+        assertEquals(setOf("n1"), ShareApprovals(file()).nodes())
+        assertTrue(approvals.all().isEmpty())
+        approvals.told("cert")
+        assertTrue(approvals.nodes().isEmpty())
+        assertTrue(ShareApprovals(file()).nodes().isEmpty())
+        assertTrue(ShareApprovals(file()).isRefused("cert", "a1"))
+    }
+
+    @Test
+    fun a_revoked_source_which_removes_itself_is_not_let_in_any_more() {
+        val approvals = ShareApprovals(file())
+        approvals.approve("cert", "a1", "n1", "pc", "d1")
+        approvals.revoke("cert")
+        assertTrue(approvals.forget("n1"))
+        assertTrue(ShareApprovals(file()).nodes().isEmpty())
+    }
+
+    @Test
     fun a_source_which_removes_itself_leaves_nothing() {
         val approvals = ShareApprovals(file())
         approvals.approve("cert", "a1", "n1", "pc", "d1")

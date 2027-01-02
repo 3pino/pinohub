@@ -11,6 +11,7 @@ use std::time::Duration;
 use tokio::io::{AsyncBufReadExt, AsyncWriteExt, BufReader};
 use tokio::process::Command;
 use tokio::sync::mpsc;
+use tokio::time::{timeout_at, Instant};
 
 const ARG: &str = "--share-capture";
 /// The process says `alive` twice a second: one which says nothing this long is ended, which gives the input back.
@@ -63,8 +64,13 @@ impl Capture {
         let program = std::env::current_exe().map_err(|e| e.to_string())?;
         tauri_kit::session_end::check().map_err(|e| e.to_string())?;
         let mut command = Command::new(program);
+        command.arg(ARG);
+        Ok(Capture::run(command, events))
+    }
+
+    /// This end of the capture's process, which `command` starts.
+    fn run(mut command: Command, events: mpsc::UnboundedSender<Event>) -> Capture {
         command
-            .arg(ARG)
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::null())
@@ -80,14 +86,20 @@ impl Capture {
                     };
                     let mut lines = BufReader::new(stdout).lines();
                     let mut why = String::new();
+                    let mut heard = Instant::now();
                     loop {
                         tokio::select! {
-                            line = tokio::time::timeout(SILENCE, lines.next_line()) => {
+                            // Counted from the last line of the process: what is sent to it in between says
+                            // nothing about it
+                            line = timeout_at(heard + SILENCE, lines.next_line()) => {
                                 let Ok(line) = line else { break "no answer".into() };
                                 let Ok(Some(line)) = line else { break why };
-                                match line.strip_prefix("error ") {
-                                    Some(error) => why = error.to_owned(),
-                                    None => {
+                                heard = Instant::now();
+                                match line.split_once(' ') {
+                                    Some(("error", error)) => why = error.to_owned(),
+                                    // The process cannot write the app's log itself
+                                    Some(("note", note)) => crate::diag::warn("share", note),
+                                    _ => {
                                         if let Some(event) = event(&line) {
                                             let _ = events.send(event);
                                         }
@@ -108,7 +120,7 @@ impl Capture {
             // The process is killed before this is told: the input is back
             let _ = events.send(Event::Closed(why));
         });
-        Ok(Capture { commands, task })
+        Capture { commands, task }
     }
 
     /// The edges which lead to another device now.
@@ -120,6 +132,11 @@ impl Capture {
     /// The input comes back to this PC.
     pub fn release(&self) {
         let _ = self.commands.send("release".into());
+    }
+
+    /// The caller is at work: a process which stops hearing this gives the input back (child.rs).
+    pub fn alive(&self) {
+        let _ = self.commands.send("alive".into());
     }
 }
 
@@ -144,5 +161,31 @@ mod tests {
         assert_eq!(event("key 30 1"), Some(Event::Input("key 30 1".into())));
         assert_eq!(event("alive"), None);
         assert_eq!(event("enter middle"), None);
+    }
+
+    /// A process which is stopped as a whole says nothing, and its own watch cannot run: the app ends it, which
+    /// gives the input back, though the app keeps telling it `alive`.
+    #[cfg(unix)]
+    #[test]
+    fn a_stopped_capture_is_ended_while_the_app_keeps_talking() {
+        let mut command = Command::new("sh");
+        command.args(["-c", "echo ready; kill -STOP $$"]);
+        let (events, mut told) = mpsc::unbounded_channel();
+        tauri::async_runtime::block_on(async {
+            let capture = Capture::run(command, events);
+            assert_eq!(told.recv().await, Some(Event::Ready));
+            let end = Instant::now() + SILENCE * 3;
+            let mut beat = tokio::time::interval(Duration::from_secs(1));
+            loop {
+                tokio::select! {
+                    _ = beat.tick() => capture.alive(),
+                    event = told.recv() => {
+                        assert_eq!(event, Some(Event::Closed("no answer".into())));
+                        break;
+                    }
+                    _ = tokio::time::sleep_until(end) => panic!("the capture was not ended"),
+                }
+            }
+        });
     }
 }

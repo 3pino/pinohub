@@ -16,7 +16,7 @@ use windows_sys::Win32::System::Threading::{
 };
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, ToUnicodeEx, MAPVK_VSC_TO_VK_EX,
-    VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
+    VK_LBUTTON, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RSHIFT, VK_RWIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
     GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
@@ -145,6 +145,34 @@ pub fn button_held() -> bool {
     [VK_LBUTTON, VK_RBUTTON, VK_MBUTTON]
         .iter()
         .any(|key| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+}
+
+/// The Shift and Meta keys which are down, as Linux's key codes.
+pub fn modifiers_down() -> Vec<u32> {
+    [
+        (VK_LSHIFT, 42),
+        (VK_RSHIFT, 54),
+        (VK_LWIN, 125),
+        (VK_RWIN, 126),
+    ]
+    .into_iter()
+    // SAFETY: a plain query
+    .filter(|(key, _)| unsafe { GetAsyncKeyState(i32::from(*key)) } < 0)
+    .map(|(_, code)| code)
+    .collect()
+}
+
+/// The hooks only hold the events back: the keyboard never left the window which has it.
+pub fn keyboard_back() -> Result<(), String> {
+    Ok(())
+}
+
+/// A capture starts only by a motion across the edge here: a pointer resting there starts none.
+pub fn when_clear(
+    _sides: Vec<&'static str>,
+    clear: impl FnOnce(Result<(), String>) + Send + 'static,
+) {
+    clear(Ok(()));
 }
 
 /// How far along the edge (0 to 1 over all screens) the pointer left.
