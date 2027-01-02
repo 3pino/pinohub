@@ -2,8 +2,9 @@
 //! from the app, because a capture which hangs keeps the input until its process ends (development/share.md).
 //!
 //! stdin: `sides <side,...>` (the edges to watch, none: empty), `release` (the input comes back), `alive` (the
-//! app is at work: while the input is taken, silence gives it back). It ends when stdin does. stdout: `ready`, `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and
-//! between those two the lines for the target (`layout`, `key`, `btn`, `move`, `wheel`).
+//! app is at work: while the input is taken, silence gives it back). It ends when stdin does. stdout: `ready`,
+//! `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and between those two the lines for
+//! the target (`layout`, `key`, `btn`, `move`, `wheel`).
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
