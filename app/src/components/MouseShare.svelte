@@ -2,6 +2,7 @@
   import { onMount } from 'svelte';
   import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import X from '@lucide/svelte/icons/x';
+  import { osName } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import Select from '@3pino/ui-kit-web/Select.svelte';
@@ -35,12 +36,17 @@
   };
   /** How often the state is read while the screen is visible. */
   const READ_MS = 2000;
+  /** What the key with the OS's logo is called. */
+  const META = osName() === 'windows' ? 'Windows' : 'Meta';
 
   /** Null until read. */
   let edges = $state<ShareEdges | null>(null);
   let devices = $state<ShareDevice[]>([]);
   let sources = $state<ShareSources | null>(null);
+  /** Why the devices could not be listed, empty when they were. */
+  let failure = $state('');
   let listing = false;
+  let approving = $state(false);
 
   async function read() {
     if (document.visibilityState !== 'visible') return;
@@ -51,6 +57,8 @@
     } catch {
       return;
     }
+    // Asked again until it works: after the rights are given, the core takes a while to be connected
+    if (failure) void readDevices();
   }
 
   /** When the screen or a picker is shown, not by time: a core is asked once per node of the tailnet. */
@@ -59,8 +67,9 @@
     listing = true;
     try {
       devices = await native.shareCandidates();
-    } catch {
-      return;
+      failure = '';
+    } catch (error) {
+      failure = errorText(error);
     } finally {
       listing = false;
     }
@@ -73,6 +82,12 @@
       ui.toast(errorText(error), 'error');
     }
     await read();
+  }
+
+  async function approve() {
+    approving = true;
+    await act(() => native.shareApprove());
+    approving = false;
   }
 
   function choose(side: ShareSide, node: string) {
@@ -115,6 +130,15 @@
     {#if edges.error}
       <SettingRow name={edges.error} icon={CircleAlert} class="check-warn" />
     {/if}
+    {#if edges.approve}
+      <SettingRow name="管理者権限が必要です" icon={CircleAlert} class="check-warn">
+        {#snippet control()}
+          <Button variant="primary" busy={approving} onclick={approve}>許可</Button>
+        {/snippet}
+      </SettingRow>
+    {:else if failure}
+      <SettingRow name={failure} icon={CircleAlert} class="check-warn" />
+    {/if}
     {#each SIDES as { side, name } (side)}
       {@const target = edges.targets.find((t) => t.side === side)}
       <SettingRow {name} description={target ? STATES[target.state] : ''}>
@@ -135,7 +159,7 @@
     {/each}
     <SettingRow name="手元に戻るキー">
       {#snippet control()}
-        <span>Meta + Shift + Esc</span>
+        <span>{META} + Shift + Esc</span>
       {/snippet}
     </SettingRow>
   </Section>

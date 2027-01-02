@@ -58,9 +58,14 @@ pub fn button_held() -> bool {
     false
 }
 
-/// Wayland tells them when the capture gets the keyboard (`Modifiers`).
-pub fn modifiers_down() -> Vec<u32> {
-    Vec::new()
+/// A held modifier may cross: the window which saw it go down loses the keyboard, so none keeps it down.
+pub fn modifier_held() -> bool {
+    false
+}
+
+/// Not watched here: a capture's surface goes with its screen.
+pub fn screens() -> [i32; 5] {
+    [0; 5]
 }
 
 /// Wayland does not say where the pointer left.

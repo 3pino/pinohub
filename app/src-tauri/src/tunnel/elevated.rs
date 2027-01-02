@@ -40,6 +40,11 @@ pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
 const SETUP_VERSION: u32 = 7;
+/// The setup before the task wrote who the user is (`logins.json`). Only a PC which controls another device needs
+/// that (share/devices.rs): on any other this setup is as good as the current one.
+const WITHOUT_LOGINS: u32 = 6;
+// A new `SETUP_VERSION` decides again whom an older one serves
+const _: () = assert!(SETUP_VERSION == WITHOUT_LOGINS + 1);
 /// The oldest `SETUP_VERSION` whose elevated core goes on until the user approves again (`Choice::Outdated`). Raise it
 /// (and `SETUP_VERSION`) when this app no longer works with what an older one set up (the config, the core's API), or
 /// when an older elevated core must not run any more (a security fix).
@@ -265,6 +270,8 @@ pub struct Facts<'a> {
     pub failed: bool,
     /// Also when this user may not see the task.
     pub task_missing: bool,
+    /// This PC controls another device.
+    pub logins_needed: bool,
 }
 
 pub fn choose(f: Facts) -> Choice {
@@ -281,8 +288,11 @@ pub fn choose(f: Facts) -> Choice {
     if f.ports_taken || (f.failed && f.task_missing) {
         return Choice::Approval;
     }
+    let made_by = |version| {
+        installed.fingerprint == fingerprint_of(version, elevated_core, f.options, f.node)
+    };
     if elevated_core == f.app_core
-        && installed.fingerprint == fingerprint(f.app_core, f.options, f.node)
+        && (made_by(SETUP_VERSION) || (!f.logins_needed && made_by(WITHOUT_LOGINS)))
     {
         return if f.failed {
             Choice::Failed
@@ -291,8 +301,7 @@ pub fn choose(f: Facts) -> Choice {
         };
     }
     // The old core goes on only if it is the very file the approval put there, set up from these same options
-    let usable = (OLDEST_USABLE_SETUP..=SETUP_VERSION)
-        .any(|v| installed.fingerprint == fingerprint_of(v, elevated_core, f.options, f.node));
+    let usable = (OLDEST_USABLE_SETUP..=SETUP_VERSION).any(made_by);
     if usable && !f.failed {
         Choice::Outdated(installed)
     } else {
@@ -839,6 +848,7 @@ mod tests {
             ports_taken: false,
             failed: false,
             task_missing: false,
+            logins_needed: true,
         };
         assert_eq!(choose(facts(None, "old")), Choice::Approval);
         assert_eq!(
@@ -849,9 +859,22 @@ mod tests {
             choose(facts(Some(was.clone()), "new")),
             Choice::Outdated(was.clone())
         );
-        let before = setup(SETUP_VERSION - 1);
+        let before = setup(WITHOUT_LOGINS);
         assert_eq!(
             choose(facts(Some(before.clone()), "old")),
+            Choice::Outdated(before.clone())
+        );
+        // Nothing is asked of a PC which controls no other device
+        let alone = |installed, app_core| Facts {
+            logins_needed: false,
+            ..facts(Some(installed), app_core)
+        };
+        assert_eq!(
+            choose(alone(before.clone(), "old")),
+            Choice::Current(before.clone())
+        );
+        assert_eq!(
+            choose(alone(before.clone(), "new")),
             Choice::Outdated(before)
         );
         let older = setup(OLDEST_USABLE_SETUP - 1);

@@ -147,6 +147,7 @@ fn read_login(user: &UserSource, me: &str) -> Option<String> {
     match user {
         UserSource::State(dir) => state_login(&read(&dir.join("tailscaled.state"))?, me),
         UserSource::Logins(file) => written_login(&read(file)?, me),
+        UserSource::Unwritten => None,
     }
 }
 
@@ -160,8 +161,7 @@ async fn from_core(tunnel: &Tunnel, api: &CoreApi, only: Option<&str>) -> Result
         .await
         .map(|text| shown(&text))
         .ok_or(NOT_CONNECTED)?;
-    // "outdated": the elevated core of an earlier setup
-    let unknown = if status.tun == "outdated" {
+    let unknown = if matches!(api.user, UserSource::Unwritten) {
         NEEDS_ADMIN
     } else {
         NO_USER
