@@ -92,8 +92,9 @@ object ShareHub {
         val ctx = context.applicationContext
         work.execute {
             safely {
-                val request = asked.remove(cert) ?: return@safely
+                // Also of a request from before a restart, which is gone: the source asks again
                 notifications(ctx).cancel(TAG, cert.hashCode())
+                val request = asked.remove(cert) ?: return@safely
                 val me = tailnet(ctx)?.me
                 if (allow) {
                     approvals(ctx).approve(cert, request.add, request.node, request.name, request.device)
@@ -220,16 +221,17 @@ object ShareHub {
         following = null
         if (!running) return
         val allowed = approvals(ctx).nodes()
-        val net = tailnet(ctx)
-        // A node which stopped being the user's is left out; with nothing approved, so is everyone
-        if (net != null || allowed.isEmpty()) {
-            val addresses = net?.devices.orEmpty().filter { it.id in allowed }.flatMap { it.ips }
-            ShareRules.write(rules(ctx), addresses)
-        }
+        // Without an approval the core is asked nothing: everyone is left out
         if (allowed.isEmpty()) {
+            ShareRules.write(rules(ctx), emptyList())
             server?.stop()
             server = null
             return
+        }
+        val net = tailnet(ctx)
+        // A node which stopped being the user's is left out
+        if (net != null) {
+            ShareRules.write(rules(ctx), net.devices.filter { it.id in allowed }.flatMap { it.ips })
         }
         val listening = server ?: ShareServer(ctx, approvals(ctx)).also { server = it }
         listening.start()

@@ -3,13 +3,18 @@
 #![cfg(target_os = "linux")]
 
 use std::io::{BufRead, BufReader, Write};
+use std::os::fd::AsFd;
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
-use wayland_client::protocol::wl_registry;
-use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle};
+use wayland_client::protocol::{
+    wl_buffer, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+};
+use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle, WEnum};
+use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
 use wayland_protocols_plasma::fake_input::client::org_kde_kwin_fake_input::OrgKdeKwinFakeInput;
 
 const ESC: u32 = 1;
@@ -18,7 +23,12 @@ const SHIFT: u32 = 42;
 const META: u32 = 125;
 const LEFT_BUTTON: u32 = 272;
 
-struct State;
+/// The window of an app on this PC: how many key presses it got.
+#[derive(Default)]
+struct State {
+    configured: bool,
+    typed: u32,
+}
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     fn event(
@@ -32,11 +42,69 @@ impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
     }
 }
 
+impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_keyboard::WlKeyboard,
+        event: wl_keyboard::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let wl_keyboard::Event::Key {
+            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+            ..
+        } = event
+        {
+            state.typed += 1;
+        }
+    }
+}
+
+impl Dispatch<xdg_wm_base::XdgWmBase, ()> for State {
+    fn event(
+        _: &mut Self,
+        base: &xdg_wm_base::XdgWmBase,
+        event: xdg_wm_base::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_wm_base::Event::Ping { serial } = event {
+            base.pong(serial);
+        }
+    }
+}
+
+impl Dispatch<xdg_surface::XdgSurface, ()> for State {
+    fn event(
+        state: &mut Self,
+        surface: &xdg_surface::XdgSurface,
+        event: xdg_surface::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        if let xdg_surface::Event::Configure { serial } = event {
+            surface.ack_configure(serial);
+            state.configured = true;
+        }
+    }
+}
+
 delegate_noop!(State: ignore OrgKdeKwinFakeInput);
+delegate_noop!(State: ignore wl_buffer::WlBuffer);
+delegate_noop!(State: ignore wl_compositor::WlCompositor);
+delegate_noop!(State: ignore wl_seat::WlSeat);
+delegate_noop!(State: ignore wl_shm::WlShm);
+delegate_noop!(State: ignore wl_shm_pool::WlShmPool);
+delegate_noop!(State: ignore wl_surface::WlSurface);
+delegate_noop!(State: ignore xdg_toplevel::XdgToplevel);
 
 struct Input {
     input: OrgKdeKwinFakeInput,
     queue: EventQueue<State>,
+    state: State,
 }
 
 impl Input {
@@ -48,15 +116,51 @@ impl Input {
         );
         let connection = Connection::connect_to_env().unwrap();
         let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
-        let input: OrgKdeKwinFakeInput = globals.bind(&queue.handle(), 4..=4, ()).unwrap();
+        let handle = queue.handle();
+        let input: OrgKdeKwinFakeInput = globals.bind(&handle, 4..=4, ()).unwrap();
         input.authenticate("pinohub test".into(), "test".into());
-        queue.roundtrip(&mut State).unwrap();
-        Input { input, queue }
+        let mut state = State::default();
+
+        // A window, which gets the keyboard as any app's does
+        let compositor: wl_compositor::WlCompositor = globals.bind(&handle, 1..=4, ()).unwrap();
+        let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).unwrap();
+        let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).unwrap();
+        let seat: wl_seat::WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
+        seat.get_keyboard(&handle, ());
+        let surface = compositor.create_surface(&handle, ());
+        base.get_xdg_surface(&surface, &handle, ())
+            .get_toplevel(&handle, ());
+        surface.commit();
+        queue.roundtrip(&mut state).unwrap();
+        assert!(state.configured, "the window was not configured");
+        let pixels = tempfile::tempfile().unwrap();
+        pixels.set_len(400 * 300 * 4).unwrap();
+        let pool = shm.create_pool(pixels.as_fd(), 400 * 300 * 4, &handle, ());
+        let buffer =
+            pool.create_buffer(0, 400, 300, 400 * 4, wl_shm::Format::Xrgb8888, &handle, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        let mut window = Input {
+            input,
+            queue,
+            state,
+        };
+        window.done();
+        window
     }
 
     fn done(&mut self) {
-        self.queue.roundtrip(&mut State).unwrap();
+        self.queue.roundtrip(&mut self.state).unwrap();
         std::thread::sleep(Duration::from_millis(100));
+    }
+
+    /// A key typed now goes to the window of this PC.
+    fn typed_here(&mut self) -> bool {
+        let before = self.state.typed;
+        self.key(A, 1);
+        self.key(A, 0);
+        self.done();
+        self.state.typed > before
     }
 
     /// Into the screen, then over its right edge.
@@ -75,7 +179,9 @@ impl Input {
 
 struct Capture {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    /// The app says `alive` while this is set.
+    beating: Arc<AtomicBool>,
     lines: mpsc::Receiver<String>,
 }
 
@@ -98,16 +204,30 @@ impl Capture {
                 }
             }
         });
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let beating = Arc::new(AtomicBool::new(true));
+        let (to, beat) = (stdin.clone(), beating.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let mut to = to.lock().unwrap();
+            let Some(stdin) = to.as_mut() else { break };
+            if beat.load(Ordering::SeqCst) && writeln!(stdin, "alive").is_err() {
+                break;
+            }
+        });
         Capture {
             child,
             stdin,
+            beating,
             lines,
         }
     }
 
     fn command(&mut self, command: &str) {
         println!("> {command}");
-        writeln!(self.stdin, "{command}").unwrap();
+        let mut stdin = self.stdin.lock().unwrap();
+        writeln!(stdin.as_mut().unwrap(), "{command}").unwrap();
+        drop(stdin);
         std::thread::sleep(Duration::from_millis(500));
     }
 
@@ -158,6 +278,7 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     capture.expect("ready");
 
     capture.command("sides right");
+    assert!(input.typed_here());
     input.cross();
     capture.expect("enter right");
     capture.expect("layout jis");
@@ -168,8 +289,7 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     input.done();
     capture.expect("btn 272 1");
     capture.expect("btn 272 0");
-    input.key(A, 1);
-    input.key(A, 0);
+    assert!(!input.typed_here());
     capture.expect("key 30 1");
     capture.expect("key 30 0");
 
@@ -184,6 +304,7 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     input.key(SHIFT, 0);
     input.key(META, 0);
     capture.nothing();
+    assert!(input.typed_here(), "the keyboard did not come back");
 
     // The layout in use is told at each crossing
     set_layout(1);
@@ -193,9 +314,33 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     capture.command("release");
     input.input.pointer_motion_absolute(960.0, 540.0);
     input.done();
-    input.key(A, 1);
-    input.key(A, 0);
+    assert!(input.typed_here(), "the keyboard did not come back");
     capture.nothing();
+
+    // Meta and Shift which were held before the edge count too
+    input.key(META, 1);
+    input.key(SHIFT, 1);
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout us");
+    input.key(ESC, 1);
+    capture.expect("leave");
+    input.key(ESC, 0);
+    input.key(SHIFT, 0);
+    input.key(META, 0);
+    capture.nothing();
+
+    // The input stays over there while the app says it is at work, and comes back when it stops
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout us");
+    std::thread::sleep(Duration::from_secs(4));
+    capture.nothing();
+    capture.beating.store(false, Ordering::SeqCst);
+    capture.expect("leave");
+    capture.beating.store(true, Ordering::SeqCst);
+    input.done();
+    assert!(input.typed_here(), "the keyboard did not come back");
 
     // An edge which leads nowhere does nothing
     capture.command("sides ");
@@ -203,7 +348,7 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     capture.nothing();
 
     // Without its stdin it ends
-    drop(capture.stdin);
+    capture.stdin.lock().unwrap().take();
     let end = Instant::now() + Duration::from_secs(5);
     while capture.child.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the capture did not end");

@@ -1,9 +1,10 @@
 //! The capture's process: lan-mouse's capture at the edges it is told, and what it takes on its stdout. Apart
 //! from the app, because a capture which hangs keeps the input until its process ends (development/share.md).
 //!
-//! stdin: `sides <side,...>` (the edges to watch, none: empty), `release` (the input comes back). It ends when
-//! stdin does. stdout: `ready`, `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and
-//! between those two the lines for the target (`layout`, `key`, `btn`, `move`, `wheel`).
+//! stdin: `sides <side,...>` (the edges to watch, none: empty), `release` (the input comes back), `alive` (the
+//! app is at work: while the input is taken, silence gives it back). It ends when stdin does. stdout: `ready`,
+//! `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and between those two the lines for
+//! the target (`layout`, `key`, `btn`, `move`, `wheel`).
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -21,9 +22,14 @@ use super::platform;
 const ESC: u32 = 1;
 const SHIFT: [u32; 2] = [42, 54];
 const META: [u32; 2] = [125, 126];
+/// XKB's bits of the same two in a `Modifiers` event.
+const SHIFT_MASK: u32 = 0x01;
+const META_MASK: u32 = 0x40;
 
 /// A main loop silent for this long is stuck, and the process ends itself to give the input back.
 const STUCK_AFTER: Duration = Duration::from_secs(3);
+/// The app says `alive` each second: one which is silent this long while it has the input is stuck.
+const ORPHANED_AFTER: Duration = Duration::from_secs(3);
 const BEAT: Duration = Duration::from_millis(500);
 
 const SIDES: [(&str, Position); 4] = [
@@ -61,6 +67,13 @@ pub fn run() -> i32 {
     }
 }
 
+/// The input comes back to this PC.
+async fn give_back(capture: &mut InputCapture) -> Result<(), String> {
+    capture.release().await.map_err(|e| e.to_string())?;
+    platform::keyboard_back();
+    Ok(())
+}
+
 fn watch(beat: Arc<AtomicU64>, start: Instant) {
     std::thread::spawn(move || loop {
         std::thread::sleep(BEAT);
@@ -77,22 +90,36 @@ struct Keys {
     held: HashSet<u32>,
     /// Keys whose press was already sent with its release ([`platform::releases`]).
     tapped: HashSet<u32>,
+    /// Shift and Meta which were down when the edge was crossed, where the OS is asked for them: they count for
+    /// the way back, and the target is not told of them.
+    before: HashSet<u32>,
+    /// The modifiers the compositor says are down, where it tells them.
+    modifiers: u32,
 }
 
 impl Keys {
     fn clear(&mut self) {
         self.held.clear();
         self.tapped.clear();
+        self.before.clear();
+        self.modifiers = 0;
     }
 
     fn chord(&self, key: u32) -> bool {
-        key == ESC
-            && SHIFT.iter().any(|k| self.held.contains(k))
-            && META.iter().any(|k| self.held.contains(k))
+        let down = |keys: [u32; 2], mask: u32| {
+            self.modifiers & mask != 0
+                || keys
+                    .iter()
+                    .any(|k| self.held.contains(k) || self.before.contains(k))
+        };
+        key == ESC && down(SHIFT, SHIFT_MASK) && down(META, META_MASK)
     }
 
     /// What the target is told of this key.
     fn lines(&mut self, key: u32, down: bool, jis: bool) -> Vec<String> {
+        if !down {
+            self.before.remove(&key);
+        }
         if !platform::releases(key, jis) {
             if !down {
                 self.tapped.remove(&key);
@@ -148,6 +175,10 @@ async fn capture() -> Result<(), String> {
     let mut watched = [false; 4];
     let mut keys = Keys::default();
     let mut jis = false;
+    // The input is over there
+    let mut over = false;
+    // When the app last said `alive`
+    let mut heard = Instant::now();
     out("ready");
 
     loop {
@@ -155,6 +186,13 @@ async fn capture() -> Result<(), String> {
             _ = tick.tick() => {
                 beat.store(start.elapsed().as_millis() as u64, Ordering::SeqCst);
                 out("alive");
+                // A stuck app would take nothing of what is typed, and the input would stay away
+                if over && heard.elapsed() > ORPHANED_AFTER {
+                    give_back(&mut capture).await?;
+                    keys.clear();
+                    over = false;
+                    out("leave");
+                }
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
@@ -176,9 +214,13 @@ async fn capture() -> Result<(), String> {
                         }
                     }
                     "release" => {
-                        capture.release().await.map_err(|e| e.to_string())?;
+                        if over {
+                            give_back(&mut capture).await?;
+                        }
                         keys.clear();
+                        over = false;
                     }
+                    "alive" => heard = Instant::now(),
                     _ => {}
                 }
             }
@@ -191,9 +233,12 @@ async fn capture() -> Result<(), String> {
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
                         // A drag to the edge does not cross: the target never got the button down
                         if platform::button_held() {
-                            capture.release().await.map_err(|e| e.to_string())?;
+                            give_back(&mut capture).await?;
                             continue;
                         }
+                        keys.before = platform::modifiers_down().into_iter().collect();
+                        over = true;
+                        heard = Instant::now();
                         jis = platform::jis();
                         match platform::ratio(side) {
                             Some(ratio) => out(&format!("enter {side} {ratio:.3}")),
@@ -202,13 +247,16 @@ async fn capture() -> Result<(), String> {
                         out(if jis { "layout jis" } else { "layout us" });
                     }
                     CaptureEvent::End => {
+                        platform::keyboard_back();
                         keys.clear();
+                        over = false;
                         out("leave");
                     }
                     CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Key { key, state, .. })) => {
                         if state != 0 && keys.chord(key) {
-                            capture.release().await.map_err(|e| e.to_string())?;
+                            give_back(&mut capture).await?;
                             keys.clear();
+                            over = false;
                             out("leave");
                             continue;
                         }
@@ -216,7 +264,10 @@ async fn capture() -> Result<(), String> {
                             out(&line);
                         }
                     }
-                    CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Modifiers { .. })) => {}
+                    CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Modifiers {
+                        depressed,
+                        ..
+                    })) => keys.modifiers = depressed,
                     CaptureEvent::Input(Event::Pointer(pointer)) => {
                         if let Some(line) = pointer_line(pointer) {
                             out(&line);
@@ -251,6 +302,26 @@ mod tests {
         assert!(keys.chord(ESC));
         assert!(!keys.chord(30));
         keys.lines(125, false, false);
+        assert!(!keys.chord(ESC));
+    }
+
+    #[test]
+    fn meta_and_shift_held_before_the_edge_count() {
+        // As the compositor tells them
+        let mut keys = Keys {
+            modifiers: SHIFT_MASK | META_MASK,
+            ..Keys::default()
+        };
+        assert!(keys.chord(ESC));
+        keys.modifiers = SHIFT_MASK;
+        assert!(!keys.chord(ESC));
+        // As the OS is asked for them: the target is told nothing of them
+        let mut keys = Keys {
+            before: [42, 125].into(),
+            ..Keys::default()
+        };
+        assert!(keys.chord(ESC));
+        assert!(keys.lines(125, false, false).is_empty());
         assert!(!keys.chord(ESC));
     }
 

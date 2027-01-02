@@ -121,6 +121,11 @@ impl Capture {
     pub fn release(&self) {
         let _ = self.commands.send("release".into());
     }
+
+    /// The caller is at work: a process which stops hearing this gives the input back (child.rs).
+    pub fn alive(&self) {
+        let _ = self.commands.send("alive".into());
+    }
 }
 
 impl Drop for Capture {
