@@ -64,6 +64,9 @@ pub fn modifiers_down() -> Vec<u32> {
     .collect()
 }
 
+/// The hooks only hold the events back: the keyboard never left the window which has it.
+pub fn keyboard_back() {}
+
 /// How far along the edge (0 to 1 over all screens) the pointer left.
 pub fn ratio(side: &str) -> Option<f64> {
     let mut at = POINT { x: 0, y: 0 };

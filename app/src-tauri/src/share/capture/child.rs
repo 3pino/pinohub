@@ -67,6 +67,13 @@ pub fn run() -> i32 {
     }
 }
 
+/// The input comes back to this PC.
+async fn give_back(capture: &mut InputCapture) -> Result<(), String> {
+    capture.release().await.map_err(|e| e.to_string())?;
+    platform::keyboard_back();
+    Ok(())
+}
+
 fn watch(beat: Arc<AtomicU64>, start: Instant) {
     std::thread::spawn(move || loop {
         std::thread::sleep(BEAT);
@@ -181,7 +188,7 @@ async fn capture() -> Result<(), String> {
                 out("alive");
                 // A stuck app would take nothing of what is typed, and the input would stay away
                 if over && heard.elapsed() > ORPHANED_AFTER {
-                    capture.release().await.map_err(|e| e.to_string())?;
+                    give_back(&mut capture).await?;
                     keys.clear();
                     over = false;
                     out("leave");
@@ -207,7 +214,9 @@ async fn capture() -> Result<(), String> {
                         }
                     }
                     "release" => {
-                        capture.release().await.map_err(|e| e.to_string())?;
+                        if over {
+                            give_back(&mut capture).await?;
+                        }
                         keys.clear();
                         over = false;
                     }
@@ -224,7 +233,7 @@ async fn capture() -> Result<(), String> {
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
                         // A drag to the edge does not cross: the target never got the button down
                         if platform::button_held() {
-                            capture.release().await.map_err(|e| e.to_string())?;
+                            give_back(&mut capture).await?;
                             continue;
                         }
                         keys.before = platform::modifiers_down().into_iter().collect();
@@ -238,13 +247,14 @@ async fn capture() -> Result<(), String> {
                         out(if jis { "layout jis" } else { "layout us" });
                     }
                     CaptureEvent::End => {
+                        platform::keyboard_back();
                         keys.clear();
                         over = false;
                         out("leave");
                     }
                     CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Key { key, state, .. })) => {
                         if state != 0 && keys.chord(key) {
-                            capture.release().await.map_err(|e| e.to_string())?;
+                            give_back(&mut capture).await?;
                             keys.clear();
                             over = false;
                             out("leave");
