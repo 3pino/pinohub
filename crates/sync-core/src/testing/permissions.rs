@@ -18,6 +18,7 @@ mod elsewhere {
     pub fn nothing_changes_right_after_an_update(_: Server) {}
     pub fn a_storage_without_permissions_sends_nothing_again(_: Server) {}
     pub fn versions_without_permissions_lose_no_content(_: Server) {}
+    pub fn a_server_without_permissions_is_not_sent_to_again(_: Server) {}
 }
 
 #[cfg(not(unix))]
@@ -501,6 +502,48 @@ mod unix {
         assert_eq!(new.read("g"), old.read("g"));
         assert!(!new.exists("f"));
         converge(&rig, &mut [&mut new, &mut old]);
+    }
+
+    /// As against a server of before permissions, which records none: every device's are stripped
+    /// on the way.
+    pub fn a_server_without_permissions_is_not_sent_to_again(server: Server) {
+        let rig = Rig::new(server);
+        let (mut a, mut b) = (rig.device("a"), rig.device("b"));
+        before_permissions(&mut a);
+        before_permissions(&mut b);
+        write(&a, "private", "v1", 0o600);
+        write(&a, "run", "v1", 0o755);
+        a.sync_ok();
+        b.sync_ok();
+        assert_eq!(mode(&b, "run") & 0o100, 0o100);
+        quiet(a.sync_ok());
+        quiet(b.sync_ok());
+
+        // the r and w stay where they were set, and are sent once
+        set_mode(&a, "private", 0o640);
+        a.sync_ok();
+        b.sync_ok();
+        for _ in 0..2 {
+            quiet(a.sync_ok());
+            quiet(b.sync_ok());
+        }
+        assert_eq!(mode(&a, "private"), 0o640);
+        assert_eq!(b.read("private").as_deref(), Some("v1"));
+
+        // the execute permission and the contents go as before
+        set_mode(&a, "private", 0o750);
+        b.write("run", "v2");
+        a.sync_ok();
+        b.sync_ok();
+        a.sync_ok();
+        quiet(a.sync_ok());
+        quiet(b.sync_ok());
+        for device in [&a, &b] {
+            assert_eq!(device.read("run").as_deref(), Some("v2"));
+            assert_eq!(mode(device, "run") & 0o100, 0o100);
+            assert_eq!(mode(device, "private") & 0o100, 0o100);
+        }
+        assert!(rig.conflicts().is_empty());
     }
 
     /// SplitMix64: the same numbers everywhere.

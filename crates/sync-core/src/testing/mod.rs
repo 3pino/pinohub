@@ -790,6 +790,7 @@ macro_rules! sync_scenarios {
             nothing_changes_right_after_an_update,
             a_storage_without_permissions_sends_nothing_again,
             versions_without_permissions_lose_no_content,
+            a_server_without_permissions_is_not_sent_to_again,
             versions_come_in_pages,
             random_operations,
         );

@@ -495,7 +495,7 @@ PC のみ。Kakiume をそろえるデバイスは、最初に `kakiume/app/loca
 | 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
 | 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
 | 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict`、`a_storage_without_permissions_sends_none`、`the_execute_permission_is_not_lost`、`permissions_are_synchronised`、`permissions_of_two_devices_are_merged`、`permissions_converge` |
-| 権限: 更新の直後、保てないドライブ、前の版との混在 | `nothing_changes_right_after_an_update`、`a_storage_without_permissions_sends_nothing_again`、`versions_without_permissions_lose_no_content` |
+| 権限: 更新の直後、保てないドライブ、前の版との混在 | `nothing_changes_right_after_an_update`、`a_storage_without_permissions_sends_nothing_again`、`versions_without_permissions_lose_no_content`、`a_server_without_permissions_is_not_sent_to_again` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |

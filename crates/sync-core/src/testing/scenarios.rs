@@ -23,6 +23,7 @@ use pinohub_sync_protocol::{
 use serde::{Deserialize, Serialize};
 
 pub use super::permissions::{
+    a_server_without_permissions_is_not_sent_to_again,
     a_storage_without_permissions_sends_nothing_again, nothing_changes_right_after_an_update,
     permissions_are_synchronised, permissions_converge, permissions_of_two_devices_are_merged,
     the_execute_permission_is_not_lost, versions_without_permissions_lose_no_content,
