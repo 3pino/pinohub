@@ -22,6 +22,12 @@ use pinohub_sync_protocol::{
 };
 use serde::{Deserialize, Serialize};
 
+pub use super::permissions::{
+    a_server_without_permissions_is_not_sent_to_again,
+    a_storage_without_permissions_sends_nothing_again, nothing_changes_right_after_an_update,
+    permissions_are_synchronised, permissions_converge, permissions_of_two_devices_are_merged,
+    the_execute_permission_is_not_lost, versions_without_permissions_lose_no_content,
+};
 pub use super::random::random_operations;
 use super::{converge, Device, Rig, TestServer, Wrapped, CHILD_ENV};
 use crate::{
@@ -401,6 +407,7 @@ pub fn a_received_file_is_read_again(server: Server) {
         hash: hash::hash_bytes(b"two"),
         size: 3,
         executable: false,
+        mode: None,
         modified_ms: time.duration_since(UNIX_EPOCH).expect("time").as_millis() as i64,
         edit_age_ms: None,
     };
@@ -1678,6 +1685,7 @@ pub fn bad_paths_are_refused(server: Server) {
         hash: hash::hash_bytes(b"ok"),
         size: 2,
         executable: false,
+        mode: None,
         modified_ms: 0,
         edit_age_ms: None,
     };
@@ -3210,6 +3218,7 @@ pub fn permission_alone_makes_no_conflict(server: Server) {
                     hash: hash::hash_bytes(text.as_bytes()),
                     size: text.len() as u64,
                     executable: true,
+                    mode: None,
                     modified_ms: 1,
                     edit_age_ms: None,
                 },
@@ -3290,10 +3299,15 @@ pub fn permissions_are_kept(server: Server) {
     set_mode(&b.path("private.md"), 0o600);
     a.write("private.md", "v2");
     a.sync_ok();
+    // what was set here stays on the new content, and is sent next
+    b.sync();
     b.sync_ok();
     assert_eq!(b.read("private.md").as_deref(), Some("v2"));
     #[cfg(unix)]
     assert_eq!(mode(&b.path("private.md")), 0o600);
+    a.sync_ok();
+    #[cfg(unix)]
+    assert_eq!(mode(&a.path("private.md")), 0o600);
 }
 
 pub fn a_storage_without_permissions_sends_none(server: Server) {

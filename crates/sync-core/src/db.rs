@@ -20,6 +20,11 @@ pub(crate) struct BaseEntry {
     pub hash: String,
     #[serde(default)]
     pub executable: bool,
+    /// The permissions of the file here when they agreed, where this device keeps them: what it
+    /// changed since is told by them. None also in a record of before they were recorded.
+    /// See [`crate::permissions::agreed`] for the bits which are still to be sent.
+    #[serde(default)]
+    pub mode: Option<u32>,
     /// The server's version.
     pub version: String,
     /// When they agreed (this device's clock).

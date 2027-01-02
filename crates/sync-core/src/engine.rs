@@ -31,12 +31,13 @@ use pinohub_sync_protocol::{
 use serde::{Deserialize, Serialize};
 
 use self::mass::{destructive, Key};
+use crate::permissions;
 use crate::app_settings::{self, Apps};
 use crate::apply::{DirRemoval, Local, Refused};
 use crate::db::{BaseEntry, Db, DbError, Intent};
 use crate::fsutil::{self, join_rel};
 use crate::marker::{self, MarkerState};
-use crate::plan::{self, base_of, Action, Plan};
+use crate::plan::{self, base_of, Action, FilePermissions, Plan};
 use crate::remote::{Remote, RemoteError};
 use crate::scan::{self, Found, Problem, ProblemKind, Scan};
 use crate::transfer::{Parts, Sink, While};
@@ -388,6 +389,8 @@ struct Wanted {
     path: String,
     entry: Entry,
     expected: Option<String>,
+    /// The permissions of the file it replaces.
+    local: Option<FilePermissions>,
 }
 
 /// Remembers why writing a download failed.
@@ -457,6 +460,8 @@ pub struct Engine {
     trash_cleaned: Option<Instant>,
     interrupt: Interrupt,
     listed: Arc<Mutex<Option<Excludes>>>,
+    /// Whether this cycle reads, sets and sends permissions.
+    keeps_permissions: bool,
 }
 
 fn absolute(config: &mut EngineConfig) -> Result<(), EngineError> {
@@ -510,6 +515,7 @@ impl Engine {
             trash_cleaned: None,
             interrupt: Interrupt::default(),
             listed: Arc::default(),
+            keeps_permissions: false,
         })
     }
 
@@ -747,6 +753,11 @@ impl Engine {
         self.check_interrupt()?;
         self.check_folder()?;
         self.local().recover(&mut report.problems)?;
+        // Asked each time, as another storage may be at the folder now. The apps' settings keep
+        // their permissions on each device.
+        self.keeps_permissions = self.config.permissions
+            && !self.config.app_settings
+            && fsutil::keeps_permissions(&marker::dir(&self.config.root).join("tmp"));
         let mut server = self.receive_server(&mut report.problems)?;
         report.conflicts = server.folder.conflicts;
         if self.config.app_settings {
@@ -1047,7 +1058,11 @@ impl Engine {
             };
             if ours(&entry.author, &entry.content) {
                 if known.is_none_or(|b| b.version != entry.version) {
-                    self.record(&path, base_of(entry))?;
+                    let mut base = base_of(entry);
+                    // of a new file: what was sent, so that a change made since is seen
+                    let sent = entry.content.as_ref().and_then(|c| c.mode);
+                    base.mode = known.and_then(|b| b.mode).or(sent);
+                    self.record(&path, base)?;
                 }
                 continue;
             }
@@ -1068,6 +1083,7 @@ impl Engine {
                     dir: false,
                     hash: content.hash,
                     executable: content.executable,
+                    mode: known.and_then(|b| b.mode).or(content.mode),
                     version,
                     synced_ms: 0,
                 };
@@ -1093,7 +1109,7 @@ impl Engine {
             root: &self.config.root,
             excludes: &server.excludes,
             quiet: self.config.quiet,
-            permissions: self.config.permissions,
+            permissions: self.keeps_permissions,
             preferred: &preferred,
             cache: &cache,
             interrupt: &self.interrupt,
@@ -1147,15 +1163,71 @@ impl Engine {
             }
             Ok(())
         })?;
+        let shown = self.set_permissions(&look, report)?;
         let mut wanted = Vec::new();
-        self.send(&look, server, joining, allow_mass, report, &mut wanted)?;
+        self.send(
+            &look,
+            server,
+            &shown,
+            joining,
+            allow_mass,
+            report,
+            &mut wanted,
+        )?;
         self.change_local(&look, &server.excludes, wanted, report)
     }
 
+    /// The changes of permissions alone, before anything is sent. Returns what each file shows
+    /// after it, which may not be what was asked for: the content is synchronised either way, and
+    /// it is not tried again until the server has something new.
+    fn set_permissions(
+        &self,
+        look: &Look,
+        report: &mut SyncReport,
+    ) -> Result<BTreeMap<String, u32>, Stop> {
+        let mut shown = BTreeMap::new();
+        for action in &look.plan.actions {
+            let Action::Chmod {
+                path,
+                mode,
+                local,
+                record,
+            } = action
+            else {
+                continue;
+            };
+            self.check_interrupt()?;
+            self.check_folder()?;
+            let now = match self.local().set_mode(path, *mode) {
+                Ok(Some(now)) => now,
+                Ok(None) => {
+                    report.pending += 1;
+                    continue;
+                }
+                Err(e) => {
+                    self.refused(path, e, report)?;
+                    continue;
+                }
+            };
+            shown.insert(path.clone(), now);
+            if let Some((entry, content)) = record
+                .as_ref()
+                .and_then(|e| e.content.as_ref().map(|c| (e, c)))
+            {
+                let mut base = base_of(entry);
+                base.mode = Some(permissions::agreed(now, *mode, local.mine, content));
+                self.record(path, base)?;
+            }
+        }
+        Ok(shown)
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn send(
         &mut self,
         look: &Look,
         server: &ServerSide,
+        shown: &BTreeMap<String, u32>,
         joining: bool,
         allow_mass: bool,
         report: &mut SyncReport,
@@ -1164,33 +1236,30 @@ impl Engine {
         let folder = self.config.folder_id.clone();
         let mut puts = Vec::new();
         for action in &look.plan.actions {
-            let Action::Put { path, base } = action else {
+            let Action::Put {
+                path,
+                base,
+                permissions,
+            } = action
+            else {
                 continue;
             };
             let Some(Found::File {
                 hash,
                 size,
-                executable,
                 modified_ms,
+                ..
             }) = look.scan.files.get(path)
             else {
                 continue;
             };
             let known = look.base.get(path).filter(|b| !b.dir);
-            let executable = executable.unwrap_or_else(|| match known {
-                Some(b) => b.executable,
-                None => server
-                    .entries
-                    .get(path)
-                    .and_then(|e| e.content.as_ref())
-                    .is_some_and(|c| c.executable),
-            });
             puts.push((
                 path,
                 base,
                 hash,
                 *size,
-                executable,
+                *permissions,
                 *modified_ms,
                 known.map(|b| b.synced_ms),
             ));
@@ -1247,11 +1316,12 @@ impl Engine {
             true => self.db.meta_json::<JoinChoice>("join_choice")?,
             false => None,
         };
-        for (path, base, hash, size, executable, modified_ms, synced_ms) in &puts {
+        for (path, base, hash, size, permissions, modified_ms, synced_ms) in &puts {
             let content = NewContent {
                 hash: (*hash).clone(),
                 size: *size,
-                executable: *executable,
+                executable: permissions.executable,
+                mode: permissions.mode,
                 modified_ms: *modified_ms,
                 edit_age_ms: rules::edit_age(*modified_ms, *synced_ms, look.scan.started_ms, now),
             };
@@ -1335,7 +1405,7 @@ impl Engine {
         self.db.batch(|db| {
             for (op, result) in request.ops.iter().zip(response.results) {
                 self.step(Step::Recording(op.path()));
-                self.sent(op, result, look, server, report, wanted)?;
+                self.sent(op, result, look, server, shown, report, wanted)?;
             }
             db.set_head(&response.head)?;
             db.clear_intents()
@@ -1343,23 +1413,53 @@ impl Engine {
         Ok(())
     }
 
+    #[allow(clippy::too_many_arguments)]
     fn sent(
         &self,
         op: &Op,
         result: OpResult,
         look: &Look,
         server: &ServerSide,
+        shown: &BTreeMap<String, u32>,
         report: &mut SyncReport,
         wanted: &mut Vec<Wanted>,
     ) -> Result<(), DbError> {
+        // what the file here shows now; None where no permissions are kept
+        let mode_of = |path: &str| {
+            let scanned = match look.scan.files.get(path) {
+                Some(Found::File { mode, .. }) => *mode,
+                _ => None,
+            };
+            shown.get(path).copied().or(scanned)
+        };
+        let local = |path: &str, base: Option<&BaseEntry>| {
+            mode_of(path).map(|mode| FilePermissions {
+                mode,
+                mine: permissions::changed_here(mode, base),
+            })
+        };
         match (op, result) {
             (Op::Put { path, content, .. }, OpResult::Applied { entry }) => {
+                let mut mode = mode_of(path);
+                let mut executable = content.executable;
+                // The server merged a change which came in between: the file takes it.
+                let other = entry.content.as_ref().filter(|c| {
+                    c.executable != content.executable || c.mode != content.mode
+                });
+                if let (Some(now), Some(server)) = (mode, other) {
+                    let target = permissions::target(now, 0, server);
+                    if let Ok(Some(set)) = self.local().set_mode(path, target) {
+                        mode = Some(permissions::agreed(set, target, 0, server));
+                    }
+                    executable = server.executable;
+                }
                 self.record(
                     path,
                     BaseEntry {
                         dir: false,
                         hash: content.hash.clone(),
-                        executable: content.executable,
+                        executable,
+                        mode,
                         version: entry.version,
                         synced_ms: 0,
                     },
@@ -1369,12 +1469,14 @@ impl Engine {
             // The server has the lines of both. Later changes here are based on what was sent, until this device has
             // the merged one.
             (Op::Put { path, content, .. }, OpResult::Merged { current, kept }) => {
+                let mode = mode_of(path);
                 self.record(
                     path,
                     BaseEntry {
                         dir: false,
                         hash: content.hash.clone(),
                         executable: content.executable,
+                        mode,
                         version: kept,
                         synced_ms: 0,
                     },
@@ -1390,6 +1492,8 @@ impl Engine {
                         path: path.clone(),
                         entry: current,
                         expected: Some(content.hash.clone()),
+                        // where the lines changed nothing there, its permissions did not either
+                        local: local(path, look.base.get(path)),
                     });
                 } else {
                     report.pending += 1;
@@ -1418,6 +1522,8 @@ impl Engine {
                         path: path.clone(),
                         entry: current,
                         expected: Some(content.hash.clone()),
+                        // what was changed here is laid over the current one, and sent next
+                        local: local(path, look.base.get(path)),
                     });
                 } else {
                     report.pending += 1;
@@ -1430,6 +1536,7 @@ impl Engine {
                         path: path.clone(),
                         entry: current.clone(),
                         expected: Some(content.hash.clone()),
+                        local: local(path, look.base.get(path)),
                     });
                 }
             }
@@ -1570,10 +1677,12 @@ impl Engine {
                     path,
                     entry,
                     expected,
+                    local,
                 } => wanted.push(Wanted {
                     path: path.clone(),
                     entry: entry.clone(),
                     expected: expected.clone(),
+                    local: *local,
                 }),
                 _ => {}
             }
@@ -1707,9 +1816,15 @@ impl Engine {
             report.pending += 1;
             return Ok(false);
         }
-        let executable = content.executable && self.config.permissions;
+        let keeps = self.keeps_permissions;
+        // None: the system's default, or what the replaced file has
+        let mode = match wanted.local {
+            Some(local) if keeps => Some(permissions::target(local.mode, local.mine, content)),
+            _ => content.mode.filter(|_| keeps),
+        };
         let finished = into.into_file().and_then(|file| {
-            fsutil::finish_file(&file, executable, content.modified_ms)
+            let executable = content.executable && keeps;
+            fsutil::finish_file(&file, executable, mode, content.modified_ms)
         });
         if let Err(e) = finished {
             discard_temporary();
@@ -1727,11 +1842,27 @@ impl Engine {
         self.db.forget_cached(path)?;
         let installed = match &wanted.expected {
             None => self.local().install_new(&temporary, path),
-            Some(expected) => self.local().replace(&temporary, path, expected),
+            Some(expected) => self
+                .local()
+                .replace(&temporary, path, expected, mode.is_none()),
         };
         match installed {
             Ok(true) => {
-                self.record(path, base_of(&wanted.entry))?;
+                let mut base = base_of(&wanted.entry);
+                let shown = fs::symlink_metadata(&target)
+                    .ok()
+                    .and_then(|meta| fsutil::mode(&meta))
+                    .filter(|_| keeps);
+                base.mode = shown.map(|shown| {
+                    let (asked, mine) = match (mode, wanted.local) {
+                        (Some(mode), Some(local)) => (mode, local.mine),
+                        _ => (shown, 0),
+                    };
+                    permissions::agreed(shown, asked, mine, content)
+                });
+                // a change of this device's which the server does not have is sent next
+                report.pending += u32::from(base.mode != shown);
+                self.record(path, base)?;
                 sources.insert(content.hash.clone(), target);
                 report.downloaded += 1;
                 return Ok(true);

@@ -106,7 +106,9 @@ fn same(a: Option<&Entry>, b: Option<&Entry>) -> bool {
     let data = |e: &Entry| {
         (
             e.kind,
-            e.content.as_ref().map(|c| (c.hash.clone(), c.executable)),
+            e.content
+                .as_ref()
+                .map(|c| (c.hash.clone(), c.executable, c.mode)),
         )
     };
     live(a).map(data) == live(b).map(data)
@@ -396,6 +398,7 @@ mod tests {
                 hash: hash.into(),
                 size: 1,
                 executable: false,
+                mode: None,
                 modified_ms: 0,
                 edited_ms: None,
             }),

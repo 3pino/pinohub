@@ -5,6 +5,8 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use pinohub_sync_protocol::hash;
+#[cfg(unix)]
+use pinohub_sync_protocol::rules;
 
 use crate::transfer::While;
 
@@ -123,19 +125,97 @@ pub(crate) fn stat_of(path: &Path, meta: &Metadata) -> Stat {
     }
 }
 
-/// The owner's execute permission: with an ACL the group's bits are its mask. None on a system
-/// without the permission.
-pub(crate) fn executable(meta: &Metadata) -> Option<bool> {
+/// For the tests: on this thread, storages which do not keep what is set.
+#[cfg(feature = "test-support")]
+pub(crate) mod storage {
+    use std::cell::Cell;
+
+    #[derive(Debug, Clone, Copy, PartialEq, Eq)]
+    pub(crate) enum Kind {
+        Keeps,
+        /// As FAT: every file shows 755, whatever is set.
+        Fixed,
+        /// The group and the others never get to write.
+        NoSharedWrite,
+    }
+
+    thread_local!(static SET: Cell<Kind> = const { Cell::new(Kind::Keeps) });
+
+    /// Ends when dropped.
+    pub(crate) struct Storage;
+
+    pub(crate) fn begin(kind: Kind) -> Storage {
+        SET.set(kind);
+        Storage
+    }
+
+    #[cfg_attr(not(unix), allow(dead_code))]
+    pub(super) fn get() -> Kind {
+        SET.get()
+    }
+
+    impl Drop for Storage {
+        fn drop(&mut self) {
+            SET.set(Kind::Keeps);
+        }
+    }
+}
+
+/// The synchronised permissions of a file ([`rules::synced_mode`]). None on a system without them.
+pub(crate) fn mode(meta: &Metadata) -> Option<u32> {
     #[cfg(unix)]
     {
         use std::os::unix::fs::PermissionsExt;
-        Some(meta.permissions().mode() & 0o100 != 0)
+        #[cfg(feature = "test-support")]
+        if storage::get() == storage::Kind::Fixed {
+            return Some(0o755);
+        }
+        Some(rules::synced_mode(meta.permissions().mode()))
     }
     #[cfg(not(unix))]
     {
         let _ = meta;
         None
     }
+}
+
+/// Does nothing on a system without permissions.
+pub(crate) fn set_mode(file: &File, mode: u32) -> io::Result<()> {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        #[cfg(feature = "test-support")]
+        let mode = match storage::get() {
+            storage::Kind::Keeps => mode,
+            storage::Kind::Fixed => return Ok(()),
+            storage::Kind::NoSharedWrite => mode & !0o022,
+        };
+        file.set_permissions(fs::Permissions::from_mode(mode))
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = (file, mode);
+        Ok(())
+    }
+}
+
+/// Whether the storage of `dir` keeps the permissions which are set: FAT, exFAT, and many mounts
+/// of NTFS or over the network show the same for every file, whatever is set. Without that, every
+/// file would seem changed here and be sent again. Tried with two values, as a storage may show
+/// one of them for all.
+pub(crate) fn keeps_permissions(dir: &Path) -> bool {
+    if cfg!(not(unix)) || fs::create_dir_all(dir).is_err() {
+        return false;
+    }
+    let path = dir.join(unique());
+    let Ok(file) = File::create_new(&path) else {
+        return false;
+    };
+    let kept = [0o600, 0o755].iter().all(|&wanted| {
+        set_mode(&file, wanted).is_ok() && file.metadata().is_ok_and(|m| mode(&m) == Some(wanted))
+    });
+    let _ = fs::remove_file(&path);
+    kept
 }
 
 /// None where a mounted file system shows as a link (Windows).
@@ -152,8 +232,14 @@ pub(crate) fn file_system(meta: &Metadata) -> Option<u64> {
     }
 }
 
-/// Sets a new file's time and permission, and makes its content durable.
-pub(crate) fn finish_file(file: &File, executable: bool, modified_ms: i64) -> io::Result<()> {
+/// Sets a new file's time and permissions, and makes its content durable. `mode`: all of them;
+/// None: the system's default, but for `executable`.
+pub(crate) fn finish_file(
+    file: &File,
+    executable: bool,
+    mode: Option<u32>,
+    modified_ms: i64,
+) -> io::Result<()> {
     let offset = Duration::from_millis(modified_ms.unsigned_abs());
     let time = if modified_ms >= 0 {
         UNIX_EPOCH.checked_add(offset)
@@ -164,14 +250,22 @@ pub(crate) fn finish_file(file: &File, executable: bool, modified_ms: i64) -> io
         // Not every file system takes every time; the content matters.
         let _ = file.set_times(fs::FileTimes::new().set_modified(time));
     }
-    #[cfg(unix)]
-    if executable {
-        use std::os::unix::fs::PermissionsExt;
-        let mode = file.metadata()?.permissions().mode();
-        file.set_permissions(fs::Permissions::from_mode(mode | ((mode & 0o444) >> 2)))?;
+    match mode {
+        // Not every file system takes every permission; the content matters.
+        Some(mode) => {
+            let _ = set_mode(file, mode);
+        }
+        None => {
+            #[cfg(unix)]
+            if executable {
+                use std::os::unix::fs::PermissionsExt;
+                let now = file.metadata()?.permissions().mode();
+                set_mode(file, rules::with_execute(now, true))?;
+            }
+            #[cfg(not(unix))]
+            let _ = executable;
+        }
     }
-    #[cfg(not(unix))]
-    let _ = executable;
     file.sync_all()
 }
 

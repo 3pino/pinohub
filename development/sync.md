@@ -1,6 +1,6 @@
 # Pinohub Sync（フォルダの同期）
 
-最終更新: v0.3.27
+最終更新: v0.3.28
 
 サーバーを中心に、指定したフォルダをデバイス間で同じ内容に保つ。サーバーの原本は共有の `public/` の中の普通のファイルで、SMB でも同じものが見える。このリポジトリにあるのは、サーバーと共通の型と規則、デバイスのエンジン、アプリの画面。サーバーは pino-works-server。
 
@@ -135,15 +135,32 @@
 | `delete` | `decide_delete`（フォルダは空のときのみ） | `applied`（もう無い場合も）か `stale` |
 | `archive` | 内容をパスの版に加える。今の版は変えない | `archived` |
 
-- 原本は、一時ファイルに書いてから移動する。更新時刻は `modifiedMs`、実行の権限は `executable` にする。
+- 原本は、一時ファイルに書いてから移動する。更新時刻は `modifiedMs`、実行の権限は `executable` にする。`mode` は記録するのみ（[ファイルの権限](#ファイルの権限)）。
 - **競合の「最新を採用」**: `edited_ms` は、受け取った時刻から `editAgeMs` を引いたサーバーの時刻（無ければ「不明」）。共有への書き込みは `rules::edit_age(更新時刻, 前の版の at_ms, 今, 今)` で求める。不明な場合は、後から届いた方が今の版になる。
 - `.obsidian/` の中は、「手動で選択」でも競合にしない（`decide_put` が扱う）。`base` がある `put` は今の版にする。`base` が無い `put` は、古いコピーの可能性があるので版に保管する（`superseded`）。
 
-### 実行の権限
+### ファイルの権限
 
-- `executable` は、**持ち主の実行のビット**（`mode & 0o100`）のみ。グループと他の利用者のビットは見ない（ACL があるファイルでは、グループのビットはマスクを表す）。
-- `true` を書く場合は、読める利用者に実行を付ける。
-- Windows は値を持たないので、元の版の値を引き継ぐ。Android の共有ストレージと SD カードも同じ（内部ストレージは付けても残らず、SD カードはすべて実行可能に見えるため、読み書きしない；`EngineConfig::permissions`）。
+ファイルの rwx の 9 ビットを同期する。フォルダの権限、所有者、ACL、拡張属性、setuid などは同期しない。「アプリの設定」は対象外。
+
+- `mode` は `mode & 0o777` に持ち主の r を足した値（`rules::synced_mode`）。読めないファイルは、次の回に中身を確認できないため。
+- `executable` は、**持ち主の実行のビット**（`mode & 0o100`）。ACL があるファイルでは、グループのビットはマスクを表す。`mode` の無い版は、これのみを持つ。`true` を付ける場合は、読める利用者に実行を付ける（`rules::with_execute`）。
+- `mode` は省略できる（`Content`・`NewContent`・デバイスの `base`）。プロトコルの版は変えない。
+
+**デバイス**（`sync-core` の `permissions`）:
+
+- 中身と分けて、`base`・このデバイス・サーバーの 3 つを比べる。このデバイスで変えたビットはその値、他はサーバーの値にする。**権限では競合が起きない。** 中身を受け取るときも、このデバイスで変えたビットを重ね、次の回で送る。
+- `mode` を送るのは、サーバーに無いファイル、サーバーに `mode` があるファイル、このデバイスで権限を変えたファイル。他は送らない。
+- `mode` の無い `base`（この版より前の記録）は、実行の権限のみを比べる。サーバーにも `mode` が無いファイルは、r・w の違いをそのままにする。
+- 記録するのは、付けた後にファイルが示す値。ドライブが保たなかったビットは、変更として送らない。サーバーが変わるまで、付け直さない。
+- 参加時（`base` が無い）に中身が同じで、実行の権限がどちらかにあれば、付けて送る。
+- 権限を持たないデバイス（Windows、Android）と、権限を保てないドライブ（FAT など。`.pino-sync/tmp` の一時ファイルで毎回確認する）は、`mode` を送らず、使わない。実行の権限は元の版の値を引き継ぐ。名前の変更と移動は、同じ回に消える同じ内容のファイルの値を引き継ぐ。Android の共有ストレージと SD カードは、権限を読み書きしない（`EngineConfig::permissions`）。
+
+**サーバー**（`rules::written`、`rules::decide_put`）:
+
+- `mode` の無い要求は、今の値を保ち、実行の権限のみを合わせる。古い版を元にした要求は、元の版から変えたビットのみを今の値に重ねる。
+- 共有のファイルには実行の権限のみを付ける。r・w を付けると、SMB の利用者が読めなくなることがある。共有の r・w は、変更として読まない。
+- 共有のファイルが別のファイルに置き換わった場合（書き直して名前を変えるアプリ）は、前の実行の権限を引き継ぐ。同じファイルの `chmod` は伝える。
 - **権限のみの違いは、競合にしない。** サーバーは、`base` の版の内容のハッシュを `rules::Incoming::base_hash` に渡す（その版が無ければ `None`）。`decide_put` は、次の順で扱う。内容が今の版と同じで、`base` が今の版でない `put` は `KeepInHistory`。`base` の版と今の版の内容が同じ（今の版は権限のみ変わった）場合は `Write`。`base` の版の内容のまま権限のみ変えた `put` は `KeepInHistory`。
 
 ### 索引に入っていない内容を失わない
@@ -299,7 +316,7 @@ SMB や他のアプリの書き込みは、索引に入るまで時間がかか�
 - ファイルは直接消さず、上書きもしない。`aside` に移して内容を確認し、予定と違えば戻す。新しい内容は、何も無い場所にのみ置く。
 - 編集と削除が重なった場合は、編集を残す。
 - ファイルとフォルダが同じ名前になった場合は、ローカルの方を `名前 (デバイス 月-日 時.分)` に改名して、両方を残す。
-- 置き換えたファイルは、前の権限を引き継ぐ（実行の権限は内容に合わせる）。
+- 置き換えたファイルの権限は、[ファイルの権限](#ファイルの権限) の通りにする。
 - 同期フォルダの中の、別のファイルシステムをマウントした場所は同期せず、`problems` に入れる（外れた時に、空のフォルダを削除と扱わないため）。
 - アプリ（`EngineConfig::gate`）が止めている間は、何も読まず、送らず、変えない。走査の後、ローカルを変える操作の前、ファイルを送る前にも確認する。送受信の間も 256 KiB ごとに確認して、止まっていれば、そのファイルを途中で切る（次の回で、そのファイルを最初から送り直す）。Android は「すべてのファイルへのアクセス」が無い間（見えないファイルを削除と扱わないため）、モバイル通信で同期しない間、SD カードが取り付けられていない間と取り出している間（`Hold::Absent`。状態は `FolderMissing`）。
 
@@ -477,7 +494,8 @@ PC のみ。Kakiume をそろえるデバイスは、最初に `kakiume/app/loca
 | サーバーの DB が戻る | `server_rollback_deletes_nothing` |
 | 名前 | `unusable_names_are_listed`、`case_renames_meet_edits`、`choices_keep_names_apart` |
 | 初回の追加 | `first_sync_of_different_folders`、`old_copies_do_not_win` |
-| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict`、`a_storage_without_permissions_sends_none` |
+| 権限 | `permissions_are_kept`、`permission_alone_makes_no_conflict`、`a_storage_without_permissions_sends_none`、`the_execute_permission_is_not_lost`、`permissions_are_synchronised`、`permissions_of_two_devices_are_merged`、`permissions_converge` |
+| 権限: 更新の直後、保てないドライブ、前の版との混在 | `nothing_changes_right_after_an_update`、`a_storage_without_permissions_sends_nothing_again`、`versions_without_permissions_lose_no_content`、`a_server_without_permissions_is_not_sent_to_again` |
 | 容量不足 | `no_space` |
 | 書き込み中 | `file_being_written` |
 | 共有の上書き | `share_overwrite_keeps_the_previous` |

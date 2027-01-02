@@ -11,22 +11,24 @@ use pinohub_sync_protocol::{ConflictPolicy, Entry, EntryKind};
 use super::mass::Key;
 use super::{Direction, Engine, EngineError, Look, ServerSide, Stop, SyncReport, Wanted};
 use crate::db::{BaseEntry, DbError};
-use crate::plan::base_of;
+use crate::permissions;
+use crate::plan::{base_of, FilePermissions};
 use crate::scan::{Found, Problem, ProblemKind};
 
 struct LocalFile {
     hash: String,
     size: u64,
-    executable: Option<bool>,
+    mode: Option<u32>,
     modified_ms: i64,
 }
 
 impl LocalFile {
-    fn content(&self, executable: bool) -> NewContent {
+    fn content(&self, executable: bool, mode: Option<u32>) -> NewContent {
         NewContent {
             hash: self.hash.clone(),
             size: self.size,
             executable,
+            mode,
             modified_ms: self.modified_ms,
             edit_age_ms: None,
         }
@@ -142,12 +144,12 @@ impl Engine {
             Some(Found::File {
                 hash,
                 size,
-                executable,
+                mode,
                 modified_ms,
             }) => Some(LocalFile {
                 hash: hash.clone(),
                 size: *size,
-                executable: *executable,
+                mode: *mode,
                 modified_ms: *modified_ms,
             }),
             // A folder took its place: without a record, the comparison keeps both.
@@ -195,7 +197,7 @@ impl Engine {
             (None, Some(content)) => (content.hash.clone(), content.executable),
             (None, None) => return Ok(true),
         };
-        let local_executable = local.executable.unwrap_or(executable);
+        let local_executable = local.mode.map_or(executable, permissions::executes);
         if local.hash == hash && local_executable == executable {
             return Ok(true);
         }
@@ -204,7 +206,7 @@ impl Engine {
         }
         let archive = Op::Archive {
             path: path.to_owned(),
-            content: local.content(local_executable),
+            content: local.content(local_executable, local.mode),
         };
         if !matches!(self.commit_one(archive, report)?, OpResult::Archived) {
             return Ok(false);
@@ -218,6 +220,7 @@ impl Engine {
                     entry.version.clone_from(&known.version);
                     if let Some(content) = &mut entry.content {
                         content.executable = known.executable;
+                        content.mode = known.mode.or(content.mode);
                     }
                     entry
                 }),
@@ -234,6 +237,7 @@ impl Engine {
             path: path.to_owned(),
             entry,
             expected: Some(local.hash),
+            local: local.mode.map(|mode| FilePermissions { mode, mine: 0 }),
         };
         self.receive(&wanted, &mut HashMap::new(), report)
     }
@@ -255,15 +259,17 @@ impl Engine {
             self.db.remove_base(path)?;
             return Ok(true);
         }
+        let there_now = current.and_then(|e| e.content.as_ref());
         let content = match &local {
             Some(local) => {
-                let executable = local.executable.unwrap_or_else(|| match known {
-                    Some(b) => b.executable,
-                    None => current
-                        .and_then(|e| e.content.as_ref())
-                        .is_some_and(|c| c.executable),
+                let executable = local.mode.map(permissions::executes).unwrap_or_else(|| {
+                    match known {
+                        Some(b) => b.executable,
+                        None => there_now.is_some_and(|c| c.executable),
+                    }
                 });
-                local.content(executable)
+                let says = there_now.is_some_and(|c| c.mode.is_some());
+                local.content(executable, local.mode.filter(|_| says))
             }
             // Removed here meanwhile: what this device had becomes current, and the removal is
             // sent after it.
@@ -281,18 +287,27 @@ impl Engine {
                     hash: had.hash,
                     size: had.size,
                     executable: known.executable,
+                    mode: None,
                     modified_ms: had.modified_ms,
                     edit_age_ms: None,
                 }
             }
         };
         let is_current = |e: &&Entry| {
-            e.content
-                .as_ref()
-                .is_some_and(|c| c.hash == content.hash && c.executable == content.executable)
+            e.content.as_ref().is_some_and(|c| {
+                c.hash == content.hash
+                    && c.executable == content.executable
+                    && content.mode.is_none_or(|mode| c.mode == Some(mode))
+            })
+        };
+        let mode = local.as_ref().and_then(|l| l.mode);
+        let recorded = |entry: &Entry| {
+            let mut base = base_of(entry);
+            base.mode = mode;
+            base
         };
         if let Some(current) = current.filter(is_current) {
-            self.record(path, base_of(current))?;
+            self.record(path, recorded(current))?;
             return Ok(true);
         }
         if let Some(local) = &local {
@@ -300,6 +315,11 @@ impl Engine {
                 return Ok(false);
             }
         }
+        // what was changed here is laid over the current one, and sent next
+        let laid_over = mode.map(|mode| FilePermissions {
+            mode,
+            mine: permissions::changed_here(mode, known),
+        });
         let there = local.map(|l| l.hash);
         // Changed since it was shown: under "latest" a put would replace that unseen. So the
         // current content stays, and this one goes into the history.
@@ -317,6 +337,7 @@ impl Engine {
                 path: path.to_owned(),
                 entry: current.clone(),
                 expected: there,
+                local: laid_over,
             };
             return self.receive(&wanted, &mut HashMap::new(), report);
         }
@@ -328,7 +349,7 @@ impl Engine {
         };
         let (current, conflict) = match self.commit_one(put, report)? {
             OpResult::Applied { entry } => {
-                self.record(path, base_of(&entry))?;
+                self.record(path, recorded(&entry))?;
                 return Ok(true);
             }
             OpResult::Conflict { current, .. } => (current, true),
@@ -347,6 +368,7 @@ impl Engine {
             path: path.to_owned(),
             entry: current,
             expected: there,
+            local: laid_over,
         };
         self.receive(&wanted, &mut HashMap::new(), report)
     }

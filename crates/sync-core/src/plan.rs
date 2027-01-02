@@ -7,14 +7,25 @@
 //!   list is sent again.
 //! - A path without a `base` record is never a deletion: both sides are joined.
 //! - A change wins over a deletion.
+//!
+//! Permissions are compared apart from content ([`crate::permissions`]).
 
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 
 use pinohub_sync_protocol::path as names;
-use pinohub_sync_protocol::{app_settings, Entry, EntryKind};
+use pinohub_sync_protocol::rules::{with_execute, Permissions};
+use pinohub_sync_protocol::{app_settings, hash, Content, Entry, EntryKind};
 
 use crate::db::BaseEntry;
+use crate::permissions;
 use crate::scan::{Found, Problem, ProblemKind, Scan};
+
+/// The permissions of a file here, and those of its bits which this device changed.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) struct FilePermissions {
+    pub mode: u32,
+    pub mine: u32,
+}
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub(crate) enum Action {
@@ -27,10 +38,11 @@ pub(crate) enum Action {
     Forget {
         path: String,
     },
-    /// `base`: the server's version it replaces.
+    /// `base`: the server's version it replaces. `permissions`: what is sent with the content.
     Put {
         path: String,
         base: Option<String>,
+        permissions: Permissions,
     },
     MakeRemoteDir {
         path: String,
@@ -44,11 +56,20 @@ pub(crate) enum Action {
         path: String,
         entry: Entry,
     },
-    /// `expected`: the content it replaces.
+    /// `expected`: the content it replaces; `local`: the permissions of that file.
     Download {
         path: String,
         entry: Entry,
         expected: Option<String>,
+        local: Option<FilePermissions>,
+    },
+    /// A file here gets these permissions; no content moves. `record`: the server's entry, where
+    /// its content is the file's.
+    Chmod {
+        path: String,
+        mode: u32,
+        local: FilePermissions,
+        record: Option<Entry>,
     },
     DeleteLocalFile {
         path: String,
@@ -73,6 +94,7 @@ impl Action {
             | Action::DeleteRemote { path, .. }
             | Action::MakeLocalDir { path, .. }
             | Action::Download { path, .. }
+            | Action::Chmod { path, .. }
             | Action::DeleteLocalFile { path, .. }
             | Action::DeleteLocalDir { path }
             | Action::SetAside { path } => path,
@@ -90,7 +112,12 @@ pub(crate) struct Plan {
 enum Here<'a> {
     Absent,
     Dir,
-    File { hash: &'a str, executable: bool },
+    /// `mode`: None where no permissions are kept. `executable` then is the value it keeps.
+    File {
+        hash: &'a str,
+        executable: bool,
+        mode: Option<u32>,
+    },
 }
 
 struct Sides<'a> {
@@ -101,14 +128,12 @@ struct Sides<'a> {
     left_out: &'a BTreeSet<String>,
 }
 
+/// Of folders and of nothing: a file is the same as an entry when it has its content, and then
+/// only the permissions are left to compare.
 fn same_as_entry(here: Here<'_>, entry: Option<&Entry>) -> bool {
     match (here, entry) {
         (Here::Absent, None) => true,
         (Here::Dir, Some(e)) => e.kind == EntryKind::Dir,
-        (Here::File { hash, executable }, Some(e)) => e
-            .content
-            .as_ref()
-            .is_some_and(|c| c.hash == hash && c.executable == executable),
         _ => false,
     }
 }
@@ -117,9 +142,12 @@ fn same_as_base(here: Here<'_>, base: Option<&BaseEntry>) -> bool {
     match (here, base) {
         (Here::Absent, None) => true,
         (Here::Dir, Some(b)) => b.dir,
-        (Here::File { hash, executable }, Some(b)) => {
-            !b.dir && b.hash == hash && b.executable == executable
-        }
+        (
+            Here::File {
+                hash, executable, ..
+            },
+            Some(b),
+        ) => !b.dir && b.hash == hash && b.executable == executable,
         _ => false,
     }
 }
@@ -131,6 +159,7 @@ pub(crate) fn base_of(entry: &Entry) -> BaseEntry {
         dir: entry.kind == EntryKind::Dir,
         hash: content.map(|c| c.hash.clone()).unwrap_or_default(),
         executable: content.is_some_and(|c| c.executable),
+        mode: None,
         version: entry.version.clone(),
         synced_ms: 0,
     }
@@ -168,21 +197,142 @@ impl<'a> Sides<'a> {
         match self.scan.files.get(path) {
             None => Here::Absent,
             Some(Found::Dir) => Here::Dir,
-            Some(Found::File {
-                hash, executable, ..
-            }) => Here::File {
+            Some(Found::File { hash, mode, .. }) => Here::File {
                 hash,
+                mode: *mode,
                 // Where there is no such permission, the file keeps the value it has.
-                executable: executable.unwrap_or_else(|| match self.base.get(path) {
-                    Some(b) if !b.dir => b.executable,
-                    _ => self
-                        .remote
-                        .get(path)
-                        .and_then(|e| e.content.as_ref())
-                        .is_some_and(|c| c.executable),
+                executable: mode.map(permissions::executes).unwrap_or_else(|| {
+                    match self.base.get(path) {
+                        Some(b) if !b.dir => b.executable,
+                        _ => self
+                            .remote
+                            .get(path)
+                            .and_then(|e| e.content.as_ref())
+                            .is_some_and(|c| c.executable),
+                    }
                 }),
             },
         }
+    }
+
+    /// A file which has the content of the server's.
+    fn same_content(
+        &self,
+        path: &str,
+        mode: Option<u32>,
+        entry: &Entry,
+        content: &Content,
+        out: &mut Vec<Action>,
+    ) {
+        let known = self.base.get(path);
+        let base = known.filter(|b| !b.dir);
+        let adopt = |mode: Option<u32>, out: &mut Vec<Action>| {
+            let mut now = base_of(entry);
+            now.mode = mode;
+            now.synced_ms = known.map_or(0, |b| b.synced_ms);
+            if known != Some(&now) {
+                out.push(Action::Adopt {
+                    path: path.to_owned(),
+                    base: now,
+                });
+            }
+        };
+        let Some(shown) = mode else {
+            adopt(base.and_then(|b| b.mode), out);
+            return;
+        };
+        let mut mine = permissions::changed_here(shown, base);
+        let mut target = permissions::target(shown, mine, content);
+        // Joined without a record: the execute permission which either side has is kept.
+        if base.is_none() && permissions::executes(shown) && !content.executable {
+            mine = permissions::EXECUTE;
+            target = content.mode.map_or(shown, |mode| with_execute(mode, true));
+        }
+        let unsent = permissions::unsent(target, mine, base, content);
+        // Only what is new from the server is applied: not again what the storage did not take.
+        let apply = target != shown
+            && base.is_none_or(|b| b.mode.is_none() || b.version != entry.version);
+        if apply {
+            out.push(Action::Chmod {
+                path: path.to_owned(),
+                mode: target,
+                local: FilePermissions { mode: shown, mine },
+                // Recorded also where the put fails, so that what came from the server is not
+                // taken for a change of this device's.
+                record: (!unsent || base.is_some()).then(|| entry.clone()),
+            });
+        }
+        if unsent {
+            out.push(Action::Put {
+                path: path.to_owned(),
+                base: Some(entry.version.clone()),
+                permissions: permissions::sent(target, mine, base.is_some(), Some(content)),
+            });
+        } else if !apply {
+            adopt(Some(shown), out);
+        }
+    }
+
+    /// Sends the file here, which replaces the server's `base`. Its permissions first take what
+    /// is new of the server's.
+    fn send(&self, path: &str, base: Option<String>, out: &mut Vec<Action>) {
+        let Here::File {
+            executable, mode, ..
+        } = self.here(path)
+        else {
+            return;
+        };
+        let known = self.base.get(path).filter(|b| !b.dir);
+        let there = self
+            .remote
+            .get(path)
+            .filter(|e| e.kind == EntryKind::File)
+            .and_then(|e| e.content.as_ref().map(|c| (e, c)));
+        let permissions = match (mode, there) {
+            (None, _) => Permissions {
+                executable,
+                mode: None,
+            },
+            // new to the server
+            (Some(shown), None) => permissions::sent(shown, 0, false, None),
+            // Both have a file here, and nothing says that they were ever one: this one keeps
+            // its own permissions, as it keeps its content.
+            (Some(shown), Some((_, content))) if known.is_none() => Permissions {
+                executable,
+                mode: content.mode.map(|_| shown),
+            },
+            (Some(shown), Some((entry, content))) => {
+                let mine = permissions::changed_here(shown, known);
+                let target = permissions::target(shown, mine, content);
+                let new = known.is_some_and(|b| b.mode.is_none() || b.version != entry.version);
+                if target != shown && new {
+                    out.push(Action::Chmod {
+                        path: path.to_owned(),
+                        mode: target,
+                        local: FilePermissions { mode: shown, mine },
+                        record: None,
+                    });
+                }
+                permissions::sent(target, mine, true, Some(content))
+            }
+        };
+        out.push(Action::Put {
+            path: path.to_owned(),
+            base,
+            permissions,
+        });
+    }
+
+    /// The permissions of a file here, and what of them this device changed.
+    fn local(&self, path: &str) -> Option<FilePermissions> {
+        let Here::File { mode, .. } = self.here(path) else {
+            return None;
+        };
+        let mode = mode?;
+        Some(FilePermissions {
+            mode,
+            mine: permissions::changed_here(mode, self.base.get(path)),
+        })
     }
 
     fn can_give_way(&self, dir: &str) -> bool {
@@ -219,10 +369,6 @@ impl<'a> Sides<'a> {
         let live = entry.filter(|e| e.is_live());
         let here = self.here(path);
         let path_owned = || path.to_owned();
-        let put = |base: Option<String>| Action::Put {
-            path: path.to_owned(),
-            base,
-        };
         let create = |e: &Entry, expected: Option<String>| match e.kind {
             EntryKind::Dir => Action::MakeLocalDir {
                 path: path.to_owned(),
@@ -231,10 +377,18 @@ impl<'a> Sides<'a> {
             _ => Action::Download {
                 path: path.to_owned(),
                 entry: e.clone(),
+                local: expected.as_ref().and_then(|_| self.local(path)),
                 expected,
             },
         };
 
+        if let (Here::File { hash, mode, .. }, Some(e)) = (here, live) {
+            let file = e.content.as_ref().filter(|_| e.kind == EntryKind::File);
+            if let Some(content) = file.filter(|c| c.hash == hash) {
+                self.same_content(path, mode, e, content, out);
+                return;
+            }
+        }
         if same_as_entry(here, live) {
             match live {
                 None if base.is_some() => out.push(Action::Forget { path: path_owned() }),
@@ -267,21 +421,29 @@ impl<'a> Sides<'a> {
         }
         // The server lists neither the path nor its deletion: never a reason to delete.
         if base.is_some() && entry.is_none() {
-            out.push(match here {
-                Here::Absent => Action::Forget { path: path_owned() },
-                Here::File { .. } => put(None),
-                Here::Dir => Action::MakeRemoteDir { path: path_owned() },
-            });
+            match here {
+                Here::Absent => out.push(Action::Forget { path: path_owned() }),
+                Here::File { .. } => self.send(path, None, out),
+                Here::Dir => out.push(Action::MakeRemoteDir { path: path_owned() }),
+            }
             return;
         }
 
-        let here_changed = !same_as_base(here, base);
+        // Of a file on both sides only the content counts here.
+        let files = matches!(here, Here::File { .. })
+            && live.is_some_and(|e| e.kind == EntryKind::File);
+        let here_changed = match (here, base) {
+            (Here::File { hash, .. }, Some(b)) if files && !b.dir => b.hash != hash,
+            _ => !same_as_base(here, base),
+        };
         let server_changed = match base {
             None => live.is_some(),
             Some(b) => !live.is_some_and(|e| {
                 e.version == b.version || {
                     let now = base_of(e);
-                    now.dir == b.dir && now.hash == b.hash && now.executable == b.executable
+                    now.dir == b.dir
+                        && now.hash == b.hash
+                        && (files || now.executable == b.executable)
                 }
             }),
         };
@@ -345,22 +507,25 @@ impl<'a> Sides<'a> {
                             base: e.version.clone(),
                             dir: true,
                         });
-                        out.push(put(None));
+                        self.send(path, None, out);
                     } else {
                         out.push(Action::SetAside { path: path_owned() });
                     }
                 }
-                (Here::File { .. }, live) => out.push(put(live.map(|e| e.version.clone()))),
+                (Here::File { .. }, live) => {
+                    self.send(path, live.map(|e| e.version.clone()), out);
+                }
             },
             // Both changed, differently.
             (true, true) => match (here, live) {
                 // a change wins over a deletion
                 (Here::Absent, Some(e)) => out.push(create(e, None)),
-                (Here::File { .. }, None) => out.push(put(None)),
+                (Here::File { .. }, None) => self.send(path, None, out),
                 (Here::Dir, None) => out.push(Action::MakeRemoteDir { path: path_owned() }),
                 // the server decides by the folder's setting
                 (Here::File { .. }, Some(e)) if e.kind == EntryKind::File => {
-                    out.push(put(base.filter(|b| !b.dir).map(|b| b.version.clone())));
+                    let base = base.filter(|b| !b.dir).map(|b| b.version.clone());
+                    self.send(path, base, out);
                 }
                 (Here::File { .. }, Some(_)) => {
                     out.push(Action::SetAside { path: path_owned() });
@@ -386,6 +551,7 @@ impl<'a> Sides<'a> {
                 path: path.to_owned(),
                 entry: entry.clone(),
                 expected: None,
+                local: None,
             });
         } else {
             out.push(Action::SetAside {
@@ -426,12 +592,67 @@ pub(crate) fn plan(
         .map(|a| a.path().to_owned())
         .collect();
     actions.retain(|a| !aside.iter().any(|dir| names::is_under(a.path(), dir)));
+    keep_through_moves(&mut actions, base, scan, remote);
     let mut plan = Plan {
         actions,
         problems: Vec::new(),
     };
     drop_clashes(&mut plan, scan, remote);
     plan
+}
+
+/// Where no permissions are kept, a file which was moved or renamed would be sent as a new one
+/// without them: it takes those of the file of the same content which is gone.
+fn keep_through_moves(
+    actions: &mut [Action],
+    base: &BTreeMap<String, BaseEntry>,
+    scan: &Scan,
+    remote: &BTreeMap<String, Entry>,
+) {
+    let mut gone: HashMap<&str, Vec<&str>> = HashMap::new();
+    for action in actions.iter() {
+        let Action::DeleteRemote {
+            path, dir: false, ..
+        } = action
+        else {
+            continue;
+        };
+        if let Some((path, known)) = base.get_key_value(path) {
+            gone.entry(&known.hash).or_default().push(path);
+        }
+    }
+    for action in actions.iter_mut() {
+        let Action::Put {
+            path, permissions, ..
+        } = action
+        else {
+            continue;
+        };
+        let Some(Found::File {
+            hash: content,
+            mode: None,
+            ..
+        }) = scan.files.get(path)
+        else {
+            continue;
+        };
+        if base.contains_key(path) || remote.get(path).is_some_and(Entry::is_live) {
+            continue;
+        }
+        // empty files are not taken for one another
+        let from = gone.get(content.as_str()).filter(|_| content != hash::EMPTY_HASH);
+        let named = |old: &&&str| names::file_name(old) == names::file_name(path);
+        let was = from
+            .and_then(|from| from.iter().find(named).or(from.first()))
+            .and_then(|old| remote.get(*old))
+            .and_then(|entry| entry.content.as_ref());
+        if let Some(was) = was {
+            *permissions = Permissions {
+                executable: was.executable,
+                mode: was.mode,
+            };
+        }
+    }
 }
 
 /// Drops the creations which would give one side two names differing only by case.
@@ -465,7 +686,10 @@ fn drop_clashes(plan: &mut Plan, scan: &Scan, remote: &BTreeMap<String, Entry>) 
     let problems = &mut plan.problems;
     plan.actions.retain(|action| {
         let taken = match action {
-            Action::Put { path, base: None } | Action::MakeRemoteDir { path } => {
+            Action::Put {
+                path, base: None, ..
+            }
+            | Action::MakeRemoteDir { path } => {
                 there
                     .entry(names::path_key(path))
                     .or_insert_with(|| path.clone())
@@ -495,7 +719,7 @@ fn drop_clashes(plan: &mut Plan, scan: &Scan, remote: &BTreeMap<String, Entry>) 
 
 #[cfg(test)]
 mod tests {
-    use pinohub_sync_protocol::{Author, Content, Via};
+    use pinohub_sync_protocol::{Author, Via};
 
     use super::*;
 
@@ -518,6 +742,7 @@ mod tests {
             dir,
             hash: hash.into(),
             executable: false,
+            mode: None,
             version: "v1".into(),
             synced_ms: 0,
         };
@@ -533,7 +758,7 @@ mod tests {
                     Found::File {
                         hash: h.into(),
                         size: 1,
-                        executable: Some(false),
+                        mode: None,
                         modified_ms: 0,
                     },
                 );
@@ -559,6 +784,7 @@ mod tests {
                 hash: h.into(),
                 size: 1,
                 executable: false,
+                mode: None,
                 modified_ms: 0,
                 edited_ms: None,
             }),
@@ -604,6 +830,7 @@ mod tests {
             Action::DeleteLocalFile { .. } => "delete".into(),
             Action::DeleteLocalDir { .. } => "rmdir".into(),
             Action::SetAside { .. } => "set aside".into(),
+            Action::Chmod { mode, .. } => format!("chmod({mode:o})"),
         })
         .collect()
     }
@@ -653,6 +880,75 @@ mod tests {
                 "base {was:?}, here {local:?}, server {server:?} {version}"
             );
         }
+    }
+
+    /// A file of one content on all sides which have it. `was`: the mode in the record, None: a
+    /// record without one.
+    fn modes(
+        was: Option<Option<u32>>,
+        shown: u32,
+        server: Option<u32>,
+        version: &str,
+    ) -> Vec<String> {
+        let mut record = base(Side::File("a"));
+        match was {
+            Some(mode) => record.get_mut("p").expect("record").mode = mode,
+            None => record.clear(),
+        }
+        let mut scan = here(Side::File("a"));
+        let Some(Found::File { mode, .. }) = scan.files.get_mut("p") else {
+            unreachable!("a file")
+        };
+        *mode = Some(shown);
+        let mut remote = entry(Side::File("a"), version);
+        let content = remote.get_mut("p").and_then(|e| e.content.as_mut());
+        content.expect("content").mode = server;
+        let none = BTreeSet::new();
+        plan(&record, &scan, &remote, &none, &none)
+            .actions
+            .iter()
+            .map(|a| match a {
+                Action::Adopt { base, .. } => format!("adopt({:o})", base.mode.unwrap_or(0)),
+                Action::Put {
+                    base, permissions, ..
+                } => format!(
+                    "put({}, {:?})",
+                    base.as_deref().unwrap_or("new"),
+                    permissions.mode.map(|m| format!("{m:o}"))
+                ),
+                Action::Chmod { mode, .. } => format!("chmod({mode:o})"),
+                other => format!("{other:?}"),
+            })
+            .collect()
+    }
+
+    #[test]
+    fn permissions_of_the_same_content() {
+        // a record of before permissions were recorded: nothing is sent or changed
+        assert_eq!(modes(Some(None), 0o666, None, "v1"), ["adopt(666)"]);
+        assert_eq!(modes(Some(Some(0o666)), 0o666, None, "v1"), [""; 0]);
+        // changed here, changed there
+        assert_eq!(
+            modes(Some(Some(0o644)), 0o600, None, "v1"),
+            ["put(v1, Some(\"600\"))"]
+        );
+        assert_eq!(
+            modes(Some(Some(0o644)), 0o644, Some(0o600), "v2"),
+            ["chmod(600)"]
+        );
+        // other bits on each side: both
+        assert_eq!(
+            modes(Some(Some(0o644)), 0o664, Some(0o600), "v2"),
+            ["chmod(620)", "put(v2, Some(\"620\"))"]
+        );
+        // what the server has is not set again where it did not stay
+        assert_eq!(modes(Some(Some(0o644)), 0o644, Some(0o666), "v1"), [""; 0]);
+        // the server has a mode, of which the record knows nothing
+        assert_eq!(modes(Some(None), 0o664, Some(0o600), "v1"), ["chmod(600)"]);
+        // joining: the server's, or the execute permission of either side
+        assert_eq!(modes(None, 0o664, None, "v1"), ["adopt(664)"]);
+        assert_eq!(modes(None, 0o755, None, "v1"), ["put(v1, None)"]);
+        assert_eq!(modes(None, 0o664, Some(0o600), "v1"), ["chmod(600)"]);
     }
 
     #[test]

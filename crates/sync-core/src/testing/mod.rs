@@ -3,6 +3,7 @@
 
 mod http_server;
 mod memory;
+mod permissions;
 mod random;
 pub mod scenarios;
 
@@ -17,7 +18,7 @@ use std::time::{Duration, SystemTime};
 
 use pinohub_sync_protocol::api::{
     ChangeDetail, ChangeList, ChangesQuery, ChangesResponse, CommitRequest, CommitResponse,
-    CreateFolder, DeviceReport, JournalQuery, OpResult, PendingRequest, ResolveRequest,
+    CreateFolder, DeviceReport, JournalQuery, Op, OpResult, PendingRequest, ResolveRequest,
     RestoreRequest, RevertRequest, RevertResponse, UpdateFolder, VersionList,
 };
 use pinohub_sync_protocol::exclude::{Excludes, Platform};
@@ -32,6 +33,20 @@ pub use http_server::HttpMemoryServer;
 /// Until dropped, the engines of this thread tell files apart only by what Windows tells of them.
 pub fn as_on_windows() -> impl Drop {
     crate::fsutil::as_windows::begin()
+}
+
+/// Until dropped, the storage of this thread's engines keeps no permissions: as FAT, it shows 755
+/// for every file, whatever is set.
+pub fn on_a_storage_without_permissions() -> impl Drop {
+    use crate::fsutil::storage;
+    storage::begin(storage::Kind::Fixed)
+}
+
+/// Until dropped, the group and the others never get to write on the storage of this thread's
+/// engines, while what is tried there otherwise stays.
+pub fn on_a_storage_without_shared_write() -> impl Drop {
+    use crate::fsutil::storage;
+    storage::begin(storage::Kind::NoSharedWrite)
 }
 
 use crate::remote::{JournalPart, Remote, RemoteResult};
@@ -306,6 +321,13 @@ impl Device {
         self.engine = Some(Engine::open(self.config(), self.remote.clone()).expect("open"));
     }
 
+    /// As the records of an app of before permissions were recorded.
+    pub fn forget_modes(&self) {
+        let db = rusqlite::Connection::open(&self.state_db).expect("the state database");
+        db.execute("UPDATE base SET entry = json_remove(entry, '$.mode')", [])
+            .expect("records");
+    }
+
     /// As when the state database is lost.
     pub fn lose_state(&mut self) {
         self.engine = None;
@@ -445,6 +467,8 @@ pub struct Wrapped {
     pub offline: bool,
     /// Authors name no device id, as of a server before it recorded one (v0.3.18).
     pub strip_ids: bool,
+    /// Nothing is sent of the permissions but the execute permission, as by an app of before them.
+    pub strip_modes: bool,
 }
 
 impl Wrapped {
@@ -460,6 +484,7 @@ impl Wrapped {
             failing: Vec::new(),
             offline: false,
             strip_ids: false,
+            strip_modes: false,
         }
     }
 }
@@ -526,6 +551,13 @@ impl Remote for Wrapped {
         let fails = |path: &str| self.failing.iter().find(|(p, _)| p == path).map(|f| f.1);
         let mut sent = request.clone();
         sent.ops.retain(|op| fails(op.path()).is_none());
+        if self.strip_modes {
+            for op in &mut sent.ops {
+                if let Op::Put { content, .. } | Op::Archive { content, .. } = op {
+                    content.mode = None;
+                }
+            }
+        }
         let mut response = self.inner.commit(folder, &sent)?;
         if response.refused.is_none() {
             let mut applied = response.results.into_iter();
@@ -751,6 +783,14 @@ macro_rules! sync_scenarios {
             share_is_counted_without_registering,
             preview_tells_the_differences,
             permission_alone_makes_no_conflict,
+            the_execute_permission_is_not_lost,
+            permissions_are_synchronised,
+            permissions_of_two_devices_are_merged,
+            permissions_converge,
+            nothing_changes_right_after_an_update,
+            a_storage_without_permissions_sends_nothing_again,
+            versions_without_permissions_lose_no_content,
+            a_server_without_permissions_is_not_sent_to_again,
             versions_come_in_pages,
             random_operations,
         );

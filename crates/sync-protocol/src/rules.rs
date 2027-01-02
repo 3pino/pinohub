@@ -74,6 +74,64 @@ pub fn edit_age(
     Some(now_ms.saturating_sub(modified_ms).max(0) as u64)
 }
 
+/// What is synchronised of a file's permissions: read, write and execute of the owner, the group
+/// and the others. The owner can always read: a file which cannot be read is never looked at again.
+pub fn synced_mode(mode: u32) -> u32 {
+    (mode & 0o777) | 0o400
+}
+
+/// `mode` with the owner's execute permission as `executable`. Added for those who can read, as
+/// for a new file; taken from all.
+pub fn with_execute(mode: u32, executable: bool) -> u32 {
+    if (mode & 0o100 != 0) == executable {
+        mode
+    } else if executable {
+        mode | ((mode & 0o444) >> 2)
+    } else {
+        mode & !0o111
+    }
+}
+
+/// The permissions of one content, as [`crate::Content`] has them.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Permissions {
+    pub executable: bool,
+    pub mode: Option<u32>,
+}
+
+/// The permissions which a content gets when it becomes current. A `mode` which is not given
+/// keeps the current one, but for `executable`.
+///
+/// `base`: those of the version the change is based on, where that is not the current one: what
+/// the change did not touch of them stays as it is now.
+pub fn written(
+    incoming: Permissions,
+    base: Option<Permissions>,
+    current: Option<Permissions>,
+) -> Permissions {
+    let mut executable = incoming.executable;
+    if let (Some(base), Some(current)) = (base, current) {
+        if executable == base.executable {
+            executable = current.executable;
+        }
+    }
+    let now = current.and_then(|c| c.mode);
+    let mode = match incoming.mode.map(synced_mode) {
+        Some(mode) => Some(match (base.and_then(|b| b.mode), now) {
+            (Some(was), Some(now)) => {
+                let changed = mode ^ was;
+                (mode & changed) | (now & !changed)
+            }
+            _ => with_execute(mode, executable),
+        }),
+        None => now.map(|mode| with_execute(mode, executable)),
+    };
+    Permissions {
+        executable: mode.map_or(executable, |mode| mode & 0o100 != 0),
+        mode,
+    }
+}
+
 #[derive(Debug, Clone, Copy)]
 pub enum Current<'a> {
     Dir {
@@ -83,6 +141,7 @@ pub enum Current<'a> {
         version: &'a str,
         hash: &'a str,
         executable: bool,
+        mode: Option<u32>,
         edited_ms: Option<i64>,
     },
 }
@@ -92,6 +151,7 @@ pub struct Incoming<'a> {
     pub path: &'a str,
     pub hash: &'a str,
     pub executable: bool,
+    pub mode: Option<u32>,
     pub base: Option<&'a str>,
     /// The hash of the content of the version `base`, if the server has that version.
     pub base_hash: Option<&'a str>,
@@ -129,16 +189,19 @@ pub fn decide_put(
             version,
             hash,
             executable,
+            mode,
             edited_ms,
         }) => {
             let based = incoming.base == Some(version);
             if hash == incoming.hash {
-                return if executable == incoming.executable {
+                // without a mode, nothing is said of the others
+                let same_mode = incoming.mode.is_none_or(|new| mode == Some(synced_mode(new)));
+                return if executable == incoming.executable && same_mode {
                     PutDecision::Unchanged
                 } else if based {
                     PutDecision::Write
                 } else {
-                    // the permission alone, from one who has not seen the current version
+                    // the permissions alone, from one who has not seen the current version
                     PutDecision::KeepInHistory
                 };
             }
@@ -222,6 +285,7 @@ mod tests {
             version,
             hash,
             executable: false,
+            mode: None,
             edited_ms,
         }
     }
@@ -235,6 +299,7 @@ mod tests {
             path,
             hash: "new",
             executable: false,
+            mode: None,
             base,
             base_hash: None,
             edited_ms: edited,
@@ -301,6 +366,7 @@ mod tests {
             version,
             hash,
             executable: true,
+            mode: None,
             edited_ms: None,
         };
         for policy in [ConflictPolicy::Manual, ConflictPolicy::Latest] {
@@ -334,6 +400,52 @@ mod tests {
             Some(executable("v2", "other")),
         );
         assert_eq!(both, PutDecision::KeepAsConflict);
+    }
+
+    #[test]
+    fn the_others_count_where_a_mode_is_given() {
+        let current = || Current::File {
+            version: "v2",
+            hash: "new",
+            executable: false,
+            mode: Some(0o644),
+            edited_ms: None,
+        };
+        let decide = |mode, base| {
+            let incoming = Incoming {
+                mode,
+                ..put("a", base, None)
+            };
+            decide_put(ConflictPolicy::Manual, &incoming, Some(current()))
+        };
+        assert_eq!(decide(None, Some("v2")), PutDecision::Unchanged);
+        assert_eq!(decide(Some(0o644), Some("v1")), PutDecision::Unchanged);
+        assert_eq!(decide(Some(0o600), Some("v2")), PutDecision::Write);
+        assert_eq!(decide(Some(0o600), Some("v1")), PutDecision::KeepInHistory);
+    }
+
+    #[test]
+    fn permissions_which_are_written() {
+        let of = |executable, mode| Permissions { executable, mode };
+        let file = |mode: u32| of(mode & 0o100 != 0, Some(mode));
+        // without a mode the current one stays, but for the execute permission
+        assert_eq!(written(of(false, None), None, None), of(false, None));
+        assert_eq!(written(of(false, None), None, Some(file(0o600))), file(0o600));
+        assert_eq!(written(of(true, None), None, Some(file(0o640))), file(0o750));
+        assert_eq!(written(of(false, None), None, Some(file(0o755))), file(0o644));
+        // a given one becomes current, readable by the owner and without the bits beyond
+        assert_eq!(written(file(0o4200), None, Some(file(0o755))), file(0o600));
+        // based on an older version: what the change did not touch stays as it is now
+        let older = written(file(0o664), Some(file(0o644)), Some(file(0o755)));
+        assert_eq!(older, file(0o775));
+        let older = written(file(0o600), Some(file(0o644)), Some(file(0o755)));
+        assert_eq!(older, file(0o711));
+        let stale = written(of(false, None), Some(of(false, None)), Some(of(true, None)));
+        assert_eq!(stale, of(true, None));
+        let taken = written(of(false, None), Some(of(true, None)), Some(of(true, None)));
+        assert_eq!(taken, of(false, None));
+        let stale = written(file(0o600), Some(of(false, None)), Some(file(0o755)));
+        assert_eq!(stale, file(0o700));
     }
 
     #[test]
