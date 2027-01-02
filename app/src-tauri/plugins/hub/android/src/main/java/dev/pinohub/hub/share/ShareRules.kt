@@ -10,8 +10,8 @@ import java.io.File
  * missing or damaged, so it is written before every start.
  */
 object ShareRules {
-    /** As [ShareServer] listens and the PC connects (`share/wire.rs`). */
-    const val PORT = 47824
+    /** As [ShareServer] listens and the PC connects (`share/wire.rs`): below the ports an OS gives out by itself. */
+    const val PORT = 27824
 
     fun json(addresses: Collection<String>): String {
         val rules = JSONArray()

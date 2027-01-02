@@ -14,14 +14,61 @@ class ConfigBuilderTest {
         JSONObject(ConfigBuilder.build(paths, o, model))
 
     @Test
-    fun firstRulesSendTailnetInboundToLocalApps() {
+    fun tailnetInboundReachesLocalApps() {
         val rules = build().getJSONObject("route").getJSONArray("rules")
         // With no file of allowed nodes, the port of sharing is closed to the tailnet
-        assertEquals("reject", rules.getJSONObject(0).getString("action"))
-        assertEquals(47824, rules.getJSONObject(0).getJSONArray("port").getInt(0))
-        val rule = rules.getJSONObject(1)
+        assertEquals("reject", rules.getJSONObject(2).getString("action"))
+        assertEquals(27824, rules.getJSONObject(2).getJSONArray("port").getInt(0))
+        val rule = rules.getJSONObject(3)
         assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
         assertEquals(ConfigBuilder.TAG_DIRECT, rule.getString("outbound"))
+        assertFalse(rule.has("port"))
+        assertFalse(rule.has("port_range"))
+        assertFalse(rule.has("network"))
+    }
+
+    @Test
+    fun tailnetInboundToTheProxyIsRefusedBeforeThat() {
+        for (o in listOf(TunnelOptions(), TunnelOptions(proxyPort = 2000, useAdguard = false, exitEnabled = false))) {
+            val root = build(o)
+            val rule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(0)
+            assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
+            assertEquals("reject", rule.getString("action"))
+            val ports = rule.getJSONArray("port")
+            assertEquals(1, ports.length())
+            assertEquals(root.getJSONArray("inbounds").getJSONObject(0).getInt("listen_port"), ports.getInt(0))
+        }
+    }
+
+    @Test
+    fun tailnetUdpToTheOsAssignedPortsIsRefusedBeforeThat() {
+        for (o in listOf(TunnelOptions(), TunnelOptions(useAdguard = false, exitEnabled = false))) {
+            val root = JSONObject(ConfigBuilder.build(paths, o, null, localPorts = 40000..50000))
+            val rule = root.getJSONObject("route").getJSONArray("rules").getJSONObject(1)
+            assertEquals(ConfigBuilder.TAG_TS, rule.getJSONArray("inbound").getString(0))
+            assertEquals("udp", rule.getJSONArray("network").getString(0))
+            assertEquals("40000:50000", rule.getJSONArray("port_range").getString(0))
+            assertEquals("reject", rule.getString("action"))
+            assertFalse(rule.has("port"))
+        }
+    }
+
+    @Test
+    fun localPortsAreReadFromTheOs() {
+        val file = File.createTempFile("ip_local_port_range", null).apply { deleteOnExit() }
+        file.writeText("1024\t65535\n")
+        assertEquals(1024..65535, ConfigBuilder.localPorts(file))
+    }
+
+    @Test
+    fun localPortsFallBackWhenUnreadable() {
+        val file = File.createTempFile("ip_local_port_range", null).apply { deleteOnExit() }
+        for (text in listOf("", "32768", "a b", "60999 32768", "0 100", "1000 70000", "1 2 3")) {
+            file.writeText(text)
+            assertEquals(text, 32768..60999, ConfigBuilder.localPorts(file))
+        }
+        file.delete()
+        assertEquals(32768..60999, ConfigBuilder.localPorts(file))
     }
 
     @Test
@@ -31,8 +78,8 @@ class ConfigBuilderTest {
         own.shareRules.writeText("{}")
         val route = JSONObject(ConfigBuilder.build(own, TunnelOptions(), null)).getJSONObject("route")
         val rules = route.getJSONArray("rules")
-        assertEquals(ConfigBuilder.TAG_SHARE, rules.getJSONObject(0).getJSONArray("rule_set").getString(0))
-        assertEquals("reject", rules.getJSONObject(1).getString("action"))
+        assertEquals(ConfigBuilder.TAG_SHARE, rules.getJSONObject(2).getJSONArray("rule_set").getString(0))
+        assertEquals("reject", rules.getJSONObject(3).getString("action"))
         assertEquals(own.shareRules.path, route.getJSONArray("rule_set").getJSONObject(0).getString("path"))
         own.base.parentFile?.deleteRecursively()
     }

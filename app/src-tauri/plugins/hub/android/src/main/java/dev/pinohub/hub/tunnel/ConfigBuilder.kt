@@ -78,8 +78,8 @@ class TunnelPaths private constructor(
  * pinohub: tailnet names by the tailnet, the rest by DNS over HTTPS through AdGuard VPN.
  * AdGuard VPN's SOCKS5 loses many UDP replies, and each lost one costs AdGuard 5 s.
  *
- * Rule order matters; the first one is what makes services that peers connect to (KDE Connect)
- * reachable.
+ * Rule order matters: what arrives from the tailnet for the proxy is refused first, and the rest is
+ * let through to the services that peers connect to (KDE Connect).
  */
 object ConfigBuilder {
     const val TAG_IN = "in"
@@ -97,7 +97,24 @@ object ConfigBuilder {
 
     val TAILNET_CIDRS = listOf("100.64.0.0/10", "fd7a:115c:a1e0::/48")
 
-    fun build(paths: TunnelPaths, o: TunnelOptions, deviceModel: String?, allowTun: Boolean = true): String {
+    /** Linux's default, for where the OS's own range cannot be read. */
+    val DEFAULT_LOCAL_PORTS = 32768..60999
+
+    /** The ports the OS assigns to a socket that asks for none. */
+    fun localPorts(file: File = File("/proc/sys/net/ipv4/ip_local_port_range")): IntRange {
+        val ends = runCatching { file.readText().trim().split(Regex("\\s+")).map(String::toInt) }.getOrNull()
+        if (ends?.size != 2) return DEFAULT_LOCAL_PORTS
+        val (first, last) = ends
+        return if (first in 1..last && last <= 65535) first..last else DEFAULT_LOCAL_PORTS
+    }
+
+    fun build(
+        paths: TunnelPaths,
+        o: TunnelOptions,
+        deviceModel: String?,
+        allowTun: Boolean = true,
+        localPorts: IntRange = localPorts(),
+    ): String {
         val root = JSONObject()
         val hasTun = o.ownVpn && allowTun
 
@@ -136,7 +153,7 @@ object ConfigBuilder {
             outbounds.put(exit)
         }
         root.put("outbounds", outbounds)
-        root.put("route", route(paths, o, hasTun))
+        root.put("route", route(paths, o, hasTun, localPorts))
         return root.toString(2)
     }
 
@@ -234,8 +251,26 @@ object ConfigBuilder {
             .put("final", "local")
     }
 
-    private fun route(paths: TunnelPaths, o: TunnelOptions, hasTun: Boolean): JSONObject {
+    private fun route(paths: TunnelPaths, o: TunnelOptions, hasTun: Boolean, localPorts: IntRange): JSONObject {
         val rules = JSONArray()
+
+        // The proxy is for the apps of this device, not for the tailnet. This has to come before the
+        // rule that lets the tailnet's connections through.
+        rules.put(
+            JSONObject()
+                .put("inbound", JSONArray().put(TAG_TS))
+                .put("port", JSONArray().put(o.proxyPort))
+                .put("action", "reject"),
+        )
+        // The same for its UDP: the OS picks those ports, so the whole range is refused, which is
+        // wider than needed (development/tunnel.md says when this can go).
+        rules.put(
+            JSONObject()
+                .put("inbound", JSONArray().put(TAG_TS))
+                .put("network", JSONArray().put("udp"))
+                .put("port_range", JSONArray().put("${localPorts.first}:${localPorts.last}"))
+                .put("action", "reject"),
+        )
 
         // The port of mouse and keyboard sharing takes the approved nodes only: the core rewrites their
         // destination to 127.0.0.1, so the listener cannot tell where a connection came from. Without the file of

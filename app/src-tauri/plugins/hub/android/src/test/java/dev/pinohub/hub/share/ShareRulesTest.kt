@@ -21,7 +21,7 @@ class ShareRulesTest {
         val file = File(folder.root, "allow.json")
         ShareRules.write(file, listOf("fd7a::2", "100.64.0.2"))
         val rule = JSONObject(file.readText()).getJSONArray("rules").getJSONObject(0).getJSONArray("rules")
-        assertEquals(47824, rule.getJSONObject(0).getJSONArray("port").getInt(0))
+        assertEquals(27824, rule.getJSONObject(0).getJSONArray("port").getInt(0))
         val sources = rule.getJSONObject(1).getJSONArray("source_ip_cidr")
         assertEquals("100.64.0.2/32", sources.getString(0))
         assertEquals("fd7a::2/128", sources.getString(1))

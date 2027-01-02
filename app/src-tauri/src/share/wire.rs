@@ -1,11 +1,12 @@
-//! What the two devices say to each other (development/share.md), a line each. The same as the Kotlin side
-//! (plugins/hub/android/src/main/java/dev/pinohub/hub/share/ShareProtocol.kt).
+//! What the two devices say to each other (development/share.md), a line each. The Kotlin side is
+//! `ShareServer` and `ShareSession` (plugins/hub/android/src/main/java/dev/pinohub/hub/share).
 
 use serde::{Deserialize, Serialize};
 
 /// Where a target listens, on its `127.0.0.1`: the core hands it the tailnet's connections to this port. It is
-/// fixed, because the core's rule which closes it to others is written with it (`ConfigBuilder.kt`).
-pub const PORT: u16 = 47824;
+/// fixed, because the core's rule which closes it to others is written with it (`ConfigBuilder.kt`), and it is
+/// below the ports an OS gives out by itself.
+pub const PORT: u16 = 27824;
 
 /// An edge of a screen.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord, Serialize, Deserialize)]

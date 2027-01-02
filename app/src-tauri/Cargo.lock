@@ -3867,7 +3867,7 @@ checksum = "f120c8d5021b34abd2f2ffd7ee96687cbcd6c54a3e68d86b6169f4a5cd480ffe"
 
 [[package]]
 name = "pinohub-app"
-version = "0.3.28-beta.1"
+version = "0.3.28-beta.2"
 dependencies = [
  "arboard",
  "base64 0.22.1",
@@ -3934,7 +3934,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-core"
-version = "0.3.28-beta.1"
+version = "0.3.28-beta.2"
 dependencies = [
  "app-paths",
  "jiff 0.2.46",
@@ -3951,7 +3951,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-ipc"
-version = "0.3.28-beta.1"
+version = "0.3.28-beta.2"
 dependencies = [
  "dev-ipc",
  "pinohub-sync-protocol",
@@ -3962,7 +3962,7 @@ dependencies = [
 
 [[package]]
 name = "pinohub-sync-protocol"
-version = "0.3.28-beta.1"
+version = "0.3.28-beta.2"
 dependencies = [
  "conditions",
  "ignore",
