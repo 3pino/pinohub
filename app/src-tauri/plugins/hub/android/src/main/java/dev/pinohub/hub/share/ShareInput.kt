@@ -119,7 +119,8 @@ class ShareInput {
 
     /**
      * Puts the cursor just inside the edge [side] of the screen. A mouse has no absolute position: it is pushed
-     * far against the edge, then a little back, which leaves the strip that watches for the way back.
+     * far against the edge, then a little back, which leaves the strip (one pixel wide) that watches for the way
+     * back. The little is much less than the way it takes: Android speeds up two moves which come at once.
      */
     private fun enter(side: String?): List<Report> {
         restX = 0.0
@@ -152,7 +153,7 @@ class ShareInput {
     }
 
     private companion object {
-        const val INWARD = 40
+        const val INWARD = 8
         const val MOST = 32767.0
 
         /** Linux key codes of the modifiers, in the order of the bits of a HID report. */
