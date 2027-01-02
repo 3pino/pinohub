@@ -1,6 +1,6 @@
 # Pinohub
 
-最終更新: v0.3.27
+最終更新: v0.3.28-beta.2
 
 [**3pino Works**](https://github.com/3pino/works) のスーパーアプリ。
 
@@ -59,6 +59,19 @@ Pinohub 以外のアプリケーション（SSH・ファイル共有など）も
 管理者でないユーザーや、管理者権限を付けられない Linux では、tailnet に接続するのは Pinohub のみです。Windows では、更新で管理者権限がもう一度必要になることがあります。ホームの「許可」を押すまでは、更新前の接続を使います。
 
 Tailscale アプリとは同時に使えません。Tailscale アプリが動作している間は、Pinohub の内蔵コアを起動せず、OS のネットワークを使います。「設定」→「tailnet」の「Tailscale を終了」で終了できます。
+
+#### AdGuard・AdGuard VPN との併用
+
+Windows:
+
+- AdGuard: 「設定」→「本アプリの設定」→「詳細設定」→「localhostをフィルタリングする」をオフにします。オンの場合、Pinohub が「接続済み」になりません
+- AdGuard VPN: 「設定」→「本アプリの設定」→「キルスイッチ」をオフにします。オンの場合、tailnet に接続できないことがあります
+- AdGuard VPN: 「設定」→「本アプリの設定」→「詳細設定」→「Wintunを使用する」をオフにします。オンの場合、他の VPN と競合することがあります
+
+Linux:
+
+- AdGuard: 手動プロキシモードで使います。`proxy_mode` は初期値の `manual` です。自動プロキシモードでは、tailnet に接続できないことがあります
+- AdGuard VPN: SOCKS5モードで使う場合のみ、`100.64.0.0/10` を対象外にします。対象外にしない場合、SOCKS5 を指定したアプリが tailnet に接続できないことがあります
 
 仕組みと、実機でつまずいたところは [development/tunnel.md](development/tunnel.md) にあります。開発は [CONTRIBUTING.md](CONTRIBUTING.md)。
 

@@ -1,22 +1,25 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import Info from '@lucide/svelte/icons/info';
   import { isLinuxDesktop } from '@3pino/app-kit-web/core/platform';
   import Button from '@3pino/ui-kit-web/Button.svelte';
+  import IconButton from '@3pino/ui-kit-web/IconButton.svelte';
   import Page from '@3pino/ui-kit-web/Page.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
-  import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
   import { pcTunnelLabel } from '../lib/checks';
   import { errorText } from '../lib/errors';
   import { hub } from '../lib/hub.svelte';
   import { native, type TunnelOptions } from '../lib/native';
   import { onPcSettingsChanged } from '../lib/pcSettings';
   import { ui } from '../lib/ui.svelte';
+  import PcAdGuardInfo from './PcAdGuardInfo.svelte';
   import PcOtherApps from './PcOtherApps.svelte';
 
   let { onback }: { onback: () => void } = $props();
 
   let draft = $state<TunnelOptions | null>(null);
   let saving = $state(false);
+  let info = $state(false);
 
   // What the fields were filled with: they are filled again when the saved options differ (settings.jsonc was
   // edited); a change of something else leaves what is typed
@@ -79,7 +82,15 @@
 <Page title="tailnet" {onback}>
   {#if draft}
     <Section title="接続">
-      <SettingRow name="tailnet" description={status ? pcTunnelLabel(status) : undefined} />
+      <!-- Not a SettingRow: the info button goes right after the name -->
+      <div class="setting-row">
+        <div class="setting-row-info">
+          <div class="setting-row-name">
+            <span class="name-with-info">tailnet<IconButton class="name-info" label="説明" icon={Info} iconSize={14} onclick={() => (info = true)} /></span>
+          </div>
+          {#if status}<div class="setting-row-description">{pcTunnelLabel(status)}</div>{/if}
+        </div>
+      </div>
       {#if status?.state === 'conflict'}
         <div class="row">
           <Button variant="primary" busy={working} onclick={stopTailscale}>Tailscale を終了</Button>
@@ -118,3 +129,7 @@
     </div>
   {/if}
 </Page>
+
+{#if info}
+  <PcAdGuardInfo onclose={() => (info = false)} />
+{/if}
