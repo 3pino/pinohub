@@ -34,8 +34,6 @@ const ASK_AGAIN: Duration = Duration::from_secs(10);
 /// The waits between connections to a device which is not there, and between requests it does not answer, grow to
 /// this.
 const LONGEST_WAIT: Duration = Duration::from_secs(30);
-/// A PC with Windows cannot be the source yet: its capture does not come back by itself in every case.
-const SUPPORTED: bool = cfg!(target_os = "linux");
 
 /// A PC is not controlled yet.
 fn controllable(node: &Node) -> bool {
@@ -169,10 +167,7 @@ pub fn start(tunnel: Tunnel, link: ServerLink) -> Share {
         active: None,
         error: String::new(),
     };
-    // Without it the screen shows nothing of sharing, and nothing connects or captures
-    if SUPPORTED {
-        tauri::async_runtime::spawn(manager.run(queued));
-    }
+    tauri::async_runtime::spawn(manager.run(queued));
     Share {
         commands,
         status,
@@ -180,10 +175,9 @@ pub fn start(tunnel: Tunnel, link: ServerLink) -> Share {
     }
 }
 
-/// None where this PC cannot be the source.
 #[tauri::command]
-pub fn share_status(share: State<'_, Share>) -> Option<Status> {
-    SUPPORTED.then(|| share.status.lock().map(|s| s.clone()).unwrap_or_default())
+pub fn share_status(share: State<'_, Share>) -> Status {
+    share.status.lock().map(|s| s.clone()).unwrap_or_default()
 }
 
 /// The user's devices which can be put at an edge.

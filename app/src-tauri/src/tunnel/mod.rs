@@ -170,13 +170,24 @@ struct Inner {
     api: Mutex<Option<CoreApi>>,
 }
 
-/// The running core: where to ask it, and where its node's state is.
+/// The running core: where to ask it, and where this node's user is read.
 #[derive(Clone)]
 pub(crate) struct CoreApi {
     core: PathBuf,
     port: u16,
     secret: String,
-    pub state_dir: PathBuf,
+    pub user: UserSource,
+}
+
+/// The core's API does not say who this node's user is.
+#[derive(Clone)]
+pub(crate) enum UserSource {
+    /// The folder of the core's state.
+    State(PathBuf),
+    /// Windows' elevated core, whose state only administrators read: the `logins.json` its DNS task writes
+    /// (elevated.rs).
+    #[cfg_attr(not(windows), allow(dead_code))]
+    Logins(PathBuf),
 }
 
 impl CoreApi {
@@ -1343,7 +1354,7 @@ async fn session(tunnel: &Tunnel, core: &Path, o: &Options, plan: &Plan, tun: &T
             core: core.to_owned(),
             port: api_port,
             secret: secret.clone(),
-            state_dir: paths.state.clone(),
+            user: UserSource::State(paths.state.clone()),
         });
     }
     let _api = ApiOpen(tunnel);
@@ -1393,6 +1404,15 @@ async fn session_elevated(
             installed.proxy_port
         ),
     );
+    if let Ok(mut api) = tunnel.inner.api.lock() {
+        *api = Some(CoreApi {
+            core: core.to_owned(),
+            port: installed.api_port,
+            secret: installed.secret.clone(),
+            user: UserSource::Logins(layout.logins.clone()),
+        });
+    }
+    let _api = ApiOpen(tunnel);
     let started = Instant::now();
     let mut wait = POLL_STARTING;
     loop {

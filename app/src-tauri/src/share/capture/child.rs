@@ -3,8 +3,8 @@
 //!
 //! stdin: `sides <side,...>` (the edges to watch, none: empty), `release` (the input comes back), `alive` (the
 //! app is at work: while the input is taken, silence gives it back). It ends when stdin does. stdout: `ready`,
-//! `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and between those two the lines for
-//! the target (`layout`, `key`, `btn`, `move`, `wheel`).
+//! `alive`, `error <why>`, `note <for the app's log>`, `enter <side> [<ratio along the edge>]`, `leave`, and
+//! between those two the lines for the target (`layout`, `key`, `btn`, `move`, `wheel`).
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -70,8 +70,15 @@ pub fn run() -> i32 {
 /// The input comes back to this PC.
 async fn give_back(capture: &mut InputCapture) -> Result<(), String> {
     capture.release().await.map_err(|e| e.to_string())?;
-    platform::keyboard_back();
+    note(platform::keyboard_back());
     Ok(())
+}
+
+/// What did not work, for the app's log: nobody reads this process's stderr.
+fn note(done: Result<(), String>) {
+    if let Err(why) = done {
+        out(&format!("note {why}"));
+    }
 }
 
 fn watch(beat: Arc<AtomicU64>, start: Instant) {
@@ -155,6 +162,31 @@ fn pointer_line(event: PointerEvent) -> Option<String> {
     }
 }
 
+/// Looks whether the pointer is on the edges which are wanted and not yet watched: they are watched when `clear`
+/// says that it is not ([`platform::when_clear`]). One look at a time: the surfaces of a second one would cover
+/// the first's where they cross.
+fn look(
+    wanted: &[bool; 4],
+    watched: &[bool; 4],
+    looking: &mut Vec<usize>,
+    clear: &mpsc::UnboundedSender<Result<(), String>>,
+) {
+    if !looking.is_empty() {
+        return;
+    }
+    *looking = (0..SIDES.len())
+        .filter(|&id| wanted[id] && !watched[id])
+        .collect();
+    if looking.is_empty() {
+        return;
+    }
+    let sides = looking.iter().map(|&id| SIDES[id].0).collect();
+    let clear = clear.clone();
+    platform::when_clear(sides, move |seen| {
+        let _ = clear.send(seen);
+    });
+}
+
 async fn capture() -> Result<(), String> {
     let mut capture = InputCapture::new(None, Arc::new(Mutex::new(None)))
         .await
@@ -171,8 +203,12 @@ async fn capture() -> Result<(), String> {
     let beat = Arc::new(AtomicU64::new(0));
     watch(beat.clone(), start);
     let mut tick = tokio::time::interval(BEAT);
-    // Which of SIDES are watched: the capture's handle is the index
+    // Which of SIDES the app wants, and which are watched: the capture's handle is the index
+    let mut wanted = [false; 4];
     let mut watched = [false; 4];
+    // The ones which wait for the pointer to be off them
+    let mut looking = Vec::new();
+    let (clear, mut cleared) = mpsc::unbounded_channel::<Result<(), String>>();
     let mut keys = Keys::default();
     let mut jis = false;
     // The input is over there
@@ -186,8 +222,9 @@ async fn capture() -> Result<(), String> {
             _ = tick.tick() => {
                 beat.store(start.elapsed().as_millis() as u64, Ordering::SeqCst);
                 out("alive");
-                // A stuck app would take nothing of what is typed, and the input would stay away
-                if over && heard.elapsed() > ORPHANED_AFTER {
+                // The input went where the capture sees nothing, or the app is stuck and would take nothing of what
+                // is typed: either way it would stay away
+                if over && (platform::elsewhere() || heard.elapsed() > ORPHANED_AFTER) {
                     give_back(&mut capture).await?;
                     keys.clear();
                     over = false;
@@ -199,19 +236,14 @@ async fn capture() -> Result<(), String> {
                 let (word, rest) = command.split_once(' ').unwrap_or((command.as_str(), ""));
                 match word {
                     "sides" => {
-                        for (id, (name, position)) in SIDES.into_iter().enumerate() {
-                            let wanted = rest.split(',').any(|side| side == name);
-                            if wanted == watched[id] {
-                                continue;
+                        for (id, (name, _)) in SIDES.into_iter().enumerate() {
+                            wanted[id] = rest.split(',').any(|side| side == name);
+                            if watched[id] && !wanted[id] {
+                                capture.destroy(id as u64).await.map_err(|e| e.to_string())?;
+                                watched[id] = false;
                             }
-                            let done = if wanted {
-                                capture.create(id as u64, position).await
-                            } else {
-                                capture.destroy(id as u64).await
-                            };
-                            done.map_err(|e| e.to_string())?;
-                            watched[id] = wanted;
                         }
+                        look(&wanted, &watched, &mut looking, &clear);
                     }
                     "release" => {
                         if over {
@@ -224,6 +256,18 @@ async fn capture() -> Result<(), String> {
                     _ => {}
                 }
             }
+            Some(seen) = cleared.recv() => {
+                // Watched all the same where the pointer could not be looked for
+                note(seen);
+                for id in std::mem::take(&mut looking) {
+                    if wanted[id] && !watched[id] {
+                        capture.create(id as u64, SIDES[id].1).await.map_err(|e| e.to_string())?;
+                        watched[id] = true;
+                    }
+                }
+                // What was wanted since then
+                look(&wanted, &watched, &mut looking, &clear);
+            }
             event = capture.next() => {
                 let Some(event) = event else { break };
                 let (id, event) = event.map_err(|e| e.to_string())?;
@@ -232,7 +276,7 @@ async fn capture() -> Result<(), String> {
                         keys.clear();
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
                         // A drag to the edge does not cross: the target never got the button down
-                        if platform::button_held() {
+                        if platform::button_held() || platform::elsewhere() {
                             give_back(&mut capture).await?;
                             continue;
                         }
@@ -247,7 +291,7 @@ async fn capture() -> Result<(), String> {
                         out(if jis { "layout jis" } else { "layout us" });
                     }
                     CaptureEvent::End => {
-                        platform::keyboard_back();
+                        note(platform::keyboard_back());
                         keys.clear();
                         over = false;
                         out("leave");

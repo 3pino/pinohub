@@ -36,7 +36,7 @@
   /** How often the state is read while the screen is visible. */
   const READ_MS = 2000;
 
-  /** Null until read, and where this device cannot be the source. */
+  /** Null until read. */
   let edges = $state<ShareEdges | null>(null);
   let devices = $state<ShareDevice[]>([]);
   let sources = $state<ShareSources | null>(null);

@@ -15,7 +15,7 @@
   "dependencies": {
     "@3pino/app-kit-web": "github:3pino/app-kit-web#v0.30.5",
     "@3pino/design-system": "github:3pino/design-system#v0.12.3",
-    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.8.10",
+    "@3pino/ui-kit-web": "github:3pino/ui-kit-web#v0.8.11",
     "@3pino/viewer-kit-web": "github:3pino/viewer-kit-web#v0.2.17",
     "@lucide/svelte": "^1.53.0",
     "@tauri-apps/api": "^2.12.2",
