@@ -33,6 +33,8 @@
   };
   /** How often the state is read while the screen is visible. */
   const READ_MS = 2000;
+  /** The devices to pick from are read less often: a core is asked once per node of the tailnet. */
+  const DEVICES_MS = 10000;
 
   let edges = $state<ShareEdges | null>(null);
   let devices = $state<ShareDevice[]>([]);
@@ -95,9 +97,12 @@
     };
     appear();
     const timer = setInterval(() => void read(), READ_MS);
+    // A device which joins while the screen is open is listed too
+    const lister = setInterval(() => void readDevices(), DEVICES_MS);
     document.addEventListener('visibilitychange', appear);
     return () => {
       clearInterval(timer);
+      clearInterval(lister);
       document.removeEventListener('visibilitychange', appear);
     };
   });
