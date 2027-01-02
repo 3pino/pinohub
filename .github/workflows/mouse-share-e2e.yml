@@ -1,0 +1,57 @@
+# Temporary: binaries for trying the branch on an emulator and in a KWin without a screen. Not to be merged.
+name: Mouse share end to end
+
+on:
+  push:
+    branches: [3pino/mouse-share-e2e]
+
+jobs:
+  apk:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh
+      - uses: 3pino/works/.github/actions/tauri-build@v0.29.9
+        with:
+          job: android-debug
+          app: pinohub
+          project-path: app
+          sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
+      - run: mkdir -p "$RUNNER_TEMP/out" && find app/src-tauri/gen/android/app/build/outputs/apk -name '*-debug.apk' -exec cp {} "$RUNNER_TEMP/out/" \;
+      - uses: actions/upload-artifact@v7
+        with:
+          name: apk
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 3
+
+  desktop:
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the core
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh --desktop
+      - uses: 3pino/works/.github/actions/tauri-build@v0.29.9
+        with:
+          job: desktop-check
+          app: pinohub
+          project-path: app
+          rust-workspaces: |
+            crates/cli -> target
+            app/src-tauri -> target
+          linux-packages: libayatana-appindicator3-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev
+      - run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/src-tauri/target/release/pinohub-app app/src-tauri/target/release/pinohub-core* "$RUNNER_TEMP/out/"
+          ls -l "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 3
