@@ -8,6 +8,8 @@ import java.io.File
 /**
  * Which certificates may control this device, and from which nodes. Kept in [file], which is left out of backups.
  * A refusal is of one addition ([Approval.add]): the user of the source can add this device again and be asked.
+ * A source whose approval was taken back is still let to the port until it heard that ([told]): it connects again
+ * by itself, and is told `unapproved` there.
  */
 class ShareApprovals(private val file: File) {
     companion object {
@@ -20,17 +22,25 @@ class ShareApprovals(private val file: File) {
     private val approved = LinkedHashMap<String, Approval>()
     private val refused = LinkedHashSet<Pair<String, String>>()
 
+    /** The nodes of the revoked certificates which were not told. */
+    private val untold = LinkedHashMap<String, Set<String>>()
+
+    private fun JSONArray.strings() = (0 until length()).map(::getString).toSet()
+
     init {
         runCatching {
             val saved = JSONObject(file.readText())
             saved.optJSONArray("approved")?.objects()?.forEach {
-                val nodes = it.getJSONArray("nodes").let { list -> (0 until list.length()).map(list::getString) }
                 val approval = Approval(
-                    it.getString("cert"), it.getString("add"), nodes.toSet(), it.getString("name"), it.getString("device"),
+                    it.getString("cert"), it.getString("add"), it.getJSONArray("nodes").strings(),
+                    it.getString("name"), it.getString("device"),
                 )
                 approved[approval.cert] = approval
             }
             saved.optJSONArray("refused")?.objects()?.forEach { refused.add(it.getString("cert") to it.getString("add")) }
+            saved.optJSONArray("untold")?.objects()?.forEach {
+                untold[it.getString("cert")] = it.getJSONArray("nodes").strings()
+            }
         }
     }
 
@@ -44,7 +54,7 @@ class ShareApprovals(private val file: File) {
 
     /** The nodes which the core lets to the port. */
     @Synchronized
-    fun nodes(): Set<String> = approved.values.flatMap { it.nodes }.toSet()
+    fun nodes(): Set<String> = (approved.values.flatMap { it.nodes } + untold.values.flatten()).toSet()
 
     @Synchronized
     fun isRefused(cert: String, add: String) = (cert to add) in refused
@@ -54,6 +64,7 @@ class ShareApprovals(private val file: File) {
         val before = approved[cert]
         approved[cert] = Approval(cert, add, before?.nodes.orEmpty() + node, before?.name ?: name, device)
         refused.removeAll { it.first == cert }
+        untold.remove(cert)
         save()
     }
 
@@ -68,8 +79,15 @@ class ShareApprovals(private val file: File) {
     fun revoke(cert: String): Approval? {
         val gone = approved.remove(cert) ?: return null
         refused.add(gone.cert to gone.add)
+        untold[gone.cert] = gone.nodes
         save()
         return gone
+    }
+
+    /** The revoked [cert] heard that its approval was taken back. */
+    @Synchronized
+    fun told(cert: String) {
+        if (untold.remove(cert) != null) save()
     }
 
     /** The source [node] no longer controls this device: nothing of it is kept, so a new addition asks again. */
@@ -80,8 +98,10 @@ class ShareApprovals(private val file: File) {
             approved.remove(cert)
             refused.removeAll { it.first == cert }
         }
-        if (gone.isNotEmpty()) save()
-        return gone.isNotEmpty()
+        // It says so itself: nothing is left to tell it
+        val heard = untold.values.removeAll { node in it }
+        if (gone.isNotEmpty() || heard) save()
+        return gone.isNotEmpty() || heard
     }
 
     private fun save() {
@@ -101,6 +121,14 @@ class ShareApprovals(private val file: File) {
                 "refused",
                 JSONArray().also { list ->
                     refused.forEach { list.put(JSONObject().put("cert", it.first).put("add", it.second)) }
+                },
+            )
+            .put(
+                "untold",
+                JSONArray().also { list ->
+                    untold.forEach { (cert, nodes) ->
+                        list.put(JSONObject().put("cert", cert).put("nodes", JSONArray(nodes.toList())))
+                    }
                 },
             )
         file.parentFile?.mkdirs()

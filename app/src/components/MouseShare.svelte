@@ -1,10 +1,12 @@
 <script lang="ts">
   import { onMount } from 'svelte';
+  import CircleAlert from '@lucide/svelte/icons/circle-alert';
   import X from '@lucide/svelte/icons/x';
   import Button from '@3pino/ui-kit-web/Button.svelte';
   import Section from '@3pino/ui-kit-web/Section.svelte';
   import Select from '@3pino/ui-kit-web/Select.svelte';
   import SettingRow from '@3pino/ui-kit-web/SettingRow.svelte';
+  import { SHIZUKU_TEXT } from '../lib/apps';
   import { errorText } from '../lib/errors';
   import {
     isAndroid,
@@ -24,8 +26,8 @@
     { side: 'bottom', name: '下' },
   ];
   const STATES: Record<ShareState, string> = {
-    waiting: '相手の承認待ち',
-    refused: '未承認',
+    waiting: '相手で「許可」が必要',
+    refused: '許可されていません',
     offline: 'オフライン',
     connected: '接続済み',
     shizuku: '相手の Shizuku が停止中',
@@ -33,12 +35,12 @@
   };
   /** How often the state is read while the screen is visible. */
   const READ_MS = 2000;
-  /** The devices to pick from are read less often: a core is asked once per node of the tailnet. */
-  const DEVICES_MS = 10000;
 
+  /** Null until read, and where this device cannot be the source. */
   let edges = $state<ShareEdges | null>(null);
   let devices = $state<ShareDevice[]>([]);
   let sources = $state<ShareSources | null>(null);
+  let listing = false;
 
   async function read() {
     if (document.visibilityState !== 'visible') return;
@@ -51,12 +53,16 @@
     }
   }
 
+  /** When the screen or a picker is shown, not by time: a core is asked once per node of the tailnet. */
   async function readDevices() {
-    if (isAndroid || document.visibilityState !== 'visible') return;
+    if (listing || !edges || document.visibilityState !== 'visible') return;
+    listing = true;
     try {
       devices = await native.shareCandidates();
     } catch {
       return;
+    } finally {
+      listing = false;
     }
   }
 
@@ -91,27 +97,26 @@
   }
 
   onMount(() => {
-    const appear = () => {
-      void read();
-      void readDevices();
-    };
+    const appear = () => void read().then(readDevices);
     appear();
     const timer = setInterval(() => void read(), READ_MS);
-    // A device which joins while the screen is open is listed too
-    const lister = setInterval(() => void readDevices(), DEVICES_MS);
     document.addEventListener('visibilitychange', appear);
+    window.addEventListener('focus', appear);
     return () => {
       clearInterval(timer);
-      clearInterval(lister);
       document.removeEventListener('visibilitychange', appear);
+      window.removeEventListener('focus', appear);
     };
   });
 </script>
 
-{#if !isAndroid}
+{#if edges}
   <Section title="マウスとキーボードの共有">
+    {#if edges.error}
+      <SettingRow name={edges.error} icon={CircleAlert} class="check-warn" />
+    {/if}
     {#each SIDES as { side, name } (side)}
-      {@const target = edges?.targets.find((t) => t.side === side)}
+      {@const target = edges.targets.find((t) => t.side === side)}
       <SettingRow {name} description={target ? STATES[target.state] : ''}>
         {#snippet control()}
           {#if target?.state === 'refused'}
@@ -123,11 +128,12 @@
             options={options(side)}
             value={target?.node ?? ''}
             onchange={(node) => choose(side, node)}
+            onfocus={() => void readDevices()}
           />
         {/snippet}
       </SettingRow>
     {/each}
-    <SettingRow name="手元に戻るキー" description={edges?.error ?? ''}>
+    <SettingRow name="手元に戻るキー">
       {#snippet control()}
         <span>Meta + Shift + Esc</span>
       {/snippet}
@@ -144,10 +150,12 @@
       </SettingRow>
     {/each}
     {#if sources.approved.length > 0 && sources.shizuku !== 'ready'}
-      {@const denied = sources.shizuku === 'no_permission' || sources.shizuku === 'denied'}
-      <SettingRow name={denied ? 'Shizuku の許可がありません' : 'Shizuku が停止中'}>
+      {@const shizuku = sources.shizuku}
+      <SettingRow name={shizuku === 'no_permission' ? 'Shizuku の許可がありません' : SHIZUKU_TEXT[shizuku]}>
         {#snippet control()}
-          <Button onclick={() => act(() => native.runAction('shizuku_open'))}>開く</Button>
+          {#if shizuku !== 'not_installed'}
+            <Button onclick={() => act(() => native.runAction('shizuku_open'))}>開く</Button>
+          {/if}
         {/snippet}
       </SettingRow>
     {/if}

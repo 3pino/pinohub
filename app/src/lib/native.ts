@@ -439,7 +439,7 @@ export const native = {
   /** Newest first; `before`: older than this clip. `login`: our own on the server. */
   clipsList: (before?: string) => call<{ clips: Clip[]; login: string }>('clips_list', { before: before ?? null }),
   clipsUsers: async () => (await call<{ users: ClipUser[] }>('clips_users')).users,
-  shareEdges: () => invoke<ShareEdges>('share_status'),
+  shareEdges: () => invoke<ShareEdges | null>('share_status'),
   shareCandidates: () => invoke<ShareDevice[]>('share_candidates'),
   shareAdd: (node: string, side: ShareSide) => invoke<void>('share_add', { node, side }),
   shareRemove: (node: string) => invoke<void>('share_remove', { node }),

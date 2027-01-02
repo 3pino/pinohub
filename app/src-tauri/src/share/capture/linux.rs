@@ -38,6 +38,11 @@ pub fn button_held() -> bool {
     false
 }
 
+/// Wayland tells them when the capture gets the keyboard (`Modifiers`).
+pub fn modifiers_down() -> Vec<u32> {
+    Vec::new()
+}
+
 /// Wayland does not say where the pointer left.
 pub fn ratio(_side: &str) -> Option<f64> {
     None

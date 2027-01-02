@@ -16,17 +16,19 @@ import java.util.concurrent.Executors
 
 /**
  * What one source does to this device (development/share.md). It takes the source's lines ([line]) and answers
- * through [reply]. The virtual devices are made when the input first comes here and stay until [close]: making a
- * keyboard makes Android make the activity in front again. The strip which watches for the way back is there only
- * while the input is here.
+ * through [reply]. The virtual devices are made when the input first comes here and stay until [rest] or [close]:
+ * making a keyboard makes Android make the activity in front again. The strip which watches for the way back is
+ * there only while the input is here.
  *
- * [name] is the source's, as the tailnet calls it. [revoke] is the notification's button, null for none.
- * [reply] must not block. There is one of these at a time: the service at the edge is shared.
+ * [name] is the source's, as the tailnet calls it. [revoke] is the notification's button, null for none. [lost] is
+ * called when the devices went by themselves: this device's state is to be said again. [reply] and [lost] must not
+ * block. Each source has one of these, and only one of them at a time has the input ([ShareLinks]).
  */
 class ShareSession(
     context: Context,
     private val name: String,
     private val reply: (String) -> Unit,
+    private val lost: () -> Unit,
     private val revoke: PendingIntent?,
 ) {
     private val ctx = context.applicationContext
@@ -85,7 +87,7 @@ class ShareSession(
         notify(true)
     }
 
-    private fun newDevices() = VirtualDevices(ctx, onLine = ::said, onClosed = ::lost)
+    private fun newDevices() = VirtualDevices(ctx, onLine = ::said, onClosed = ::ended)
 
     @Synchronized
     private fun said(from: VirtualDevices, line: String) {
@@ -98,16 +100,21 @@ class ShareSession(
         }
     }
 
-    /** The process of the devices ended by itself (Shizuku stopped): the input goes back. */
+    /** The process of the devices ended by itself (Shizuku stopped, /dev/uhid refused): the input goes back. */
     @Synchronized
-    private fun lost(from: VirtualDevices) {
+    private fun ended(from: VirtualDevices) {
         if (from !== devices || closed) return
         devices = null
-        if (side != null) {
-            leave()
-            reply("back")
-        }
-        reply("state shizuku")
+        takeBack()
+        lost()
+    }
+
+    /** Removes the virtual devices until the input comes here again. */
+    @Synchronized
+    fun rest() {
+        takeBack()
+        devices?.close()
+        devices = null
     }
 
     /** The strip is drawn over other apps; Shizuku, which is running here, can allow that. */

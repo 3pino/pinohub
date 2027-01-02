@@ -17,13 +17,13 @@ import javax.net.ssl.SSLSocket
 
 /**
  * Listens on 127.0.0.1 for the approved sources: the core hands it the tailnet's connections to the port, from the
- * approved nodes only ([ShareRules]). TLS both ways; the lines are those of the PC's `share/wire.rs`. One source at
- * a time: a new connection replaces the old one.
+ * approved nodes only ([ShareRules]). TLS both ways; the lines are those of the PC's `share/wire.rs`. Each source
+ * keeps its connection, and one of them at a time has the input ([ShareLinks]).
  */
 class ShareServer(context: Context, private val approvals: ShareApprovals) {
     private val ctx = context.applicationContext
     private var server: SSLServerSocket? = null
-    private var current: Connection? = null
+    private val links = ShareLinks<Connection>()
 
     @Synchronized
     fun start() {
@@ -41,19 +41,11 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
     fun stop() {
         runCatching { server?.close() }
         server = null
-        current?.close()
-        current = null
+        links.closeAll()
     }
 
-    /** Ends the connection of a certificate which is no longer approved. */
-    @Synchronized
-    fun closeUnapproved() {
-        val connection = current ?: return
-        if (connection.cert?.let(approvals::of) == null) {
-            connection.close()
-            current = null
-        }
-    }
+    /** Ends the connections of the certificates which are no longer approved. */
+    fun closeUnapproved() = links.closeUnless { approvals.of(it) != null }
 
     private fun accept(socket: SSLServerSocket) {
         while (true) {
@@ -62,15 +54,7 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
         }
     }
 
-    @Synchronized
-    private fun take(connection: Connection) {
-        current?.close()
-        current = connection
-    }
-
-    private inner class Connection(private val socket: SSLSocket) {
-        @Volatile var cert: String? = null
-            private set
+    private inner class Connection(private val socket: SSLSocket) : ShareLink {
         private val writer = Executors.newSingleThreadScheduledExecutor { Thread(it, "pinohub-share-write") }
         @Volatile private var session: ShareSession? = null
         @Volatile private var heard = SystemClock.elapsedRealtime()
@@ -78,20 +62,23 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
 
         fun run() {
             var screen: BroadcastReceiver? = null
+            var cert: String? = null
             try {
                 socket.soTimeout = HANDSHAKE_MS
                 socket.tcpNoDelay = true
                 socket.startHandshake()
                 socket.soTimeout = 0
                 val theirs = Base64.getEncoder().encodeToString(socket.session.peerCertificates[0].encoded)
-                cert = theirs
                 val approval = approvals.of(theirs)
                 if (approval == null) {
                     socket.outputStream.write("unapproved\n".toByteArray())
+                    socket.outputStream.flush()
+                    approvals.told(theirs)
                     return
                 }
-                take(this)
-                session = ShareSession(ctx, approval.name, ::write, ShareReceiver.revoke(ctx, theirs))
+                cert = theirs
+                links.add(theirs, this)
+                session = ShareSession(ctx, approval.name, ::write, ::resend, ShareReceiver.revoke(ctx, theirs))
                 screen = object : BroadcastReceiver() {
                     override fun onReceive(context: Context, intent: Intent) = sendState()
                 }.also {
@@ -107,6 +94,7 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
                 AppLog.i(TAG, "a connection ended: ${t.javaClass.simpleName}", change = true)
             } finally {
                 screen?.let { runCatching { ctx.unregisterReceiver(it) } }
+                cert?.let { links.remove(it, this) }
                 session?.close()
                 session = null
                 runCatching { socket.close() }
@@ -124,7 +112,9 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
                         write("pong")
                         sendState()
                     }
-                    line.startsWith("enter ") && state() != "ok" -> {
+                    line.startsWith("enter ") -> if (state() == "ok") {
+                        links.enter(this) { session?.line(line) }
+                    } else {
                         sendState()
                         write("back")
                     }
@@ -146,16 +136,28 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
         }
 
         private fun sendState() {
+            runCatching { writer.execute(::tellState) }
+        }
+
+        /** Says the state even when it was said before: the source may have heard another one since. */
+        private fun resend() {
             runCatching {
                 writer.execute {
-                    val now = state()
-                    if (now != told) {
-                        told = now
-                        send("state $now")
-                        if (now != "ok") session?.takeBack()
-                    }
+                    told = ""
+                    tellState()
                 }
             }
+        }
+
+        /** On [writer]'s thread. */
+        private fun tellState() {
+            val now = state()
+            if (now == told) return
+            told = now
+            send("state $now")
+            if (now != "ok") session?.takeBack()
+            // With the screen off nobody types here, and the keyboard on the screen is to be whole again
+            if (now == "screen") session?.rest()
         }
 
         /** Does not block, and may be called from the main thread. */
@@ -170,8 +172,12 @@ class ShareServer(context: Context, private val approvals: ShareApprovals) {
             }
         }
 
-        fun close() {
+        override fun close() {
             runCatching { socket.close() }
+        }
+
+        override fun takeBack() {
+            session?.takeBack()
         }
     }
 

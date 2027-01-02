@@ -4,7 +4,8 @@
 
 use std::io::{BufRead, BufReader, Write};
 use std::process::{Child, ChildStdin, Command, Stdio};
-use std::sync::mpsc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{mpsc, Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
@@ -75,7 +76,9 @@ impl Input {
 
 struct Capture {
     child: Child,
-    stdin: ChildStdin,
+    stdin: Arc<Mutex<Option<ChildStdin>>>,
+    /// The app says `alive` while this is set.
+    beating: Arc<AtomicBool>,
     lines: mpsc::Receiver<String>,
 }
 
@@ -98,16 +101,30 @@ impl Capture {
                 }
             }
         });
+        let stdin = Arc::new(Mutex::new(Some(stdin)));
+        let beating = Arc::new(AtomicBool::new(true));
+        let (to, beat) = (stdin.clone(), beating.clone());
+        std::thread::spawn(move || loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let mut to = to.lock().unwrap();
+            let Some(stdin) = to.as_mut() else { break };
+            if beat.load(Ordering::SeqCst) && writeln!(stdin, "alive").is_err() {
+                break;
+            }
+        });
         Capture {
             child,
             stdin,
+            beating,
             lines,
         }
     }
 
     fn command(&mut self, command: &str) {
         println!("> {command}");
-        writeln!(self.stdin, "{command}").unwrap();
+        let mut stdin = self.stdin.lock().unwrap();
+        writeln!(stdin.as_mut().unwrap(), "{command}").unwrap();
+        drop(stdin);
         std::thread::sleep(Duration::from_millis(500));
     }
 
@@ -197,13 +214,36 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
     input.key(A, 0);
     capture.nothing();
 
+    // Meta and Shift which were held before the edge count too
+    input.key(META, 1);
+    input.key(SHIFT, 1);
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout us");
+    input.key(ESC, 1);
+    capture.expect("leave");
+    input.key(ESC, 0);
+    input.key(SHIFT, 0);
+    input.key(META, 0);
+    capture.nothing();
+
+    // The input stays over there while the app says it is at work, and comes back when it stops
+    input.cross();
+    capture.expect("enter right");
+    capture.expect("layout us");
+    std::thread::sleep(Duration::from_secs(4));
+    capture.nothing();
+    capture.beating.store(false, Ordering::SeqCst);
+    capture.expect("leave");
+    capture.beating.store(true, Ordering::SeqCst);
+
     // An edge which leads nowhere does nothing
     capture.command("sides ");
     input.cross();
     capture.nothing();
 
     // Without its stdin it ends
-    drop(capture.stdin);
+    capture.stdin.lock().unwrap().take();
     let end = Instant::now() + Duration::from_secs(5);
     while capture.child.try_wait().unwrap().is_none() {
         assert!(Instant::now() < end, "the capture did not end");
