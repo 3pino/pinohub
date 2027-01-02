@@ -28,6 +28,11 @@ fn layout() -> zbus::Result<String> {
         .unwrap_or_default())
 }
 
+/// KWin ends the capture itself when the input goes elsewhere, as on a locked screen.
+pub fn elsewhere() -> bool {
+    false
+}
+
 /// Every key has its release here.
 pub fn releases(_key: u32, _jis: bool) -> bool {
     true

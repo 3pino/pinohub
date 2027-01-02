@@ -1,6 +1,19 @@
 //! What the capture asks Windows.
 
-use windows_sys::Win32::Foundation::POINT;
+use std::sync::OnceLock;
+use windows_sys::Win32::Foundation::{
+    CloseHandle, GetLastError, ERROR_ACCESS_DENIED, HANDLE, POINT,
+};
+use windows_sys::Win32::Security::{
+    GetSidSubAuthority, GetSidSubAuthorityCount, GetTokenInformation, TokenIntegrityLevel,
+    TOKEN_MANDATORY_LABEL, TOKEN_QUERY,
+};
+use windows_sys::Win32::System::StationsAndDesktops::{
+    CloseDesktop, GetUserObjectInformationW, OpenInputDesktop, DESKTOP_READOBJECTS, UOI_NAME,
+};
+use windows_sys::Win32::System::Threading::{
+    GetCurrentProcess, OpenProcess, OpenProcessToken, PROCESS_QUERY_LIMITED_INFORMATION,
+};
 use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     GetAsyncKeyState, GetKeyboardLayout, MapVirtualKeyExW, ToUnicodeEx, MAPVK_VSC_TO_VK_EX,
     VK_LBUTTON, VK_MBUTTON, VK_RBUTTON,
@@ -35,6 +48,91 @@ pub fn jis() -> bool {
         );
         length == 1 && text[0] == u16::from(b'@')
     }
+}
+
+/// The input now goes past the capture: UAC or the lock screen is up, or a window of a higher privilege is in
+/// front. Windows gives a program's hooks nothing of those, so the capture would stay "over there" for good.
+pub fn elsewhere() -> bool {
+    secure_desktop() || higher_window()
+}
+
+fn secure_desktop() -> bool {
+    // SAFETY: the desktop is closed again; the buffer outlives the call, and its size is the one given
+    unsafe {
+        // The user's programs cannot open the desktop of UAC and of the lock screen
+        let desktop = OpenInputDesktop(0, 0, DESKTOP_READOBJECTS);
+        if desktop.is_null() {
+            return true;
+        }
+        let mut name = [0u16; 64];
+        let told = GetUserObjectInformationW(
+            desktop,
+            UOI_NAME,
+            name.as_mut_ptr().cast(),
+            std::mem::size_of_val(&name) as u32,
+            std::ptr::null_mut(),
+        );
+        CloseDesktop(desktop);
+        let usual: Vec<u16> = "Default\0".encode_utf16().collect();
+        told != 0 && !name.starts_with(&usual)
+    }
+}
+
+fn higher_window() -> bool {
+    static MINE: OnceLock<Option<u32>> = OnceLock::new();
+    // SAFETY: plain queries; the process handle is closed again
+    unsafe {
+        let Some(mine) = *MINE.get_or_init(|| integrity(GetCurrentProcess()).ok().flatten()) else {
+            return false;
+        };
+        let mut id = 0;
+        GetWindowThreadProcessId(GetForegroundWindow(), &mut id);
+        if id == 0 {
+            return false;
+        }
+        let process = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, id);
+        if process.is_null() {
+            return GetLastError() == ERROR_ACCESS_DENIED;
+        }
+        let theirs = integrity(process);
+        CloseHandle(process);
+        match theirs {
+            Ok(theirs) => theirs.is_some_and(|theirs| theirs > mine),
+            // The token of a process of a higher privilege is refused
+            Err(error) => error == ERROR_ACCESS_DENIED,
+        }
+    }
+}
+
+/// The integrity level of `process`, or the error which kept its token from being opened.
+///
+/// # Safety
+///
+/// `process` is a process handle with query rights.
+unsafe fn integrity(process: HANDLE) -> Result<Option<u32>, u32> {
+    let mut token: HANDLE = std::ptr::null_mut();
+    if OpenProcessToken(process, TOKEN_QUERY, &mut token) == 0 {
+        return Err(GetLastError());
+    }
+    // u64s: the label in it is a structure with a pointer
+    let mut label = [0u64; 16];
+    let mut length = 0;
+    let told = GetTokenInformation(
+        token,
+        TokenIntegrityLevel,
+        label.as_mut_ptr().cast(),
+        std::mem::size_of_val(&label) as u32,
+        &mut length,
+    );
+    CloseHandle(token);
+    if told == 0 {
+        return Ok(None);
+    }
+    let sid = (*label.as_ptr().cast::<TOKEN_MANDATORY_LABEL>()).Label.Sid;
+    let count = *GetSidSubAuthorityCount(sid);
+    Ok(count
+        .checked_sub(1)
+        .map(|last| *GetSidSubAuthority(sid, u32::from(last))))
 }
 
 /// 半角/全角, カタカナひらがな and 英数 never come up on the Japanese layout: their press is all there is.

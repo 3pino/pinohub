@@ -148,6 +148,8 @@ async fn capture() -> Result<(), String> {
     let mut watched = [false; 4];
     let mut keys = Keys::default();
     let mut jis = false;
+    // The input is over there
+    let mut over = false;
     out("ready");
 
     loop {
@@ -155,6 +157,12 @@ async fn capture() -> Result<(), String> {
             _ = tick.tick() => {
                 beat.store(start.elapsed().as_millis() as u64, Ordering::SeqCst);
                 out("alive");
+                if over && platform::elsewhere() {
+                    capture.release().await.map_err(|e| e.to_string())?;
+                    keys.clear();
+                    over = false;
+                    out("leave");
+                }
             }
             command = commands.recv() => {
                 let Some(command) = command else { break };
@@ -178,6 +186,7 @@ async fn capture() -> Result<(), String> {
                     "release" => {
                         capture.release().await.map_err(|e| e.to_string())?;
                         keys.clear();
+                        over = false;
                     }
                     _ => {}
                 }
@@ -190,10 +199,11 @@ async fn capture() -> Result<(), String> {
                         keys.clear();
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
                         // A drag to the edge does not cross: the target never got the button down
-                        if platform::button_held() {
+                        if platform::button_held() || platform::elsewhere() {
                             capture.release().await.map_err(|e| e.to_string())?;
                             continue;
                         }
+                        over = true;
                         jis = platform::jis();
                         match platform::ratio(side) {
                             Some(ratio) => out(&format!("enter {side} {ratio:.3}")),
@@ -203,12 +213,14 @@ async fn capture() -> Result<(), String> {
                     }
                     CaptureEvent::End => {
                         keys.clear();
+                        over = false;
                         out("leave");
                     }
                     CaptureEvent::Input(Event::Keyboard(KeyboardEvent::Key { key, state, .. })) => {
                         if state != 0 && keys.chord(key) {
                             capture.release().await.map_err(|e| e.to_string())?;
                             keys.clear();
+                            over = false;
                             out("leave");
                             continue;
                         }
