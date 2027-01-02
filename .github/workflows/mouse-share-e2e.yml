@@ -62,6 +62,37 @@ jobs:
           if-no-files-found: error
           retention-days: 3
 
+  # For the capture on Windows in a virtual machine
+  desktop-windows:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Fetch the core
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: scripts/fetch-core.sh --desktop
+      - uses: 3pino/works/.github/actions/tauri-build@v0.29.9
+        with:
+          job: desktop-check
+          app: pinohub
+          project-path: app
+          rust-workspaces: |
+            crates/cli -> target
+            app/src-tauri -> target
+      - shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/out"
+          cp app/src-tauri/target/release/pinohub-app.exe app/src-tauri/target/release/pinohub-core.exe \
+            app/src-tauri/target/release/3pino-works.exe "$RUNNER_TEMP/out/"
+          ls -l app/src-tauri/target/release "$RUNNER_TEMP/out"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: desktop-windows
+          path: ${{ runner.temp }}/out
+          if-no-files-found: error
+          retention-days: 3
+
   desktop:
     runs-on: ubuntu-26.04
     steps:
