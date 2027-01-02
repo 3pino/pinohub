@@ -1,3 +1,4 @@
+mod apps;
 mod args;
 mod dev;
 mod output;
@@ -55,6 +56,12 @@ async fn main() -> ExitCode {
         Command::Theme(args) => ExitCode::from(
             theme::run(args, &mut io::stdout().lock(), &mut io::stderr().lock()).await,
         ),
+        Command::Kakiume(app) => {
+            apps::run(apps::App::Kakiume, &app.args, &mut io::stderr().lock())
+        }
+        Command::Disnans(app) => {
+            apps::run(apps::App::Disnans, &app.args, &mut io::stderr().lock())
+        }
         Command::Guide => {
             // A reader which stops early (`| head`) is no failure
             let _ = io::Write::write_all(&mut io::stdout(), include_str!("guide.txt").as_bytes());

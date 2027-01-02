@@ -41,7 +41,8 @@ What a screen is made of
   3pino-works dev <app> eval "[...new Set([...document.styleSheets].flatMap((s) => [...s.cssRules])
     .flatMap((r) => r.cssText.match(/--[\w-]+/g) ?? []))].join(' ')"
 
-The candidate window of Kakiume is not a web page: `kakiume-dict guide` tells how to see it.
+The candidate window of Kakiume is not a web page: `3pino-works kakiume guide` tells how to change only it, and
+how to see it.
 
 An app can have other values than the ones below (--hue for one). To read the app's own:
   3pino-works dev <app> eval "getComputedStyle(document.documentElement).getPropertyValue('--hue')"

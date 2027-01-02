@@ -5,6 +5,7 @@ use dev_ipc::{
     MIN_EVAL_TIMEOUT_MS,
 };
 
+use std::ffi::OsString;
 use std::path::PathBuf;
 
 use crate::sync::args::SyncArgs;
@@ -29,6 +30,19 @@ pub enum Command {
     Theme(ThemeArgs),
     /// List the guides for AI agents.
     Guide,
+    /// Run Kakiume's commands: `kakiume-dict`, and `preview` for the picture of the candidate window.
+    #[command(disable_help_flag = true)]
+    Kakiume(AppArgs),
+    /// Run Disnans's command, `disnans`.
+    #[command(disable_help_flag = true)]
+    Disnans(AppArgs),
+}
+
+#[derive(Debug, Args)]
+pub struct AppArgs {
+    /// Passed on to the app's command.
+    #[arg(trailing_var_arg = true, allow_hyphen_values = true)]
+    pub args: Vec<OsString>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, ValueEnum)]
