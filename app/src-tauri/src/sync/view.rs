@@ -66,6 +66,8 @@ pub(crate) struct Live {
     pub transferred: u32,
     /// The engine has not yet taken that it is to stop.
     pub pausing: bool,
+    /// The last cycle left over only what it could not carry out.
+    pub stalled: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -146,6 +148,9 @@ pub(crate) struct FolderView {
     pub removing: bool,
     pub conflicts: u64,
     pub problems: usize,
+    /// Of what is left to synchronise, nothing but files which could not be is waited for: the
+    /// state stays `syncing` or `reverting` until they can.
+    pub stalled: bool,
     pub transferred: u32,
     pub confirm: Option<Confirm>,
     /// `manual` or `latest`; None until the server has said.
@@ -285,6 +290,9 @@ pub(crate) fn folder_view(parts: Parts<'_>, server_url: &str, home: Option<&Path
         removing: record.removing,
         conflicts: live.conflicts,
         problems: live.problems.len(),
+        stalled: matches!(state, State::Syncing | State::Reverting)
+            && live.stalled
+            && !live.running,
         transferred: live.transferred,
         confirm,
         policy: heard.map(|f| f.settings.conflict),

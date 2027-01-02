@@ -451,6 +451,10 @@ fn engine_kind(e: &EngineError) -> String {
 fn apply(live: &mut Live, result: &Result<SyncReport, EngineError>) -> bool {
     live.running = false;
     live.transferred = 0;
+    live.stalled = matches!(
+        result,
+        Ok(r) if r.status == Status::Syncing && r.pending == r.failed && !r.at_once
+    );
     match result {
         Ok(report) => {
             // A cycle which ended early has not seen the folder's conflicts or its files
@@ -1428,7 +1432,10 @@ impl SyncHost {
         let token = token.to_owned();
         let approved = self.ask(&folder, move |engine| engine.approve(&token))?;
         if approved.is_ok() {
-            lock(&folder.live).status = Some(Status::Syncing);
+            let mut live = lock(&folder.live);
+            live.status = Some(Status::Syncing);
+            live.stalled = false;
+            drop(live);
             self.inner.changed();
         }
         self.sync_now(Some(id));

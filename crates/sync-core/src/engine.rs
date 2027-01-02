@@ -287,6 +287,9 @@ pub struct SyncReport {
     pub conflicts: u64,
     /// Paths left for a later cycle.
     pub pending: u32,
+    /// Of `pending`, those which could not be carried out, here or on the server: a problem says
+    /// why. They are tried again, but nothing else is waited for on their account.
+    pub failed: u32,
     pub problems: Vec<Problem>,
     /// A large file was transferred and others wait for their turn, one a cycle: the next cycle runs at once.
     pub at_once: bool,
@@ -1457,6 +1460,7 @@ impl Engine {
                     kind: ProblemKind::Server(reason),
                 });
                 report.pending += 1;
+                report.failed += 1;
             }
             // It changed on the server meanwhile: the next cycle sees how.
             _ => report.pending += 1,
@@ -1654,6 +1658,7 @@ impl Engine {
             // In use by another program, or not permitted: tried again in the next cycle.
             Refused::Io(e) => {
                 report.pending += 1;
+                report.failed += 1;
                 ProblemKind::Failed(e.to_string())
             }
         };

@@ -581,6 +581,29 @@ async fn now_answers_when_nothing_is_left_over() {
 }
 
 #[tokio::test]
+async fn now_ends_when_only_files_which_cannot_be_synced_are_left() {
+    fn stuck() -> Value {
+        let mut view = view();
+        view["folders"][1]["state"] = json!("syncing");
+        view["folders"][1]["stalled"] = json!(true);
+        view["folders"][1]["problems"] = json!(1);
+        view
+    }
+    let test = setup();
+    let _server = serve(test.endpoint.clone(), |request| async move {
+        Response::Ok(match request {
+            Request::List { .. } => json!({ "view": stuck(), "server": null }),
+            _ => stuck(),
+        })
+    })
+    .unwrap();
+
+    let (code, out, err) = test.run(&["now", "docs"], None).await;
+    assert_eq!(code, 1, "{err}");
+    assert!(out.starts_with("docs: syncing, cannot sync 1 file"), "{out}");
+}
+
+#[tokio::test]
 async fn bringing_back_deleted_files_only_is_not_asked() {
     let test = setup();
     let _server = test.serve();
