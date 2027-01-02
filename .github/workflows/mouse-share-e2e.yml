@@ -6,19 +6,53 @@ on:
     branches: [3pino/mouse-share-e2e]
 
 jobs:
-  apk:
+  # The released core is arm64 only, and an x86_64 emulator cannot run Go under its translation
+  core:
     runs-on: ubuntu-26.04
     steps:
       - uses: actions/checkout@v7
-      - name: Fetch the core
+      - id: go_pin
+        run: |
+          . core/core.pin
+          v=$(curl -fsSL "https://raw.githubusercontent.com/Leadaxe/sing-box-lx/${SING_BOX_LX_TAG}/go.version" | tr -d '[:space:]' | sed 's/^go//')
+          echo "version=$v" >> "$GITHUB_OUTPUT"
+      - uses: actions/setup-go@v7
+        with:
+          go-version: ${{ steps.go_pin.outputs.version }}
+      - id: setup-ndk
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: r28c
+      - uses: actions/setup-java@v6
+        with:
+          distribution: temurin
+          java-version: 17 # check-pins:ignore
+      - run: |
+          sed -i 's#-platform android/arm64#-platform android/amd64#' core/build.sh
+          core/build.sh android
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: scripts/fetch-core.sh
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: libbox-x86_64
+          path: core/out/libbox.aar
+          retention-days: 3
+
+  apk:
+    needs: core
+    runs-on: ubuntu-26.04
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: libbox-x86_64
+          path: app/src-tauri/libs
       - uses: 3pino/works/.github/actions/tauri-build@v0.29.9
         with:
           job: android-debug
           app: pinohub
           project-path: app
+          android-target: x86_64
           sdk-packages: platforms;android-36 platforms;android-37.0 build-tools;36.0.0
       - run: mkdir -p "$RUNNER_TEMP/out" && find app/src-tauri/gen/android/app/build/outputs/apk -name '*-debug.apk' -exec cp {} "$RUNNER_TEMP/out/" \;
       - uses: actions/upload-artifact@v7
