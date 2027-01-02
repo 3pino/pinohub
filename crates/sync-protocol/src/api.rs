@@ -174,6 +174,9 @@ pub struct NewContent {
     pub hash: String,
     pub size: u64,
     pub executable: bool,
+    /// None: the file's current ones stay, but for `executable` ([`crate::rules::written`]).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
     pub modified_ms: i64,
     /// How long before this request it was edited ([`crate::rules::edit_age`]). The server takes
     /// it from its own clock, so the devices' clocks do not matter.
@@ -455,6 +458,7 @@ mod tests {
                 hash: "h".into(),
                 size: 1,
                 executable: false,
+                mode: None,
                 modified_ms: 2,
                 edit_age_ms: Some(3),
             },

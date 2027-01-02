@@ -53,8 +53,8 @@ pub(crate) enum Found {
     File {
         hash: String,
         size: u64,
-        /// None where the system has no such permission.
-        executable: Option<bool>,
+        /// None where the system or the storage keeps no permissions.
+        mode: Option<u32>,
         modified_ms: i64,
     },
 }
@@ -110,7 +110,7 @@ pub(crate) struct Options<'a> {
     pub excludes: &'a Excludes,
     /// Files modified more recently than this are left for later.
     pub quiet: Duration,
-    /// The storage keeps the execute permission.
+    /// The storage keeps permissions.
     pub permissions: bool,
     /// The paths which win when two differ only by case: those synchronised or on the server.
     pub preferred: &'a BTreeSet<String>,
@@ -264,7 +264,7 @@ fn read_file(
         Found::File {
             hash,
             size: stat.size,
-            executable: fsutil::executable(meta).filter(|_| options.permissions),
+            mode: fsutil::mode(meta).filter(|_| options.permissions),
             modified_ms,
         },
     );

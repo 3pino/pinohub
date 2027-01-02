@@ -62,8 +62,13 @@ pub struct Author {
 pub struct Content {
     pub hash: String,
     pub size: u64,
-    /// The execute permission (Windows keeps the value as it is).
+    /// The execute permission of the owner (Windows keeps the value as it is). Where there is a
+    /// `mode`, the same as in it.
     pub executable: bool,
+    /// Read, write and execute of the owner, the group and the others. None: no device has set
+    /// them for this file (Windows and Android keep none), so each keeps its own.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub mode: Option<u32>,
     /// The file's modification time (Unix ms), copied to the devices with the content.
     pub modified_ms: i64,
     /// When it was edited, in the server's time, if that is known. For the `latest` policy only.

@@ -192,6 +192,18 @@ impl Folder {
         self.entries.get(path).filter(|e| e.is_live())
     }
 
+    fn content_at(&self, path: &str) -> Option<&Content> {
+        self.live(path).and_then(|e| e.content.as_ref())
+    }
+
+    /// A file of the share which is written over keeps its permissions.
+    fn over_share(&self, path: &str, mut content: Content) -> Content {
+        if let Some(current) = self.content_at(path) {
+            content.executable = current.executable;
+        }
+        content
+    }
+
     fn current(&self, path: &str) -> Option<Current<'_>> {
         let entry = self.live(path)?;
         Some(match &entry.content {
@@ -199,6 +211,7 @@ impl Folder {
                 version: &entry.version,
                 hash: &c.hash,
                 executable: c.executable,
+                mode: c.mode,
                 edited_ms: c.edited_ms,
             },
             _ => Current::Dir {
@@ -472,6 +485,7 @@ impl Folder {
     fn put_file(&mut self, path: &str, content: Content, by: Author) -> bool {
         let possible = !self.is_dir(path) && self.make_parents(path, &by);
         if possible {
+            let content = current_content(content, None, self.content_at(path));
             self.record(path, EntryKind::File, Some(content), by);
         }
         possible
@@ -535,6 +549,7 @@ impl Folder {
             }
         }
         for (path, content) in std::mem::take(&mut self.unread) {
+            let content = self.over_share(&path, content);
             // written again as it was
             let same = self.live(&path).is_some_and(|e| {
                 let data = |c: &Content| (c.hash.clone(), c.executable);
@@ -698,6 +713,7 @@ impl State {
             hash: hash::hash_bytes(bytes),
             size: bytes.len() as u64,
             executable: false,
+            mode: None,
             modified_ms: now_ms(),
             edited_ms: Some(now_ms()),
         };
@@ -713,6 +729,7 @@ impl State {
             hash: new.hash.clone(),
             size: new.size,
             executable: new.executable,
+            mode: new.mode,
             modified_ms: new.modified_ms,
             edited_ms: new.edit_age_ms.map(|age| now_ms() - age as i64),
         })
@@ -762,18 +779,22 @@ impl State {
                 let Some(content) = content else {
                     return Ok(OpResult::MissingContent);
                 };
-                let base_hash = base.as_deref().and_then(|base| {
+                let based_on = base.as_deref().and_then(|base| {
                     folder
                         .history
                         .iter()
                         .find(|(p, v)| p == path && v.version == base)
-                        .and_then(|(_, v)| v.content.as_ref())
-                        .map(|c| c.hash.clone())
+                        .and_then(|(_, v)| v.content.clone())
                 });
+                let base_hash = based_on.as_ref().map(|c| c.hash.clone());
+                // what the change is based on, where that is not what is current
+                let older = based_on
+                    .filter(|_| folder.live(path).map(|e| &e.version) != base.as_ref());
                 let incoming = rules::Incoming {
                     path,
                     hash: &content.hash,
                     executable: content.executable,
+                    mode: content.mode,
                     base: base.as_deref(),
                     base_hash: base_hash.as_deref(),
                     edited_ms: content.edited_ms,
@@ -785,6 +806,8 @@ impl State {
                 match decision {
                     PutDecision::Unchanged => OpResult::Applied { entry: current()? },
                     PutDecision::Write => {
+                        let content =
+                            current_content(content, older.as_ref(), folder.content_at(path));
                         if folder.make_parents(path, &by) {
                             OpResult::Applied {
                                 entry: folder.record(path, EntryKind::File, Some(content), by),
@@ -860,6 +883,11 @@ impl State {
                                 size: merged.len() as u64,
                                 ..content
                             };
+                            let merged_content = current_content(
+                                merged_content,
+                                older.as_ref(),
+                                folder.content_at(path),
+                            );
                             made = Some((hash, Arc::new(merged)));
                             folder.record(path, EntryKind::File, Some(merged_content), by)
                         };
@@ -909,6 +937,34 @@ impl State {
         }
         Ok(result)
     }
+}
+
+fn permissions(content: &Content) -> rules::Permissions {
+    rules::Permissions {
+        executable: content.executable,
+        mode: content.mode,
+    }
+}
+
+/// A content which becomes current over `current`, where `base` is what it was based on if that
+/// is older.
+fn current_content(
+    mut content: Content,
+    base: Option<&Content>,
+    current: Option<&Content>,
+) -> Content {
+    let after = rules::written(
+        permissions(&content),
+        base.map(permissions),
+        current.map(permissions),
+    );
+    content.executable = after.executable;
+    content.mode = after.mode;
+    // the permissions alone: the content was not edited
+    if let Some(current) = current.filter(|c| c.hash == content.hash) {
+        content.edited_ms = current.edited_ms;
+    }
+    content
 }
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
@@ -1010,6 +1066,7 @@ impl MemoryServer {
         for there in names::ancestors(path).chain([path]) {
             folder.gone.remove(there);
         }
+        let content = folder.over_share(path, content);
         // as over SMB: what is in the way is removed first
         for dir in names::ancestors(path) {
             if folder.live(dir).is_some_and(|e| e.kind == EntryKind::File) {

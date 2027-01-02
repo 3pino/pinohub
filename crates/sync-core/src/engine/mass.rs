@@ -98,6 +98,7 @@ pub(super) fn destructive(
                     path,
                     entry,
                     expected,
+                    ..
                 },
             ) => {
                 let Some(content) = &entry.content else {

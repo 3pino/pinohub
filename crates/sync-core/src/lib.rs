@@ -14,6 +14,7 @@ mod fsutil;
 #[cfg(feature = "http")]
 mod http;
 mod marker;
+mod permissions;
 mod plan;
 mod remote;
 mod runner;

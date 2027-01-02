@@ -314,8 +314,32 @@ impl Local<'_> {
         }
     }
 
-    /// False: the file is not as `expected`; it is left as it is.
-    pub fn replace(&self, from: &Path, rel: &str, expected: &str) -> Result<bool, Refused> {
+    /// None: there is no file. Otherwise what it shows after it, which is what it had where the
+    /// permissions cannot be set (another user's file).
+    pub fn set_mode(&self, rel: &str, mode: u32) -> Result<Option<u32>, Refused> {
+        let target = self.target(rel)?;
+        if !is_file(&target)? {
+            return Ok(None);
+        }
+        let mut options = fs::OpenOptions::new();
+        options.read(true);
+        // not a link which took the file's place meanwhile: it could lead out of the folder
+        #[cfg(unix)]
+        std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NOFOLLOW);
+        let file = options.open(&target)?;
+        let _ = fsutil::set_mode(&file, mode);
+        Ok(fsutil::mode(&file.metadata()?))
+    }
+
+    /// False: the file is not as `expected`; it is left as it is. `keep_permissions`: the new
+    /// one takes those of the old one.
+    pub fn replace(
+        &self,
+        from: &Path,
+        rel: &str,
+        expected: &str,
+        keep_permissions: bool,
+    ) -> Result<bool, Refused> {
         let target = self.target(rel)?;
         if !is_file(&target)? {
             return Ok(false);
@@ -325,7 +349,9 @@ impl Local<'_> {
             return Ok(false);
         };
         self.step(Step::MovedAside(rel));
-        fsutil::keep_permissions(&aside, from);
+        if keep_permissions {
+            fsutil::keep_permissions(&aside, from);
+        }
         if let Err(e) = fsutil::rename_no_replace(from, &target) {
             self.put_back(&aside, &target, rel)?;
             return match e.kind() {
