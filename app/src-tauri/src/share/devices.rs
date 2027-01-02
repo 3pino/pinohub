@@ -4,7 +4,7 @@
 //! A node is the user's own when its user is this node's, it is of the same tailnet (the MagicDNS domain), it was
 //! not shared into the tailnet, and it has no tag.
 
-use crate::tunnel::{CoreApi, Tunnel};
+use crate::tunnel::{CoreApi, Tunnel, UserSource};
 use base64::engine::general_purpose::STANDARD as BASE64;
 use base64::Engine as _;
 use serde::Serialize;
@@ -38,6 +38,8 @@ pub struct Tailnet {
 
 const NOT_CONNECTED: &str = "tailnet に接続していません";
 const NO_USER: &str = "このデバイスのユーザーが分かりません";
+/// The elevated core set up before does not write who its user is (tunnel/elevated.rs).
+const NEEDS_ADMIN: &str = "管理者権限が必要です";
 
 /// This node and the user's other nodes. With `only`, no node but that one is asked for.
 pub async fn tailnet(tunnel: &Tunnel, only: Option<&str>) -> Result<Tailnet, String> {
@@ -121,19 +123,32 @@ fn state_login(state: &str, me: &str) -> Option<String> {
     let state: Value = serde_json::from_str(state).ok()?;
     let profiles = BASE64.decode(state.get("_profiles")?.as_str()?).ok()?;
     let profiles: Value = serde_json::from_slice(&profiles).ok()?;
-    let mut logins = profiles
-        .as_object()?
-        .values()
-        .filter(|profile| profile.get("NodeID").and_then(Value::as_str) == Some(me))
-        .filter_map(|profile| profile.pointer("/UserProfile/LoginName")?.as_str());
-    let login = logins.next()?;
-    let agreed = logins.all(|other| other == login);
-    (agreed && !login.is_empty() && login != TAGGED && !me.is_empty()).then(|| login.to_owned())
+    node_login(profiles.as_object()?.values(), "/UserProfile/LoginName", me)
 }
 
-fn read_state_login(state_dir: &Path, me: &str) -> Option<String> {
-    let state = std::fs::read_to_string(state_dir.join("tailscaled.state")).ok()?;
-    state_login(&state, me)
+/// The same from the elevated core's `logins.json` (tunnel/elevated.rs).
+fn written_login(text: &str, me: &str) -> Option<String> {
+    let rows: Value = serde_json::from_str(text).ok()?;
+    node_login(rows.as_array()?.iter(), "/LoginName", me)
+}
+
+/// The login of the rows of the node `me`, if they all say the same.
+fn node_login<'a>(rows: impl Iterator<Item = &'a Value>, login: &str, me: &str) -> Option<String> {
+    let mut logins = rows
+        .filter(|row| row.get("NodeID").and_then(Value::as_str) == Some(me))
+        .filter_map(|row| row.pointer(login)?.as_str());
+    let first = logins.next()?;
+    let agreed = logins.all(|other| other == first);
+    (agreed && !first.is_empty() && first != TAGGED && !me.is_empty()).then(|| first.to_owned())
+}
+
+fn read_login(user: &UserSource, me: &str) -> Option<String> {
+    let read = |file: &Path| std::fs::read_to_string(file).ok();
+    match user {
+        UserSource::State(dir) => state_login(&read(&dir.join("tailscaled.state"))?, me),
+        UserSource::Logins(file) => written_login(&read(file)?, me),
+        UserSource::Unwritten => None,
+    }
 }
 
 async fn from_core(tunnel: &Tunnel, api: &CoreApi, only: Option<&str>) -> Result<Tailnet, String> {
@@ -146,7 +161,12 @@ async fn from_core(tunnel: &Tunnel, api: &CoreApi, only: Option<&str>) -> Result
         .await
         .map(|text| shown(&text))
         .ok_or(NOT_CONNECTED)?;
-    let login = read_state_login(&api.state_dir, &me.id).ok_or(NO_USER)?;
+    let unknown = if matches!(api.user, UserSource::Unwritten) {
+        NEEDS_ADMIN
+    } else {
+        NO_USER
+    };
+    let login = read_login(&api.user, &me.id).ok_or(unknown)?;
     let (_, domain) = split_dns(&me.dns).ok_or(NOT_CONNECTED)?;
     let asked: Vec<String> = match only {
         Some(id) => vec![id.to_owned()],
@@ -309,6 +329,16 @@ mod tests {
         let tagged = r#"{"1":{"NodeID":"nME","UserProfile":{"LoginName":"tagged-devices"}}}"#;
         assert_eq!(state_login(&state(tagged), "nME"), None);
         assert_eq!(state_login("{}", "nME"), None);
+    }
+
+    #[test]
+    fn the_login_of_the_elevated_core_is_the_one_written_for_this_node() {
+        let rows = r#"[{"NodeID":"nOLD","LoginName":"bob@github"},{"NodeID":"nME","LoginName":"alice@github"}]"#;
+        assert_eq!(written_login(rows, "nME").as_deref(), Some("alice@github"));
+        assert_eq!(written_login(rows, "nNEW"), None);
+        let two = r#"[{"NodeID":"nME","LoginName":"a@x"},{"NodeID":"nME","LoginName":"b@x"}]"#;
+        assert_eq!(written_login(two, "nME"), None);
+        assert_eq!(written_login("[]", "nME"), None);
     }
 
     #[test]

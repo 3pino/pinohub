@@ -11,14 +11,17 @@
 //!   from. The user cannot change them either, so a changed option (the node's name, the auth key, ...) or a new
 //!   core needs the approval again (`fingerprint`, `choose`).
 //! - `state\`: the node's state (the node's key): administrators only.
+//! - `logins.json`: who is logged in at each node of that state (node and login, nothing else of it), which the DNS
+//!   task writes: mouse and keyboard sharing must know this node's user, and the core's API does not say it.
 //! - `run-core.cmd`: what the task `Pinohub Core` runs, with `cmd.exe /d` (without it `cmd.exe` first runs the
 //!   `AutoRun` command of the user's own registry, with the task's privilege). It starts the core and keeps what the core says on stderr in
 //!   `core.stderr.log` (a task drops it), and sets the last run's `core.log` and `core.stderr.log` aside as `.prev`.
 //! - `stop-core.ps1`: what the task `Pinohub Core Stop` runs. Ending the task ends `run-core.cmd` only, the core it
 //!   started goes on: the script ends the core first, then the task.
 //! - the tasks `Pinohub Core` (runs `run-core.cmd`; no trigger), `Pinohub Core Stop` (ends it) and `Pinohub Core Dns`
-//!   (runs `dns.ps1`: the tailnet's name becomes the DNS suffix of the tun device, so that a short name such as
-//!   `host` finds `host.<tailnet>`; the script asks the core for the name itself, it takes nothing from the user).
+//!   (runs `dns.ps1`: writes `logins.json`, then the tailnet's name becomes the DNS suffix of the tun device, so that
+//!   a short name such as `host` finds `host.<tailnet>`; the script asks the core for the name itself, it takes
+//!   nothing from the user).
 //!   The user may only start them (read and execute), never change them: that is what keeps the privilege from
 //!   being the user's.
 //!
@@ -36,7 +39,12 @@ pub const TASK: &str = "Pinohub Core";
 pub const TASK_STOP: &str = "Pinohub Core Stop";
 pub const TASK_DNS: &str = "Pinohub Core Dns";
 /// Bump it when what the approval sets up changes: the setup is made again.
-const SETUP_VERSION: u32 = 6;
+const SETUP_VERSION: u32 = 7;
+/// The setup before the task wrote who the user is (`logins.json`). Only a PC which controls another device needs
+/// that (share/devices.rs): on any other this setup is as good as the current one.
+const WITHOUT_LOGINS: u32 = 6;
+// A new `SETUP_VERSION` decides again whom an older one serves
+const _: () = assert!(SETUP_VERSION == WITHOUT_LOGINS + 1);
 /// The oldest `SETUP_VERSION` whose elevated core goes on until the user approves again (`Choice::Outdated`). Raise it
 /// (and `SETUP_VERSION`) when this app no longer works with what an older one set up (the config, the core's API), or
 /// when an older elevated core must not run any more (a security fix).
@@ -98,10 +106,30 @@ Stop-ScheduledTask -TaskName 'Pinohub Core'
 exit 0
 "#;
 
+/// The part of [`DNS_SCRIPT`] which writes `logins.json` from the node's state, both in `$dir`. Only the node and the
+/// login of each profile leave the state: it holds the node's key. A state which cannot be read leaves the file as it
+/// was, and the suffix is set all the same.
+macro_rules! logins_part {
+    () => {
+        r#"try {
+  $state = Get-Content -LiteralPath (Join-Path $dir 'state\tailscaled.state') -Raw | ConvertFrom-Json
+  $profiles = [Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($state._profiles)) | ConvertFrom-Json
+  $logins = @($profiles.PSObject.Properties | ForEach-Object { $_.Value } |
+    Where-Object { $_.NodeID -and $_.UserProfile.LoginName } |
+    ForEach-Object { @{ NodeID = $_.NodeID; LoginName = $_.UserProfile.LoginName } })
+  [IO.File]::WriteAllText((Join-Path $dir 'logins.json'), (ConvertTo-Json -InputObject $logins -Compress))
+} catch {}
+"#
+    };
+}
+
 /// ASCII only. The first row from the running core is this device.
-const DNS_SCRIPT: &str = r#"$ErrorActionPreference = 'Stop'
+const DNS_SCRIPT: &str = concat!(
+    r#"$ErrorActionPreference = 'Stop'
 $dir = Split-Path -Parent $MyInvocation.MyCommand.Path
-$setup = Get-Content -LiteralPath (Join-Path $dir 'setup.json') -Raw | ConvertFrom-Json
+"#,
+    logins_part!(),
+    r#"$setup = Get-Content -LiteralPath (Join-Path $dir 'setup.json') -Raw | ConvertFrom-Json
 $env:BOX_API_URL = '127.0.0.1:' + $setup.apiPort
 $env:BOX_API_SECRET = $setup.secret
 $exe = Join-Path $dir 'pinohub-core.exe'
@@ -125,7 +153,8 @@ for ($i = 0; $i -lt 10; $i++) {
   Start-Sleep -Seconds 2
 }
 exit 1
-"#;
+"#
+);
 
 #[derive(Debug, Clone)]
 pub struct Layout {
@@ -133,6 +162,7 @@ pub struct Layout {
     pub exe: PathBuf,
     pub setup: PathBuf,
     pub state: PathBuf,
+    pub logins: PathBuf,
     pub log: PathBuf,
     pub stderr: PathBuf,
 }
@@ -144,6 +174,7 @@ impl Layout {
             exe: dir.join("pinohub-core.exe"),
             setup: dir.join("setup.json"),
             state: dir.join("state"),
+            logins: dir.join("logins.json"),
             log: dir.join("core.log"),
             stderr: dir.join("core.stderr.log"),
             dir,
@@ -239,6 +270,8 @@ pub struct Facts<'a> {
     pub failed: bool,
     /// Also when this user may not see the task.
     pub task_missing: bool,
+    /// This PC controls another device.
+    pub logins_needed: bool,
 }
 
 pub fn choose(f: Facts) -> Choice {
@@ -255,8 +288,11 @@ pub fn choose(f: Facts) -> Choice {
     if f.ports_taken || (f.failed && f.task_missing) {
         return Choice::Approval;
     }
+    let made_by = |version| {
+        installed.fingerprint == fingerprint_of(version, elevated_core, f.options, f.node)
+    };
     if elevated_core == f.app_core
-        && installed.fingerprint == fingerprint(f.app_core, f.options, f.node)
+        && (made_by(SETUP_VERSION) || (!f.logins_needed && made_by(WITHOUT_LOGINS)))
     {
         return if f.failed {
             Choice::Failed
@@ -265,8 +301,7 @@ pub fn choose(f: Facts) -> Choice {
         };
     }
     // The old core goes on only if it is the very file the approval put there, set up from these same options
-    let usable = (OLDEST_USABLE_SETUP..=SETUP_VERSION)
-        .any(|v| installed.fingerprint == fingerprint_of(v, elevated_core, f.options, f.node));
+    let usable = (OLDEST_USABLE_SETUP..=SETUP_VERSION).any(made_by);
     if usable && !f.failed {
         Choice::Outdated(installed)
     } else {
@@ -690,6 +725,7 @@ pub fn start() -> Result<(), String> {
     }
 }
 
+/// Runs the DNS task, which also writes `logins.json`.
 #[cfg(windows)]
 pub fn set_dns_suffix() {
     let _ = run::powershell(&dns_script());
@@ -812,6 +848,7 @@ mod tests {
             ports_taken: false,
             failed: false,
             task_missing: false,
+            logins_needed: true,
         };
         assert_eq!(choose(facts(None, "old")), Choice::Approval);
         assert_eq!(
@@ -822,9 +859,22 @@ mod tests {
             choose(facts(Some(was.clone()), "new")),
             Choice::Outdated(was.clone())
         );
-        let before = setup(SETUP_VERSION - 1);
+        let before = setup(WITHOUT_LOGINS);
         assert_eq!(
             choose(facts(Some(before.clone()), "old")),
+            Choice::Outdated(before.clone())
+        );
+        // Nothing is asked of a PC which controls no other device
+        let alone = |installed, app_core| Facts {
+            logins_needed: false,
+            ..facts(Some(installed), app_core)
+        };
+        assert_eq!(
+            choose(alone(before.clone(), "old")),
+            Choice::Current(before.clone())
+        );
+        assert_eq!(
+            choose(alone(before.clone(), "new")),
             Choice::Outdated(before)
         );
         let older = setup(OLDEST_USABLE_SETUP - 1);
@@ -896,7 +946,7 @@ mod tests {
         // this app cannot use), raise SETUP_VERSION and set OLDEST_USABLE_SETUP to it. Then write the new values here.
         assert_eq!(
             (tag, SETUP_VERSION, OLDEST_USABLE_SETUP),
-            (Some("core-3"), 6, 5)
+            (Some("core-3"), 7, 5)
         );
     }
 
@@ -1010,6 +1060,39 @@ mod tests {
         assert!(DNS_SCRIPT.contains("peer list"));
         assert!(DNS_SCRIPT.contains("Set-DnsClient -InterfaceAlias 'pinohub'"));
         assert!(!DNS_SCRIPT.contains("$args"));
+    }
+
+    /// What the DNS task writes for mouse and keyboard sharing, by the same PowerShell on a made state.
+    #[cfg(windows)]
+    #[test]
+    fn the_logins_are_written_without_the_rest_of_the_state() {
+        let dir = std::env::temp_dir().join(format!("pinohub-logins-test-{}", std::process::id()));
+        std::fs::create_dir_all(dir.join("state")).unwrap();
+        let profiles = r#"{"a":{"NodeID":"nME","Key":"profile-key","UserProfile":{"LoginName":"alice@github"}},
+            "b":{"NodeID":"","Key":"other-key","UserProfile":{"LoginName":"bob@github"}}}"#;
+        let state = serde_json::json!({
+            "_machinekey": b64(b"machine-key"),
+            "_profiles": b64(profiles.as_bytes()),
+        });
+        std::fs::write(
+            dir.join("state").join("tailscaled.state"),
+            state.to_string(),
+        )
+        .unwrap();
+        let script = format!(
+            "$dir = {}\n{}",
+            quote(&dir.to_string_lossy()),
+            logins_part!()
+        );
+        assert!(run::powershell(&script).unwrap().status.success());
+        let written = std::fs::read_to_string(dir.join("logins.json")).unwrap();
+        let rows: serde_json::Value = serde_json::from_str(&written).unwrap();
+        assert_eq!(
+            rows,
+            serde_json::json!([{ "NodeID": "nME", "LoginName": "alice@github" }])
+        );
+        assert!(!written.contains("key"), "{written}");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 
     #[test]

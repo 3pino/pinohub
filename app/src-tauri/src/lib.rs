@@ -193,6 +193,7 @@ pub fn run() {
             share::share_candidates,
             share::share_add,
             share::share_remove,
+            share::share_approve,
             server::server_status,
             server::set_server,
             server::server_test,

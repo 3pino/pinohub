@@ -97,10 +97,7 @@ struct Keys {
     held: HashSet<u32>,
     /// Keys whose press was already sent with its release ([`platform::releases`]).
     tapped: HashSet<u32>,
-    /// Shift and Meta which were down when the edge was crossed, where the OS is asked for them: they count for
-    /// the way back, and the target is not told of them.
-    before: HashSet<u32>,
-    /// The modifiers the compositor says are down, where it tells them.
+    /// The modifiers the compositor says are down, where it tells them: also those held before the edge.
     modifiers: u32,
 }
 
@@ -108,25 +105,18 @@ impl Keys {
     fn clear(&mut self) {
         self.held.clear();
         self.tapped.clear();
-        self.before.clear();
         self.modifiers = 0;
     }
 
     fn chord(&self, key: u32) -> bool {
         let down = |keys: [u32; 2], mask: u32| {
-            self.modifiers & mask != 0
-                || keys
-                    .iter()
-                    .any(|k| self.held.contains(k) || self.before.contains(k))
+            self.modifiers & mask != 0 || keys.iter().any(|k| self.held.contains(k))
         };
         key == ESC && down(SHIFT, SHIFT_MASK) && down(META, META_MASK)
     }
 
     /// What the target is told of this key.
     fn lines(&mut self, key: u32, down: bool, jis: bool) -> Vec<String> {
-        if !down {
-            self.before.remove(&key);
-        }
         if !platform::releases(key, jis) {
             if !down {
                 self.tapped.remove(&key);
@@ -213,6 +203,8 @@ async fn capture() -> Result<(), String> {
     let mut jis = false;
     // The input is over there
     let mut over = false;
+    // What the screens were when it went
+    let mut screens = platform::screens();
     // When the app last said `alive`
     let mut heard = Instant::now();
     out("ready");
@@ -222,8 +214,13 @@ async fn capture() -> Result<(), String> {
             _ = tick.tick() => {
                 beat.store(start.elapsed().as_millis() as u64, Ordering::SeqCst);
                 out("alive");
-                // A stuck app would take nothing of what is typed, and the input would stay away
-                if over && heard.elapsed() > ORPHANED_AFTER {
+                // The input went where the capture sees nothing, the edge it left by is no longer there, or the app
+                // is stuck and would take nothing of what is typed
+                if over
+                    && (platform::elsewhere()
+                        || platform::screens() != screens
+                        || heard.elapsed() > ORPHANED_AFTER)
+                {
                     give_back(&mut capture).await?;
                     keys.clear();
                     over = false;
@@ -274,13 +271,17 @@ async fn capture() -> Result<(), String> {
                     CaptureEvent::Begin => {
                         keys.clear();
                         let Some((side, _)) = SIDES.get(id as usize) else { continue };
-                        // A drag to the edge does not cross: the target never got the button down
-                        if platform::button_held() {
+                        // A drag to the edge does not cross: the target never got the button down. Nor does a held
+                        // modifier where this PC would not see it come up
+                        if platform::button_held()
+                            || platform::modifier_held()
+                            || platform::elsewhere()
+                        {
                             give_back(&mut capture).await?;
                             continue;
                         }
-                        keys.before = platform::modifiers_down().into_iter().collect();
                         over = true;
+                        screens = platform::screens();
                         heard = Instant::now();
                         jis = platform::jis();
                         match platform::ratio(side) {
@@ -357,14 +358,6 @@ mod tests {
         };
         assert!(keys.chord(ESC));
         keys.modifiers = SHIFT_MASK;
-        assert!(!keys.chord(ESC));
-        // As the OS is asked for them: the target is told nothing of them
-        let mut keys = Keys {
-            before: [42, 125].into(),
-            ..Keys::default()
-        };
-        assert!(keys.chord(ESC));
-        assert!(keys.lines(125, false, false).is_empty());
         assert!(!keys.chord(ESC));
     }
 
