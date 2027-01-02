@@ -1,5 +1,6 @@
 package dev.pinohub.hub.share
 
+import android.content.Context
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
@@ -9,6 +10,10 @@ import java.io.File
  * A refusal is of one addition ([Approval.add]): the user of the source can add this device again and be asked.
  */
 class ShareApprovals(private val file: File) {
+    companion object {
+        fun file(ctx: Context) = File(ctx.noBackupFilesDir, "share.json")
+    }
+
     /** [name] is the first source node's, [device] its ID on the server. */
     data class Approval(val cert: String, val add: String, val nodes: Set<String>, val name: String, val device: String)
 

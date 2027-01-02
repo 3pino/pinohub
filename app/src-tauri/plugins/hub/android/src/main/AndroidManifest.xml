@@ -165,20 +165,6 @@
             android:name="dev.pinohub.hub.push.ClipActions"
             android:exported="false" />
 
-        <!-- Mouse and keyboard sharing: the strip at a screen edge. Off except while another device is connected,
-             and turned on and off by Pinohub through Shizuku. -->
-        <service
-            android:name="dev.pinohub.hub.share.EdgeService"
-            android:exported="false"
-            android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
-            <intent-filter>
-                <action android:name="android.accessibilityservice.AccessibilityService" />
-            </intent-filter>
-            <meta-data
-                android:name="android.accessibilityservice"
-                android:resource="@xml/pinohub_share_accessibility" />
-        </service>
-
         <!-- The buttons of sharing's notifications. -->
         <receiver
             android:name="dev.pinohub.hub.share.ShareReceiver"

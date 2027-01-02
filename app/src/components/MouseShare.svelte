@@ -76,8 +76,15 @@
   /** The devices to pick from at an edge: the one already there is listed even while it is away. */
   function options(side: ShareSide) {
     const now = edges?.targets.find((t) => t.side === side);
-    const listed = devices.map((d) => ({ value: d.id, label: d.name }));
-    if (now && !devices.some((d) => d.id === now.node)) listed.push({ value: now.node, label: now.name });
+    // An Android device is left by its left and right edges only
+    const upright = side === 'top' || side === 'bottom';
+    const listed = devices.map((d) =>
+      upright && d.os === 'android'
+        ? { value: d.id, label: `${d.name}・左右のみ`, disabled: true }
+        : { value: d.id, label: d.name, disabled: false },
+    );
+    if (now && !devices.some((d) => d.id === now.node))
+      listed.push({ value: now.node, label: now.name, disabled: false });
     return [{ value: '', label: 'なし' }, ...listed];
   }
 

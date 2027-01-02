@@ -308,6 +308,8 @@ export interface ShareEdges {
 export interface ShareDevice {
   id: string;
   name: string;
+  /** As Tailscale says it, in lower case. */
+  os: string;
 }
 
 /** Android: who may control this device, and who asks. */

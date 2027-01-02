@@ -4,11 +4,15 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.content.Context
+import android.provider.Settings
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.R
+import dev.pinohub.hub.copy.CopyRules
+import dev.pinohub.hub.permissions.PermissionNotices
 import dev.pinohub.hub.push.PushClient
 import dev.pinohub.hub.tunnel.Diagnostics
 import dev.pinohub.hub.tunnel.TunnelPaths
+import dev.threepino.shizuku.SettingChecks
 import dev.threepino.shizuku.ShizukuShell
 import org.json.JSONArray
 import org.json.JSONObject
@@ -48,7 +52,7 @@ object ShareHub {
     private var running = false
 
     private fun approvals(ctx: Context): ShareApprovals = approvals
-        ?: ShareApprovals(File(ctx.noBackupFilesDir, "share.json")).also { approvals = it }
+        ?: ShareApprovals(ShareApprovals.file(ctx)).also { approvals = it }
 
     private fun rules(ctx: Context): File = TunnelPaths.of(ctx.filesDir).shareRules
 
@@ -94,6 +98,7 @@ object ShareHub {
                     approvals(ctx).approve(cert, request.add, request.node, request.name, request.device)
                     follow(ctx)
                     if (me != null) send(request.device, ShareSignal.Approved(me, own(), request.node))
+                    allowStrip(ctx)
                 } else {
                     approvals(ctx).refuse(cert, request.add)
                     if (me != null) send(request.device, ShareSignal.Denied(me))
@@ -109,6 +114,7 @@ object ShareHub {
                 val gone = approvals(ctx).revoke(cert) ?: return@safely
                 server?.closeUnapproved()
                 follow(ctx)
+                PermissionNotices.check(ctx)
                 val me = tailnet(ctx)?.me ?: return@safely
                 send(gone.device, ShareSignal.Removed(me))
             }
@@ -127,6 +133,17 @@ object ShareHub {
                 .put("asked", JSONArray().also { list -> asked.values.forEach { list.put(row(it.cert, it.name)) } })
                 .put("shizuku", ShizukuShell.state(ctx).code)
         }.get(5, TimeUnit.SECONDS)
+    }
+
+    /**
+     * The way back at a screen edge is drawn over other apps. Shizuku, which the virtual devices need anyway,
+     * allows that; without it now, the permission notices say what is missing.
+     */
+    private fun allowStrip(ctx: Context) {
+        if (!Settings.canDrawOverlays(ctx) && ShizukuShell.state(ctx) == ShizukuShell.State.READY) {
+            SettingChecks.fix(ctx, listOf(CopyRules.OVERLAY_ITEM))
+        }
+        PermissionNotices.check(ctx)
     }
 
     private fun safely(work: () -> Unit) {

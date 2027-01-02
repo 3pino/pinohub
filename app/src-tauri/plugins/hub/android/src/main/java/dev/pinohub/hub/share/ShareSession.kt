@@ -7,8 +7,11 @@ import android.app.PendingIntent
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.provider.Settings
 import dev.pinohub.hub.AppLog
 import dev.pinohub.hub.R
+import dev.pinohub.hub.copy.CopyRules
+import dev.threepino.shizuku.SettingChecks
 import java.util.concurrent.Executors
 
 /**
@@ -29,6 +32,7 @@ class ShareSession(
     private val ctx = context.applicationContext
     private val main = Handler(Looper.getMainLooper())
     private val settings = Executors.newSingleThreadExecutor { Thread(it, "pinohub-share-setting") }
+    private val strip = EdgeStrip(ctx)
 
     private var devices: VirtualDevices? = null
 
@@ -75,7 +79,7 @@ class ShareSession(
         buttons.clear()
         val made = devices ?: newDevices().also {
             devices = it
-            serviceOn()
+            allowStrip()
         }
         made.send(line)
         notify(true)
@@ -106,20 +110,21 @@ class ShareSession(
         reply("state shizuku")
     }
 
-    private fun serviceOn() {
-        EdgeService.connected = { synchronized(this) { watch() } }
-        if (EdgeService.instance != null) return
+    /** The strip is drawn over other apps; Shizuku, which is running here, can allow that. */
+    private fun allowStrip() {
+        if (Settings.canDrawOverlays(ctx)) return
         settings.execute {
-            if (!AccessibilitySetting.set(ctx, true)) AppLog.w(TAG, "the accessibility service could not be turned on")
+            SettingChecks.fix(ctx, listOf(CopyRules.OVERLAY_ITEM))
+            synchronized(this) { watch() }
         }
     }
 
-    /** Both the cursor and the service are there: a moment later, what was sent to the cursor has arrived. */
+    /** The cursor is inside: a moment later, what was sent to it has arrived. */
     private fun watch() {
         val edge = side?.takeIf { inside } ?: return
         main.postDelayed({
             synchronized(this) {
-                if (side == edge && inside) EdgeService.instance?.watch(edge, ::reached)
+                if (side == edge && inside) strip.watch(edge, ::reached)
             }
         }, SETTLE_MS)
     }
@@ -137,7 +142,7 @@ class ShareSession(
         side = null
         inside = false
         buttons.clear()
-        EdgeService.instance?.unwatch()
+        strip.unwatch()
         devices?.send("leave")
         notify(false)
     }
@@ -150,8 +155,6 @@ class ShareSession(
         closed = true
         devices?.close()
         devices = null
-        EdgeService.connected = null
-        settings.execute { AccessibilitySetting.set(ctx, false) }
         settings.shutdown()
     }
 
@@ -167,6 +170,8 @@ class ShareSession(
         val builder = Notification.Builder(ctx, CHANNEL)
             .setSmallIcon(R.drawable.pinohub_ic_stat)
             .setContentTitle(ctx.getString(R.string.pinohub_share_controlled, name))
+            // The way back which works on every screen: the strip at the edge can be hidden by an app
+            .setContentText(ctx.getString(R.string.pinohub_share_return_key))
             .setOngoing(true)
         if (revoke != null) {
             builder.addAction(Notification.Action.Builder(null, ctx.getString(R.string.pinohub_share_revoke), revoke).build())

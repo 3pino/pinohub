@@ -21,5 +21,7 @@ class PermissionNeedsTest {
         assertEquals(listOf("notifications", "battery", "all_files"), ids(set.copy(serviceWanted = true)))
         assertEquals(listOf("notifications", "battery", "all_files", "vpn"), ids(set.copy(serviceWanted = true, vpn = true)))
         assertEquals(listOf("notifications", "all_files", "overlay", "shizuku"), ids(set.copy(copy = true)))
+        assertEquals(listOf("notifications", "all_files", "overlay", "shizuku"), ids(set.copy(share = true)))
+        assertEquals(listOf("notifications", "all_files", "overlay", "shizuku"), ids(set.copy(copy = true, share = true)))
     }
 }

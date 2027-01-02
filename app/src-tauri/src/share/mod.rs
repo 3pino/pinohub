@@ -142,6 +142,10 @@ pub async fn share_add(share: State<'_, Share>, node: String, side: Side) -> Res
     let node = devices::own_device(&share.tunnel, &node)
         .await?
         .ok_or("このデバイスは使えません")?;
+    // A phone is left by its left and right edges only: its bars cover the top and the bottom
+    if node.os == "android" && matches!(side, Side::Top | Side::Bottom) {
+        return Err("Android は左右のみ".into());
+    }
     let _ = share.commands.send(Command::Add { node, side });
     Ok(())
 }
