@@ -146,7 +146,7 @@ impl Input {
             "only in the compositor which run.sh makes"
         );
         let connection = Connection::connect_to_env().unwrap();
-        let (globals, mut queue) = registry_queue_init::<State>(&connection).unwrap();
+        let (globals, queue) = registry_queue_init::<State>(&connection).unwrap();
         let handle = queue.handle();
         let input: OrgKdeKwinFakeInput = globals.bind(&handle, 4..=4, ()).unwrap();
         input.authenticate("pinohub test".into(), "test".into());
