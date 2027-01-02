@@ -67,12 +67,15 @@ pub fn ratio(_side: &str) -> Option<f64> {
 /// surface which appears under a resting pointer gets it at once, and would take the input though nobody moved.
 /// Only the compositor knows where the pointer is, and it tells a surface which appears there: one of this program
 /// looks first, takes nothing, and waits for the pointer to leave.
-pub fn when_clear(sides: Vec<&'static str>, clear: impl FnOnce() + Send + 'static) {
+pub fn when_clear(
+    sides: Vec<&'static str>,
+    clear: impl FnOnce(Result<(), String>) + Send + 'static,
+) {
     std::thread::spawn(move || {
-        if let Err(why) = wait_until_clear(&sides) {
-            eprintln!("cannot see where the pointer is: {why}");
-        }
-        clear();
+        clear(
+            wait_until_clear(&sides)
+                .map_err(|why| format!("cannot see where the pointer is: {why}")),
+        );
     });
 }
 
@@ -89,6 +92,7 @@ fn wait_until_clear(sides: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     let mut look = Look {
         shm: globals.bind(&handle, 1..=1, ())?,
         on: false,
+        failed: None,
     };
     let mut surfaces = Vec::new();
     for global in globals.contents().clone_list() {
@@ -122,6 +126,9 @@ fn wait_until_clear(sides: &[&str]) -> Result<(), Box<dyn std::error::Error>> {
     // The surfaces are configured, then on the screen, then the pointer is told: a turn of the compositor each
     for _ in 0..3 {
         queue.roundtrip(&mut look)?;
+    }
+    if let Some(why) = look.failed.take() {
+        return Err(why.into());
     }
     while look.on {
         queue.blocking_dispatch(&mut look)?;
@@ -166,10 +173,8 @@ where
 /// KWin leaves the keyboard on the capture's surface when that stops asking for it: what is typed would go nowhere
 /// until a click. A surface of one pixel which takes the keyboard and goes again makes KWin give it to the window
 /// which had it. The capture's own surfaces stay: a new one under the pointer would take the input at once.
-pub fn keyboard_back() {
-    if let Err(why) = take_and_leave() {
-        eprintln!("the keyboard may need a click to come back: {why}");
-    }
+pub fn keyboard_back() -> Result<(), String> {
+    take_and_leave().map_err(|why| format!("the keyboard may need a click to come back: {why}"))
 }
 
 fn take_and_leave() -> Result<(), Box<dyn std::error::Error>> {
@@ -216,6 +221,9 @@ fn take_and_leave() -> Result<(), Box<dyn std::error::Error>> {
     layer.destroy();
     surface.destroy();
     queue.roundtrip(&mut flash)?;
+    if !flash.focused {
+        return Err("the surface did not get the keyboard".into());
+    }
     Ok(())
 }
 
@@ -223,6 +231,8 @@ struct Look {
     shm: wl_shm::WlShm,
     /// The pointer is on one of the surfaces.
     on: bool,
+    /// A surface could not be shown.
+    failed: Option<String>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for Look {
@@ -275,7 +285,7 @@ impl Dispatch<ZwlrLayerSurfaceV1, wl_surface::WlSurface> for Look {
                         surface.attach(Some(&buffer), 0, 0);
                         surface.commit();
                     }
-                    Err(why) => eprintln!("cannot see where the pointer is: {why}"),
+                    Err(why) => look.failed = Some(why.to_string()),
                 }
             }
             // Its screen is gone

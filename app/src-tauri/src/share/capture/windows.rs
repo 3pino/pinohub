@@ -65,11 +65,16 @@ pub fn modifiers_down() -> Vec<u32> {
 }
 
 /// The hooks only hold the events back: the keyboard never left the window which has it.
-pub fn keyboard_back() {}
+pub fn keyboard_back() -> Result<(), String> {
+    Ok(())
+}
 
 /// A capture starts only by a motion across the edge here: a pointer resting there starts none.
-pub fn when_clear(_sides: Vec<&'static str>, clear: impl FnOnce() + Send + 'static) {
-    clear();
+pub fn when_clear(
+    _sides: Vec<&'static str>,
+    clear: impl FnOnce(Result<(), String>) + Send + 'static,
+) {
+    clear(Ok(()));
 }
 
 /// How far along the edge (0 to 1 over all screens) the pointer left.

@@ -3,8 +3,8 @@
 //!
 //! stdin: `sides <side,...>` (the edges to watch, none: empty), `release` (the input comes back), `alive` (the
 //! app is at work: while the input is taken, silence gives it back). It ends when stdin does. stdout: `ready`,
-//! `alive`, `error <why>`, `enter <side> [<ratio along the edge>]`, `leave`, and between those two the lines for
-//! the target (`layout`, `key`, `btn`, `move`, `wheel`).
+//! `alive`, `error <why>`, `note <for the app's log>`, `enter <side> [<ratio along the edge>]`, `leave`, and
+//! between those two the lines for the target (`layout`, `key`, `btn`, `move`, `wheel`).
 
 use std::collections::HashSet;
 use std::io::{BufRead, Write};
@@ -70,8 +70,15 @@ pub fn run() -> i32 {
 /// The input comes back to this PC.
 async fn give_back(capture: &mut InputCapture) -> Result<(), String> {
     capture.release().await.map_err(|e| e.to_string())?;
-    platform::keyboard_back();
+    note(platform::keyboard_back());
     Ok(())
+}
+
+/// What did not work, for the app's log: nobody reads this process's stderr.
+fn note(done: Result<(), String>) {
+    if let Err(why) = done {
+        out(&format!("note {why}"));
+    }
 }
 
 fn watch(beat: Arc<AtomicU64>, start: Instant) {
@@ -162,7 +169,7 @@ fn look(
     wanted: &[bool; 4],
     watched: &[bool; 4],
     looking: &mut Vec<usize>,
-    clear: &mpsc::UnboundedSender<()>,
+    clear: &mpsc::UnboundedSender<Result<(), String>>,
 ) {
     if !looking.is_empty() {
         return;
@@ -175,8 +182,8 @@ fn look(
     }
     let sides = looking.iter().map(|&id| SIDES[id].0).collect();
     let clear = clear.clone();
-    platform::when_clear(sides, move || {
-        let _ = clear.send(());
+    platform::when_clear(sides, move |seen| {
+        let _ = clear.send(seen);
     });
 }
 
@@ -201,7 +208,7 @@ async fn capture() -> Result<(), String> {
     let mut watched = [false; 4];
     // The ones which wait for the pointer to be off them
     let mut looking = Vec::new();
-    let (clear, mut cleared) = mpsc::unbounded_channel::<()>();
+    let (clear, mut cleared) = mpsc::unbounded_channel::<Result<(), String>>();
     let mut keys = Keys::default();
     let mut jis = false;
     // The input is over there
@@ -248,7 +255,9 @@ async fn capture() -> Result<(), String> {
                     _ => {}
                 }
             }
-            Some(()) = cleared.recv() => {
+            Some(seen) = cleared.recv() => {
+                // Watched all the same where the pointer could not be looked for
+                note(seen);
                 for id in std::mem::take(&mut looking) {
                     if wanted[id] && !watched[id] {
                         capture.create(id as u64, SIDES[id].1).await.map_err(|e| e.to_string())?;
@@ -281,7 +290,7 @@ async fn capture() -> Result<(), String> {
                         out(if jis { "layout jis" } else { "layout us" });
                     }
                     CaptureEvent::End => {
-                        platform::keyboard_back();
+                        note(platform::keyboard_back());
                         keys.clear();
                         over = false;
                         out("leave");

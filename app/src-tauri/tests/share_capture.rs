@@ -11,7 +11,8 @@ use std::time::{Duration, Instant};
 
 use wayland_client::globals::{registry_queue_init, GlobalListContents};
 use wayland_client::protocol::{
-    wl_buffer, wl_compositor, wl_keyboard, wl_registry, wl_seat, wl_shm, wl_shm_pool, wl_surface,
+    wl_buffer, wl_compositor, wl_keyboard, wl_pointer, wl_registry, wl_seat, wl_shm, wl_shm_pool,
+    wl_surface,
 };
 use wayland_client::{delegate_noop, Connection, Dispatch, EventQueue, QueueHandle, WEnum};
 use wayland_protocols::xdg::shell::client::{xdg_surface, xdg_toplevel, xdg_wm_base};
@@ -23,11 +24,16 @@ const SHIFT: u32 = 42;
 const META: u32 = 125;
 const LEFT_BUTTON: u32 = 272;
 
-/// The window of an app on this PC: how many key presses it got.
+/// The windows of apps on this PC: how many key presses they got.
 #[derive(Default)]
 struct State {
     configured: bool,
     typed: u32,
+    /// The window which has the keyboard, and the one which got the last key press.
+    keyboard: Option<wl_surface::WlSurface>,
+    got: Option<wl_surface::WlSurface>,
+    /// The window under the pointer.
+    pointed: Option<wl_surface::WlSurface>,
 }
 
 impl Dispatch<wl_registry::WlRegistry, GlobalListContents> for State {
@@ -51,12 +57,34 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for State {
         _: &Connection,
         _: &QueueHandle<Self>,
     ) {
-        if let wl_keyboard::Event::Key {
-            state: WEnum::Value(wl_keyboard::KeyState::Pressed),
-            ..
-        } = event
-        {
-            state.typed += 1;
+        match event {
+            wl_keyboard::Event::Enter { surface, .. } => state.keyboard = Some(surface),
+            wl_keyboard::Event::Leave { .. } => state.keyboard = None,
+            wl_keyboard::Event::Key {
+                state: WEnum::Value(wl_keyboard::KeyState::Pressed),
+                ..
+            } => {
+                state.typed += 1;
+                state.got = state.keyboard.clone();
+            }
+            _ => {}
+        }
+    }
+}
+
+impl Dispatch<wl_pointer::WlPointer, ()> for State {
+    fn event(
+        state: &mut Self,
+        _: &wl_pointer::WlPointer,
+        event: wl_pointer::Event,
+        _: &(),
+        _: &Connection,
+        _: &QueueHandle<Self>,
+    ) {
+        match event {
+            wl_pointer::Event::Enter { surface, .. } => state.pointed = Some(surface),
+            wl_pointer::Event::Leave { .. } => state.pointed = None,
+            _ => {}
         }
     }
 }
@@ -105,6 +133,9 @@ struct Input {
     input: OrgKdeKwinFakeInput,
     queue: EventQueue<State>,
     state: State,
+    compositor: wl_compositor::WlCompositor,
+    shm: wl_shm::WlShm,
+    base: xdg_wm_base::XdgWmBase,
 }
 
 impl Input {
@@ -119,34 +150,68 @@ impl Input {
         let handle = queue.handle();
         let input: OrgKdeKwinFakeInput = globals.bind(&handle, 4..=4, ()).unwrap();
         input.authenticate("pinohub test".into(), "test".into());
-        let mut state = State::default();
-
-        // A window, which gets the keyboard as any app's does
         let compositor: wl_compositor::WlCompositor = globals.bind(&handle, 1..=4, ()).unwrap();
         let shm: wl_shm::WlShm = globals.bind(&handle, 1..=1, ()).unwrap();
         let base: xdg_wm_base::XdgWmBase = globals.bind(&handle, 1..=1, ()).unwrap();
         let seat: wl_seat::WlSeat = globals.bind(&handle, 1..=5, ()).unwrap();
         seat.get_keyboard(&handle, ());
-        let surface = compositor.create_surface(&handle, ());
-        base.get_xdg_surface(&surface, &handle, ())
-            .get_toplevel(&handle, ());
-        surface.commit();
-        queue.roundtrip(&mut state).unwrap();
-        assert!(state.configured, "the window was not configured");
-        let pixels = tempfile::tempfile().unwrap();
-        pixels.set_len(400 * 300 * 4).unwrap();
-        let pool = shm.create_pool(pixels.as_fd(), 400 * 300 * 4, &handle, ());
-        let buffer =
-            pool.create_buffer(0, 400, 300, 400 * 4, wl_shm::Format::Xrgb8888, &handle, ());
-        surface.attach(Some(&buffer), 0, 0);
-        surface.commit();
-        let mut window = Input {
+        seat.get_pointer(&handle, ());
+        Input {
             input,
             queue,
-            state,
-        };
-        window.done();
-        window
+            state: State::default(),
+            compositor,
+            shm,
+            base,
+        }
+    }
+
+    /// A window, which gets the keyboard as any new app's does.
+    fn open(&mut self, width: i32, height: i32) -> wl_surface::WlSurface {
+        let handle = self.queue.handle();
+        let surface = self.compositor.create_surface(&handle, ());
+        self.base
+            .get_xdg_surface(&surface, &handle, ())
+            .get_toplevel(&handle, ());
+        surface.commit();
+        self.state.configured = false;
+        self.queue.roundtrip(&mut self.state).unwrap();
+        assert!(self.state.configured, "the window was not configured");
+        let size = width * height * 4;
+        let pixels = tempfile::tempfile().unwrap();
+        pixels.set_len(size as u64).unwrap();
+        let pool = self.shm.create_pool(pixels.as_fd(), size, &handle, ());
+        let format = wl_shm::Format::Xrgb8888;
+        let buffer = pool.create_buffer(0, width, height, width * 4, format, &handle, ());
+        surface.attach(Some(&buffer), 0, 0);
+        surface.commit();
+        self.done();
+        surface
+    }
+
+    /// The window which a key typed now goes to.
+    fn typed_into(&mut self) -> Option<wl_surface::WlSurface> {
+        self.state.got = None;
+        self.typed_here();
+        self.state.got.clone()
+    }
+
+    /// A click on `window`, wherever KWin put it.
+    fn click(&mut self, window: &wl_surface::WlSurface) {
+        for y in (50..1000).step_by(40) {
+            for x in (50..1800).step_by(40) {
+                self.input
+                    .pointer_motion_absolute(f64::from(x), f64::from(y));
+                self.queue.roundtrip(&mut self.state).unwrap();
+                if self.state.pointed.as_ref() == Some(window) {
+                    self.input.button(LEFT_BUTTON, 1);
+                    self.input.button(LEFT_BUTTON, 0);
+                    self.done();
+                    return;
+                }
+            }
+        }
+        panic!("the window is nowhere to be clicked");
     }
 
     fn done(&mut self) {
@@ -274,6 +339,7 @@ fn set_layout(index: u32) {
 #[ignore = "needs the KWin of scripts/share-capture/run.sh"]
 fn the_input_is_taken_at_the_edge_and_given_back() {
     let mut input = Input::new();
+    let first = input.open(400, 300);
     let mut capture = Capture::start();
     capture.expect("ready");
 
@@ -359,6 +425,25 @@ fn the_input_is_taken_at_the_edge_and_given_back() {
         capture.expect("enter right");
         capture.expect("layout us");
         capture.command("release");
+    }
+
+    // With two windows, the keyboard comes back to the one which had it: the newer one, then the older one
+    // with the newer one still there
+    let second = input.open(200, 150);
+    for window in [&second, &first] {
+        if window == &first {
+            input.click(&first);
+        }
+        assert_eq!(input.typed_into().as_ref(), Some(window));
+        input.cross();
+        capture.expect("enter right");
+        capture.expect("layout us");
+        capture.command("release");
+        assert_eq!(
+            input.typed_into().as_ref(),
+            Some(window),
+            "the keyboard went to another window"
+        );
     }
 
     // Without its stdin it ends
