@@ -19,8 +19,9 @@ use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
     VK_LBUTTON, VK_LSHIFT, VK_LWIN, VK_MBUTTON, VK_RBUTTON, VK_RSHIFT, VK_RWIN,
 };
 use windows_sys::Win32::UI::WindowsAndMessaging::{
-    GetCursorPos, GetForegroundWindow, GetSystemMetrics, GetWindowThreadProcessId,
-    SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+    GetCursorPos, GetForegroundWindow, GetGUIThreadInfo, GetSystemMetrics,
+    GetWindowThreadProcessId, GUITHREADINFO, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN,
+    SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
 };
 
 /// The scan code of the key right of P: `@` on the Japanese layout, `[` on the US one.
@@ -31,9 +32,7 @@ const KEEP_STATE: u32 = 4;
 pub fn jis() -> bool {
     // SAFETY: plain queries; the buffers outlive the calls
     unsafe {
-        // The layout belongs to the thread which has the focus
-        let thread = GetWindowThreadProcessId(GetForegroundWindow(), std::ptr::null_mut());
-        let layout = GetKeyboardLayout(thread);
+        let layout = GetKeyboardLayout(typed_thread());
         let key = MapVirtualKeyExW(RIGHT_OF_P, MAPVK_VSC_TO_VK_EX, layout);
         let state = [0u8; 256];
         let mut text = [0u16; 8];
@@ -47,6 +46,23 @@ pub fn jis() -> bool {
             layout,
         );
         length == 1 && text[0] == u16::from(b'@')
+    }
+}
+
+/// The thread of the window which is typed into, whose layout is the one in effect. It is not always the one of the
+/// window in front: in Notepad of Windows 11 the two differ, and only the first follows a change of the layout.
+fn typed_thread() -> u32 {
+    // SAFETY: plain queries; the structure outlives the call, and its size is the one given
+    unsafe {
+        let mut info: GUITHREADINFO = std::mem::zeroed();
+        info.cbSize = std::mem::size_of::<GUITHREADINFO>() as u32;
+        // 0: the thread in front
+        let window = if GetGUIThreadInfo(0, &mut info) != 0 && !info.hwndFocus.is_null() {
+            info.hwndFocus
+        } else {
+            GetForegroundWindow()
+        };
+        GetWindowThreadProcessId(window, std::ptr::null_mut())
     }
 }
 
